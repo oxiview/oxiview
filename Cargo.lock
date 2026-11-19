@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview"
-version = "0.0.0-pre-alpha-2fa768d"
+version = "0.0.0-pre-alpha-9bb5043"
 dependencies = [
  "oxiview-app",
  "oxiview-macros",

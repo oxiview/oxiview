@@ -1,0 +1,1 @@
+../../../../docs/adr/0036-fifo-drawable-readiness.md

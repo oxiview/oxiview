@@ -1,0 +1,1 @@
+../../../../docs/adr/0001-goals-and-non-goals.md

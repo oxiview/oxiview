@@ -1,6 +1,6 @@
 [package]
 name = "oxiview"
-version.workspace = true
+version = "0.0.0-pre-alpha-9bb5043"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

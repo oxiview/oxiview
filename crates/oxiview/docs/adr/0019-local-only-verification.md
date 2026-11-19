@@ -1,0 +1,1 @@
+../../../../docs/adr/0019-local-only-verification.md

@@ -1,0 +1,1 @@
+../../../../docs/adr/0026-m1-native-latency-gates.md
