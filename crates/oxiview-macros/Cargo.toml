@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "Procedural macros for oxiview components, props, and precompiled .oxi sources"
+publish = ["crates-io"]
+exclude = ["tests/compile_oxi.rs"]
 
 [lib]
 proc-macro = true

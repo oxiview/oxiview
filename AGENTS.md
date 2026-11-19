@@ -10,7 +10,7 @@ oxiview is a self-drawn Rust UI framework exclusively for native macOS / Windows
 - Library code must not use unwrap/expect/panic. See the [error conventions](docs/conventions/unsafe-panic-errors.md) for limited exceptions in tests, xtask, examples, and compile-time assertions.
 - Restrict unsafe to platform and rendering adapters, except the single native surface handle constructor declaration in `oxiview-base` ([ADR-0025](docs/adr/0025-owned-native-surface-handle.md)). Every unsafe block needs `// SAFETY:` and every unsafe function needs `# Safety`; see [safety boundaries](docs/conventions/unsafe-panic-errors.md).
 - Follow [xtask/layers.toml](xtask/layers.toml) for dependency direction. Convert third-party types through an anti-corruption layer instead of exposing them in public APIs.
-- Internal crates use `oxiview-*`, version `0.0.0`, and `publish = false`; the existing `xtask` engineering tool and public `oxiview` facade follow the ADR naming decisions.
+- Development crates use `oxiview-*`, version `0.0.0`, and `publish = false`. On an authorized release branch follow [ADR-0038](docs/adr/0038-experimental-registry-snapshots.md) for the pre-alpha version, exact pins and publishing scope.
 - Define dependency versions in the root `[workspace.dependencies]`; crates inherit them with `xxx.workspace = true`. Follow the [dependency conventions](docs/conventions/dependencies.md) when adding dependencies.
 - Snapshot `--accept` and performance baseline `--record` require prior human confirmation. Never update baselines to hide failures.
 - Create canonical skills only in `.agents/skills/`, never directly in `.claude/skills/` ([ADR-0023](docs/adr/0023-agent-conventions-dual-harness.md)).
@@ -36,7 +36,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | `bench` / `bench --record` | Compare this machine's performance baseline / record it after human confirmation |
 | `new-crate <name> --context <context>` | Create a registered crate with inherited workspace settings; refuse overwrites |
 | `install-hooks` / `install-hooks --uninstall` | Optionally install a pre-push verify hook; `--force` backs up before overwriting; uninstall removes only matching hooks |
-| `doctor` | Check Rust 1.97 stable and cargo-deny; suggest installation commands for missing tools |
+| `doctor` | Check Rust 1.97 stable, cargo-deny and cargo-semver-checks; suggest installation commands for missing tools |
 | `verify` / `verify --full` | Run fmt, lint, test, deps, and docs after doctor passes; full adds bench |
 | `help [subcommand]` / `--help` | Show help |
 

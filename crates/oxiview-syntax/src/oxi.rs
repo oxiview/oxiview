@@ -1,11 +1,11 @@
 use crate::view::{self, ViewInput};
-use proc_macro2::TokenStream;
+use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use std::{env, fs, path::PathBuf};
 use syn::{
-    Attribute, ExprStruct, FnArg, Generics, Ident, Item, LitStr, Result, Stmt, Token, Visibility,
-    braced, parenthesized,
-    parse::{ParseStream, Parser, discouraged::Speculative},
+    Attribute, ExprStruct, FnArg, Generics, Ident, Item, LitStr, Path, Result, Stmt, Token,
+    Visibility, braced, parenthesized,
+    parse::{Parse, ParseStream, Parser, discouraged::Speculative},
     punctuated::Punctuated,
 };
 
@@ -23,15 +23,36 @@ pub enum Source {
     Fragment,
 }
 
+struct FileInput {
+    name: LitStr,
+    facade: Option<Path>,
+}
+
+impl Parse for FileInput {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let facade = if input.peek(LitStr) {
+            None
+        } else {
+            let path = Path::parse_mod_style(input)?;
+            input.parse::<Token![;]>()?;
+            Some(path)
+        };
+        Ok(Self {
+            name: input.parse()?,
+            facade,
+        })
+    }
+}
+
 /// Expands a file literal at a procedural macro invocation.
 pub fn include(input: proc_macro::TokenStream, kind: Source) -> proc_macro::TokenStream {
-    syn::parse::<LitStr>(input)
-        .and_then(|name| expand_file(&name, kind))
+    syn::parse::<FileInput>(input)
+        .and_then(|input| expand_file(&input.name, kind, input.facade.as_ref()))
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
 
-fn expand_file(name: &LitStr, kind: Source) -> Result<TokenStream> {
+fn expand_file(name: &LitStr, kind: Source, facade: Option<&Path>) -> Result<TokenStream> {
     let relative = name.value();
     let dir = env::var_os("CARGO_MANIFEST_DIR")
         .ok_or_else(|| syn::Error::new(name.span(), "expected a Cargo package directory"))?;
@@ -41,9 +62,30 @@ fn expand_file(name: &LitStr, kind: Source) -> Result<TokenStream> {
     }
     let source = fs::read_to_string(&path)
         .map_err(|error| syn::Error::new(name.span(), format!("{relative}: {error}")))?;
-    let generated = match kind {
-        Source::Module => module.parse_str(&source),
-        Source::Fragment => syn::parse_str::<ViewInput>(&source).and_then(view::expand),
+    let generated = match (kind, facade) {
+        (Source::Module, None) => module.parse_str(&source),
+        (Source::Fragment, None) => syn::parse_str::<ViewInput>(&source).and_then(view::expand),
+        (kind, Some(facade)) => {
+            // Keep $crate hygiene from the facade's macro_rules wrapper when the
+            // dependency is renamed or the consumer only depends on the facade.
+            let core: Path = syn::parse2(quote!(#facade::core))?;
+            let tokens: TokenStream = source.parse().map_err(|error: proc_macro2::LexError| {
+                syn::Error::new(name.span(), format!("{relative}: {error}"))
+            })?;
+            let tokens = in_file_scope(tokens, name.span());
+            match kind {
+                Source::Module => {
+                    let style: Path = syn::parse2(quote!(#facade::style))?;
+                    (|input: ParseStream<'_>| module_with_paths(input, &mut |_| {}, &core, &style))
+                        .parse2(tokens)
+                }
+                Source::Fragment => {
+                    (|input: ParseStream<'_>| ViewInput::with_default_core(input, Some(&core)))
+                        .parse2(tokens)
+                        .and_then(view::expand)
+                }
+            }
+        }
     }
     .map_err(|error| syn::Error::new(name.span(), format!("{relative}: {error}")))?;
     let path = path
@@ -62,6 +104,26 @@ fn expand_file(name: &LitStr, kind: Source) -> Result<TokenStream> {
     })
 }
 
+// A forwarded path literal keeps the embedding function's syntax context.
+// Resolve identifiers from the external file there, while the facade path
+// supplied by macro_rules retains its own $crate hygiene.
+fn in_file_scope(tokens: TokenStream, caller: Span) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|token| {
+            let span = token.span().resolved_at(caller);
+            let mut token = match token {
+                TokenTree::Group(group) => {
+                    Group::new(group.delimiter(), in_file_scope(group.stream(), caller)).into()
+                }
+                other => other,
+            };
+            token.set_span(span);
+            token
+        })
+        .collect()
+}
+
 pub(crate) fn module(input: ParseStream<'_>) -> Result<TokenStream> {
     module_with_views(input, &mut |_| {})
 }
@@ -69,6 +131,17 @@ pub(crate) fn module(input: ParseStream<'_>) -> Result<TokenStream> {
 pub(crate) fn module_with_views(
     input: ParseStream<'_>,
     observe: &mut impl FnMut(&ViewInput),
+) -> Result<TokenStream> {
+    let core = syn::parse2(quote!(::oxiview_core))?;
+    let style = syn::parse2(quote!(::oxiview_style))?;
+    module_with_paths(input, observe, &core, &style)
+}
+
+fn module_with_paths(
+    input: ParseStream<'_>,
+    observe: &mut impl FnMut(&ViewInput),
+    core: &Path,
+    style: &Path,
 ) -> Result<TokenStream> {
     let mut items = TokenStream::new();
     while !input.is_empty() {
@@ -92,9 +165,9 @@ pub(crate) fn module_with_views(
         let body;
         let braces = braced!(body in input);
         let (ty, expression) = if is_view {
-            (quote!(::oxiview_core::View), view_body(&body, observe)?)
+            (quote!(#core::View), view_body(&body, observe, core)?)
         } else {
-            (quote!(::oxiview_style::Style), style_body(&body)?)
+            (quote!(#style::Style), style_body(&body, style)?)
         };
         let mut block = TokenStream::new();
         braces.surround(&mut block, |tokens| tokens.extend(expression));
@@ -105,7 +178,11 @@ pub(crate) fn module_with_views(
     Ok(items)
 }
 
-fn view_body(body: ParseStream<'_>, observe: &mut impl FnMut(&ViewInput)) -> Result<TokenStream> {
+fn view_body(
+    body: ParseStream<'_>,
+    observe: &mut impl FnMut(&ViewInput),
+    core: &Path,
+) -> Result<TokenStream> {
     let mut setup = TokenStream::new();
     while !body.is_empty() {
         // A block statement or a qualified Rust call can start like a view root.
@@ -114,7 +191,7 @@ fn view_body(body: ParseStream<'_>, observe: &mut impl FnMut(&ViewInput)) -> Res
         if (body.peek(Token![<]) || body.peek(syn::token::Brace))
             && (statement.is_err() || ahead.is_empty())
         {
-            let input = body.parse::<ViewInput>()?;
+            let input = ViewInput::with_default_core(body, Some(core))?;
             observe(&input);
             let root = view::expand(input)?;
             return Ok(quote!(#setup #root));
@@ -125,9 +202,9 @@ fn view_body(body: ParseStream<'_>, observe: &mut impl FnMut(&ViewInput)) -> Res
     Err(body.error("expected a root view after the setup statements"))
 }
 
-fn style_body(body: ParseStream<'_>) -> Result<TokenStream> {
+fn style_body(body: ParseStream<'_>, module: &Path) -> Result<TokenStream> {
     let fields: TokenStream = body.parse()?;
-    let mut style: ExprStruct = syn::parse2(quote!(::oxiview_style::Style { #fields }))?;
+    let mut style: ExprStruct = syn::parse2(quote!(#module::Style { #fields }))?;
     if style.rest.is_none() {
         if style.dot2_token.is_some() {
             return Err(body.error("expected a base style after `..`"));

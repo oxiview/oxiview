@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "Pixel comparison, snapshot and benchmark support for oxiview"
+publish = ["crates-io"]
 
 [lints]
 workspace = true
@@ -20,5 +22,5 @@ divan.workspace = true
 
 [[bench]]
 name = "compare"
-path = "../../benches/compare.rs"
+path = "benches/compare.rs"
 harness = false

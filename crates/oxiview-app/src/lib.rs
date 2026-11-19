@@ -1,6 +1,22 @@
 //! Unstable composition root for headless CPU and native macOS GPU windows.
 //! Application and presenter state are initialized on each window thread.
 
+/// Framework-owned modules and platform selections exposed by the experimental facade.
+#[cfg(feature = "facade")]
+pub mod api {
+    pub use oxiview_base as base;
+    pub use oxiview_core as core;
+    pub use oxiview_layout as layout;
+    pub use oxiview_platform as platform;
+    pub use oxiview_platform_headless as headless;
+    #[cfg(target_os = "macos")]
+    pub use oxiview_platform_macos as macos;
+    pub use oxiview_reactive as reactive;
+    pub use oxiview_scene as scene;
+    pub use oxiview_style as style;
+    pub use oxiview_text as text;
+}
+
 use oxiview_core::{Application, PaintedScene, PresentationOutcome, Presenter};
 use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttributes, WindowId};
 use oxiview_platform_headless::HeadlessPlatform;

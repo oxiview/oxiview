@@ -1,0 +1,2 @@
+pub style appearance(opacity: f64) { opacity }
+pub view panel(opacity: f64) { <Node style={appearance(opacity)} /> }

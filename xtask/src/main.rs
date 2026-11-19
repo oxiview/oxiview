@@ -109,7 +109,15 @@ fn doctor(root: &Path, report: &mut Report) {
         remedy: "cargo-deny is required; install with: cargo install cargo-deny --locked",
         ..cargo_check("doctor-cargo-deny", vec!["deny", "--version"])
     };
-    for check in [&rustc, &deny] {
+    let semver = CommandCheck {
+        environment: true,
+        remedy: "Release verification needs cargo-semver-checks; install with: cargo install cargo-semver-checks --locked",
+        ..cargo_check(
+            "doctor-cargo-semver-checks",
+            vec!["semver-checks", "--version"],
+        )
+    };
+    for check in [&rustc, &deny, &semver] {
         report.checks.push(execute(check, root));
     }
 }

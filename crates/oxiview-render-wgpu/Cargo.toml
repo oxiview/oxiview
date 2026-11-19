@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "GPU rendering and native surface presentation for oxiview scenes"
+publish = ["crates-io"]
 
 [lints]
 workspace = true
@@ -21,5 +23,5 @@ divan.workspace = true
 
 [[bench]]
 name = "render"
-path = "../../benches/render.rs"
+path = "benches/render.rs"
 harness = false

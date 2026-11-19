@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "animation-fps"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "clap",
  "oxiview-app",
@@ -1089,23 +1089,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiview"
+version = "0.0.0-pre-alpha-2fa768d"
+dependencies = [
+ "oxiview-app",
+ "oxiview-macros",
+]
+
+[[package]]
 name = "oxiview-app"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "oxiview-core",
+ "oxiview-layout",
  "oxiview-platform",
  "oxiview-platform-headless",
  "oxiview-platform-macos",
+ "oxiview-reactive",
  "oxiview-render-cpu",
  "oxiview-render-wgpu",
  "oxiview-scene",
+ "oxiview-style",
+ "oxiview-text",
  "thiserror",
 ]
 
 [[package]]
 name = "oxiview-base"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "kurbo",
  "peniko",
@@ -1116,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-core"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "oxiview-layout",
@@ -1131,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-layout"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "taffy",
@@ -1141,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-lsp"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "lsp-server",
  "oxiview-syntax",
@@ -1153,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-macros"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-syntax",
  "proc-macro2",
@@ -1163,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-platform"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "thiserror",
@@ -1171,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-platform-headless"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "oxiview-platform",
@@ -1181,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-platform-macos"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "block2",
  "libc",
@@ -1197,14 +1209,14 @@ dependencies = [
 
 [[package]]
 name = "oxiview-reactive"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "oxiview-render-cpu"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "oxiview-scene",
@@ -1215,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-render-wgpu"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "divan",
  "oxiview-base",
@@ -1227,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-scene"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "proptest",
@@ -1236,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-style"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "thiserror",
@@ -1244,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-syntax"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1253,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-testing"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "divan",
  "png",
@@ -1264,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-text"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "parley",
@@ -1729,7 +1741,7 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "snake"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -1753,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "snake-oxi"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-base",
  "oxiview-core",
@@ -2259,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "window"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -2407,7 +2419,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.0.0-pre-alpha-2fa768d"
 dependencies = [
  "clap",
  "oxiview-testing",

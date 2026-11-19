@@ -13,12 +13,23 @@ use ast::{Attribute, Node, builtin};
 
 impl Parse for ViewInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
+        Self::with_default_core(input, None)
+    }
+}
+
+impl ViewInput {
+    pub(crate) fn with_default_core(
+        input: ParseStream<'_>,
+        default: Option<&Path>,
+    ) -> Result<Self> {
         let core = if input.peek(Token![crate]) {
             input.parse::<Token![crate]>()?;
             input.parse::<Token![=]>()?;
             let path = Path::parse_mod_style(input)?;
             input.parse::<Token![;]>()?;
             path
+        } else if let Some(core) = default {
+            core.clone()
         } else {
             syn::parse2(quote!(::oxiview_core))?
         };

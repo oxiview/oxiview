@@ -1,0 +1,26 @@
+[package]
+name = "oxiview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Experimental self-drawn Rust GUI framework for native desktop applications"
+publish = ["crates-io"]
+readme = "README.md"
+keywords = ["gui", "ui", "native", "desktop"]
+categories = ["gui"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+unstable-desktop = ["dep:oxiview-app", "oxiview-app/facade", "dep:oxiview-macros"]
+
+[dependencies]
+oxiview-app = { workspace = true, optional = true }
+oxiview-macros = { workspace = true, optional = true }
+
+[package.metadata.docs.rs]
+features = ["unstable-desktop"]

@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "Retained UI nodes, typed view builders and the oxiview window loop"
+publish = ["crates-io"]
+exclude = ["tests/m4_text_nodes.rs"]
 
 [lints]
 workspace = true

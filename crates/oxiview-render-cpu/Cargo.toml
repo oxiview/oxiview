@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "CPU rendering of oxiview scenes for headless applications and pixel tests"
+publish = ["crates-io"]
 
 [lints]
 workspace = true
