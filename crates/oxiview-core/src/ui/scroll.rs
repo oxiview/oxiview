@@ -220,6 +220,10 @@ impl UiTree {
         matches!(self.scroll_input.motion, Motion::Inertia(_))
     }
 
+    pub(super) fn scroll_sample_due(&self, timestamp: Duration) -> bool {
+        matches!(&self.scroll_input.motion, Motion::Inertia(motion) if timestamp > motion.timestamp)
+    }
+
     pub(super) fn commit_scroll_layout(
         &mut self,
         id: NodeId,
@@ -240,6 +244,7 @@ impl UiTree {
 
     pub(super) fn interrupt_scroll(&mut self) {
         self.scroll_input.motion = Motion::Idle;
+        self.publish_scroll_demand();
     }
 
     pub(super) fn set_scroll_reduced_motion(&mut self, reduced: bool) {
@@ -274,6 +279,7 @@ impl UiTree {
 
         let mut direct_pointer = false;
         let motion = std::mem::take(&mut self.scroll_input.motion);
+        self.publish_scroll_demand();
         self.scroll_input.motion = match (phase, motion) {
             (ScrollPhase::Begin(producer), _) => {
                 let path = self.scroll_path_at(position)?;
@@ -314,6 +320,7 @@ impl UiTree {
             (ScrollPhase::Cancel, _) => Motion::Idle,
             (_, motion) => motion,
         };
+        self.publish_scroll_demand();
         // Direct input updates the pointer used by stationary hover. Native
         // momentum may carry a captured position from earlier in the gesture.
         Ok(direct_pointer)
@@ -347,15 +354,13 @@ impl UiTree {
     }
 
     pub(super) fn advance_scroll_motion(&mut self, timestamp: Duration) -> Result<(), UiError> {
-        let Motion::Inertia(motion) = &mut self.scroll_input.motion else {
-            return Ok(());
-        };
-        if timestamp <= motion.timestamp {
+        if !self.scroll_sample_due(timestamp) {
             return Ok(());
         }
         let Motion::Inertia(mut motion) = std::mem::take(&mut self.scroll_input.motion) else {
             return Ok(());
         };
+        self.publish_scroll_demand();
         let seconds = timestamp.saturating_sub(motion.timestamp).as_secs_f64();
         let (x, vx) = decay(motion.velocity.x(), seconds);
         let (y, vy) = decay(motion.velocity.y(), seconds);
@@ -364,6 +369,7 @@ impl UiTree {
             motion.velocity = self.scrollable_velocity(&motion.path, Point::new(vx, vy))?;
             if motion.velocity != Point::default() {
                 self.scroll_input.motion = Motion::Inertia(motion);
+                self.publish_scroll_demand();
             }
         }
         Ok(())

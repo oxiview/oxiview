@@ -389,7 +389,7 @@ simulated destruction invalidate the same state for replacement on next use.
 Per-window surfaces track the device identity and reconfigure after replacement.
 Surface warnings reuse the existing workspace `tracing` pin; no new third-party
 package is introduced. Native creation is confined to the rendering adapter's
-unsafe boundary under ADR-0025.
+unsafe boundary under [ADR-0048](../adr/0048-reclaimable-native-surface-handles.md).
 
 During the initial M1 review, dependency direction checks passed but DNS
 failure prevented the RustSec refresh. Subsequent local verification fetched
@@ -428,11 +428,16 @@ source calls use a small private FFI boundary with the system framework.
 The custom flipped content view hosts a CAMetalLayer. It uses top-left content
 placement and redraw-during-resize policy, with explicit hosting-layer geometry
 and disabled implicit animations inside the resize transaction.
-One intentional native layer retain per window lasts for the process lifetime,
-as ADR-0025 requires for copied handles; M9 must revisit ownership before
-reclamation. Windows and views stay attached until endpoint teardown confirms
-surface release. Run-loop sources use shared ownership and are invalidated and
-released after their last endpoint/control owner disappears.
+Owning handles keep the native layer and its weak hosting delegate alive as
+long as the platform or renderer needs them. The main thread invalidates the
+handle at close and detaches the view and layer at retirement. Renderer leases
+keep the native resources alive through drawable and surface cleanup. Controls
+track live window state weakly. Run-loop sources use shared ownership and are
+invalidated and released after their last owner disappears. Surface ownership
+uses the existing Objective-C bindings and the Rust standard library.
+[`NativeSurfaceHandle` decision](../adr/0048-reclaimable-native-surface-handles.md)
+
+M9 enables the menu, dragging, image representation and visual-effect declarations in the existing AppKit bindings. The headless adapter uses the workspace's existing dev-only Divan dependency for its two desktop-service workloads. The desktop workbench reuses the PNG codec for clipboard previews. The macOS adapter offers a `presentation-diagnostics` feature for per-window Metal callback observations. Collection is opt-in at runtime. [Adapter features](../../crates/oxiview-platform-macos/Cargo.toml) · [M9 workloads](testing-performance.md)
 
 The main thread pumps AppKit; the window thread owns application state, scene
 painting, surface configuration, and presentation. A CFRunLoopSource services

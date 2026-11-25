@@ -1,6 +1,7 @@
 use super::{
     NodeId, UiError, UiTree,
     input::{Handler, Work},
+    motion::{StyleChange, StyleTarget, validate_transition_spec},
     reactive_error,
     text::TextAppearance,
 };
@@ -9,7 +10,7 @@ use oxiview_platform::{SystemAppearance, SystemPreferences};
 use oxiview_reactive::{ReactiveError, Signal, batch, signal};
 use oxiview_style::{
     AppearanceMode, FocusRing, InteractionState, StateVariant, Style, StylePatch, Theme,
-    ThemeEnvironment, ThemeStyle,
+    ThemeEnvironment, ThemeStyle, motion::MotionSpec,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -119,6 +120,7 @@ pub(super) struct NodeStyles {
     complete: Option<Box<Style>>,
     state: InteractionState,
     tracks_state: bool,
+    pub(super) painted: bool,
     pending: bool,
     consumer: Option<Consumer>,
     pub(super) focus_ring: Option<FocusRing>,
@@ -243,6 +245,10 @@ impl ThemeState {
         !self.pending.is_empty()
     }
 
+    pub(super) fn system_reduced_motion(&self) -> bool {
+        self.preferences.reduced_motion == Some(true)
+    }
+
     fn values_for(&self, consumer: &Consumer) -> ThemeStyle {
         self.consumers.get(consumer).map_or_else(
             || consumer.resolve(&self.theme, environment(self.mode, self.preferences)),
@@ -258,15 +264,6 @@ impl ThemeState {
             }
         }
     }
-}
-
-struct StyleUpdate {
-    id: NodeId,
-    style: Option<Style>,
-    focus_ring: Option<FocusRing>,
-    text: Option<TextAppearance>,
-    remeasure: bool,
-    repaint_text: bool,
 }
 
 impl UiTree {
@@ -303,8 +300,7 @@ impl UiTree {
             [r, g, b, a].into_iter().all(f32::is_finite) && (0.0..=1.0).contains(&a)
         });
         let changed = self.update_theme(None, self.theme.mode, preferences)?;
-        self.set_scroll_reduced_motion(preferences.reduced_motion == Some(true));
-        Ok(changed)
+        Ok(self.apply_reduced_motion()? || changed)
     }
 
     fn update_theme(
@@ -357,14 +353,15 @@ impl UiTree {
                     .theme
                     .as_ref()
                     .map_or(InteractionState::default(), |styles| styles.state);
-                self.prepare_style_update(id, state, values, scale)
+                self.resolve_style_target(id, state, values, scale)
+                    .map(|target| (id, target))
             })
             .collect::<Result<Vec<_>, _>>()?;
         // A theme revision cannot change `display`. All fallible style and
         // text preparation takes place before any of these commits.
         let mut changed = false;
-        for update in updates {
-            changed |= self.commit_style_update(update)?;
+        for (id, target) in updates {
+            changed |= self.change_style_target(id, target, StyleChange::ThemeRevision)?;
         }
         for (consumer, values) in group_updates {
             if let Some(group) = self.theme.consumers.get_mut(&consumer) {
@@ -404,17 +401,28 @@ impl UiTree {
             complete: complete.map(Box::new),
             state: InteractionState::default(),
             tracks_state,
+            painted: false,
             pending: false,
             consumer: None,
             focus_ring: None,
         }));
-        self.refresh_theme_style(id, &mut |_, _, _| {}, &mut Work::default())?;
+        self.refresh_resolved_style(
+            id,
+            StyleChange::Immediate,
+            &mut |_, _, _| {},
+            &mut Work::default(),
+        )?;
         Ok(())
     }
 
     pub(super) fn install_text_style(&mut self, id: NodeId) -> Result<(), UiError> {
         self.theme.text_nodes.insert(id);
-        self.refresh_theme_style(id, &mut |_, _, _| {}, &mut Work::default())?;
+        self.refresh_resolved_style(
+            id,
+            StyleChange::Immediate,
+            &mut |_, _, _| {},
+            &mut Work::default(),
+        )?;
         Ok(())
     }
 
@@ -425,13 +433,42 @@ impl UiTree {
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<bool, UiError> {
+        self.assign_local_style(id, style, StyleChange::Immediate, handler, work)
+    }
+
+    pub(super) fn transition_local_style(
+        &mut self,
+        id: NodeId,
+        style: Style,
+        spec: MotionSpec,
+        handler: &mut Handler<'_>,
+        work: &mut Work,
+    ) -> Result<bool, UiError> {
+        validate_transition_spec(spec)?;
+        self.assign_local_style(id, style, StyleChange::Explicit(spec), handler, work)
+    }
+
+    fn assign_local_style(
+        &mut self,
+        id: NodeId,
+        style: Style,
+        change: StyleChange,
+        handler: &mut Handler<'_>,
+        work: &mut Work,
+    ) -> Result<bool, UiError> {
         self.validate_style(&style)?;
         let Some(styles) = &mut self.node_mut(id)?.theme else {
             self.prepare_display_suppression(id, style.layout.display, handler, work)?;
-            return self.apply_style(id, style);
+            if matches!(change, StyleChange::Immediate) {
+                let changed = self.apply_style(id, style)?;
+                return Ok(self.cancel_style_transition(id)? || changed);
+            }
+            let mut target = self.current_style_target(id)?;
+            target.style = style;
+            return self.change_style_target(id, target, change);
         };
         let previous = styles.complete.replace(Box::new(style));
-        let result = self.refresh_theme_style(id, handler, work);
+        let result = self.refresh_resolved_style(id, change, handler, work);
         if result.is_err()
             && let Some(styles) = &mut self.node_mut(id)?.theme
         {
@@ -440,9 +477,10 @@ impl UiTree {
         result
     }
 
-    fn refresh_theme_style(
+    fn refresh_resolved_style(
         &mut self,
         id: NodeId,
+        mut change: StyleChange,
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<bool, UiError> {
@@ -452,6 +490,16 @@ impl UiTree {
         } else {
             InteractionState::default()
         };
+        if matches!(change, StyleChange::StateVariant)
+            && let Some(styles) = &node.theme
+        {
+            if styles.state == state {
+                return Ok(false);
+            }
+            if !styles.painted {
+                change = StyleChange::Immediate;
+            }
+        }
         let old_consumer = node
             .theme
             .as_ref()
@@ -463,16 +511,14 @@ impl UiTree {
         let values = consumer
             .as_ref()
             .map_or_else(ThemeStyle::default, |key| self.theme.values_for(key));
-        let update = self.prepare_style_update(
+        let target = self.resolve_style_target(
             id,
             state,
             values,
             self.theme.preferences.text_scale.unwrap_or(1.0),
         )?;
-        if let Some(style) = &update.style {
-            self.prepare_display_suppression(id, style.layout.display, handler, work)?;
-        }
-        let changed = self.commit_style_update(update)?;
+        self.prepare_display_suppression(id, target.style.layout.display, handler, work)?;
+        let changed = self.change_style_target(id, target, change)?;
         if consumer != old_consumer {
             if let Some(old) = old_consumer {
                 self.theme.remove_consumer(id, &old);
@@ -522,13 +568,14 @@ impl UiTree {
                 && let Some(styles) = &mut node.theme
             {
                 styles.pending = false;
-                self.refresh_theme_style(id, handler, work)?;
+                self.refresh_resolved_style(id, StyleChange::StateVariant, handler, work)?;
             }
         }
         Ok(!self.theme.pending.is_empty())
     }
 
     pub(super) fn untrack_node_styles(&mut self, id: NodeId) -> Result<(), UiError> {
+        self.cancel_style_transition(id)?;
         let node = self.node_mut(id)?;
         let has_text = node.text.is_some();
         let consumer = node
@@ -550,80 +597,96 @@ impl UiTree {
         self.theme.pending.clear();
     }
 
-    fn prepare_style_update(
+    fn resolve_style_target(
         &self,
         id: NodeId,
         state: InteractionState,
         values: ThemeStyle,
         scale: f64,
-    ) -> Result<StyleUpdate, UiError> {
+    ) -> Result<StyleTarget, UiError> {
         let node = self.node(id)?;
         let (style, values) = if let Some(styles) = &node.theme {
             let (style, values) = styles.resolve(state, values);
             self.validate_style(&style)?;
-            (Some(style), values)
+            (style, values)
         } else {
-            (None, values)
+            (node.style.clone(), values)
         };
-        let mut remeasure = false;
-        let mut repaint_text = false;
-        let text = if let Some(text) = &node.text {
-            let appearance = text.resolve_appearance(values.text_color, values.text_size, scale);
-            let old = text.appearance();
-            remeasure = text.appearance_changes_metrics(appearance)?;
-            repaint_text = remeasure || appearance.color != old.color;
-            (appearance != old).then_some(appearance)
+        let text = node
+            .text
+            .as_ref()
+            .map(|text| text.resolve_appearance(values.text_color, values.text_size, scale));
+        self.style_target_remeasures(id, text)?;
+        let ring = values
+            .focus_ring
+            .filter(|ring| state.focused && ring.width > 0.0);
+        Ok(StyleTarget { style, text, ring })
+    }
+
+    pub(super) fn current_style_target(&self, id: NodeId) -> Result<StyleTarget, UiError> {
+        let node = self.node(id)?;
+        Ok(StyleTarget {
+            style: node.style.clone(),
+            text: node.text.as_ref().map(|text| text.appearance()),
+            ring: node.theme.as_ref().and_then(|styles| styles.focus_ring),
+        })
+    }
+
+    fn style_target_remeasures(
+        &self,
+        id: NodeId,
+        appearance: Option<TextAppearance>,
+    ) -> Result<bool, UiError> {
+        let node = self.node(id)?;
+        let remeasure = if let (Some(text), Some(appearance)) = (&node.text, appearance) {
+            text.appearance_changes_metrics(appearance)?
         } else {
-            None
+            false
         };
         if remeasure && node.content_revision == u64::MAX {
             return Err(UiError::RevisionExhausted);
         }
-        let focus_ring = values
-            .focus_ring
-            .filter(|ring| state.focused && ring.width > 0.0);
-        Ok(StyleUpdate {
-            id,
-            style,
-            focus_ring,
-            text,
-            remeasure,
-            repaint_text,
-        })
+        Ok(remeasure)
     }
 
-    fn commit_style_update(&mut self, update: StyleUpdate) -> Result<bool, UiError> {
-        let mut changed = false;
-        if let Some(style) = update.style {
-            changed |= self.apply_style(update.id, style)?;
-        }
-
-        let node = self.node_mut(update.id)?;
+    pub(super) fn apply_style_target(
+        &mut self,
+        id: NodeId,
+        target: StyleTarget,
+    ) -> Result<bool, UiError> {
+        let remeasure = self.style_target_remeasures(id, target.text)?;
+        let changed = self.apply_style(id, target.style)?;
+        let node = self.node_mut(id)?;
         let mut previous_ring = None;
         if let Some(styles) = &mut node.theme {
-            previous_ring = std::mem::replace(&mut styles.focus_ring, update.focus_ring);
+            previous_ring = std::mem::replace(&mut styles.focus_ring, target.ring);
         }
-        if let Some(appearance) = update.text
+        let mut repaint_text = false;
+        if let Some(appearance) = target.text
             && let Some(text) = &node.text
         {
-            text.set_appearance(appearance);
-            if update.repaint_text {
+            let old = text.appearance();
+            repaint_text = remeasure || appearance.color != old.color;
+            if old != appearance {
+                text.set_appearance(appearance);
+            }
+            if repaint_text {
                 node.painting = None;
             }
         }
-        if update.remeasure {
-            self.bump_measure_revision(update.id)?;
-        } else if update.repaint_text {
+        if remeasure {
+            self.bump_measure_revision(id)?;
+        } else if repaint_text {
             self.dirty_paint();
         }
-        if previous_ring.map(|ring| ring.width) != update.focus_ring.map(|ring| ring.width) {
+        if previous_ring.map(|ring| ring.width) != target.ring.map(|ring| ring.width) {
             self.dirty_paint();
-        } else if previous_ring != update.focus_ring
-            && let Some(draws) = self.dirty_draws(update.id)
+        } else if previous_ring != target.ring
+            && let Some(draws) = self.dirty_draws(id)
         {
             draws.focus_ring = true;
         }
-        Ok(changed || update.repaint_text || previous_ring != update.focus_ring)
+        Ok(changed || repaint_text || previous_ring != target.ring)
     }
 }
 

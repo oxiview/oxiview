@@ -2,16 +2,18 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventPhase,
-    NSTextInputContext, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSViewLayerContentsRedrawPolicy, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSDragOperation,
+    NSDraggingContext, NSDraggingDestination, NSDraggingInfo, NSDraggingSession, NSDraggingSource,
+    NSEvent, NSEventPhase, NSEventType, NSScreen, NSTextInputContext, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSSize, NSString,
     ns_string,
 };
 use objc2_quartz_core::{CADisplayLink, CAMetalLayer, CATransaction};
-use oxiview_base::{NativeSurfaceHandle, Point};
+use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, Point};
 use oxiview_platform::*;
 use std::{
     cell::{Cell, RefCell},
@@ -20,34 +22,44 @@ use std::{
     num::NonZeroUsize,
     rc::Rc,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, Weak,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
 
+mod chrome;
 mod desktop_services;
 #[cfg(feature = "diagnostics")]
 mod display_observation;
 #[cfg(feature = "diagnostics")]
 pub use display_observation::MetalDisplayUpdate;
+mod drag_source;
+mod file_drop;
 mod input_dispatch;
 mod keyboard;
+mod menu;
 mod metal_frames;
 pub use metal_frames::{MetalDrawable, MetalFrame, MetalFrames, MetalTiming, MetalTimingSample};
 #[cfg(feature = "diagnostics")]
 mod m5_input_probe;
 #[cfg(feature = "diagnostics")]
 mod m6_input_probe;
+#[cfg(feature = "diagnostics")]
+mod m9_desktop_probe;
 mod preferences;
+mod startup_ordering;
 mod text_input;
 mod text_state;
 mod utf16;
+mod window_placement;
 
 #[cfg(feature = "diagnostics")]
 pub use m5_input_probe::diagnostic_m5_input_probe;
 #[cfg(feature = "diagnostics")]
 pub use m6_input_probe::diagnostic_m6_input_probe;
+#[cfg(feature = "diagnostics")]
+pub use m9_desktop_probe::diagnostic_m9_desktop_probe;
 
 // Core Foundation's source is explicitly registered in both the ordinary common
 // modes and our resize-only mode. The latter services commands/display links
@@ -101,6 +113,7 @@ fn capabilities() -> Capabilities {
         frame_policies: vec![FramePolicy::OnDemand],
         native_surface: true,
         system_preferences: vec![Appearance, AccentColor, IncreasedContrast, ReducedMotion],
+        desktop: DesktopCapabilities::all(),
     }
 }
 fn failure(message: &str) -> Error {
@@ -122,6 +135,7 @@ struct DiagnosticInput {
 }
 struct Queue {
     events: VecDeque<(WindowEvent, Option<u64>)>,
+    event_notifier: Option<Arc<dyn Fn() + Send + Sync>>,
     input_sequence: u64,
     platform_flushes: VecDeque<PlatformFlush>,
     alive: bool,
@@ -146,13 +160,12 @@ struct PlatformFlush {
     completed_input: Option<u64>,
 }
 struct Shared {
-    frames: AtomicU64,
+    frames: Arc<AtomicU64>,
     feedback: Arc<presentation_probe::Feedback>,
     metal: Option<MetalFrames>,
     queue: Mutex<Queue>,
     changed: Condvar,
     source: Arc<RunSource>,
-    handle: NativeSurfaceHandle,
     id: WindowId,
 }
 impl Shared {
@@ -162,11 +175,12 @@ impl Shared {
             .map_err(|_| failure("window queue poisoned"))
     }
     fn signal(&self) {
-        // SAFETY: The source is retained by this shared Arc and
-        // exposed with provenance at construction. Both CF operations are thread-safe.
-        unsafe {
-            CFRunLoopSourceSignal(std::ptr::with_exposed_provenance_mut(self.source.0));
-            CFRunLoopWakeUp(CFRunLoopGetMain());
+        self.source.signal();
+    }
+    fn notify_events(&self, q: &Queue) {
+        self.changed.notify_all();
+        if let Some(notify) = &q.event_notifier {
+            notify();
         }
     }
     fn emit(&self, event: WindowEvent) {
@@ -174,7 +188,7 @@ impl Shared {
             && q.alive
         {
             q.events.push_back((event, None));
-            self.changed.notify_all();
+            self.notify_events(&q);
         }
     }
     fn emit_input(&self, events: impl IntoIterator<Item = WindowEvent>) {
@@ -191,7 +205,7 @@ impl Shared {
                 delivered = true;
             }
             if delivered {
-                self.changed.notify_all();
+                self.notify_events(&q);
             }
         }
     }
@@ -214,7 +228,7 @@ impl Shared {
             },
             None,
         ));
-        self.changed.notify_all();
+        self.notify_events(q);
         true
     }
     fn close(&self) -> Result<(), Error> {
@@ -227,6 +241,7 @@ impl Shared {
 }
 struct Endpoint {
     shared: Arc<Shared>,
+    handle: NativeSurfaceHandle,
     dispatched_frame: Option<Duration>,
     terminal: bool,
     initial_preferences: SystemPreferences,
@@ -297,11 +312,14 @@ impl Endpoint {
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
+        let mut notifier = None;
         if let Ok(mut q) = self.shared.lock() {
             q.endpoint = false;
             q.close = true;
+            notifier = q.event_notifier.take();
         }
         self.shared.signal();
+        drop(notifier);
     }
 }
 impl WindowWake for Shared {
@@ -311,7 +329,7 @@ impl WindowWake for Shared {
             return Err(Error::WindowDestroyed);
         }
         q.events.push_back((WindowEvent::PresentationReady, None));
-        self.changed.notify_all();
+        self.notify_events(&q);
         Ok(())
     }
     fn wake(&self) -> Result<(), Error> {
@@ -322,7 +340,7 @@ impl WindowWake for Shared {
         if !q.wake {
             q.wake = true;
             q.events.push_back((WindowEvent::Wake, None));
-            self.changed.notify_all();
+            self.notify_events(&q);
         }
         Ok(())
     }
@@ -351,6 +369,12 @@ impl WindowEndpoint for Endpoint {
     }
     fn poll_event(&mut self) -> Result<Option<WindowEvent>, Error> {
         self.receive(false, None)
+    }
+    fn set_event_notifier(&mut self, notify: Arc<dyn Fn() + Send + Sync>) -> Result<(), Error> {
+        let previous = self.shared.lock()?.event_notifier.replace(notify.clone());
+        notify();
+        drop(previous);
+        Ok(())
     }
     fn waker(&self) -> WindowWaker {
         WindowWaker::new(self.shared.clone())
@@ -390,10 +414,10 @@ impl WindowEndpoint for Endpoint {
         Ok(())
     }
     fn native_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error> {
-        if !self.shared.lock()?.alive {
+        if !self.shared.lock()?.alive || !self.handle.is_valid() {
             return Err(Error::WindowDestroyed);
         }
-        Ok(Some(self.shared.handle))
+        Ok(Some(self.handle.clone()))
     }
     fn flush_platform(&mut self, commands: Vec<PlatformCommand>) -> Result<(), Error> {
         if commands.is_empty() && self.completed_input.is_none() {
@@ -450,14 +474,101 @@ struct Native {
     scale: Cell<f64>,
     preferences: Cell<SystemPreferences>,
     initial: Cell<bool>,
+    initial_redraw_pending: Cell<bool>,
     interval: Cell<Duration>,
     target: Cell<Duration>,
     used_slot: Cell<Duration>,
     closed: Cell<bool>,
+    retired: Cell<bool>,
     input: input_dispatch::Dispatch,
     panels: desktop_services::Panels,
+    menu: RefCell<menu::WindowMenu>,
+    drop_acceptance: Cell<file_drop::Acceptance>,
+    chrome: chrome::Chrome,
+    control: MacOsControl,
+    // Keep the weak hosting delegate alive until after AppKit detaches the layer.
+    handle: NativeSurfaceHandle,
 }
 impl Native {
+    fn is_exposed(&self) -> bool {
+        self.window.isVisible()
+            && !self.window.isMiniaturized()
+            && self
+                .window
+                .occlusionState()
+                .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+    }
+
+    #[cfg(feature = "presentation-diagnostics")]
+    fn record_key_exposure(&self) {
+        if self.shared.feedback.diagnostics.load(Ordering::Relaxed) {
+            self.shared.feedback.key_exposed.store(
+                !self.closed.get() && self.window.isKeyWindow() && self.is_exposed(),
+                Ordering::Release,
+            );
+        }
+    }
+
+    fn request_initial_redraw(&self) {
+        // The initial resize synchronizes pixel geometry and can submit before
+        // AppKit composites the window. Paint once on the ordinary display
+        // clock after AppKit reports real on-screen visibility.
+        if self.initial_redraw_pending.get()
+            && !self.initial.get()
+            && !self.resizing.get()
+            && !self.closed.get()
+            && self.is_exposed()
+        {
+            self.initial_redraw_pending.set(false);
+            self.shared.emit(WindowEvent::RedrawRequested);
+        }
+    }
+
+    fn destroy_surface(&self) {
+        #[cfg(feature = "presentation-diagnostics")]
+        self.shared
+            .feedback
+            .key_exposed
+            .store(false, Ordering::Release);
+        self.handle.invalidate();
+        self.stop_metal_link();
+        self.link.setPaused(true);
+        if let Ok(mut q) = self.shared.lock()
+            && q.alive
+        {
+            q.alive = false;
+            q.frame = false;
+            q.wake = false;
+            q.resize = None;
+            q.events.clear();
+            q.platform_flushes.clear();
+            #[cfg(feature = "diagnostics")]
+            {
+                q.input_check.clear();
+                q.input_receipts.clear();
+            }
+            q.events.push_back((WindowEvent::Destroyed, None));
+            self.shared.notify_events(&q);
+        }
+    }
+
+    fn retire(&self) {
+        if self.retired.replace(true) {
+            return;
+        }
+        self.control.unregister(&self.shared);
+        self.link.invalidate();
+        self.window.setDelegate(None);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.window.close();
+        self.window.setContentView(None);
+        self.view.removeFromSuperview();
+        self.view.setWantsLayer(false);
+        self.view.setLayer(None);
+        CATransaction::commit();
+    }
+
     fn stop_metal_link(&self) {
         if let Some(frames) = &self.shared.metal {
             frames.detach();
@@ -477,13 +588,7 @@ impl Native {
         if self.initial.get() || self.resizing.get() || self.transitioning.get() {
             return false;
         }
-        if !self.window.isVisible()
-            || self.window.isMiniaturized()
-            || !self
-                .window
-                .occlusionState()
-                .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
-        {
+        if !self.is_exposed() {
             self.stop_metal_link();
             self.link.setPaused(true);
             return true;
@@ -584,10 +689,66 @@ impl Native {
         }
     }
 }
+impl Drop for Native {
+    fn drop(&mut self) {
+        // An externally stopped AppKit loop can leave an endpoint alive.
+        if !self.retired.get() {
+            self.destroy_surface();
+            self.input.close();
+            self.panels.close();
+            self.retire();
+        }
+    }
+}
 thread_local! {
     static WINDOWS: RefCell<Vec<Rc<Native>>> = const { RefCell::new(Vec::new()) };
     static RESIZE_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static MAIN_CONTEXT: RefCell<Option<Context>> = const { RefCell::new(None) };
+    static DISPATCHING: Cell<bool> = const { Cell::new(false) };
 }
+
+struct DispatchContext(Option<Context>);
+
+impl Drop for DispatchContext {
+    fn drop(&mut self) {
+        MAIN_CONTEXT.with(|slot| slot.replace(self.0.take()));
+        DISPATCHING.set(false);
+    }
+}
+
+fn service_dispatch() -> bool {
+    if RESIZE_DEPTH.get() != 0 || DISPATCHING.get() {
+        return false;
+    }
+    // AppKit can reenter service while an operation owns the context. Nested
+    // calls can service window commands without borrowing or dispatching it.
+    let mut dispatch = DispatchContext(MAIN_CONTEXT.with(|slot| slot.take()));
+    DISPATCHING.set(true);
+    let Some(context) = &mut dispatch.0 else {
+        return false;
+    };
+    if dispatch_pending(context, |context| &context.dispatch) {
+        // Reentrant run loops may have consumed a signal for the next batch.
+        context.source.signal();
+    }
+    true
+}
+
+fn dispatch_pending<C: EventLoopContext>(
+    context: &mut C,
+    queue: impl Fn(&C) -> &EventLoopQueue,
+) -> bool {
+    let pending = queue(context).take_pending();
+    let serviced = !pending.is_empty();
+    for operation in pending {
+        if !queue(context).is_open() {
+            break;
+        }
+        operation(context);
+    }
+    serviced
+}
+
 fn natives() -> Vec<Rc<Native>> {
     WINDOWS.with(|w| w.borrow().clone())
 }
@@ -595,6 +756,7 @@ fn find(id: WindowId) -> Option<Rc<Native>> {
     natives().into_iter().find(|w| w.shared.id == id)
 }
 fn service() {
+    let can_dispatch = service_dispatch();
     let windows = natives();
     for w in &windows {
         let (close, endpoint, frame, editor_work) = match w.shared.lock() {
@@ -611,9 +773,9 @@ fn service() {
                 Err(_) => std::process::abort(),
             };
             for command in commands {
-                let point = NSPoint::new(
-                    command.position.x(),
-                    w.view.bounds().size.height - command.position.y(),
+                let point = w.view.convertPoint_toView(
+                    NSPoint::new(command.position.x(), command.position.y()),
+                    None,
                 );
                 // A real NSEvent goes through AppKit's event queue and the
                 // view callback, exercising capture time and coordinate mapping.
@@ -635,27 +797,25 @@ fn service() {
             }
         }
         if close && !w.closed.replace(true) {
-            w.stop_metal_link();
-            w.link.setPaused(true);
-            if let Ok(mut q) = w.shared.lock() {
-                q.alive = false;
-                q.frame = false;
-                q.wake = false;
-                q.resize = None;
-                q.events.clear();
-                q.platform_flushes.clear();
-                q.events.push_back((WindowEvent::Destroyed, None));
-                w.shared.changed.notify_all();
-            }
+            w.destroy_surface();
             w.input.close();
+            w.view.ivars().drag_source.close();
             w.panels.close();
             // Hide first; keep the content view attached until endpoint teardown.
             w.window.orderOut(None);
+            menu::refresh(w.view.mtm());
         }
         if w.closed.get() && !endpoint {
-            w.link.invalidate();
-            w.window.setDelegate(None);
-            w.window.close();
+            let removed = WINDOWS.with(|windows| {
+                let mut windows = windows.borrow_mut();
+                let index = windows
+                    .iter()
+                    .position(|native| native.shared.id == w.shared.id)?;
+                Some(windows.remove(index))
+            });
+            if removed.is_some() {
+                w.retire();
+            }
         } else if !w.closed.get() {
             #[cfg(feature = "diagnostics")]
             if w.shared
@@ -667,7 +827,7 @@ fn service() {
             if w.service_metal_link(frame) {
                 continue;
             }
-            if frame {
+            if frame && w.is_exposed() {
                 let slot = next_slot(w, native_time());
                 if w.target.get() != Duration::ZERO {
                     deliver(w, slot);
@@ -679,15 +839,31 @@ fn service() {
             }
         }
     }
-    if !windows.is_empty()
-        && windows
-            .iter()
-            .all(|w| w.closed.get() && w.shared.lock().is_ok_and(|q| !q.endpoint))
+    if !can_dispatch {
+        return;
+    }
+    for w in natives() {
+        if w.initial.replace(false) && !w.closed.get() {
+            // Sample any change before publishing the initial resize.
+            w.refresh_preferences();
+            resize(&w);
+        }
+    }
+    if WINDOWS.with(|windows| windows.borrow().is_empty())
+        && MAIN_CONTEXT.with(|slot| {
+            slot.try_borrow().is_ok_and(|slot| {
+                slot.as_ref()
+                    .is_some_and(|context| context.dispatch.close_if_idle())
+            })
+        })
     {
         // Stop is observed after this source returns; a posted event wakes AppKit's
         // nextEvent wait without polling or an idle timer.
         if let Some(mtm) = MainThreadMarker::new() {
             let app = NSApplication::sharedApplication(mtm);
+            if !app.isRunning() {
+                return;
+            }
             app.stop(None);
             // SAFETY: Application-defined events carry no native pointers, use
             // documented scalar fields, and are posted only on the main thread.
@@ -752,7 +928,7 @@ fn deliver(w: &Native, slot: Duration) {
             },
             None,
         ));
-        w.shared.changed.notify_all();
+        w.shared.notify_events(&q);
     }
 }
 /// # Safety
@@ -764,6 +940,16 @@ fn resize_mode() -> &'static NSString {
     ns_string!("oxiview.resize")
 }
 struct RunSource(usize);
+impl RunSource {
+    fn signal(&self) {
+        // SAFETY: The source is retained and exposed with provenance at
+        // construction. Both Core Foundation operations are thread-safe.
+        unsafe {
+            CFRunLoopSourceSignal(std::ptr::with_exposed_provenance_mut(self.0));
+            CFRunLoopWakeUp(CFRunLoopGetMain());
+        }
+    }
+}
 impl Drop for RunSource {
     fn drop(&mut self) {
         // SAFETY: This is the last Arc owning the source's create retain. CF source
@@ -805,9 +991,6 @@ fn source() -> Result<Arc<RunSource>, Error> {
         );
         Ok(Arc::new(RunSource(source.expose_provenance())))
     }
-}
-fn top_left(point: NSPoint, height: f64) -> Point {
-    Point::new(point.x, height - point.y)
 }
 fn physical(size: NSSize, scale: f64) -> PhysicalSize {
     PhysicalSize {
@@ -907,11 +1090,15 @@ fn resize(w: &Native) {
     CATransaction::commit();
     RESIZE_DEPTH.set(RESIZE_DEPTH.get() - 1);
     w.resizing.set(outer_resize);
+    w.request_initial_redraw();
     if w.shared.metal.is_some() {
         w.shared.signal();
     }
     w.invalidate_text_coordinates();
-    if w.input.has_pending()
+    // The resize-only mode may consume a dispatch notification. Re-signal
+    // when leaving the outermost resize so the main loop can process it.
+    if RESIZE_DEPTH.get() == 0
+        || w.input.has_pending()
         || natives().iter().any(|w| {
             w.shared
                 .lock()
@@ -924,6 +1111,8 @@ fn resize(w: &Native) {
 #[derive(Default)]
 struct ViewState {
     id: Cell<Option<WindowId>>,
+    drag_source: drag_source::Source,
+    setting_frame: Cell<bool>,
 }
 define_class!(
     // SAFETY: NSView supports subclassing; all AppKit access stays on the main thread.
@@ -933,11 +1122,50 @@ define_class!(
     struct ContentView;
     // SAFETY: NSObjectProtocol imposes no additional invariants.
     unsafe impl NSObjectProtocol for ContentView {}
+    // SAFETY: AppKit invokes these destination callbacks on the main thread
+    // with a live sender. No drag info escapes the callback.
+    unsafe impl NSDraggingDestination for ContentView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            boundary(|| self.drag_operation(sender))
+        }
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            boundary(|| self.drag_operation(sender))
+        }
+        #[unsafe(method(prepareForDragOperation:))]
+        fn prepare_for_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            boundary(|| self.drag_operation(sender) == NSDragOperation::Copy)
+        }
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            boundary(|| self.ivars().id.get().and_then(find).is_some_and(|w| w.perform_drop(sender)))
+        }
+        #[unsafe(method(wantsPeriodicDraggingUpdates))]
+        fn wants_periodic_dragging_updates(&self) -> bool { false }
+    }
+    // SAFETY: AppKit invokes these source selectors on the main thread with a live session.
+    unsafe impl NSDraggingSource for ContentView {
+        #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+        fn source_operation(&self, _: &NSDraggingSession, _: NSDraggingContext) -> NSDragOperation {
+            NSDragOperation::Copy
+        }
+        #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+        fn drag_ended(&self, session: &NSDraggingSession, _: NSPoint, operation: NSDragOperation) {
+            boundary(|| {
+                if let Some(window) = self.ivars().id.get().and_then(find).filter(|w| !w.closed.get()) {
+                    self.ivars().drag_source.ended(&window, session, operation);
+                }
+            });
+        }
+    }
     impl ContentView {
         #[unsafe(method(isFlipped))]
         fn flipped(&self) -> bool { true }
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first(&self) -> bool { true }
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> bool { false }
         #[unsafe(method_id(inputContext))]
         fn editor_input_context(&self) -> Option<Retained<NSTextInputContext>> {
             boundary(|| self.ivars().id.get().and_then(find).and_then(|w| w.input.context()))
@@ -946,7 +1174,19 @@ define_class!(
         fn frame_size(&self, size: NSSize) { boundary(|| {
             // SAFETY: Forward the exact NSView method signature to our superclass.
             unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
-            if let Some(w) = self.ivars().id.get().and_then(find) { resize(&w); }
+            if !self.ivars().setting_frame.get()
+                && let Some(w) = self.ivars().id.get().and_then(find) { resize(&w); }
+        }); }
+        #[unsafe(method(setFrame:))]
+        fn update_frame(&self, frame: NSRect) { boundary(|| {
+            // AppKit can resize the canvas as a child view by setting its entire frame.
+            let previous_size = self.bounds().size;
+            let nested = self.ivars().setting_frame.replace(true);
+            // SAFETY: Forward the exact NSView method signature to our superclass.
+            unsafe { let _: () = msg_send![super(self), setFrame: frame]; }
+            self.ivars().setting_frame.set(nested);
+            if !nested && previous_size != self.bounds().size
+                && let Some(w) = self.ivars().id.get().and_then(find) { resize(&w); }
         }); }
         #[unsafe(method(viewDidChangeBackingProperties))]
         fn backing(&self) { boundary(|| { if let Some(w) = self.ivars().id.get().and_then(find) { resize(&w); } }); }
@@ -960,7 +1200,7 @@ define_class!(
         fn tick(&self, link: &CADisplayLink) { boundary(|| {
             link.setPaused(true);
             if let Some(w) = self.ivars().id.get().and_then(find) {
-                if w.service_metal_link(false) { return; }
+                if w.service_metal_link(false) || !w.is_exposed() { return; }
                 let interval = seconds(link.duration()); if !interval.is_zero() { w.interval.set(interval); }
                 let target = seconds(link.targetTimestamp()); w.target.set(target);
                 w.shared.frames.fetch_add(1, Ordering::Relaxed);
@@ -979,6 +1219,7 @@ define_class!(
         }); }
         #[unsafe(method(cancelOperation:))]
         fn interrupted(&self, _: Option<&objc2::runtime::AnyObject>) { boundary(|| {
+            self.ivars().drag_source.invalidate_gesture();
             if let Some(w) = self.ivars().id.get().and_then(find) {
                 w.route_input(WindowEvent::PointerInterrupted { timestamp: native_time() });
             }
@@ -1010,10 +1251,26 @@ define_class!(
     }
 );
 impl ContentView {
+    fn drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+        self.ivars()
+            .id
+            .get()
+            .and_then(find)
+            .map_or(NSDragOperation::None, |w| w.drop_operation(sender))
+    }
+
     fn pointer(&self, event: &NSEvent, pressed: Option<bool>) {
         if let Some(w) = self.ivars().id.get().and_then(find) {
-            let p = event.locationInWindow();
-            let position = top_left(p, self.bounds().size.height);
+            let title_drag = event.r#type() == NSEventType::LeftMouseDown
+                && w.chrome.title_bar_contains(&w, event.locationInWindow());
+            if self.ivars().drag_source.observe(event, title_drag) {
+                if title_drag {
+                    w.window.performWindowDragWithEvent(event);
+                }
+                return;
+            }
+            let p = self.convertPoint_fromView(event.locationInWindow(), None);
+            let position = Point::new(p.x, p.y);
             let timestamp = seconds(event.timestamp());
             #[cfg(feature = "diagnostics")]
             let receipt = w
@@ -1245,18 +1502,38 @@ impl Delegate {
     }
     fn activation(&self, active: bool) {
         if let Some(w) = find(self.ivars().id) {
+            #[cfg(feature = "presentation-diagnostics")]
+            w.record_key_exposure();
+            if !active {
+                w.view.ivars().drag_source.invalidate_gesture();
+            }
+            menu::refresh(self.mtm());
             w.input_activation(active);
         }
     }
 
     fn visibility(&self) {
         if let Some(w) = find(self.ivars().id) {
+            #[cfg(feature = "presentation-diagnostics")]
+            w.record_key_exposure();
+            let exposed = w
+                .window
+                .occlusionState()
+                .contains(objc2_app_kit::NSWindowOcclusionState::Visible);
             // Occlusion notifications are only a cue to query true visibility;
             // another window covering this one must not interrupt a drag.
             let visible = w.window.isVisible()
                 && !w.window.isMiniaturized()
                 && !NSApplication::sharedApplication(self.mtm()).isHidden();
-            if w.shared.metal.is_some() {
+            // Metal also services visibility loss to retire its handoff. The
+            // ordinary display link needs a wake on exposure only with work queued.
+            if w.shared.metal.is_some()
+                || (visible
+                    && exposed
+                    && w.shared
+                        .lock()
+                        .is_ok_and(|q| q.alive && !q.close && q.frame))
+            {
                 w.shared.signal();
             }
             if self.ivars().visible.replace(visible) != visible {
@@ -1265,6 +1542,7 @@ impl Delegate {
                     timestamp: native_time(),
                 });
             }
+            w.request_initial_redraw();
         }
     }
 }
@@ -1282,21 +1560,141 @@ pub struct MacOsPlatform {
     control: MacOsControl,
     metal_drawables: bool,
     metal_telemetry: bool,
+    #[cfg(feature = "presentation-diagnostics")]
+    presentation_diagnostics: bool,
     #[cfg(feature = "diagnostics")]
     diagnostics: bool,
 }
 /// Cross-thread close control and display-link event counters for native runs.
 #[derive(Clone, Default)]
-pub struct MacOsControl(Arc<Mutex<Vec<Arc<Shared>>>>);
+pub struct MacOsControl {
+    state: Arc<Mutex<ControlState>>,
+    frames: Arc<AtomicU64>,
+}
+
+#[derive(Default)]
+struct ControlState {
+    dispatcher: Option<EventLoopDispatcher>,
+    windows: Vec<Weak<Shared>>,
+    // Opt-in observations may be read after the run ends.
+    timing: Vec<MetalFrames>,
+    #[cfg(feature = "presentation-diagnostics")]
+    feedback: Vec<(WindowId, Arc<presentation_probe::Feedback>)>,
+}
+
+struct ActiveDispatch(Arc<Mutex<ControlState>>);
+
+impl Drop for ActiveDispatch {
+    fn drop(&mut self) {
+        let dispatcher = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dispatcher
+            .take();
+        drop(dispatcher);
+    }
+}
+
 impl MacOsControl {
+    /// Reports the last AppKit key and exposure state of a diagnostic window.
+    #[cfg(feature = "presentation-diagnostics")]
+    pub fn diagnostic_key_window_exposed(&self, window: WindowId) -> Result<bool, Error> {
+        let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
+        state
+            .feedback
+            .iter()
+            .find(|(id, _)| *id == window)
+            .map(|(_, feedback)| feedback.key_exposed.load(Ordering::Acquire))
+            .ok_or_else(|| failure("missing window presentation diagnostics"))
+    }
+
+    /// Orders an eligible diagnostic window to the front on the AppKit thread.
+    /// Call from a worker. The reply gives the host time immediately before
+    /// ordering and whether AppKit already considered the window exposed.
+    #[cfg(feature = "presentation-diagnostics")]
+    pub fn diagnostic_order_front(
+        &self,
+        id: WindowId,
+        deadline: std::time::Instant,
+    ) -> Result<(Duration, bool), Error> {
+        if MainThreadMarker::new().is_some() {
+            return Err(failure(
+                "diagnostic window ordering requires a worker thread",
+            ));
+        }
+        let dispatcher = self
+            .state
+            .lock()
+            .map_err(|_| failure("control poisoned"))?
+            .dispatcher
+            .clone()
+            .ok_or_else(|| failure("AppKit event loop is inactive"))?;
+        let (send, receive) = std::sync::mpsc::channel();
+        dispatcher.dispatch(move |_| {
+            let result = find(id).ok_or(Error::WindowDestroyed).and_then(|window| {
+                if !window.shared.feedback.diagnostics.load(Ordering::Relaxed)
+                    || !startup_ordering::can_order_window(&window)
+                {
+                    return Err(failure("diagnostic window cannot be ordered to the front"));
+                }
+                let exposed = window.is_exposed();
+                let requested_at = native_time();
+                window.window.makeKeyAndOrderFront(None);
+                window.record_key_exposure();
+                Ok((requested_at, exposed))
+            });
+            let _ = send.send(result);
+        })?;
+        receive
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .map_err(|error| {
+                failure(&format!("AppKit window ordering did not complete: {error}"))
+            })?
+    }
+
+    fn register_dispatcher(
+        &self,
+        dispatcher: EventLoopDispatcher,
+    ) -> Result<ActiveDispatch, Error> {
+        let mut state = self.state.lock().map_err(|_| failure("control poisoned"))?;
+        state.dispatcher = Some(dispatcher);
+        Ok(ActiveDispatch(self.state.clone()))
+    }
+
+    fn register(&self, window: &Arc<Shared>, timing: bool) -> Result<(), Error> {
+        let mut state = self.state.lock().map_err(|_| failure("control poisoned"))?;
+        state.windows.push(Arc::downgrade(window));
+        if timing && let Some(metal) = &window.metal {
+            state.timing.push(metal.clone());
+        }
+        #[cfg(feature = "presentation-diagnostics")]
+        if window.feedback.diagnostics.load(Ordering::Relaxed) {
+            state.feedback.push((window.id, window.feedback.clone()));
+        }
+        Ok(())
+    }
+
+    fn unregister(&self, window: &Arc<Shared>) {
+        if let Ok(mut state) = self.state.lock() {
+            state
+                .windows
+                .retain(|entry| entry.as_ptr() != Arc::as_ptr(window));
+        }
+    }
+
+    fn live_windows(&self) -> Result<Vec<Arc<Shared>>, Error> {
+        let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
+        Ok(state.windows.iter().filter_map(Weak::upgrade).collect())
+    }
+
     /// Drains the system's display-link updates, including callbacks without a frame request.
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_metal_display_updates(&self) -> Result<Vec<MetalDisplayUpdate>, Error> {
-        let windows = self.0.lock().map_err(|_| failure("control poisoned"))?;
+        let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
         let mut updates = Vec::new();
-        for window in windows.iter() {
-            let mut observed = window
-                .feedback
+        for (_, feedback) in &state.feedback {
+            let mut observed = feedback
                 .display_updates
                 .lock()
                 .map_err(|_| failure("display observation poisoned"))?;
@@ -1306,8 +1704,8 @@ impl MacOsControl {
     }
     /// Gets the drawable source for an explicitly configured window.
     pub fn metal_frames(&self, id: WindowId) -> Result<Option<MetalFrames>, Error> {
-        let windows = self.0.lock().map_err(|_| failure("control poisoned"))?;
-        Ok(windows
+        Ok(self
+            .live_windows()?
             .iter()
             .find(|w| w.id == id)
             .and_then(|w| w.metal.clone()))
@@ -1315,23 +1713,21 @@ impl MacOsControl {
 
     /// Drains opt-in raw CAMetalDisplayLink timing for this run.
     pub fn metal_timing(&self) -> Result<Vec<MetalTiming>, Error> {
-        let windows = self.0.lock().map_err(|_| failure("control poisoned"))?;
-        Ok(windows
-            .iter()
-            .filter_map(|w| w.metal.as_ref())
-            .flat_map(MetalFrames::drain)
-            .collect())
+        let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
+        Ok(state.timing.iter().flat_map(MetalFrames::drain).collect())
     }
 
     /// ID of the last drawable acquired by the single-window diagnostics probe.
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_acquired_drawable(&self) -> u64 {
-        self.0
+        self.state
             .lock()
             .ok()
-            .and_then(|w| {
-                w.first()
-                    .map(|w| w.feedback.acquired.load(Ordering::Acquire))
+            .and_then(|state| {
+                state
+                    .feedback
+                    .first()
+                    .map(|(_, feedback)| feedback.acquired.load(Ordering::Acquire))
             })
             .unwrap_or(0)
     }
@@ -1341,12 +1737,14 @@ impl MacOsControl {
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_acquired_slot(&self) -> Duration {
         Duration::from_nanos(
-            self.0
+            self.state
                 .lock()
                 .ok()
-                .and_then(|w| {
-                    w.first()
-                        .map(|w| w.feedback.acquired_slot.load(Ordering::Acquire))
+                .and_then(|state| {
+                    state
+                        .feedback
+                        .first()
+                        .map(|(_, feedback)| feedback.acquired_slot.load(Ordering::Acquire))
                 })
                 .unwrap_or(0),
         )
@@ -1358,12 +1756,37 @@ impl MacOsControl {
     /// This process-wide probe is intended for the single-window demo.
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_presented_drawables(&self) -> Result<Vec<(u64, f64)>, Error> {
-        let windows = self.0.lock().map_err(|_| failure("control poisoned"))?;
+        self.drain_presented_drawables(None)
+    }
+
+    /// Drains Metal presentation callbacks for one window, including after it closes.
+    /// Each record contains the drawable ID and its Metal host presentation time.
+    /// A finite positive time means the drawable was displayed. Zero means it
+    /// was not displayed. Enable collection with `with_presentation_diagnostics`.
+    #[cfg(feature = "presentation-diagnostics")]
+    pub fn diagnostic_presented_drawables_for_window(
+        &self,
+        window: WindowId,
+    ) -> Result<Vec<(u64, f64)>, Error> {
+        self.drain_presented_drawables(Some(window))
+    }
+
+    #[cfg(feature = "presentation-diagnostics")]
+    fn drain_presented_drawables(
+        &self,
+        window: Option<WindowId>,
+    ) -> Result<Vec<(u64, f64)>, Error> {
+        let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
         let mut result = Vec::new();
-        for w in windows.iter() {
-            if let Ok(mut records) = w.feedback.completed.lock() {
-                result.extend(records.drain(..).map(|(id, time, _slot)| (id, time)));
+        for (id, feedback) in &state.feedback {
+            if window.is_some_and(|window| window != *id) {
+                continue;
             }
+            let mut records = feedback
+                .completed
+                .lock()
+                .map_err(|_| failure("presentation observation poisoned"))?;
+            result.extend(records.drain(..).map(|(id, time, _slot)| (id, time)));
         }
         Ok(result)
     }
@@ -1371,12 +1794,7 @@ impl MacOsControl {
     /// Diagnostics only: schedule fullscreen toggle on the main thread.
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_toggle_fullscreen(&self) -> Result<(), Error> {
-        for w in self
-            .0
-            .lock()
-            .map_err(|_| failure("control poisoned"))?
-            .iter()
-        {
+        for w in self.live_windows()? {
             w.lock()?.fullscreen = true;
             w.signal();
         }
@@ -1385,23 +1803,44 @@ impl MacOsControl {
     /// Current production compositor estimate, in host-clock seconds.
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_compositor_offset(&self) -> f64 {
-        self.0
+        self.state
             .lock()
             .ok()
-            .and_then(|w| w.first().map(|w| w.feedback.offset().as_secs_f64()))
+            .and_then(|state| {
+                state
+                    .feedback
+                    .first()
+                    .map(|(_, feedback)| feedback.offset().as_secs_f64())
+            })
             .unwrap_or(0.0)
     }
-    /// Requests orderly destruction of all windows from any thread.
+    /// Queues orderly event-loop exit asynchronously from any thread. The main
+    /// thread processes earlier operations before shutting down all windows and
+    /// canceling later operations. Calls are harmless when no run is active or
+    /// the queue is already closed.
     pub fn request_exit(&self) -> Result<(), Error> {
-        for window in self
-            .0
+        let dispatcher = self
+            .state
             .lock()
             .map_err(|_| failure("control poisoned"))?
-            .iter()
-        {
-            window.close()?;
-        }
-        Ok(())
+            .dispatcher
+            .clone();
+        let Some(dispatcher) = dispatcher else {
+            return Ok(());
+        };
+        dispatcher
+            .dispatch(|context| {
+                if let Err(error) = context.request_exit() {
+                    tracing::warn!(%error, "macOS control could not request exit");
+                }
+            })
+            .or_else(|error| {
+                if dispatcher.is_open() {
+                    Err(error)
+                } else {
+                    Ok(())
+                }
+            })
     }
     /// Diagnostics only: posts one pointer move through AppKit from a worker thread.
     /// Waits up to five seconds for delivery and returns the capture timestamp
@@ -1416,11 +1855,10 @@ impl MacOsControl {
         let capture = native_time();
         let (delivered, receipt) = std::sync::mpsc::sync_channel(1);
         {
-            let windows = self.0.lock().map_err(|_| failure("control poisoned"))?;
-            if windows.len() != 1 {
+            let windows = self.live_windows()?;
+            let [w] = windows.as_slice() else {
                 return Err(failure("diagnostics require exactly one window"));
-            }
-            let w = &windows[0];
+            };
             {
                 let mut q = w.lock()?;
                 if !q.alive {
@@ -1471,13 +1909,7 @@ impl MacOsControl {
     }
     /// Total display-link frame events delivered in this run.
     pub fn frame_events(&self) -> Result<u64, Error> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|_| failure("control poisoned"))?
-            .iter()
-            .map(|w| w.frames.load(Ordering::Relaxed))
-            .sum())
+        Ok(self.frames.load(Ordering::Relaxed))
     }
 }
 impl MacOsPlatform {
@@ -1499,6 +1931,13 @@ impl MacOsPlatform {
     #[cfg(feature = "diagnostics")]
     pub fn with_diagnostics(mut self) -> Self {
         self.diagnostics = true;
+        self.with_presentation_diagnostics()
+    }
+
+    /// Buffers per-window Metal presentation callbacks during the normal native run.
+    #[cfg(feature = "presentation-diagnostics")]
+    pub fn with_presentation_diagnostics(mut self) -> Self {
+        self.presentation_diagnostics = true;
         self
     }
     /// Gets an observation/control handle before entering the main-thread run.
@@ -1509,20 +1948,76 @@ impl MacOsPlatform {
 struct Context {
     metal_drawables: bool,
     metal_telemetry: bool,
+    #[cfg(feature = "presentation-diagnostics")]
+    presentation_diagnostics: bool,
     #[cfg(feature = "diagnostics")]
     diagnostics: bool,
     control: MacOsControl,
     mtm: MainThreadMarker,
     source: Arc<RunSource>,
+    dispatch: EventLoopQueue,
+    next_window_id: u64,
     exiting: bool,
 }
+
+fn place_window(window: &NSWindow, id: WindowId, mtm: MainThreadMarker) {
+    let siblings: Vec<_> = natives()
+        .into_iter()
+        .filter(|native| {
+            native.shared.id != id
+                && !native.closed.get()
+                && native.window.isVisible()
+                && !native.window.isMiniaturized()
+        })
+        .collect();
+    if siblings.is_empty() {
+        window.center();
+        return;
+    }
+    let screen = NSApplication::sharedApplication(mtm)
+        .keyWindow()
+        .and_then(|key| key.screen())
+        // During launch a window can already be ordered without becoming key.
+        .or_else(|| {
+            siblings
+                .iter()
+                .rev()
+                .find_map(|native| native.window.screen())
+        })
+        .or_else(|| NSScreen::mainScreen(mtm));
+    if let Some(screen) = screen {
+        let screen_frame = screen.frame();
+        let frames: Vec<_> = siblings
+            .into_iter()
+            .filter(|native| {
+                native
+                    .window
+                    .screen()
+                    .is_some_and(|screen| screen.frame() == screen_frame)
+            })
+            .map(|native| native.window.frame())
+            .collect();
+        if !frames.is_empty() {
+            window.setFrameOrigin(window_placement::cascaded_origin(
+                screen.visibleFrame(),
+                window.frame().size,
+                &frames,
+            ));
+            return;
+        }
+    }
+    window.center();
+}
+
 impl EventLoopContext for Context {
     fn capabilities(&self) -> Capabilities {
         capabilities()
     }
+    fn dispatcher(&self) -> Result<EventLoopDispatcher, Error> {
+        Ok(self.dispatch.dispatcher())
+    }
     fn create_window(&mut self, attributes: WindowAttributes) -> Result<CreatedWindow, Error> {
-        let existing = natives();
-        if self.exiting || (!existing.is_empty() && existing.iter().all(|w| w.closed.get())) {
+        if self.exiting {
             return Err(failure("event loop exiting"));
         }
         let size = attributes.logical_size;
@@ -1542,12 +2037,11 @@ impl EventLoopContext for Context {
                 "invalid title, size, or resize timeout".into(),
             ));
         }
-        let id = WindowId::new(
-            u64::try_from(natives().len())
-                .ok()
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(|| failure("window identities exhausted"))?,
-        );
+        let id = WindowId::new(self.next_window_id);
+        self.next_window_id = self
+            .next_window_id
+            .checked_add(1)
+            .ok_or_else(|| failure("window identities exhausted"))?;
         let rect = NSRect::new(
             NSPoint::new(0.0, 0.0),
             NSSize::new(size.width(), size.height()),
@@ -1610,11 +2104,14 @@ impl EventLoopContext for Context {
         };
         view.addTrackingArea(&tracking);
         let feedback = Arc::new(presentation_probe::Feedback::default());
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "presentation-diagnostics")]
         feedback
             .diagnostics
-            .store(self.diagnostics, Ordering::Relaxed);
-        let layer = presentation_probe::layer(feedback.clone());
+            .store(self.presentation_diagnostics, Ordering::Relaxed);
+        let (layer, handle) = presentation_probe::layer(feedback.clone())?;
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        layer.setOpaque(false);
         // Layer-hosting: supply the layer before wantsLayer, so AppKit never
         // replaces it. Never stretch cached content; resize paints physical pixels.
         view.setLayer(Some(&layer));
@@ -1631,35 +2128,22 @@ impl EventLoopContext for Context {
         // The window thread has no run loop to commit implicit CA transactions.
         // Only interactive live-resize transactions temporarily enable this flag.
         layer.setPresentsWithTransaction(false);
-        window.setContentView(Some(&view));
+        let chrome = chrome::Chrome::attach(&window, &view);
+        CATransaction::commit();
         window.setAcceptsMouseMovedEvents(true);
         window.setTitle(&NSString::from_str(&attributes.title));
-        let pointer = Retained::as_ptr(&layer);
-        let address = NonZeroUsize::new(pointer.expose_provenance())
-            .ok_or_else(|| failure("null Metal layer"))?;
-        // One intentional layer retain per window for the rest of the process;
-        // M9 must redesign handle ownership before reclaiming these objects.
-        std::mem::forget(layer.clone());
-        // SAFETY: Allocated initialized CAMetalLayer, exposed pointer provenance.
-        // CAMetalLayer supports off-main-thread drawable creation/presentation and
-        // internally synchronized property access, including copied handles. All
-        // AppKit operations stay main-thread-only. The window/view remain retained
-        // and attached through Destroyed delivery AND endpoint drop (which follows
-        // surface release). The intentional retain above keeps even stale copies
-        // valid for surface creation/presentation for the entire process lifetime.
-        let handle = unsafe { NativeSurfaceHandle::from_macos_metal_layer(address) };
         let shared = Arc::new(Shared {
-            frames: AtomicU64::new(0),
+            frames: self.control.frames.clone(),
             feedback,
             metal: self
                 .metal_drawables
                 .then(|| MetalFrames::new(self.metal_telemetry)),
             id,
-            handle,
             source: self.source.clone(),
             changed: Condvar::new(),
             queue: Mutex::new(Queue {
                 events: VecDeque::new(),
+                event_notifier: None,
                 input_sequence: 0,
                 platform_flushes: VecDeque::new(),
                 alive: true,
@@ -1678,11 +2162,7 @@ impl EventLoopContext for Context {
                 resize: None,
             }),
         });
-        self.control
-            .0
-            .lock()
-            .map_err(|_| failure("control poisoned"))?
-            .push(shared.clone());
+        self.control.register(&shared, self.metal_telemetry)?;
         view.ivars().id.set(Some(id));
         let delegate = Delegate::alloc(self.mtm).set_ivars(DelegateState {
             id,
@@ -1720,22 +2200,31 @@ impl EventLoopContext for Context {
             scale: Cell::new(1.0),
             preferences: Cell::new(initial_preferences),
             initial: Cell::new(true),
+            initial_redraw_pending: Cell::new(true),
             interval: Cell::new(Duration::from_nanos(16_666_667)),
             target: Cell::new(Duration::ZERO),
             used_slot: Cell::new(Duration::ZERO),
             closed: Cell::new(false),
+            retired: Cell::new(false),
             input: input_dispatch::Dispatch::default(),
             panels: desktop_services::Panels::default(),
+            menu: RefCell::new(menu::WindowMenu::default()),
+            drop_acceptance: Cell::default(),
+            chrome,
+            control: self.control.clone(),
+            handle: handle.clone(),
         });
         WINDOWS.with(|w| w.borrow_mut().push(native.clone()));
         #[cfg(not(feature = "diagnostics"))]
-        native.window.center();
+        place_window(&native.window, id, self.mtm);
         #[cfg(feature = "diagnostics")]
         if !self.diagnostics {
-            native.window.center();
+            place_window(&native.window, id, self.mtm);
         }
         native.window.makeKeyAndOrderFront(None);
         native.window.makeFirstResponder(Some(&native.view));
+        #[cfg(feature = "presentation-diagnostics")]
+        native.record_key_exposure();
         Ok(CreatedWindow {
             main: Box::new(Main {
                 shared: shared.clone(),
@@ -1743,6 +2232,7 @@ impl EventLoopContext for Context {
             }),
             endpoint: Box::new(Endpoint {
                 shared,
+                handle,
                 dispatched_frame: None,
                 terminal: false,
                 initial_preferences,
@@ -1752,6 +2242,7 @@ impl EventLoopContext for Context {
     }
     fn request_exit(&mut self) -> Result<(), Error> {
         self.exiting = true;
+        self.dispatch.close();
         for w in natives() {
             w.shared.close()?;
         }
@@ -1768,45 +2259,68 @@ impl Platform for MacOsPlatform {
         if !objc2::available!(macos = 14.0) {
             return Err(failure("macOS 14 or later is required"));
         }
-        if !natives().is_empty() {
+        if DISPATCHING.get()
+            || MAIN_CONTEXT.with(|slot| slot.borrow().is_some())
+            || !natives().is_empty()
+        {
             return Err(failure("AppKit event loop already running"));
         }
         autoreleasepool(|_| {
             let app = NSApplication::sharedApplication(mtm);
+            // AppKit can install a default menu during launch. Capture any
+            // menu supplied by the caller before AppKit performs that setup.
+            let host_menu = app.mainMenu();
             app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
             app.finishLaunching();
             let _preference_observers = preferences::observe(mtm);
+            let source = source()?;
+            let notify = source.clone();
             let mut context = Context {
                 metal_drawables: self.metal_drawables,
                 metal_telemetry: self.metal_telemetry,
+                #[cfg(feature = "presentation-diagnostics")]
+                presentation_diagnostics: self.presentation_diagnostics,
                 #[cfg(feature = "diagnostics")]
                 diagnostics: self.diagnostics,
                 control: self.control,
                 mtm,
-                source: source()?,
+                source,
+                dispatch: EventLoopQueue::new(move || notify.signal()),
+                next_window_id: 1,
                 exiting: false,
             };
+            let active_dispatch = context
+                .control
+                .register_dispatcher(context.dispatch.dispatcher())?;
+            menu::install(&app, host_menu);
             let result = initialize(&mut context);
             if result.is_err() {
                 context.request_exit()?;
             }
+            let initial_windows = natives().iter().map(|window| window.shared.id).collect();
+            MAIN_CONTEXT.with(|slot| slot.replace(Some(context)));
             service();
-            for w in natives() {
-                // Sample before the first resize even if AppKit has not yet
-                // drained main-queue notifications posted during initialization.
-                w.refresh_preferences();
-                w.initial.set(false);
-                resize(&w);
-            }
+            let ordering = startup_ordering::InitialOrdering::observe(&app, initial_windows);
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
-            if natives()
-                .iter()
-                .any(|w| w.shared.lock().is_ok_and(|q| q.alive || q.endpoint))
+            if let Some(ordering) = &ordering {
+                ordering.if_already_active(&app);
+            }
+            if !natives().is_empty()
+                || MAIN_CONTEXT.with(|slot| {
+                    slot.borrow()
+                        .as_ref()
+                        .is_some_and(|context| context.dispatch.is_open())
+                })
             {
                 app.run();
             }
-            WINDOWS.with(|w| w.borrow_mut().clear());
+            MAIN_CONTEXT.with(|slot| slot.take());
+            drop(ordering);
+            drop(active_dispatch);
+            menu::restore_original(&app);
+            // Drop outside the registry borrow because AppKit teardown can reenter.
+            drop(WINDOWS.with(|w| std::mem::take(&mut *w.borrow_mut())));
             result
         })
     }
@@ -1815,6 +2329,71 @@ impl Platform for MacOsPlatform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn cross_thread_exit_runs_in_dispatch_order_and_cancels_later_work() -> Result<(), Error> {
+        use std::sync::mpsc;
+
+        struct TestContext {
+            queue: EventLoopQueue,
+            record: mpsc::Sender<&'static str>,
+        }
+
+        impl EventLoopContext for TestContext {
+            fn capabilities(&self) -> Capabilities {
+                capabilities()
+            }
+
+            fn create_window(&mut self, _: WindowAttributes) -> Result<CreatedWindow, Error> {
+                Err(failure("test context does not create windows"))
+            }
+
+            fn request_exit(&mut self) -> Result<(), Error> {
+                self.record.send("exit").expect("record exit");
+                self.queue.close();
+                Ok(())
+            }
+        }
+
+        let control = MacOsControl::default();
+        control.request_exit()?;
+        let queue = EventLoopQueue::new(|| {});
+        let dispatcher = queue.dispatcher();
+        let active_dispatch = control.register_dispatcher(dispatcher.clone())?;
+        let (record, observed) = mpsc::channel();
+        let open_record = record.clone();
+        let next_batch = dispatcher.clone();
+        dispatcher.dispatch(move |_| {
+            open_record.send("open").expect("record queued open");
+            next_batch
+                .dispatch(move |_| open_record.send("next batch").expect("record next batch"))
+                .expect("queue work during the earlier operation");
+        })?;
+
+        let worker_control = control.clone();
+        std::thread::spawn(move || worker_control.request_exit())
+            .join()
+            .expect("join exit requester")?;
+        let followup_record = record.clone();
+        dispatcher
+            .dispatch(move |_| followup_record.send("same batch").expect("record followup"))?;
+
+        assert!(observed.try_iter().next().is_none());
+        let mut context = TestContext { queue, record };
+        assert!(dispatch_pending(&mut context, |context| &context.queue));
+        assert_eq!(observed.try_iter().collect::<Vec<_>>(), ["open", "exit"]);
+        assert!(context.queue.take_pending().is_empty());
+        assert!(dispatcher.dispatch(|_| {}).is_err());
+        control.request_exit()?;
+        drop(active_dispatch);
+        let state = control.state.lock().expect("control state");
+        assert!(state.dispatcher.is_none());
+        drop(state);
+        control.request_exit()?;
+        Ok(())
+    }
+
     #[test]
     fn capabilities_report_observable_preferences() {
         let fields = capabilities().system_preferences;
@@ -1855,11 +2434,7 @@ mod tests {
         assert_eq!(button(4), PointerButton::Other(4));
     }
     #[test]
-    fn coordinates_scale_and_clock_conversion() {
-        assert_eq!(
-            top_left(NSPoint::new(12.0, 30.0), 100.0),
-            Point::new(12.0, 70.0)
-        );
+    fn scale_and_clock_conversion() {
         assert_eq!(
             physical(NSSize::new(100.0, 50.0), 2.0),
             PhysicalSize {
@@ -1910,6 +2485,8 @@ mod presentation_probe {
         pub interval: AtomicU64,
         estimate: AtomicU64,
         pub diagnostics: AtomicBool,
+        #[cfg(feature = "presentation-diagnostics")]
+        pub key_exposed: AtomicBool,
         pub link_owned: AtomicBool,
     }
     impl Default for Feedback {
@@ -1924,6 +2501,8 @@ mod presentation_probe {
                 interval: AtomicU64::new(16_666_667),
                 estimate: AtomicU64::new(0),
                 diagnostics: AtomicBool::new(false),
+                #[cfg(feature = "presentation-diagnostics")]
+                key_exposed: AtomicBool::new(false),
                 link_owned: AtomicBool::new(false),
             }
         }
@@ -1978,6 +2557,39 @@ mod presentation_probe {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn native_surface_clones_keep_the_layer_and_delegate_alive_until_the_last_release()
+        -> Result<(), Box<dyn std::error::Error>> {
+            let (layer, handle, weak_layer, weak_delegate) = autoreleasepool(|_| {
+                let (layer, handle) = layer(Arc::new(Feedback::default()))?;
+                let delegate = layer
+                    .delegate()
+                    .ok_or_else(|| failure("missing delegate"))?;
+                let weak_layer = objc2::rc::Weak::from_retained(&layer);
+                let weak_delegate = objc2::rc::Weak::from_retained(&delegate);
+                Ok::<_, Error>((layer, handle, weak_layer, weak_delegate))
+            })?;
+            let stale = handle.clone();
+            drop(layer);
+            drop(handle);
+            assert!(weak_layer.load().is_some());
+            assert!(weak_delegate.load().is_some());
+            let lease = stale
+                .try_acquire()
+                .ok_or_else(|| failure("missing lease"))?;
+            stale.invalidate();
+            assert!(stale.try_acquire().is_none());
+            drop(stale);
+            assert!(weak_layer.load().is_some());
+            assert!(weak_delegate.load().is_some());
+            std::thread::spawn(move || drop(lease))
+                .join()
+                .map_err(|_| "native owner release panicked")?;
+            assert!(weak_delegate.load().is_none());
+            assert!(weak_layer.load().is_none());
+            Ok(())
+        }
 
         #[test]
         fn delayed_feedback_keeps_original_slot_and_reports_drops() -> Result<(), String> {
@@ -2093,25 +2705,56 @@ mod presentation_probe {
         }
     }
 
-    pub(super) fn layer(feedback: Arc<Feedback>) -> Retained<CAMetalLayer> {
+    struct LayerOwner {
+        layer: Retained<CAMetalLayer>,
+        _delegate: Retained<HostingDelegate>,
+    }
+
+    // SAFETY: These retains only keep the objects alive. Native holds a
+    // separate reference to this owner until it invalidates its display links
+    // and detaches the layer on the main thread. Any later final release is
+    // for a standalone CAMetalLayer (also owned and released by wgpu-hal's
+    // Send Metal surface) and a stateless NSObject with no AppKit references.
+    unsafe impl Send for LayerOwner {}
+    // SAFETY: Sharing the owner exposes neither retained object. ProbeLayer's
+    // only Rust ivar is synchronized Feedback and HostingDelegate has no ivars.
+    unsafe impl Sync for LayerOwner {}
+    impl NativeSurfaceKeepAlive for LayerOwner {}
+
+    pub(super) fn layer(
+        feedback: Arc<Feedback>,
+    ) -> Result<(Retained<CAMetalLayer>, NativeSurfaceHandle), Error> {
+        // Initialization modifies Core Animation state, including before AppKit
+        // starts pumping its run loop.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
         let layer = ProbeLayer::alloc().set_ivars(feedback);
         // SAFETY: Standard superclass initializer for fresh CAMetalLayer allocation.
         let layer: Retained<ProbeLayer> = unsafe { msg_send![super(layer), init] };
         // SAFETY: NSObject initializer on a fresh stateless allocation.
         let delegate: Retained<HostingDelegate> =
             unsafe { msg_send![HostingDelegate::alloc(), init] };
-        // SAFETY: CALayer delegate is weak. Intentionally retain for the same
-        // process lifetime as the exported layer (ADR-0025). wgpu-hal 30.0.2
-        // metal/surface.rs acquire_texture/hosting_window (gfx-rs/wgpu#8309)
-        // stops at this delegate's nil window, bypassing false Occluded results
-        // after AppKit fullscreen reparenting. Truly occluded windows can block
-        // in nextDrawable until its timeout; wgpu maps nil to Timeout and our
-        // renderer maps that to FrameOutcome::Skipped, retaining work for retry.
+        // SAFETY: This is an initialized layer and CALayer holds its delegate
+        // weakly. LayerOwner retains the delegate until native use ends. Its nil
+        // window stops wgpu-hal's hosting_window walk before it reaches AppKit,
+        // including during fullscreen reparenting (gfx-rs/wgpu#8309).
         unsafe {
             let _: () = msg_send![&*layer, setDelegate: &*delegate];
         }
-        std::mem::forget(delegate);
-        Retained::into_super(layer)
+        CATransaction::commit();
+        let layer = Retained::into_super(layer);
+        let owner = Arc::new(LayerOwner {
+            layer: layer.clone(),
+            _delegate: delegate,
+        });
+        let address = NonZeroUsize::new(Retained::as_ptr(&owner.layer).expose_provenance())
+            .ok_or_else(|| failure("null Metal layer"))?;
+        // SAFETY: The owner retains the initialized CAMetalLayer and its
+        // delegate. Native keeps the owner through main-thread detachment;
+        // consumers serialize wgpu use with a lease. The layer can be used
+        // off-main-thread and the delegate short-circuits AppKit lookups.
+        let handle = unsafe { NativeSurfaceHandle::from_macos_metal_layer(address, owner) };
+        Ok((layer, handle))
     }
 }
 

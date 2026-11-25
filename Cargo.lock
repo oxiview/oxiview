@@ -443,6 +443,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-workbench"
+version = "0.0.0"
+dependencies = [
+ "oxiview-app",
+ "oxiview-base",
+ "oxiview-core",
+ "oxiview-platform",
+ "oxiview-platform-headless",
+ "oxiview-platform-macos",
+ "oxiview-render-cpu",
+ "oxiview-scene",
+ "oxiview-style",
+ "oxiview-testing",
+ "oxiview-widgets",
+ "png",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1428,6 +1446,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "motion-lab"
+version = "0.0.0"
+dependencies = [
+ "oxiview-app",
+ "oxiview-base",
+ "oxiview-core",
+ "oxiview-platform",
+ "oxiview-platform-headless",
+ "oxiview-platform-macos",
+ "oxiview-style",
+ "oxiview-testing",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1754,6 +1786,7 @@ dependencies = [
 name = "oxiview-platform-headless"
 version = "0.0.0"
 dependencies = [
+ "divan",
  "oxiview-base",
  "oxiview-platform",
  "thiserror 2.0.21",

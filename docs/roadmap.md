@@ -28,8 +28,8 @@ in progress, the table names what is already usable and what remains open.
 | M5 | [Focus, keyboard, and themes](plans/m5-focus-keyboard-and-themes.md) ✅ | Focus traversal and recovery, layered Keymaps, state variants, theme hot reload and system preferences. Snake M5 passed native settings review and persistent rebinding replay. Three snapshots and three benchmark baselines were accepted. | 0008, 0011, 0017, 0039–0041 |
 | M6 | [Text editing and the Markdown editor](plans/m6-text-editing-and-markdown.md) ✅ | Unicode editing, inline IME, selection, undo and fuzzing. The two-pane Markdown editor passed native macOS review and release replay with diagrams, math, clipboard and file panels. Three editor snapshots and three performance baselines were accepted. | 0010, 0011, 0042, 0043 |
 | M7 | [Basic widgets and scrolling](plans/m7-widgets-and-scrolling.md) ✅ | Oxiview Logs passed native review, release replay and the three collection benchmarks. Stable 120 FPS and Apple hitch time ≤ 1.2 ms/s are tracked as [post-delivery performance work](plans/m7-widgets-and-scrolling.md#native-scrolling-follow-up). | 0001, 0009, 0044–0047 |
-| M8 | Animation | Springs/easing; interruption; compositing fast path; timeline orchestration | 0015 |
-| M9 | Multiple windows and system integration | Multiple windows and shared-thread mode, menus, broader dialog and clipboard support, drag and drop, title bars and materials. M6 is scheduled to introduce single-file Open and Save panels and the plain-text clipboard. | 0003, 0017 |
+| M8 | [Interruptible animation](plans/m8-interruptible-animation.md) ✅ | Springs, easing, gesture handoff, timelines and retained transform and opacity updates. Motion Lab passed native motion and idle checks, deterministic replay and three benchmarks. The owner accepted the mid-flight snapshot. | 0004, 0008, 0015, 0050 |
+| M9 | [Multiple windows and desktop services](plans/m9-multiple-windows-and-desktop-services.md) ✅ | Per-window menus and file panels, a shared clipboard, drag and drop, title bars and materials. The workbench passed native and headless runs on dedicated and shared window threads and both service benchmarks. The owner accepted the extended-sidebar snapshot. | 0003, 0017, 0048, 0049 |
 | M10 | Compositing and external content | Compositing layers; continuous rendering at window/layer level; 3D textures; native child views | 0004, 0013 |
 | M11 | Developer tools | Inspector; signal dependency graph; code hot patching; event recording/replay | 0016 |
 | M12 | Accessibility | AccessKit and macOS adapter | 0014 |
@@ -44,5 +44,6 @@ with M3+1 views and styles. The [language server and Neovim plugin](../editors/o
 support editing and navigating these files.
 The [continuous animation demo](../examples/animation-fps/README.md) measures
 the native presenter by requesting each successive frame through the on-demand
-scheduler. The animation API remains in M8 and continuous window/layer frame
-policies remain in M10. [Native frame pacing](adr/0036-fifo-drawable-readiness.md)
+scheduler. [Motion Lab](../examples/motion-lab/README.md) exercises the M8
+animation API. Continuous window and layer frame policies are scheduled for M10.
+[Native frame pacing](adr/0036-fifo-drawable-readiness.md)

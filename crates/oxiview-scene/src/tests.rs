@@ -409,11 +409,75 @@ fn rgba_image_validates_length_and_clears_transparent_rgb() -> Result<(), oxivie
 fn published_snapshots_share_storage_until_an_edit() -> Result<(), Error> {
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Opacity(1.0))?;
+    let child = scene.insert(Some(root), 0, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(Some(root), 1, NodeKind::Opacity(0.25))?;
+    let unrelated = scene.insert(None, 1, NodeKind::Opacity(0.75))?;
     let mut snapshot = scene.clone();
-    assert!(std::sync::Arc::ptr_eq(&scene.forest, &snapshot.forest));
+    assert!(std::ptr::eq(scene.content(root)?, snapshot.content(root)?));
     scene.replace(root, NodeKind::Opacity(0.5))?;
     assert_eq!(snapshot.content(root)?, &NodeKind::Opacity(1.0));
+    assert!(std::ptr::eq(
+        scene.content(child)?,
+        snapshot.content(child)?
+    ));
+    assert!(std::ptr::eq(
+        scene.content(unrelated)?,
+        snapshot.content(unrelated)?
+    ));
+    assert!(std::ptr::eq(
+        scene.children(Some(root))?,
+        snapshot.children(Some(root))?
+    ));
     snapshot.remove(root)?;
     assert_eq!(scene.content(root)?, &NodeKind::Opacity(0.5));
+    assert_eq!(snapshot.content(child), Err(Error::MissingNode(child)));
+    Ok(())
+}
+
+#[test]
+fn retained_composite_replacement_and_child_order_preserve_the_snapshot() -> Result<(), Error> {
+    let mut scene = Scene::new();
+    let root = scene.insert(
+        None,
+        0,
+        NodeKind::Composite {
+            transform: Affine::IDENTITY,
+            opacity: 1.0,
+        },
+    )?;
+    let a = scene.insert(Some(root), 0, NodeKind::Transform(Affine::IDENTITY))?;
+    let b = scene.insert(Some(root), 1, NodeKind::Transform(Affine::IDENTITY))?;
+    let snapshot = scene.clone();
+    assert!(snapshot.encode(root)?.nodes.is_empty());
+
+    assert_eq!(
+        scene.reorder_children(Some(root), vec![b, b]),
+        Err(Error::InvalidChildOrder)
+    );
+    assert_eq!(
+        scene.replace(
+            root,
+            NodeKind::Composite {
+                transform: Affine::new([1.0, 0.0, 0.0, 1.0, f64::INFINITY, 0.0]),
+                opacity: 1.0,
+            }
+        ),
+        Err(Error::InvalidTransform)
+    );
+    assert_eq!(scene, snapshot);
+    scene.reorder_children(Some(root), vec![b, a])?;
+    scene.replace(
+        root,
+        NodeKind::Composite {
+            transform: Affine::IDENTITY,
+            opacity: 0.5,
+        },
+    )?;
+    assert_eq!(
+        scene.encode(root)?.nodes,
+        [EncodedNode::BeginOpacity(0.5), EncodedNode::EndOpacity]
+    );
+    assert_eq!(scene.children(Some(root))?, &[b, a]);
+    assert_eq!(snapshot.children(Some(root))?, &[a, b]);
     Ok(())
 }

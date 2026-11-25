@@ -47,7 +47,7 @@ pub struct UiPointerEvent {
     pub current_target: NodeId,
     /// Position in logical window coordinates.
     pub position: Point,
-    /// Position relative to the current target's border-box origin.
+    /// Position relative to the current target's border-box origin, before composition.
     pub local_position: Point,
     /// Pressed-button mask: primary 1, secondary 2, middle 4, other buttons 8.
     pub buttons: u8,
@@ -102,6 +102,7 @@ pub(super) enum Command {
         style: Style,
     },
     Style(NodeId, Style),
+    TransitionStyle(NodeId, Style, oxiview_style::motion::MotionSpec),
     ScrollOffset(NodeId, Point),
     Content(NodeId, Vec<Primitive>),
     Text(NodeId, RichText),
@@ -129,6 +130,7 @@ impl Command {
             Self::CanceledBinding(node) => *node,
             Self::Create { reservation, .. } => reservation.id,
             Self::Style(id, _)
+            | Self::TransitionStyle(id, _, _)
             | Self::ScrollOffset(id, _)
             | Self::Content(id, _)
             | Self::Text(id, _)
@@ -225,6 +227,15 @@ impl UiCommands {
     /// Queues a validated style replacement.
     pub fn set_style(&mut self, id: NodeId, style: Style) {
         self.push(Command::Style(id, style));
+    }
+    /// Queues a typed style transition at this input event's time.
+    pub fn transition_style(
+        &mut self,
+        id: NodeId,
+        style: Style,
+        spec: oxiview_style::motion::MotionSpec,
+    ) {
+        self.push(Command::TransitionStyle(id, style, spec));
     }
     /// Queues a clamped viewport offset and interrupts the current scroll gesture.
     pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point) {
@@ -475,11 +486,24 @@ impl UiTree {
         event: &WindowEvent,
         viewport: Size,
         key_consumed: bool,
-        mut handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
+        handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
     ) -> Result<UiDispatchResult, UiError> {
         if self.closed {
             return Err(UiError::Closed);
         }
+        self.observe_style_event(event)?;
+        let result = self.dispatch_input_inner(event, viewport, key_consumed, handler);
+        self.clear_style_event();
+        result
+    }
+
+    fn dispatch_input_inner(
+        &mut self,
+        event: &WindowEvent,
+        viewport: Size,
+        key_consumed: bool,
+        mut handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
+    ) -> Result<UiDispatchResult, UiError> {
         let _span = tracing::info_span!("ui_dispatch").entered();
         let mut work = Work::default();
         self.collect_mailbox()?;
@@ -593,6 +617,7 @@ impl UiTree {
                 if !visible {
                     self.pointer.timestamp = *timestamp;
                     self.interrupt(&mut handler, &mut work)?;
+                    self.finish_invisible_style_transitions()?;
                 }
             }
             WindowEvent::PointerInterrupted { timestamp } => {
@@ -608,6 +633,7 @@ impl UiTree {
             }
             WindowEvent::Destroyed => {
                 self.closing = true;
+                self.frame_clock = Default::default();
                 self.mailbox.close()?;
                 self.update_window_input(Some(false), Some(false))?;
                 self.interrupt(&mut handler, &mut work)?;
@@ -623,6 +649,7 @@ impl UiTree {
                     }
                 }
                 self.clear_theme_consumers();
+                self.clear_style_transitions();
                 self.identities
                     .try_borrow_mut()
                     .map_err(|_| UiError::ReservationBusy)?
@@ -850,14 +877,13 @@ impl UiTree {
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<(), UiError> {
-        let origin = self.bounds(current_target)?.origin();
         let position = self.pointer.position;
         let event = UiPointerEvent {
             kind,
             target,
             current_target,
             position,
-            local_position: Point::new(position.x() - origin.x(), position.y() - origin.y()),
+            local_position: self.pointer_local_position(current_target, position)?,
             buttons: self.pointer.buttons(),
             button,
             timestamp: self.pointer.timestamp,
@@ -1161,6 +1187,9 @@ impl UiTree {
                 self.set_local_style(id, style, handler, work)?;
                 Ok(())
             }
+            Command::TransitionStyle(id, style, spec) => self
+                .transition_local_style(id, style, spec, handler, work)
+                .map(|_| ()),
             Command::ScrollOffset(id, offset) => self.set_scroll_offset(id, offset).map(|_| ()),
             Command::Content(id, content) => self.set_content(id, content),
             Command::Text(id, text) => self.set_rich_text(id, text),
@@ -1181,6 +1210,9 @@ impl UiTree {
                         self.lose_interaction(FocusScope::Subtree(id))?;
                     }
                     self.node_mut(id)?.hidden = !visible;
+                    if !visible {
+                        self.finish_invisible_style_transitions()?;
+                    }
                     self.invalidate_focus_order();
                     self.dirty_layout(id, true, false)?;
                 }

@@ -1,6 +1,6 @@
 ---
 name: scaffold
-description: Use when creating an oxiview crate or planning widget or platform capability scaffolding; check registered contexts and invoke new-crate.
+description: Use when creating an oxiview crate, retained control or desktop capability and its backend fixtures.
 ---
 
 # Scaffolding
@@ -27,11 +27,18 @@ tree.mount(toolbar, open_view)?;
 open.set_enabled(&mut tree, can_open)?;
 ```
 
-## Platform capability checklist
+## Add a desktop capability
 
-Planning only: code templates arrive in M9; do not generate capability implementations now.
+1. Define the support query, owned request payload, successful result and failure in the [desktop port](../../../crates/oxiview-platform/src/desktop.rs). Give each completion its requesting window and request ID.
+2. Dispatch OS work on the main thread. The [AppKit panel adapter](../../../crates/oxiview-platform-macos/src/macos/desktop_services.rs) shows how to attach a sheet, return cancellation and retire pending work on close.
+3. Implement and test the same observable behavior in the [headless adapter](../../../crates/oxiview-platform-headless/src/desktop.rs). Exercise two windows with the same request ID, an unavailable service and a late completion.
+4. Exercise the service through an application and update the [backend coverage table](../../../docs/plans/m9-multiple-windows-and-desktop-services.md#backend-coverage). The [workbench](../../../examples/desktop-workbench/README.md) runs with dedicated or shared window threads.
 
-- Define the capability trait's owned-type boundaries and error semantics.
-- Plan `capabilities()` queries and behavior when unsupported; these are future interface requirements, not existing implementations.
-- Plan a headless platform backend implementation and tests.
-- List a macOS / Windows / Linux / headless platform backend support matrix, distinguishing supported, unsupported, and pending implementation.
+```rust
+if context.capabilities().desktop.open_folders {
+    commands.push(PlatformCommand::Desktop(DesktopRequest {
+        id,
+        command: DesktopCommand::OpenPanel(OpenPanelKind::Folder),
+    }));
+}
+```

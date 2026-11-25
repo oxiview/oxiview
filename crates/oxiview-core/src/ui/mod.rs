@@ -15,14 +15,17 @@ use std::{
 };
 
 mod action;
+mod composition;
 mod diagnostics;
 mod editable;
 mod focus;
+mod frame_clock;
 mod input;
 mod interaction;
 mod keyboard;
 mod keymap;
 mod mailbox;
+mod motion;
 mod paint;
 mod scroll;
 mod text;
@@ -38,6 +41,7 @@ pub use input::{
 pub use keyboard::KEY_SEQUENCE_TIMEOUT;
 pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
+pub use motion::ReducedMotionPolicy;
 pub use text::{rich_text, text};
 pub use theme::PreferenceSignals;
 pub use view::{View, component, for_each, keyed_for, node, show};
@@ -350,6 +354,7 @@ struct Node {
     text: Option<Rc<text::TextNode>>,
     theme: Option<Box<theme::NodeStyles>>,
     painting: Option<Box<paint::NodePainting>>,
+    composite_overrides: Option<Box<composition::Overrides>>,
     scroll: Option<Box<scroll::Viewport>>,
 }
 
@@ -368,9 +373,11 @@ pub struct UiTree {
     layout_dirty: bool,
     layout_changes: HashMap<NodeId, LayoutChange<NodeId>>,
     paint_dirty: bool,
+    frame_clock: frame_clock::FrameClock,
     paint_cache: Option<paint::PaintCache>,
     diagnostics: UiDiagnostics,
     theme: theme::ThemeState,
+    style_motion: motion::StyleMotion,
     editors: HashMap<NodeId, editable::EditorNode>,
     pointer: input::PointerState,
     scroll_input: scroll::ScrollInput,
@@ -425,6 +432,7 @@ impl UiTree {
             text: None,
             theme: None,
             painting: None,
+            composite_overrides: None,
             scroll: None,
         };
         let mailbox = UiCommandSender::new(Rc::clone(&identities));
@@ -438,9 +446,13 @@ impl UiTree {
             layout_dirty: true,
             layout_changes: HashMap::new(),
             paint_dirty: true,
+            frame_clock: frame_clock::FrameClock::default(),
             paint_cache: None,
             diagnostics: UiDiagnostics::default(),
             theme,
+            style_motion: motion::StyleMotion::new(
+                crate::WindowRunOptions::active().state_transitions_enabled,
+            ),
             editors: HashMap::new(),
             pointer: input::PointerState::default(),
             scroll_input: scroll::ScrollInput::default(),
@@ -582,6 +594,7 @@ impl UiTree {
             text: None,
             theme: None,
             painting: None,
+            composite_overrides: None,
             scroll: None,
         });
         self.node_mut(parent)?.children.insert(index, id);
@@ -603,16 +616,18 @@ impl UiTree {
     fn apply_style(&mut self, id: NodeId, style: Style) -> Result<bool, UiError> {
         let node = self.node_mut(id)?;
         let old = &node.style;
-        if old == &style {
-            return Ok(false);
-        }
+        let composite = node.composite_overrides.is_none()
+            && (old.opacity != style.opacity || old.transform != style.transform);
         let layout = old.layout != style.layout;
         let box_geometry = old.border_radii != style.border_radii
             || old.layout.border_width != style.layout.border_width
             || old.overflow != style.overflow;
-        let rebuild = box_geometry || old.opacity != style.opacity || old.z_index != style.z_index;
+        let rebuild = box_geometry || old.z_index != style.z_index;
         let background = old.background != style.background;
         let border = old.border_color != style.border_color;
+        if !(layout || rebuild || background || border || composite) && old == &style {
+            return Ok(false);
+        }
         let old_display = old.layout.display;
         node.style = style;
         if box_geometry {
@@ -625,13 +640,18 @@ impl UiTree {
             self.dirty_layout(id, true, false)?;
         } else if rebuild {
             self.dirty_paint();
-        } else if (background || border)
-            && let Some(draws) = self.dirty_draws(id)
-        {
-            draws.background |= background;
-            draws.border |= border;
+        } else {
+            if composite {
+                self.dirty_composite(id);
+            }
+            if (background || border)
+                && let Some(draws) = self.dirty_draws(id)
+            {
+                draws.background |= background;
+                draws.border |= border;
+            }
         }
-        Ok(layout || rebuild || background || border)
+        Ok(layout || rebuild || background || border || composite)
     }
     /// Sets intrinsic leaf content size, invalidating its layout.
     pub fn set_intrinsic_size(&mut self, id: NodeId, size: Size) -> Result<(), UiError> {
@@ -731,15 +751,17 @@ impl UiTree {
     }
     /// Prepares logical geometry without submitting a frame.
     pub fn layout(&mut self, viewport: Size) -> Result<(), UiError> {
-        // The committed viewport was validated when layout ran.
-        if !self.closed
-            && !self.layout_dirty
-            && self.viewport == viewport
-            && !self.theme.has_pending_styles()
-        {
+        if self.layout_is_current(viewport) {
             return Ok(());
         }
         self.layout_for_input(viewport, &mut |_, _, _| {}, &mut input::Work::default())
+    }
+    fn layout_is_current(&self, viewport: Size) -> bool {
+        // The committed viewport was validated when layout ran.
+        !self.closed
+            && !self.layout_dirty
+            && self.viewport == viewport
+            && !self.theme.has_pending_styles()
     }
     fn layout_for_input(
         &mut self,
@@ -778,7 +800,7 @@ impl UiTree {
         self.viewport = viewport;
         self.layout_dirty = false;
         self.layout_changes = HashMap::new();
-        self.dirty_paint();
+        self.invalidate_paint_geometry();
         self.diagnostics.record_layout(stats);
         Ok(())
     }
@@ -820,16 +842,16 @@ impl UiTree {
         self.layout_dirty = false;
         self.layout_changes = HashMap::new();
         self.engine.clear_cache();
-        self.dirty_paint();
+        self.invalidate_paint_geometry();
         self.diagnostics.record_layout(stats);
         Ok(stats)
     }
-    /// Returns the committed border box in logical window coordinates after
-    /// translating by all enclosing scroll viewport offsets.
+    /// Returns the committed border box after enclosing scroll offsets, in
+    /// logical window coordinates before composition.
     pub fn bounds(&self, id: NodeId) -> Result<Rect, UiError> {
         self.bounds_with_scroll(id, true)
     }
-    /// Returns the committed border box before enclosing scroll translations.
+    /// Returns the committed border box before scroll offsets and composition.
     pub fn layout_bounds(&self, id: NodeId) -> Result<Rect, UiError> {
         self.bounds_with_scroll(id, false)
     }
@@ -1040,6 +1062,8 @@ impl UiTree {
         self.node_mut(parent)?.children.retain(|child| *child != id);
         self.invalidate_focus_order();
         self.dirty_layout(parent, false, true)?;
+        // Release the cache's drawing resources before disposing the nodes.
+        self.paint_cache = None;
         for current in order {
             self.pointer.hover.retain(|hovered| *hovered != current);
             if self.pointer.capture == Some(current) {
@@ -1090,11 +1114,11 @@ impl UiTree {
             };
         }
         self.layout_dirty = true;
-        self.dirty_paint();
+        self.invalidate_paint_geometry();
         Ok(())
     }
     fn dirty_paint(&mut self) {
-        self.paint_dirty = true;
+        self.set_paint_dirty(true);
         self.paint_cache = None;
     }
     fn bump_measure_revision(&mut self, id: NodeId) -> Result<(), UiError> {

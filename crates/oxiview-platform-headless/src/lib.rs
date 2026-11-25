@@ -1,4 +1,4 @@
-//! Unstable headless adapter for the platform context (M1 S2).
+//! Unstable headless adapter for the platform context.
 //!
 //! No rendering or scheduling of application work occurs here. A shared
 //! foundation ManualClock starts at zero and advances only through Driver.
@@ -18,6 +18,8 @@
 //! requirement. All fallible operations reject poisoned state. The infallible
 //! port clock accessor reads the last stored clock even after poison.
 //! Driver calls are serialized; concurrent producer order follows mutex order.
+
+mod desktop;
 
 use oxiview_base::{Clock, ManualClock, NativeSurfaceHandle, Point};
 use oxiview_platform::*;
@@ -97,6 +99,8 @@ struct Window {
     scale: f64,
     timeout: Duration,
     events: VecDeque<WindowEvent>,
+    event_notifier: Option<Arc<dyn Fn() + Send + Sync>>,
+    initial: bool,
     resizes: Vec<Resize>,
     alive: bool,
     endpoint: bool,
@@ -108,12 +112,26 @@ struct Window {
     text_input: Option<TextInputSnapshot>,
     clipboard_requests: Vec<ClipboardRequest>,
     file_panel_requests: Vec<FilePanelRequest>,
+    desktop: desktop::WindowDesktop,
+}
+impl Window {
+    fn enqueue(&mut self, event: WindowEvent) {
+        self.events.push_back(event);
+        self.notify_events();
+    }
+
+    fn notify_events(&self) {
+        if let Some(notify) = &self.event_notifier {
+            notify();
+        }
+    }
 }
 struct State {
     clock: ManualClock,
     interval: Duration,
     initial_preferences: SystemPreferences,
     windows: Vec<Window>,
+    clipboard: ClipboardContents,
     initialized: bool,
     exiting: bool,
 }
@@ -130,11 +148,18 @@ impl Shared {
     }
 }
 fn window(state: &mut State, id: WindowId) -> Result<&mut Window> {
-    state
+    window_and_clipboard(state, id).map(|(w, _)| w)
+}
+fn window_and_clipboard(
+    state: &mut State,
+    id: WindowId,
+) -> Result<(&mut Window, &mut ClipboardContents)> {
+    let w = state
         .windows
         .iter_mut()
         .find(|w| w.id == id)
-        .ok_or(DriverError::Invalid("unknown window"))
+        .ok_or(DriverError::Invalid("unknown window"))?;
+    Ok((w, &mut state.clipboard))
 }
 fn live(w: &Window) -> Result<()> {
     if w.alive {
@@ -155,6 +180,7 @@ fn capabilities() -> Capabilities {
             ReducedMotion,
             TextScale,
         ],
+        desktop: DesktopCapabilities::all(),
     }
 }
 fn destroy(w: &mut Window) {
@@ -166,7 +192,8 @@ fn destroy(w: &mut Window) {
         w.text_input = None;
         w.clipboard_requests.clear();
         w.file_panel_requests.clear();
-        w.events.push_back(WindowEvent::Destroyed);
+        w.desktop = desktop::WindowDesktop::default();
+        w.enqueue(WindowEvent::Destroyed);
         for resize in &mut w.resizes {
             if resize.outcome.is_none() {
                 resize.outcome = Some(ResizeOutcome::Superseded);
@@ -201,7 +228,7 @@ fn resize(w: &mut Window, now: Duration, interval: Duration) -> Result<ResizeTok
         deadline,
         outcome: None,
     });
-    w.events.push_back(WindowEvent::Resized {
+    w.enqueue(WindowEvent::Resized {
         display_sync: false,
         predicted_presentation_timestamp: prediction,
         refresh_interval: interval,
@@ -262,6 +289,7 @@ impl HeadlessPlatform {
                 interval: refresh_interval,
                 initial_preferences,
                 windows: Vec::new(),
+                clipboard: ClipboardContents::default(),
                 initialized: false,
                 exiting: false,
             }),
@@ -285,44 +313,70 @@ impl Platform for HeadlessPlatform {
         if thread::current().id() != self.owner {
             return Err(Error::MainThreadRequired);
         }
+        let shared = self.shared.clone();
         let mut context = Context {
             shared: self.shared.clone(),
+            dispatch: EventLoopQueue::new(move || {
+                // Serialize notification with the main thread's queue check and wait.
+                let _state = shared.state.lock();
+                shared.changed.notify_all();
+            }),
         };
-        let mut initialized = initialize(&mut context);
-        if initialized.is_err() {
-            context.request_exit()?;
-        }
-        let mut state = self.shared.lock()?;
-        state.initialized = true;
-        let now = state.clock.now();
-        let interval = state.interval;
-        for w in &mut state.windows {
-            if w.alive
-                && let Err(error) = resize(w, now, interval)
-            {
-                initialized = Err(error.into());
-                break;
+        let mut result = initialize(&mut context);
+        loop {
+            if result.is_err() {
+                context.request_exit()?;
+            }
+            let mut state = self.shared.lock()?;
+            state.initialized = true;
+            if let Err(error) = publish_initial(&mut state) {
+                result = Err(error.into());
+                continue;
+            }
+            self.shared.changed.notify_all();
+            let pending = loop {
+                let pending = context.dispatch.take_pending();
+                if !pending.is_empty() {
+                    break pending;
+                }
+                if state.windows.iter().all(|w| !w.alive && !w.endpoint) {
+                    if context.dispatch.close_if_idle() {
+                        return result;
+                    }
+                    continue;
+                }
+                state = self.shared.wait(state)?;
+            };
+            drop(state);
+            for operation in pending {
+                if !context.dispatch.is_open() {
+                    break;
+                }
+                operation(&mut context);
             }
         }
-        if initialized.is_err() {
-            state.exiting = true;
-            for w in &mut state.windows {
-                destroy(w);
-            }
-        }
-        self.shared.changed.notify_all();
-        while state.windows.iter().any(|w| w.alive || w.endpoint) {
-            state = self.shared.wait(state)?;
-        }
-        initialized
     }
+}
+fn publish_initial(state: &mut State) -> Result<()> {
+    let now = state.clock.now();
+    for w in &mut state.windows {
+        if w.alive && w.initial {
+            resize(w, now, state.interval)?;
+            w.initial = false;
+        }
+    }
+    Ok(())
 }
 struct Context {
     shared: Arc<Shared>,
+    dispatch: EventLoopQueue,
 }
 impl EventLoopContext for Context {
     fn capabilities(&self) -> Capabilities {
         capabilities()
+    }
+    fn dispatcher(&self) -> std::result::Result<EventLoopDispatcher, Error> {
+        Ok(self.dispatch.dispatcher())
     }
     fn create_window(
         &mut self,
@@ -366,6 +420,8 @@ impl EventLoopContext for Context {
             scale: 1.0,
             timeout: attributes.resize_timeout,
             events: VecDeque::new(),
+            event_notifier: None,
+            initial: true,
             resizes: Vec::new(),
             alive: true,
             endpoint: true,
@@ -377,6 +433,7 @@ impl EventLoopContext for Context {
             text_input: None,
             clipboard_requests: Vec::new(),
             file_panel_requests: Vec::new(),
+            desktop: desktop::WindowDesktop::default(),
         });
         Ok(CreatedWindow {
             main: Box::new(Main {
@@ -392,6 +449,7 @@ impl EventLoopContext for Context {
         })
     }
     fn request_exit(&mut self) -> std::result::Result<(), Error> {
+        self.dispatch.close();
         let mut state = self.shared.lock()?;
         state.exiting = true;
         for w in &mut state.windows {
@@ -409,9 +467,6 @@ struct Main {
 fn close(shared: &Shared, id: WindowId) -> Result<()> {
     let mut state = shared.lock()?;
     destroy(window(&mut state, id)?);
-    if state.windows.iter().all(|w| !w.alive) {
-        state.exiting = true;
-    }
     shared.changed.notify_all();
     Ok(())
 }
@@ -466,16 +521,16 @@ impl Endpoint {
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
+        let mut notifier = None;
         if let Ok(mut state) = self.shared.lock() {
             if let Ok(w) = window(&mut state, self.id) {
                 destroy(w);
                 w.endpoint = false;
-            }
-            if state.windows.iter().all(|w| !w.alive) {
-                state.exiting = true;
+                notifier = w.event_notifier.take();
             }
             self.shared.changed.notify_all();
         }
+        drop(notifier);
     }
 }
 impl WindowEndpoint for Endpoint {
@@ -508,6 +563,23 @@ impl WindowEndpoint for Endpoint {
     }
     fn poll_event(&mut self) -> std::result::Result<Option<WindowEvent>, Error> {
         Ok(self.receive(false, None)?)
+    }
+    fn set_event_notifier(
+        &mut self,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::result::Result<(), Error> {
+        let previous = {
+            let mut state = self.shared.lock()?;
+            window(&mut state, self.id)?
+                .event_notifier
+                .replace(notify.clone())
+        };
+        notify();
+        drop(previous);
+        Ok(())
+    }
+    fn deadline_timeout(&self, _deadline: Duration) -> Option<Duration> {
+        None
     }
     fn waker(&self) -> WindowWaker {
         WindowWaker::new(Arc::new(Wake {
@@ -562,7 +634,7 @@ impl WindowEndpoint for Endpoint {
             return Err(Error::OperationFailed("invalid text input snapshot".into()));
         }
         let mut state = self.shared.lock()?;
-        let w = window(&mut state, self.id)?;
+        let (w, clipboard) = window_and_clipboard(&mut state, self.id)?;
         live(w)?;
         for command in commands {
             match command {
@@ -570,7 +642,8 @@ impl WindowEndpoint for Endpoint {
                     w.text_input = snapshot;
                 }
                 PlatformCommand::Clipboard(request) => w.clipboard_requests.push(request),
-                PlatformCommand::FilePanel(request) => w.file_panel_requests.push(request),
+                PlatformCommand::FilePanel(request) => desktop::apply_file_panel(w, request),
+                PlatformCommand::Desktop(request) => desktop::apply(w, clipboard, request),
                 PlatformCommand::Close => {
                     destroy(w);
                     break;
@@ -598,7 +671,7 @@ impl WindowWake for Wake {
         let mut state = self.shared.lock()?;
         let w = window(&mut state, self.id)?;
         live(w)?;
-        w.events.push_back(WindowEvent::PresentationReady);
+        w.enqueue(WindowEvent::PresentationReady);
         self.shared.changed.notify_all();
         Ok(())
     }
@@ -608,7 +681,7 @@ impl WindowWake for Wake {
         live(w)?;
         if !w.wake {
             w.wake = true;
-            w.events.push_back(WindowEvent::Wake);
+            w.enqueue(WindowEvent::Wake);
         }
         self.shared.changed.notify_all();
         Ok(())
@@ -641,12 +714,14 @@ impl Driver {
         state.clock.set(target);
         for w in &mut state.windows {
             if let Some(boundary) = w.frame.filter(|b| *b <= target) {
-                w.events.push_back(WindowEvent::Frame {
+                w.enqueue(WindowEvent::Frame {
                     predicted_presentation_timestamp: boundary,
                     refresh_interval: state.interval,
                 });
                 w.frame = None;
                 w.counters.frames += 1;
+            } else if w.alive {
+                w.notify_events();
             }
             for r in &mut w.resizes {
                 if r.outcome.is_none() && r.deadline <= target {
@@ -664,7 +739,7 @@ impl Driver {
         let now = state.clock.now();
         let w = window(&mut state, id)?;
         live(w)?;
-        w.events.push_back(make(now));
+        w.enqueue(make(now));
         self.shared.changed.notify_all();
         Ok(())
     }
@@ -769,6 +844,7 @@ impl Driver {
         Ok(w.clipboard_requests.clone())
     }
     /// Completes a pending clipboard request with injected contents or a failure.
+    /// A successful write replaces the event loop's clipboard with plain text.
     pub fn clipboard_reply(
         &self,
         id: WindowId,
@@ -776,15 +852,22 @@ impl Driver {
         result: std::result::Result<ClipboardResponse, String>,
     ) -> Result<()> {
         let mut state = self.shared.lock()?;
-        let w = window(&mut state, id)?;
+        let (w, clipboard) = window_and_clipboard(&mut state, id)?;
         live(w)?;
         let index = w
             .clipboard_requests
             .iter()
             .position(|pending| pending.id() == request)
             .ok_or(DriverError::Invalid("unknown clipboard request"))?;
-        w.clipboard_requests.remove(index);
-        w.events.push_back(WindowEvent::Clipboard {
+        if let (ClipboardRequest::Write { text, .. }, Ok(ClipboardResponse::Written)) =
+            (w.clipboard_requests.remove(index), &result)
+        {
+            *clipboard = ClipboardContents {
+                text: Some(text),
+                png: None,
+            };
+        }
+        w.enqueue(WindowEvent::Clipboard {
             id: request,
             result,
         });
@@ -814,7 +897,7 @@ impl Driver {
             .position(|pending| pending.id == request)
             .ok_or(DriverError::Invalid("unknown file panel request"))?;
         w.file_panel_requests.remove(index);
-        w.events.push_back(WindowEvent::FilePanel {
+        w.enqueue(WindowEvent::FilePanel {
             id: request,
             result,
         });
@@ -912,10 +995,15 @@ impl Driver {
         next_vsync(now, interval)?;
         let w = window(&mut state, id)?;
         live(w)?;
+        if w.initial {
+            return Err(DriverError::Invalid(
+                "initial resize has not been published",
+            ));
+        }
         now.checked_add(w.timeout)
             .ok_or(DriverError::Invalid("resize deadline overflow"))?;
         if w.scale != scale {
-            w.events.push_back(WindowEvent::ScaleFactorChanged {
+            w.enqueue(WindowEvent::ScaleFactorChanged {
                 scale_factor: scale,
             });
         }

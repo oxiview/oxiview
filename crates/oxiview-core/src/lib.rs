@@ -14,6 +14,7 @@ use std::{
 
 mod ui;
 mod ui_projection;
+mod window_options;
 mod window_runtime;
 pub use oxiview_text::{
     Affinity, Caret, EditCommand, EditError, EditMode, Editor, NativeEdit, RichText, Selection,
@@ -22,11 +23,12 @@ pub use oxiview_text::{
 pub use ui::{
     Action, ActionEvent, ActionSource, Editable, EditorInputError, EditorWindowState, FocusEvent,
     FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap, KeymapError,
-    NodeId, NodeMeasure, NodeSemantics, PointerEventKind, PreferenceSignals, ShortcutKey,
-    UiBatchReport, UiCommandOutcome, UiCommandSender, UiCommands, UiDiagnostics, UiDispatchResult,
-    UiError, UiPointerEvent, UiTree, View, component, editable_text, for_each, keyed_for, node,
-    rich_text, show, text,
+    NodeId, NodeMeasure, NodeSemantics, PointerEventKind, PreferenceSignals, ReducedMotionPolicy,
+    ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender, UiCommands, UiDiagnostics,
+    UiDispatchResult, UiError, UiPointerEvent, UiTree, View, component, editable_text, for_each,
+    keyed_for, node, rich_text, show, text,
 };
+pub use window_options::WindowRunOptions;
 
 /// Failures terminate this window loop; affected state is never resumed.
 #[derive(Debug, thiserror::Error)]
@@ -111,6 +113,21 @@ pub struct Schedule {
     /// Absolute backend-clock deadline, or an indefinite event wait.
     pub deadline: Option<Duration>,
 }
+/// Retained UI work to publish after dispatching events or applying updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameDemand {
+    /// The tree has drawing changes that still need to be painted.
+    pub needs_paint: bool,
+    /// Style transitions need another presentation timestamp.
+    pub style_animation: bool,
+    /// Framework scroll momentum needs another presentation timestamp.
+    pub scroll_animation: bool,
+}
+impl FrameDemand {
+    fn needs_frame(self) -> bool {
+        self.needs_paint || self.style_animation || self.scroll_animation
+    }
+}
 /// Pure on-demand state machine. No I/O or clock reads.
 #[derive(Debug, Default)]
 pub struct Scheduler {
@@ -118,6 +135,7 @@ pub struct Scheduler {
     armed: bool,
     suspended: bool,
     scroll_animation: bool,
+    style_animation: bool,
     timed: Option<Duration>,
     input: Option<Duration>,
 }
@@ -131,6 +149,13 @@ impl Scheduler {
     /// changed drawing, then publish its current animation state again.
     pub fn set_scroll_animation_active(&mut self, active: bool) {
         self.scroll_animation = active;
+    }
+    /// Publishes work for an explicitly managed tree. An idle update preserves any dirty frame.
+    /// Window loops track demand automatically for trees painted by [`Application::paint`].
+    pub fn set_ui_frame_demand(&mut self, demand: FrameDemand) {
+        self.dirty |= demand.needs_paint;
+        self.style_animation = demand.style_animation;
+        self.scroll_animation = demand.scroll_animation;
     }
     /// Requests a future frame; multiple requests coalesce to the earliest instant.
     pub fn request_at(&mut self, instant: Duration) {
@@ -188,11 +213,13 @@ impl Scheduler {
     }
     /// Takes commands once. Suspended windows retain work until a nonzero resize.
     pub fn schedule(&mut self) -> Schedule {
-        self.schedule_if_available(true)
+        self.schedule_if_available(true, false)
     }
-    fn schedule_if_available(&mut self, can_arm: bool) -> Schedule {
-        let request_frame =
-            can_arm && (self.dirty || self.scroll_animation) && !self.armed && !self.suspended;
+    fn schedule_if_available(&mut self, can_arm: bool, ui_needs_frame: bool) -> Schedule {
+        let request_frame = can_arm
+            && (self.dirty || self.scroll_animation || self.style_animation || ui_needs_frame)
+            && !self.armed
+            && !self.suspended;
         self.armed |= request_frame;
         Schedule {
             request_frame,
@@ -222,6 +249,7 @@ pub trait Application {
         waker: &WindowWaker,
     ) -> Result<(), Error>;
     /// Paints a complete scene at the supplied backend timing, size, and scale.
+    /// Trees painted here use this frame's timing and register their demand with this window.
     fn paint(
         &mut self,
         timing: FrameTiming,
@@ -294,25 +322,175 @@ pub fn run_window<A: Application, P: Presenter>(
     endpoint: Box<dyn WindowEndpoint>,
     initialize: impl FnOnce(&mut dyn WindowEndpoint) -> Result<(A, P), Error>,
 ) -> Result<(), Error> {
-    // This boundary takes exclusive ownership of the endpoint and factory. The
-    // assertion permits trait objects without UnwindSafe; it does not promise
-    // recovery of their invariants. Everything is dropped inside the boundary,
-    // presenter before endpoint, and no state is accessed after an unwind.
-    let result = catch_unwind(AssertUnwindSafe(move || {
-        let mut endpoint = endpoint;
-        let runtime = window_runtime::WindowRuntime::new(endpoint.waker())?;
-        runtime.enter(|| {
-            let (mut application, mut presenter) = initialize(&mut *endpoint)?;
-            let result = window_loop_with_runtime(
-                &mut *endpoint,
-                &mut application,
-                &mut presenter,
-                &runtime,
-            );
-            runtime.finish(result)
+    run_window_with_options(endpoint, WindowRunOptions::default(), initialize)
+}
+
+/// Runs a window thread with the supplied options for new UI trees.
+/// See [`run_window`] for the factory and lifetime contract.
+pub fn run_window_with_options<A: Application, P: Presenter>(
+    endpoint: Box<dyn WindowEndpoint>,
+    options: WindowRunOptions,
+    initialize: impl FnOnce(&mut dyn WindowEndpoint) -> Result<(A, P), Error>,
+) -> Result<(), Error> {
+    WindowTask::new_with_options(endpoint, options, |endpoint| {
+        let (application, presenter) = initialize(endpoint)?;
+        Ok((Box::new(application), Box::new(presenter)))
+    })?
+    .run()
+}
+
+/// A window's application and presentation state, owned by its assigned thread.
+/// A shared thread interleaves turns of several tasks and waits on their endpoints.
+pub struct WindowTask<'a> {
+    state: WindowLoop,
+    options: WindowRunOptions,
+    // Cancel scoped tasks before releasing application and presentation state.
+    runtime: window_runtime::WindowRuntime,
+    application: Box<dyn Application + 'a>,
+    presenter: Box<dyn Presenter + 'a>,
+    waker: WindowWaker,
+    // The endpoint must outlive the presenter, including on error or unwind.
+    endpoint: Box<dyn WindowEndpoint>,
+}
+
+/// The outcome of one nonblocking window turn.
+pub enum WindowTurn<'a> {
+    /// The terminal event was processed and the window released.
+    Finished,
+    /// A turn made progress. Check again after other windows have had a turn.
+    Progress(WindowTask<'a>),
+    /// No event or deadline was ready.
+    Idle {
+        /// The local state to keep until the next turn.
+        window: WindowTask<'a>,
+        /// The maximum wall-clock sleep. None relies on endpoint notifications.
+        timeout: Option<Duration>,
+    },
+}
+
+type WindowParts<'a> = (Box<dyn Application + 'a>, Box<dyn Presenter + 'a>);
+
+enum TurnStatus {
+    Finished,
+    Progress,
+    Idle(Option<Duration>),
+}
+
+impl<'a> WindowTask<'a> {
+    /// Initializes application and presenter state inside the window's reactive scope.
+    /// Register a shared-thread endpoint notifier before calling this method.
+    pub fn new(
+        endpoint: Box<dyn WindowEndpoint>,
+        initialize: impl FnOnce(&mut dyn WindowEndpoint) -> Result<WindowParts<'a>, Error>,
+    ) -> Result<Self, Error> {
+        Self::new_with_options(endpoint, WindowRunOptions::default(), initialize)
+    }
+
+    /// Initializes a window with the supplied options for new UI trees.
+    /// See [`Self::new`] for the factory and endpoint contract.
+    pub fn new_with_options(
+        mut endpoint: Box<dyn WindowEndpoint>,
+        options: WindowRunOptions,
+        initialize: impl FnOnce(&mut dyn WindowEndpoint) -> Result<WindowParts<'a>, Error>,
+    ) -> Result<Self, Error> {
+        window_boundary(move || {
+            let waker = endpoint.waker();
+            let runtime = window_runtime::WindowRuntime::new(waker.clone())?;
+            let (application, presenter, state) = options.scope(|| {
+                runtime.enter(|| {
+                    let (mut application, presenter) = initialize(&mut *endpoint)?;
+                    match WindowLoop::new(&mut *endpoint, &mut *application, &runtime) {
+                        Ok(state) => Ok((application, presenter, state)),
+                        Err(error) => runtime.finish(Err(error)),
+                    }
+                })
+            })?;
+            Ok(Self {
+                state,
+                options,
+                runtime,
+                application,
+                presenter,
+                waker,
+                endpoint,
+            })
         })
-    }));
-    match result {
+    }
+
+    /// Blocks on this window's endpoint until destruction.
+    pub fn run(self) -> Result<(), Error> {
+        window_boundary(move || {
+            let mut window = self;
+            window.runtime.enter(|| {
+                let result = window.state.run_blocking(
+                    &mut *window.endpoint,
+                    &mut *window.application,
+                    &mut *window.presenter,
+                    &window.runtime,
+                    &window.waker,
+                    window.options,
+                );
+                window.options.scope(|| window.runtime.finish(result))
+            })
+        })
+    }
+
+    /// Polls one turn without waiting. The task is dropped on failure.
+    pub fn poll(mut self) -> Result<WindowTurn<'a>, Error> {
+        window_boundary(move || {
+            let result = self.runtime.enter(|| {
+                let deadline = self.state.schedule(&mut *self.endpoint, &self.runtime)?;
+                let event = self.endpoint.poll_event()?;
+                let delivered = event.is_some();
+                if let Some(event) = event
+                    && !self.options.scope(|| {
+                        self.state.event(
+                            &mut *self.endpoint,
+                            &mut *self.application,
+                            &mut *self.presenter,
+                            &self.runtime,
+                            &self.waker,
+                            event,
+                        )
+                    })?
+                {
+                    return Ok(TurnStatus::Finished);
+                }
+                // Deliver the event first, then advance a due timer even under
+                // a continuous stream of events for this window.
+                if let Some(deadline) = deadline.filter(|deadline| self.endpoint.now() >= *deadline)
+                {
+                    self.state.scheduler.deadline_reached(deadline);
+                    return Ok(TurnStatus::Progress);
+                }
+                if delivered {
+                    return Ok(TurnStatus::Progress);
+                }
+                Ok(TurnStatus::Idle(deadline.and_then(|deadline| {
+                    self.endpoint.deadline_timeout(deadline)
+                })))
+            });
+            match result {
+                Ok(TurnStatus::Progress) => Ok(WindowTurn::Progress(self)),
+                Ok(TurnStatus::Idle(timeout)) => Ok(WindowTurn::Idle {
+                    window: self,
+                    timeout,
+                }),
+                result => {
+                    self.options.scope(|| {
+                        self.runtime
+                            .enter(|| self.runtime.finish(result.map(|_| ())))
+                    })?;
+                    Ok(WindowTurn::Finished)
+                }
+            }
+        })
+    }
+}
+
+fn window_boundary<T>(callback: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    // Owned window state is dropped inside the boundary when a turn unwinds.
+    match catch_unwind(AssertUnwindSafe(callback)) {
         Ok(result) => {
             if let Err(error) = &result {
                 tracing::error!(%error, "window loop terminated");
@@ -333,56 +511,121 @@ fn window_loop(
     presenter: &mut impl Presenter,
 ) -> Result<(), Error> {
     let runtime = window_runtime::WindowRuntime::new(endpoint.waker())?;
+    let waker = endpoint.waker();
     runtime.enter(|| {
-        runtime.finish(window_loop_with_runtime(
+        let mut state = WindowLoop::new(endpoint, application, &runtime)?;
+        runtime.finish(state.run_blocking(
             endpoint,
             application,
             presenter,
             &runtime,
+            &waker,
+            WindowRunOptions::default(),
         ))
     })
 }
-fn window_loop_with_runtime(
-    endpoint: &mut dyn WindowEndpoint,
-    application: &mut impl Application,
-    presenter: &mut impl Presenter,
-    runtime: &window_runtime::WindowRuntime,
-) -> Result<(), Error> {
-    let mut scheduler = Scheduler::default();
-    let mut size = PhysicalSize {
-        width: 0,
-        height: 0,
-    };
-    let mut scale = 1.0;
-    let mut pending_resize = None;
-    let mut waiting_frame: Option<FrameTiming> = None;
-    scheduler.resize(size);
-    let waker = endpoint.waker();
-    application.initialize_preferences(endpoint.preferences())?;
-    runtime.poll_ready()?;
-    let mut closing = flush_platform(endpoint, application, false)?;
-    loop {
-        let output = scheduler.schedule_if_available(waiting_frame.is_none() && !closing);
-        if output.request_frame {
-            endpoint.request_frame()?;
-        }
-        let event = if let Some(deadline) = output.deadline {
-            match endpoint.wait_event_until(deadline)? {
-                Some(event) => event,
-                None => {
-                    scheduler.deadline_reached(deadline);
-                    continue;
-                }
-            }
-        } else {
-            endpoint.wait_event()?
+
+struct WindowLoop {
+    scheduler: Scheduler,
+    size: PhysicalSize,
+    scale: f64,
+    pending_resize: Option<ResizeToken>,
+    waiting_frame: Option<FrameTiming>,
+    closing: bool,
+}
+
+impl WindowLoop {
+    fn new(
+        endpoint: &mut dyn WindowEndpoint,
+        application: &mut dyn Application,
+        runtime: &window_runtime::WindowRuntime,
+    ) -> Result<Self, Error> {
+        let mut scheduler = Scheduler::default();
+        let size = PhysicalSize {
+            width: 0,
+            height: 0,
         };
-        if matches!(event, WindowEvent::Destroyed) {
-            application.event(&event, &mut scheduler, &waker)?;
-            return Ok(());
+        scheduler.resize(size);
+        application.initialize_preferences(endpoint.preferences())?;
+        runtime.poll_ready()?;
+        let closing = flush_platform(endpoint, application, false)?;
+        Ok(Self {
+            scheduler,
+            size,
+            scale: 1.0,
+            pending_resize: None,
+            waiting_frame: None,
+            closing,
+        })
+    }
+
+    fn schedule(
+        &mut self,
+        endpoint: &mut dyn WindowEndpoint,
+        runtime: &window_runtime::WindowRuntime,
+    ) -> Result<Option<Duration>, Error> {
+        let output = self.scheduler.schedule_if_available(
+            self.waiting_frame.is_none() && !self.closing,
+            runtime.frame_demand().needs_frame(),
+        );
+        if output.request_frame {
+            match endpoint.request_frame() {
+                Err(oxiview_platform::Error::WindowDestroyed) => {
+                    self.closing = true;
+                    self.scheduler.cancel_timed_request();
+                    return Ok(None);
+                }
+                result => result?,
+            }
         }
-        if closing {
-            continue;
+        Ok(output.deadline)
+    }
+
+    fn run_blocking(
+        &mut self,
+        endpoint: &mut dyn WindowEndpoint,
+        application: &mut dyn Application,
+        presenter: &mut dyn Presenter,
+        runtime: &window_runtime::WindowRuntime,
+        waker: &WindowWaker,
+        options: WindowRunOptions,
+    ) -> Result<(), Error> {
+        loop {
+            let event = if let Some(deadline) = self.schedule(endpoint, runtime)? {
+                match endpoint.wait_event_until(deadline)? {
+                    Some(event) => event,
+                    None => {
+                        self.scheduler.deadline_reached(deadline);
+                        continue;
+                    }
+                }
+            } else {
+                endpoint.wait_event()?
+            };
+            if !options
+                .scope(|| self.event(endpoint, application, presenter, runtime, waker, event))?
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn event(
+        &mut self,
+        endpoint: &mut dyn WindowEndpoint,
+        application: &mut dyn Application,
+        presenter: &mut dyn Presenter,
+        runtime: &window_runtime::WindowRuntime,
+        waker: &WindowWaker,
+        event: WindowEvent,
+    ) -> Result<bool, Error> {
+        if matches!(event, WindowEvent::Destroyed) {
+            application.event(&event, &mut self.scheduler, waker)?;
+            return Ok(false);
+        }
+        if self.closing {
+            return Ok(true);
         }
         if matches!(event, WindowEvent::Wake) {
             // Poll before application Wake handling so property bindings are ready
@@ -390,12 +633,20 @@ fn window_loop_with_runtime(
             runtime.poll_ready()?;
         }
         match &event {
-            WindowEvent::RedrawRequested => scheduler.redraw(),
-            WindowEvent::ScaleFactorChanged { scale_factor } => scale = *scale_factor,
+            WindowEvent::RedrawRequested => self.scheduler.redraw(),
+            WindowEvent::ScaleFactorChanged { scale_factor } => self.scale = *scale_factor,
             _ => {}
         }
         if event != WindowEvent::PresentationReady {
-            application.event(&event, &mut scheduler, &waker)?;
+            application.event(&event, &mut self.scheduler, waker)?;
+        }
+        let demand = runtime.frame_demand();
+        if demand.needs_paint
+            || (matches!(event, WindowEvent::Frame { .. }) && demand.needs_frame())
+        {
+            // Keep drawing work pending until presentation succeeds, even if
+            // painting settles the motion or the presenter skips this attempt.
+            self.scheduler.invalidate();
         }
         if let WindowEvent::PointerMoved { timestamp, .. }
         | WindowEvent::PointerButton { timestamp, .. }
@@ -407,18 +658,18 @@ fn window_loop_with_runtime(
         | WindowEvent::PointerInterrupted { timestamp }
         | WindowEvent::Key { timestamp, .. } = &event
         {
-            scheduler.input(*timestamp);
+            self.scheduler.input(*timestamp);
         }
         if let WindowEvent::TextInput(input) = &event {
-            scheduler.input(input.timestamp);
+            self.scheduler.input(input.timestamp);
         }
         let close_requested =
             matches!(event, WindowEvent::CloseRequested) && application.should_close();
         if flush_platform(endpoint, application, close_requested)? {
-            closing = true;
-            waiting_frame = None;
-            scheduler.cancel_timed_request();
-            continue;
+            self.closing = true;
+            self.waiting_frame = None;
+            self.scheduler.cancel_timed_request();
+            return Ok(true);
         }
         let resumed = matches!(event, WindowEvent::PresentationReady | WindowEvent::Wake);
         let mut check_drawable = resumed;
@@ -435,38 +686,38 @@ fn window_loop_with_runtime(
                 let _span = tracing::info_span!("resize", ?physical_size, ?token).entered();
                 // Configure retires the old acquisition before changing the surface.
                 // Its late notification can safely arrive after this transaction.
-                waiting_frame = None;
-                size = physical_size;
-                scale = scale_factor;
-                presenter.configure(size, scale, display_sync)?;
-                pending_resize = Some(token);
-                let presented = if scheduler.resize(size) {
+                self.waiting_frame = None;
+                self.size = physical_size;
+                self.scale = scale_factor;
+                presenter.configure(self.size, self.scale, display_sync)?;
+                self.pending_resize = Some(token);
+                let presented = if self.scheduler.resize(self.size) {
                     painted = true;
                     produce(
                         || endpoint.now(),
                         application,
                         presenter,
-                        &mut scheduler,
+                        &mut self.scheduler,
                         FrameTiming {
                             predicted_presentation_timestamp,
                             refresh_interval,
                             kind: FrameKind::Resize,
                         },
-                        size,
-                        scale,
+                        self.size,
+                        self.scale,
                     )? == PresentationOutcome::Presented
                 } else {
                     true // Zero size suspends without requiring a drawable.
                 };
                 if presented {
-                    acknowledge_pending(endpoint, &mut pending_resize)?;
+                    acknowledge_pending(endpoint, &mut self.pending_resize)?;
                 }
             }
             WindowEvent::Frame {
                 predicted_presentation_timestamp,
                 refresh_interval,
-            } if scheduler.frame() => {
-                waiting_frame = Some(FrameTiming {
+            } if self.scheduler.frame() => {
+                self.waiting_frame = Some(FrameTiming {
                     predicted_presentation_timestamp,
                     refresh_interval,
                     kind: FrameKind::Vsync,
@@ -476,12 +727,12 @@ fn window_loop_with_runtime(
             _ => {}
         }
         if check_drawable
-            && let Some(timing) = waiting_frame
-            && let std::task::Poll::Ready(accepted) = presenter.prepare_frame_for(&waker, timing)?
+            && let Some(timing) = self.waiting_frame
+            && let std::task::Poll::Ready(accepted) = presenter.prepare_frame_for(waker, timing)?
         {
-            waiting_frame = None;
+            self.waiting_frame = None;
             if !accepted {
-                continue;
+                return Ok(true);
             }
             if resumed
                 && !timing.refresh_interval.is_zero()
@@ -492,32 +743,33 @@ fn window_loop_with_runtime(
             {
                 // A drawable delayed past an entire display interval can serve
                 // the next slot. Keep the invalidation and original input time.
-                continue;
+                return Ok(true);
             }
             let outcome = produce(
                 || endpoint.now(),
                 application,
                 presenter,
-                &mut scheduler,
+                &mut self.scheduler,
                 timing,
-                size,
-                scale,
+                self.size,
+                self.scale,
             )?;
             painted = true;
             if outcome == PresentationOutcome::Presented {
-                acknowledge_pending(endpoint, &mut pending_resize)?;
+                acknowledge_pending(endpoint, &mut self.pending_resize)?;
             }
         }
         if painted && flush_platform(endpoint, application, false)? {
-            closing = true;
-            scheduler.cancel_timed_request();
+            self.closing = true;
+            self.scheduler.cancel_timed_request();
         }
+        Ok(true)
     }
 }
 
 fn flush_platform(
     endpoint: &mut dyn WindowEndpoint,
-    application: &mut impl Application,
+    application: &mut dyn Application,
     mut close: bool,
 ) -> Result<bool, Error> {
     let mut commands = Vec::new();
@@ -529,7 +781,10 @@ fn flush_platform(
         commands.truncate(index);
         close = true;
     }
-    endpoint.flush_platform(commands)?;
+    match endpoint.flush_platform(commands) {
+        Err(oxiview_platform::Error::WindowDestroyed) => return Ok(true),
+        result => result?,
+    }
     if close {
         endpoint.request_close()?;
     }
@@ -551,15 +806,16 @@ fn acknowledge_pending(
 }
 fn produce(
     now: impl FnOnce() -> Duration,
-    application: &mut impl Application,
-    presenter: &mut impl Presenter,
+    application: &mut dyn Application,
+    presenter: &mut dyn Presenter,
     scheduler: &mut Scheduler,
     timing: FrameTiming,
     size: PhysicalSize,
     scale: f64,
 ) -> Result<PresentationOutcome, Error> {
     let _frame = tracing::info_span!("frame", ?timing).entered();
-    let scene = application.paint(timing, size, scale)?;
+    let scene =
+        window_runtime::with_frame_timing(timing, || application.paint(timing, size, scale))?;
     let outcome = {
         let _present = tracing::info_span!("present").entered();
         presenter.present(&scene)?

@@ -20,7 +20,7 @@ pub struct UiDiagnostics {
     pub layout_cache_hits: u64,
     /// Complete Scenes successfully assembled from the UI tree.
     pub scene_builds: u64,
-    /// Successful paint batches that reused Scene structure for draw edits.
+    /// Successful batches that applied retained draw or composition edits.
     pub scene_updates: u64,
     /// Paint calls that returned a cached Scene with no pending edits.
     pub scene_cache_hits: u64,

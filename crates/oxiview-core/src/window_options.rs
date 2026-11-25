@@ -1,0 +1,70 @@
+use std::cell::Cell;
+
+/// Options applied to a window's application and newly created UI trees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowRunOptions {
+    /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
+    pub state_transitions_enabled: bool,
+}
+
+impl Default for WindowRunOptions {
+    fn default() -> Self {
+        Self {
+            state_transitions_enabled: true,
+        }
+    }
+}
+
+thread_local! {
+    // Bridge implicit tree construction during a window callback.
+    static ACTIVE_OPTIONS: Cell<Option<WindowRunOptions>> = const { Cell::new(None) };
+}
+
+impl WindowRunOptions {
+    pub(crate) fn active() -> Self {
+        ACTIVE_OPTIONS.get().unwrap_or_default()
+    }
+
+    pub(crate) fn scope<T>(self, callback: impl FnOnce() -> T) -> T {
+        let _restore = RestoreOptions(ACTIVE_OPTIONS.replace(Some(self)));
+        callback()
+    }
+}
+
+struct RestoreOptions(Option<WindowRunOptions>);
+
+impl Drop for RestoreOptions {
+    fn drop(&mut self) {
+        ACTIVE_OPTIONS.set(self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowRunOptions;
+    use std::panic::{catch_unwind, resume_unwind};
+
+    #[test]
+    fn nested_scopes_restore_options_after_return_and_unwind() {
+        let enabled = WindowRunOptions::default();
+        let disabled = WindowRunOptions {
+            state_transitions_enabled: false,
+        };
+
+        assert_eq!(WindowRunOptions::active(), enabled);
+        disabled.scope(|| {
+            assert_eq!(WindowRunOptions::active(), disabled);
+            assert_eq!(enabled.scope(WindowRunOptions::active), enabled);
+            assert_eq!(WindowRunOptions::active(), disabled);
+            let result = catch_unwind(|| {
+                enabled.scope(|| {
+                    assert_eq!(WindowRunOptions::active(), enabled);
+                    resume_unwind(Box::new(()));
+                });
+            });
+            assert!(result.is_err());
+            assert_eq!(WindowRunOptions::active(), disabled);
+        });
+        assert_eq!(WindowRunOptions::active(), enabled);
+    }
+}

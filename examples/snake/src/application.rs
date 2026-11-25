@@ -16,7 +16,9 @@ use oxiview_core::{
     UiBatchReport, UiError, UiTree, View, component, keyed_for, show,
 };
 use oxiview_macros::{Props, view};
-use oxiview_platform::{KeyCode, PhysicalSize, WindowAttributes, WindowEvent, WindowWaker};
+use oxiview_platform::{
+    KeyCode, PhysicalSize, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
+};
 use oxiview_reactive::{Memo, Scope, Signal, batch, memo, signal};
 use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, Length, Overflow, Position};
 use oxiview_text::TextSystem;
@@ -682,6 +684,7 @@ impl SnakeApp {
         if self.sync_ui()? {
             scheduler.invalidate();
         }
+        scheduler.set_ui_frame_demand(self.tree.frame_demand());
         Ok(())
     }
 
@@ -846,6 +849,7 @@ impl SnakeApp {
             self.model.pause();
             self.clock.cancel();
             scheduler.cancel_timed_request();
+            scheduler.set_ui_frame_demand(self.tree.frame_demand());
             self.closed = true;
             if let Some(debug) = &mut self.debug {
                 debug.close();
@@ -928,6 +932,7 @@ impl SnakeApp {
         if app_changed || debug_refresh {
             scheduler.invalidate();
         }
+        scheduler.set_ui_frame_demand(self.tree.frame_demand());
         // This app owns one scheduler deadline. Recompute it so a new
         // presentation cannot leave an older HUD expiry armed.
         scheduler.cancel_timed_request();
@@ -1114,6 +1119,14 @@ impl SnakeApp {
     }
 }
 impl Application for SnakeApp {
+    fn initialize_preferences(
+        &mut self,
+        preferences: SystemPreferences,
+    ) -> Result<(), oxiview_core::Error> {
+        self.tree.set_system_preferences(preferences)?;
+        Ok(())
+    }
+
     fn event(
         &mut self,
         event: &WindowEvent,

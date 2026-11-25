@@ -445,6 +445,15 @@ const M7_METRICS: &[&str] = &[
     "m7/m7_virtual_list_100k_advance_ns",
     "m7/m7_virtual_table_diagonal_ns",
 ];
+const M8_METRICS: &[&str] = &[
+    "m8/composite_subtrees_64",
+    "m8/interrupted_motion_256",
+    "m8/mixed_timeline_64",
+];
+const M9_METRICS: &[&str] = &[
+    "m9/file_panel_round_trip_pair",
+    "m9/menu_activation_to_endpoint",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -456,6 +465,8 @@ pub(crate) enum Scope {
     M6,
     M7,
     M7Native,
+    M8,
+    M9,
 }
 
 impl Scope {
@@ -469,6 +480,8 @@ impl Scope {
             Self::M6 => "bench-m6",
             Self::M7 => "bench-m7",
             Self::M7Native => "bench-m7-native",
+            Self::M8 => "bench-m8",
+            Self::M9 => "bench-m9",
         }
     }
 
@@ -482,6 +495,8 @@ impl Scope {
             "bench-m6" => Some(Self::M6),
             "bench-m7" => Some(Self::M7),
             "bench-m7-native" => Some(Self::M7Native),
+            "bench-m8" => Some(Self::M8),
+            "bench-m9" => Some(Self::M9),
             _ => None,
         }
     }
@@ -539,6 +554,18 @@ impl Scope {
                 "bench-m7-3.log",
             ],
             Self::M7Native => &["bench-m7-native-results.json"],
+            Self::M8 => &[
+                "bench-m8-results.json",
+                "bench-m8-1.log",
+                "bench-m8-2.log",
+                "bench-m8-3.log",
+            ],
+            Self::M9 => &[
+                "bench-m9-results.json",
+                "bench-m9-1.log",
+                "bench-m9-2.log",
+                "bench-m9-3.log",
+            ],
         }
     }
 
@@ -556,6 +583,8 @@ impl Scope {
             Self::M6 => Some(("M6", M6_METRICS)),
             Self::M7 => Some(("M7", M7_METRICS)),
             Self::M7Native => Some(("M7 native", &[scroll::METRIC, scroll::FPS_METRIC])),
+            Self::M8 => Some(("M8", M8_METRICS)),
+            Self::M9 => Some(("M9", M9_METRICS)),
         }
     }
 
@@ -615,6 +644,15 @@ impl Scope {
                 "m7",
             ],
             Self::M7Native => return None,
+            Self::M8 => &["bench", "--locked", "-p", "oxiview-core", "--bench", "m8"],
+            Self::M9 => &[
+                "bench",
+                "--locked",
+                "-p",
+                "oxiview-platform-headless",
+                "--bench",
+                "m9",
+            ],
         })
     }
 
@@ -636,6 +674,8 @@ impl Scope {
             Self::M6 => "cargo xtask bench --m6 --record",
             Self::M7 => "cargo xtask bench --m7 --record",
             Self::M7Native => "cargo xtask bench --m7-native --record",
+            Self::M8 => "cargo xtask bench --m8 --record",
+            Self::M9 => "cargo xtask bench --m9 --record",
         }
     }
 }
@@ -686,6 +726,8 @@ impl BenchCheck {
                 "Scope: M7 variable extents, virtual list and virtual table (3 metrics)\n",
             ),
             Scope::M7Native => log.push_str("Scope: M7 native 100,000-row list scroll\n"),
+            Scope::M8 => log.push_str("Scope: M8 motion, timelines and compositing (3 metrics)\n"),
+            Scope::M9 => log.push_str("Scope: M9 menu activation and file panels (2 metrics)\n"),
         }
         let machine = probe_machine()?;
         let id = machine_id(&machine);
@@ -926,9 +968,12 @@ impl BenchCheck {
             results.push(result);
         }
         let expected: Vec<&str> = match selection {
+            // Require M8 measurements even before the first M8 baseline recording.
             None => previous
                 .iter()
                 .flat_map(|baseline| baseline.metrics.keys().map(String::as_str))
+                .filter(|name| !M8_METRICS.contains(name))
+                .chain(M8_METRICS.iter().copied())
                 .collect(),
             Some((_, names)) => names.to_vec(),
         };
@@ -936,6 +981,9 @@ impl BenchCheck {
             if !metrics.contains_key(name) {
                 status = Status::Fail;
                 match selection {
+                    None if M8_METRICS.contains(&name) => {
+                        log.push_str(&format!("Missing M8 measurement: {name}\n"))
+                    }
                     None => log.push_str(&format!(
                         "Missing recorded metric: {name}; silent removal is prohibited\n"
                     )),

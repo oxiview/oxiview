@@ -16,6 +16,8 @@ use oxiview_testing::{CompareConfig, SnapshotHarness};
 use oxiview_widgets::collection::CellKey;
 use std::{path::Path, sync::Arc, time::Duration};
 
+const REFRESH_INTERVAL: Duration = Duration::from_millis(16);
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Wake;
 impl WindowWake for Wake {
@@ -27,7 +29,7 @@ struct Fixture {
     app: ViewerApp,
     scheduler: Scheduler,
     waker: WindowWaker,
-    tick: u64,
+    now: Duration,
     size: PhysicalSize,
     scale: f64,
 }
@@ -41,32 +43,28 @@ impl Fixture {
             app: ViewerApp::with_text(None, fonts)?,
             scheduler: Scheduler::default(),
             waker: WindowWaker::new(Arc::new(Wake)),
-            tick: 0,
+            now: Duration::ZERO,
             size: PhysicalSize {
                 width: (1120. * scale) as u32,
                 height: (616. * scale) as u32,
             },
             scale,
         };
-        let _ = view.frame()?;
+        let _ = view.frame(FrameKind::Resize)?;
         Ok(view)
     }
-    fn time(&self) -> Duration {
-        Duration::from_millis(self.tick)
-    }
-    fn frame(&mut self) -> Result<oxiview_core::PaintedScene> {
+    fn frame(&mut self, kind: FrameKind) -> Result<oxiview_core::PaintedScene> {
         Ok(self.app.paint(
             FrameTiming {
-                kind: FrameKind::Resize,
-                predicted_presentation_timestamp: self.time(),
-                refresh_interval: Duration::from_millis(16),
+                kind,
+                predicted_presentation_timestamp: self.now,
+                refresh_interval: REFRESH_INTERVAL,
             },
             self.size,
             self.scale,
         )?)
     }
-    fn event(&mut self, event: WindowEvent) -> Result<()> {
-        self.tick += 1;
+    fn dispatch(&mut self, event: WindowEvent) -> Result<()> {
         self.app.event(&event, &mut self.scheduler, &self.waker)?;
         Ok(())
     }
@@ -74,18 +72,19 @@ impl Fixture {
         let [x, y, r, b] = self.app.tree.bounds(id)?.edges();
         let position = Point::new((x + r) * 0.5, (y + b) * 0.5);
         for pressed in [true, false] {
-            self.event(WindowEvent::PointerButton {
+            self.dispatch(WindowEvent::PointerButton {
                 button: PointerButton::Primary,
                 pressed,
                 position,
-                timestamp: self.time(),
+                timestamp: self.now,
             })?;
+            self.now += Duration::from_millis(1);
         }
         Ok(())
     }
     fn key(&mut self, code: KeyCode, shift: bool) -> Result<()> {
         for pressed in [true, false] {
-            self.event(WindowEvent::Key {
+            self.dispatch(WindowEvent::Key {
                 code,
                 logical: LogicalKey::Named(code),
                 modifiers: KeyModifiers {
@@ -94,13 +93,31 @@ impl Fixture {
                 },
                 pressed,
                 repeat: false,
-                timestamp: self.time(),
+                timestamp: self.now,
             })?;
+            self.now += Duration::from_millis(1);
         }
         Ok(())
     }
+    fn settled_frame(&mut self) -> Result<oxiview_core::PaintedScene> {
+        // A standalone paint has no window frame context. Dispatch virtual frame events
+        // to sample state transitions before capturing the static specimen.
+        let deadline = self.now + Duration::from_secs(1);
+        while self.now + REFRESH_INTERVAL <= deadline {
+            self.now += REFRESH_INTERVAL;
+            self.dispatch(WindowEvent::Frame {
+                predicted_presentation_timestamp: self.now,
+                refresh_interval: REFRESH_INTERVAL,
+            })?;
+            let frame = self.frame(FrameKind::Vsync)?;
+            if !self.app.tree.frame_demand().style_animation {
+                return Ok(frame);
+            }
+        }
+        Err("style transitions did not settle within one virtual second".into())
+    }
     fn image(&mut self) -> Result<oxiview_testing::RgbaImage> {
-        let frame = self.frame()?;
+        let frame = self.settled_frame()?;
         let out = CpuRenderer.render(
             &frame.scene,
             frame.root,
@@ -165,7 +182,7 @@ fn live_log_viewer_at_three_scales() -> Result<()> {
             }
             _ => {
                 f.app.book.resume_follow();
-                f.event(WindowEvent::Wake)?;
+                f.dispatch(WindowEvent::Wake)?;
                 f.app.scroll_sample(-187.5)?;
                 let anchored = f.app.first_visible_key();
                 assert!(!f.app.book.follow());
@@ -186,7 +203,7 @@ fn live_log_viewer_at_three_scales() -> Result<()> {
                     },
                     false,
                 )?;
-                f.event(WindowEvent::Wake)?;
+                f.dispatch(WindowEvent::Wake)?;
                 assert_eq!(f.app.book.unseen(), 3);
                 assert_eq!(f.app.first_visible_key(), anchored);
             }

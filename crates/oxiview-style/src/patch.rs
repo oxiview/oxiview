@@ -2,7 +2,7 @@ use crate::{
     Alignment, ContentAlignment, Display, Edges, FlexDirection, FlexWrap, GridAutoFlow,
     GridPlacement, LayoutStyle, Length, Overflow, Position, Style, StyleError, TrackSize,
 };
-use oxiview_base::{Color, CornerRadii};
+use oxiview_base::{Affine, Color, CornerRadii};
 
 /// Built-in state flags for a retained control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -164,6 +164,8 @@ pub struct StylePatch {
     pub border_color: Option<Color>,
     /// Circular corner radii.
     pub border_radii: Option<CornerRadii>,
+    /// Local affine transform about the node's logical border-box origin.
+    pub transform: Option<Affine>,
     /// Group opacity between zero and one.
     pub opacity: Option<f64>,
     /// Stacking level. `Some(None)` restores automatic stacking.
@@ -189,6 +191,7 @@ impl StylePatch {
         self.background = later.background.or(self.background);
         self.border_color = later.border_color.or(self.border_color);
         self.border_radii = later.border_radii.or(self.border_radii);
+        self.transform = later.transform.or(self.transform);
         self.opacity = later.opacity.or(self.opacity);
         self.z_index = later.z_index.or(self.z_index);
         self.overflow = later.overflow.or(self.overflow);
@@ -207,6 +210,7 @@ impl StylePatch {
         style.background = self.background.unwrap_or(style.background);
         style.border_color = self.border_color.unwrap_or(style.border_color);
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
+        style.transform = self.transform.unwrap_or(style.transform);
         style.opacity = self.opacity.unwrap_or(style.opacity);
         style.z_index = self.z_index.unwrap_or(style.z_index);
         style.overflow = self.overflow.unwrap_or(style.overflow);
@@ -258,4 +262,34 @@ pub(super) fn valid_font_size(value: f64) -> bool {
 fn valid_color(value: Color) -> bool {
     let [r, g, b, a] = value.to_srgb();
     [r, g, b, a].into_iter().all(f32::is_finite) && (0.0..=1.0).contains(&a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transform_patch_preserves_unspecified_values_and_applies_explicit_identity() {
+        let mut style = Style::default();
+        assert_eq!(style.transform, Affine::IDENTITY);
+
+        let transform = Affine::new([1.0, 0.0, 0.0, 1.0, -4.0, 8.0]);
+        let mut patch = StylePatch {
+            transform: Some(transform),
+            ..StylePatch::default()
+        };
+        patch.overlay(StylePatch::default());
+        patch.apply_to(&mut style);
+        assert_eq!(style.transform, transform);
+
+        StylePatch::default().apply_to(&mut style);
+        assert_eq!(style.transform, transform);
+
+        patch.overlay(StylePatch {
+            transform: Some(Affine::IDENTITY),
+            ..StylePatch::default()
+        });
+        patch.apply_to(&mut style);
+        assert_eq!(style.transform, Affine::IDENTITY);
+    }
 }

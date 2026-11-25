@@ -49,6 +49,15 @@ const DIVAN_M7: &str = "m7 fastest │ slowest │ median │ mean │ samples �
 ├─ m7_virtual_list_100k_advance_ns 1 µs │ 3 µs │ 2 µs │ 2 µs │ 80 │ 80
 ╰─ m7_virtual_table_diagonal_ns 1 µs │ 3 µs │ 2 µs │ 2 µs │ 80 │ 80";
 
+const DIVAN_M8: &str = "m8 fastest │ slowest │ median │ mean │ samples │ iters
+├─ composite_subtrees_64 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 3200
+├─ interrupted_motion_256 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 6400
+╰─ mixed_timeline_64 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 25600";
+
+const DIVAN_M9: &str = "m9 fastest │ slowest │ median │ mean │ samples │ iters
+├─ file_panel_round_trip_pair 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 6400
+╰─ menu_activation_to_endpoint 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 12800";
+
 fn fixture_machine() -> Machine {
     Machine {
         model: "Fixture model".into(),
@@ -241,6 +250,31 @@ impl Fixture {
                         "m7::m7_virtual_table_diagonal_ns",
                     ],
                     Scope::M7Native => &[],
+                    Scope::M8 => &[
+                        "bench",
+                        "--locked",
+                        "-p",
+                        "oxiview-core",
+                        "--bench",
+                        "m8",
+                        "--",
+                        "--exact",
+                        "m8::composite_subtrees_64",
+                        "m8::interrupted_motion_256",
+                        "m8::mixed_timeline_64",
+                    ],
+                    Scope::M9 => &[
+                        "bench",
+                        "--locked",
+                        "-p",
+                        "oxiview-platform-headless",
+                        "--bench",
+                        "m9",
+                        "--",
+                        "--exact",
+                        "m9::file_panel_round_trip_pair",
+                        "m9::menu_activation_to_endpoint",
+                    ],
                 };
                 assert!(command.get_args().eq(expected.iter().copied()));
                 for (key, _) in std::env::vars_os() {
@@ -437,6 +471,8 @@ fn each_milestone_records_only_its_metrics_and_preserves_earlier_baselines() {
         (Scope::M5, "m5", M5_METRICS, DIVAN_M5),
         (Scope::M6, "m6", M6_METRICS, DIVAN_M6),
         (Scope::M7, "m7", M7_METRICS, DIVAN_M7),
+        (Scope::M8, "m8", M8_METRICS, DIVAN_M8),
+        (Scope::M9, "m9", M9_METRICS, DIVAN_M9),
     ] {
         let baseline = || -> Value {
             serde_json::from_slice(&fs::read(fixture.path()).expect("machine baseline"))
@@ -467,6 +503,82 @@ fn each_milestone_records_only_its_metrics_and_preserves_earlier_baselines() {
         assert_eq!(fixture.report(Scope::M2), m2_report);
         let slow = rounds.replace("2 µs", "3 µs");
         assert_eq!(fixture.run(scope, false, [&slow; 3]).0, Ok(Status::Fail));
+    }
+}
+
+#[test]
+fn full_bench_requires_m8_measurements_before_the_first_scoped_recording() {
+    let fixture = Fixture::new();
+    let original = fixture.seed_baseline();
+    let previous_divan = format!("{DIVAN_OTHER}\n{DIVAN_M2}\n{DIVAN_M9}");
+    for record in [false, true] {
+        let (status, log) = fixture.run(Scope::Full, record, [&previous_divan; 3]);
+        assert_eq!(status, Ok(Status::Fail));
+        let report = fixture.report(Scope::Full);
+        for &name in M8_METRICS {
+            assert_eq!(result_for(&report, name)["status"], "missing_measurement");
+            assert!(log.contains(&format!("Missing M8 measurement: {name}")));
+        }
+        assert_eq!(
+            fs::read_to_string(fixture.path()).expect("baseline"),
+            original
+        );
+    }
+
+    let divan = format!("{previous_divan}\n{DIVAN_M8}");
+    assert_eq!(
+        fixture.run(Scope::Full, false, [&divan; 3]).0,
+        Ok(Status::Fail)
+    );
+    let full = fixture.report(Scope::Full);
+    for &name in M8_METRICS {
+        assert_eq!(result_for(&full, name)["status"], "missing_baseline");
+    }
+    assert_eq!(
+        fixture.run(Scope::M8, true, [DIVAN_M8; 3]).0,
+        Ok(Status::Pass)
+    );
+    assert_eq!(
+        fixture.run(Scope::Full, false, [&divan; 3]).0,
+        Ok(Status::Fail)
+    );
+    assert_eq!(
+        Scope::from_check_name("bench-m8").map(Scope::results_file),
+        Some("bench-m8-results.json")
+    );
+    let full = fixture.report(Scope::Full);
+    let scoped = fixture.report(Scope::M8);
+    for &name in M8_METRICS {
+        let metric = result_for(&full, name);
+        assert_eq!(metric["status"], "pass");
+        assert_eq!(metric["current"], result_for(&scoped, name)["current"]);
+    }
+}
+
+#[test]
+fn full_bench_reports_m9_metrics_with_the_scoped_baseline() {
+    let fixture = Fixture::new();
+    fixture.seed_baseline();
+    assert_eq!(
+        fixture.run(Scope::M9, true, [DIVAN_M9; 3]).0,
+        Ok(Status::Pass)
+    );
+    let divan = format!("{DIVAN_OTHER}\n{DIVAN_M2}\n{DIVAN_M9}");
+    assert_eq!(
+        fixture.run(Scope::Full, false, [&divan; 3]).0,
+        Ok(Status::Fail)
+    );
+    let full = fixture.report(Scope::Full);
+    let scoped = fixture.report(Scope::M9);
+    assert_eq!(
+        Scope::from_check_name("bench-m9").map(Scope::results_file),
+        Some("bench-m9-results.json")
+    );
+    for &name in M9_METRICS {
+        let metric = result_for(&full, name);
+        assert_eq!(metric["status"], "pass");
+        assert_eq!(metric["baseline_value"], 2000.0);
+        assert_eq!(metric["current"], result_for(&scoped, name)["current"]);
     }
 }
 
@@ -631,7 +743,7 @@ fn native_scope_can_create_a_baseline_without_overwriting_its_measurement() {
 fn both_native_scopes_keep_raw_evidence_and_never_record_a_hard_miss() {
     let fixture = Fixture::new();
     let original = fixture.seed_baseline();
-    let divan = format!("{DIVAN_M2}\n{DIVAN_OTHER}");
+    let divan = format!("{DIVAN_M2}\n{DIVAN_OTHER}\n{DIVAN_M8}");
     assert_eq!(
         fixture.run(Scope::Full, false, [&divan; 3]).0,
         Ok(Status::Fail)

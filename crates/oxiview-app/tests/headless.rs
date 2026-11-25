@@ -6,6 +6,7 @@ use oxiview_core::*;
 use oxiview_platform::*;
 use oxiview_platform_headless::{Driver, HeadlessPlatform, ResizeOutcome, WaitKind};
 use oxiview_scene::{NodeKind, Scene};
+use oxiview_style::motion::{Easing, MotionSpec, Timeline};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -64,13 +65,13 @@ impl Application for App {
     }
 }
 fn event(rx: &Receiver<Notice>) -> (WindowEvent, WindowWaker) {
-    match rx.recv().unwrap() {
+    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
         Notice::Event(event, waker) => (event, waker),
         _ => panic!("expected event"),
     }
 }
 fn presented(rx: &Receiver<Notice>) -> Option<LatencyRecord> {
-    match rx.recv().unwrap() {
+    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
         Notice::Presented(record) => record,
         _ => panic!("expected presentation"),
     }
@@ -146,10 +147,15 @@ fn run_application<A: Application>(
 struct InputPixelApp {
     tree: UiTree,
     notices: Sender<Notice>,
+    dispatch_frames: bool,
 }
 
 impl InputPixelApp {
     fn new(notices: Sender<Notice>) -> Self {
+        Self::with_transition(notices, None)
+    }
+
+    fn with_transition(notices: Sender<Notice>, motion: Option<MotionSpec>) -> Self {
         let mut tree = UiTree::new().unwrap();
         let child = tree.append(tree.root(), Default::default()).unwrap();
         tree.set_intrinsic_size(child, Size::new(4.0, 4.0)).unwrap();
@@ -160,11 +166,19 @@ impl InputPixelApp {
             if event.kind == PointerEventKind::Down {
                 let mut style = tree.style(child).unwrap().clone();
                 style.background = Color::from_rgba8(0, 0, 255, 255);
-                commands.set_style(child, style);
+                if let Some(motion) = motion {
+                    commands.transition_style(child, style, motion);
+                } else {
+                    commands.set_style(child, style);
+                }
             }
         })
         .unwrap();
-        Self { tree, notices }
+        Self {
+            tree,
+            notices,
+            dispatch_frames: motion.is_none(),
+        }
     }
 }
 
@@ -172,15 +186,12 @@ impl Application for InputPixelApp {
     fn event(
         &mut self,
         event: &WindowEvent,
-        scheduler: &mut Scheduler,
+        _: &mut Scheduler,
         waker: &WindowWaker,
     ) -> Result<(), oxiview_core::Error> {
-        let result = self
-            .tree
-            .dispatch(event, attributes().logical_size, |_, _, _| {})
-            .unwrap();
-        if result.changed {
-            scheduler.invalidate();
+        if self.dispatch_frames || !matches!(event, WindowEvent::Frame { .. }) {
+            self.tree
+                .dispatch(event, attributes().logical_size, |_, _, _| {})?;
         }
         self.notices
             .send(Notice::Event(event.clone(), waker.clone()))
@@ -244,6 +255,175 @@ fn retained_hit_changes_pixels_on_the_next_frame_and_then_stays_idle() {
         assert_eq!(output.snapshot().unwrap().presents, 2);
     });
 }
+
+#[test]
+fn retained_transition_samples_headless_paint_timing_and_then_stays_idle() {
+    run_application(
+        |notices| {
+            InputPixelApp::with_transition(
+                notices,
+                Some(MotionSpec::Timed {
+                    duration: ms(27),
+                    easing: Easing::Linear,
+                }),
+            )
+        },
+        |driver, id, output, rx, _| {
+            let pixel = || {
+                let image = output.snapshot().unwrap().image.unwrap();
+                <[u8; 4]>::try_from(&image.pixels()[0..4]).unwrap()
+            };
+            assert_eq!(pixel(), [255, 0, 0, 255]);
+            driver.advance_to(ms(13)).unwrap();
+            driver
+                .pointer_button(id, PointerButton::Primary, true, Point::new(1.0, 1.0), None)
+                .unwrap();
+            assert!(matches!(event(rx).0, WindowEvent::PointerButton { .. }));
+            driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+
+            for (at, expected) in [
+                (20, [189, 0, 66, 255]),
+                (30, [94, 0, 161, 255]),
+                (40, [0, 0, 255, 255]),
+            ] {
+                // The endpoint clock is ahead of the predicted presentation time.
+                driver.advance_to(ms(at + 2)).unwrap();
+                assert!(matches!(event(rx).0, WindowEvent::Frame {
+                    predicted_presentation_timestamp, ..
+                } if predicted_presentation_timestamp == ms(at)));
+                presented(rx);
+                driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+                let actual = pixel();
+                for (channel, expected) in actual.into_iter().zip(expected) {
+                    assert!(channel.abs_diff(expected) <= 1, "at {at} ms: {actual:?}");
+                }
+            }
+            assert_eq!(pixel(), [0, 0, 255, 255]);
+            driver.advance_to(ms(400)).unwrap();
+            assert_eq!(driver.counters(id).unwrap().frames, 3);
+            assert_eq!(output.snapshot().unwrap().presents, 4);
+        },
+    );
+}
+
+struct TimelineApp {
+    notices: Sender<Notice>,
+    timeline: Timeline,
+    start: Option<Duration>,
+}
+
+impl Application for TimelineApp {
+    fn event(
+        &mut self,
+        event: &WindowEvent,
+        scheduler: &mut Scheduler,
+        waker: &WindowWaker,
+    ) -> Result<(), oxiview_core::Error> {
+        let at = match *event {
+            WindowEvent::PointerMoved { timestamp, .. } => {
+                self.start = Some(timestamp);
+                Some(timestamp)
+            }
+            WindowEvent::Frame {
+                predicted_presentation_timestamp,
+                ..
+            } => Some(predicted_presentation_timestamp),
+            _ => None,
+        };
+        if let (Some(start), Some(at)) = (self.start, at) {
+            let elapsed = at - start;
+            let active = self.timeline.is_active(elapsed);
+            scheduler.set_ui_frame_demand(FrameDemand {
+                needs_paint: matches!(event, WindowEvent::Frame { .. }),
+                style_animation: active,
+                ..FrameDemand::default()
+            });
+            if !active && let Some(next_start) = self.timeline.next_pending_start(elapsed) {
+                scheduler.request_at(start + next_start);
+            }
+        }
+        self.notices
+            .send(Notice::Event(event.clone(), waker.clone()))
+            .unwrap();
+        Ok(())
+    }
+
+    fn paint(
+        &mut self,
+        _: FrameTiming,
+        _: PhysicalSize,
+        _: f64,
+    ) -> Result<PaintedScene, oxiview_core::Error> {
+        let mut scene = Scene::new();
+        let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
+        Ok(PaintedScene { scene, root })
+    }
+
+    fn presented(&mut self, record: Option<LatencyRecord>) {
+        self.notices.send(Notice::Presented(record)).unwrap();
+    }
+}
+
+#[test]
+fn timeline_sleeps_until_each_clip_deadline_and_then_stays_idle() {
+    run_application(
+        |notices| TimelineApp {
+            notices,
+            timeline: Timeline::sequence(vec![
+                Timeline::delayed(ms(27), Timeline::clip(ms(15))).unwrap(),
+                Timeline::delayed(ms(35), Timeline::clip(ms(15))).unwrap(),
+            ])
+            .unwrap(),
+            start: None,
+        },
+        |driver, id, output, rx, waker| {
+            let advance_and_settle = |at| {
+                driver.advance_to(at).unwrap();
+                // A fresh event prevents the blocked handshake from seeing the old wait.
+                waker.wake().unwrap();
+                assert!(matches!(event(rx).0, WindowEvent::Wake));
+                driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+            };
+            let assert_counts = |frames| {
+                assert_eq!(driver.counters(id).unwrap().frames, frames);
+                assert_eq!(output.snapshot().unwrap().presents, 1 + frames);
+            };
+
+            driver.advance_to(ms(3)).unwrap();
+            driver
+                .pointer_moved(id, Point::new(1.0, 1.0), None)
+                .unwrap();
+            assert!(matches!(event(rx).0, WindowEvent::PointerMoved { .. }));
+            driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+
+            // Both clip starts fall on display boundaries. Each deadline should
+            // arm the following opportunity, with one more frame to settle the clip.
+            let mut frames = 0;
+            for (deadline, opportunities) in [(30, [40, 50]), (80, [90, 100])] {
+                advance_and_settle(ms(deadline) - Duration::from_nanos(1));
+                assert_counts(frames);
+                advance_and_settle(ms(deadline));
+                assert_counts(frames);
+
+                for at in opportunities {
+                    driver.advance_to(ms(at)).unwrap();
+                    assert!(matches!(event(rx).0, WindowEvent::Frame {
+                        predicted_presentation_timestamp, ..
+                    } if predicted_presentation_timestamp == ms(at)));
+                    presented(rx);
+                    driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+                    frames += 1;
+                    assert_counts(frames);
+                }
+            }
+
+            advance_and_settle(ms(1000));
+            driver.advance_to(ms(1010)).unwrap();
+            assert_counts(frames);
+        },
+    );
+}
+
 #[test]
 fn idle_has_zero_additional_frames_and_presents() {
     run(false, true, |d, id, output, _, _| {

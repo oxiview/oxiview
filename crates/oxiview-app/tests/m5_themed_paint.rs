@@ -161,6 +161,7 @@ fn combined_pressed_and_keyboard_focused_states_paint_separate_pixels_at_three_s
         |_, _, _| {},
     )?;
     assert_eq!(tree.focused_node(), Some(control));
+    tree.advance_style_transitions(Duration::from_secs(1))?;
     assert_eq!(pixel(&paint(&mut tree, 1.0)?, 1, 22), [203, 49, 60, 255]);
     if !differences.is_empty() {
         return Err(differences.join("\n").into());

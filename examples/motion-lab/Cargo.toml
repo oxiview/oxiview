@@ -1,0 +1,24 @@
+[package]
+name = "motion-lab"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+oxiview-app.workspace = true
+oxiview-base.workspace = true
+oxiview-core.workspace = true
+oxiview-platform.workspace = true
+oxiview-platform-headless.workspace = true
+oxiview-style.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+oxiview-platform-macos = { workspace = true, features = ["diagnostics"] }
+
+[dev-dependencies]
+oxiview-testing.workspace = true

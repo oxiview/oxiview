@@ -71,6 +71,12 @@ render command. Both paths keep AppKit on the main thread. Live resize
 configures, paints and acknowledges synchronously.
 [Surface readiness](adr/0036-fifo-drawable-readiness.md) · [Display-link drawables](adr/0047-present-display-link-drawables.md)
 
+The styling port owns scalar motion, gesture velocity and timeline scheduling. A window's UI core samples transitions at its predicted presentation time. Layout and paint properties use the existing invalidation paths. Transform and opacity samples update retained Scene groups shared by CPU and GPU presentation. Hit testing uses the inverse of the displayed transform. [Motion and retained composition](adr/0050-sample-motion-in-the-retained-tree.md) · [M8 delivery plan](plans/m8-interruptible-animation.md)
+
+The composition root can host several windows in one event loop. A window factory runs on its assigned thread. Dedicated windows block on their own endpoint. A shared thread polls one turn per ready window and sleeps until a notification or deadline. Each window owns its scheduler, reactive scope, executor and presenter. A factory opening a peer on that same shared thread can capture `Rc` state. Dynamic opens send creation work to the main thread and can return a receipt for initialization, failure or cancellation. [Multi-window runner](../crates/oxiview-app/src/multi_window.rs) · [M9 delivery plan](plans/m9-multiple-windows-and-desktop-services.md)
+
+The platform port carries owned desktop commands and events. AppKit attaches a sheet to the requesting window and installs the key window's menu. Headless exposes the same routing to its driver. AppKit keeps the material behind the Metal canvas so transparent Scene regions reveal it. A reclaimable surface handle keeps the native layer and its delegate alive while a renderer is using them. [Desktop port](../crates/oxiview-platform/src/desktop.rs) · [Surface ownership](adr/0048-reclaimable-native-surface-handles.md)
+
 ## Anti-corruption layers
 
 Convert third-party implementation types through the owning context's anti-corruption layer so implementation choices do not propagate into other contexts' public APIs. The rules file's external tables restrict direct consumers of third-party libraries, supporting exact package names and trailing `*` prefix matching. New restrictions do not require checker changes. Type leakage and whether styling uses only Scene color/geometry types still require code review; dependency graph checks cannot prove type-level boundaries.

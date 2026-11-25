@@ -1,5 +1,5 @@
 use super::*;
-use oxiview_base::{Color, Size};
+use oxiview_base::{Color, Rect, Size};
 use std::sync::{Barrier, mpsc};
 
 fn ms(n: u64) -> Duration {
@@ -546,6 +546,52 @@ fn cross_thread_wakes_coalesce_and_unblock_both_waits() {
 }
 
 #[test]
+fn event_notifier_capture_can_reenter_backend_on_replacement_and_endpoint_drop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ReadClockOnDrop(Driver, Arc<AtomicUsize>);
+    impl Drop for ReadClockOnDrop {
+        fn drop(&mut self) {
+            assert_eq!(self.0.now().unwrap(), Duration::ZERO);
+            self.1.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let (done, finished) = mpsc::channel();
+    // A mutex reentry regression must time out without joining the blocked worker.
+    let worker = thread::spawn(move || {
+        run(|mut endpoint, driver| {
+            let drops = Arc::new(AtomicUsize::new(0));
+            let notifications = Arc::new(AtomicUsize::new(0));
+            for expected_drops in 0..2 {
+                let capture = ReadClockOnDrop(driver.clone(), drops.clone());
+                let notified = notifications.clone();
+                endpoint
+                    .set_event_notifier(Arc::new(move || {
+                        let _ = &capture;
+                        notified.fetch_add(1, Ordering::Relaxed);
+                    }))
+                    .unwrap();
+                assert_eq!(drops.load(Ordering::Relaxed), expected_drops);
+                assert_eq!(notifications.load(Ordering::Relaxed), expected_drops + 1);
+            }
+            let waker = endpoint.waker();
+            waker.wake().unwrap();
+            waker.wake().unwrap();
+            assert_eq!(notifications.load(Ordering::Relaxed), 3);
+            drop(endpoint);
+            assert_eq!(notifications.load(Ordering::Relaxed), 4);
+            assert_eq!(drops.load(Ordering::Relaxed), 2);
+        });
+        done.send(()).unwrap();
+    });
+    finished
+        .recv_timeout(Duration::from_secs(5))
+        .expect("event notifier replacement or endpoint teardown stalled");
+    worker.join().unwrap();
+}
+
+#[test]
 fn main_close_exit_and_initialization_error_cleanup() {
     for mode in 0..3 {
         let (p, _) = HeadlessPlatform::new(ms(10)).unwrap();
@@ -893,6 +939,762 @@ fn editor_services_inject_reordered_replies_and_stale_input() {
             .flush_platform(vec![PlatformCommand::TextInput(None)])
             .unwrap();
         assert_eq!(driver.text_input_snapshot(id).unwrap(), None);
+    });
+}
+
+fn run_two(test: impl FnOnce(Box<dyn WindowEndpoint>, Box<dyn WindowEndpoint>, Driver) + Send) {
+    let (platform, driver) = HeadlessPlatform::new(ms(10)).unwrap();
+    thread::scope(|scope| {
+        platform
+            .run(|ctx| {
+                let mut first = ctx.create_window(attributes())?.endpoint;
+                let mut second = ctx.create_window(attributes())?.endpoint;
+                assert_ne!(first.id(), second.id());
+                scope.spawn(move || {
+                    for endpoint in [&mut first, &mut second] {
+                        let initial = token(endpoint.wait_event().unwrap());
+                        endpoint.acknowledge_resize(initial).unwrap();
+                    }
+                    test(first, second, driver);
+                });
+                Ok(())
+            })
+            .unwrap();
+    });
+}
+
+fn desktop_command(id: u64, command: DesktopCommand) -> PlatformCommand {
+    PlatformCommand::Desktop(DesktopRequest {
+        id: RequestId(id),
+        command,
+    })
+}
+
+fn desktop_response(
+    id: u64,
+    result: std::result::Result<DesktopResponse, DesktopError>,
+) -> WindowEvent {
+    WindowEvent::Desktop(DesktopEvent::Response {
+        id: RequestId(id),
+        result,
+    })
+}
+
+#[test]
+fn desktop_clipboard_is_shared_and_plain_text_writes_require_fixture_success() {
+    run_two(|mut first, mut second, driver| {
+        assert_eq!(first.capabilities().desktop, DesktopCapabilities::all());
+        let contents = ClipboardContents {
+            text: Some("中文 😀".into()),
+            png: Some(vec![1, 2, 3]),
+        };
+        first
+            .flush_platform(vec![desktop_command(
+                1,
+                DesktopCommand::WriteClipboard(contents.clone()),
+            )])
+            .unwrap();
+        assert_eq!(
+            first.poll_event().unwrap(),
+            Some(desktop_response(1, Ok(DesktopResponse::Applied)))
+        );
+        assert_eq!(second.poll_event().unwrap(), None);
+
+        let first_id = first.id();
+        for (id, result) in [
+            (2, Err("clipboard changed".into())),
+            (3, Ok(ClipboardResponse::Written)),
+        ] {
+            let write = ClipboardRequest::Write {
+                id: RequestId(id),
+                text: "plain".into(),
+            };
+            first
+                .flush_platform(vec![PlatformCommand::Clipboard(write.clone())])
+                .unwrap();
+            assert_eq!(driver.clipboard_requests(first_id).unwrap(), [write]);
+            assert_eq!(first.poll_event().unwrap(), None);
+            driver
+                .clipboard_reply(first_id, RequestId(id), result.clone())
+                .unwrap();
+            assert_eq!(
+                first.poll_event().unwrap(),
+                Some(WindowEvent::Clipboard {
+                    id: RequestId(id),
+                    result
+                })
+            );
+            second
+                .flush_platform(vec![desktop_command(id, DesktopCommand::ReadClipboard)])
+                .unwrap();
+            let expected = if id == 2 {
+                contents.clone()
+            } else {
+                ClipboardContents {
+                    text: Some("plain".into()),
+                    png: None,
+                }
+            };
+            assert_eq!(
+                second.poll_event().unwrap(),
+                Some(desktop_response(
+                    id,
+                    Ok(DesktopResponse::Clipboard(expected))
+                ))
+            );
+        }
+    });
+}
+
+#[test]
+fn desktop_panels_reject_same_window_overlap_and_share_exclusion_with_file_panels() {
+    run(|mut endpoint, driver| {
+        let window = endpoint.id();
+        let [blocked_by_legacy, active, blocked_by_desktop] = [1, 2, 3].map(|id| DesktopRequest {
+            id: RequestId(id),
+            command: DesktopCommand::OpenPanel(OpenPanelKind::Folder),
+        });
+        let legacy = FilePanelRequest {
+            id: active.id,
+            kind: FilePanelKind::Open,
+        };
+        let overlapping_legacy_id = RequestId(3);
+        let busy = "A panel is already open for this window";
+        endpoint
+            .flush_platform(vec![
+                PlatformCommand::FilePanel(legacy.clone()),
+                PlatformCommand::Desktop(blocked_by_legacy.clone()),
+            ])
+            .unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(desktop_response(1, Err(DesktopError::Failed(busy.into()))))
+        );
+        assert_eq!(
+            driver.file_panel_requests(window).unwrap().as_slice(),
+            std::slice::from_ref(&legacy)
+        );
+        assert!(
+            driver
+                .desktop_panel_reply(window, legacy.id, Ok(None))
+                .is_err()
+        );
+        driver
+            .file_panel_reply(window, legacy.id, Ok(None))
+            .unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(WindowEvent::FilePanel {
+                id: legacy.id,
+                result: Ok(None),
+            })
+        );
+
+        endpoint
+            .flush_platform(vec![
+                PlatformCommand::Desktop(active.clone()),
+                PlatformCommand::Desktop(blocked_by_desktop.clone()),
+                PlatformCommand::FilePanel(FilePanelRequest {
+                    id: overlapping_legacy_id,
+                    kind: FilePanelKind::Open,
+                }),
+            ])
+            .unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(desktop_response(3, Err(DesktopError::Failed(busy.into()))))
+        );
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(WindowEvent::FilePanel {
+                id: overlapping_legacy_id,
+                result: Err(busy.into()),
+            })
+        );
+        assert!(driver.file_panel_requests(window).unwrap().is_empty());
+        assert!(
+            driver
+                .file_panel_reply(window, overlapping_legacy_id, Ok(None))
+                .is_err()
+        );
+        assert!(
+            driver
+                .desktop_panel_reply(window, blocked_by_desktop.id, Ok(None))
+                .is_err()
+        );
+        assert_eq!(
+            driver.take_desktop_requests(window).unwrap(),
+            [blocked_by_legacy, active.clone(), blocked_by_desktop]
+        );
+        assert_eq!(endpoint.poll_event().unwrap(), None);
+        driver
+            .desktop_panel_reply(window, active.id, Ok(None))
+            .unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(desktop_response(2, Ok(DesktopResponse::Panel(None))))
+        );
+        assert_eq!(endpoint.poll_event().unwrap(), None);
+    });
+}
+
+#[test]
+fn desktop_panel_fixtures_correlate_by_window_and_retire_on_completion_or_close() {
+    run_two(|mut first, mut second, driver| {
+        let first_id = first.id();
+        let second_id = second.id();
+        let open = |id, kind| desktop_command(id, DesktopCommand::OpenPanel(kind));
+        first
+            .flush_platform(vec![open(1, OpenPanelKind::Folder)])
+            .unwrap();
+        second
+            .flush_platform(vec![open(1, OpenPanelKind::MultipleFiles)])
+            .unwrap();
+        assert_eq!(first.poll_event().unwrap(), None);
+        assert_eq!(second.poll_event().unwrap(), None);
+
+        let paths = vec![PathBuf::from("/one.md"), PathBuf::from("/two.md")];
+        assert!(
+            driver
+                .desktop_panel_reply(first_id, RequestId(1), Ok(Some(paths.clone())))
+                .is_err()
+        );
+        assert!(
+            driver
+                .desktop_panel_reply(second_id, RequestId(1), Ok(Some(Vec::new())))
+                .is_err()
+        );
+        assert!(
+            driver
+                .desktop_panel_reply(second_id, RequestId(2), Ok(None))
+                .is_err()
+        );
+        driver
+            .desktop_panel_reply(second_id, RequestId(1), Ok(Some(paths.clone())))
+            .unwrap();
+        assert_eq!(
+            second.poll_event().unwrap(),
+            Some(desktop_response(1, Ok(DesktopResponse::Panel(Some(paths)))))
+        );
+        assert_eq!(first.poll_event().unwrap(), None);
+        assert!(
+            driver
+                .desktop_panel_reply(second_id, RequestId(1), Ok(None))
+                .is_err()
+        );
+
+        let folder = vec![PathBuf::from("/notes/数学")];
+        driver
+            .desktop_panel_reply(first_id, RequestId(1), Ok(Some(folder.clone())))
+            .unwrap();
+        assert_eq!(
+            first.poll_event().unwrap(),
+            Some(desktop_response(
+                1,
+                Ok(DesktopResponse::Panel(Some(folder)))
+            ))
+        );
+        first
+            .flush_platform(vec![open(2, OpenPanelKind::MultipleFiles)])
+            .unwrap();
+        assert!(
+            driver
+                .desktop_panel_reply(first_id, RequestId(1), Ok(None))
+                .is_err()
+        );
+        let failure = DesktopError::Failed("panel unavailable".into());
+        driver
+            .desktop_panel_reply(first_id, RequestId(2), Err(failure.clone()))
+            .unwrap();
+        assert_eq!(
+            first.poll_event().unwrap(),
+            Some(desktop_response(2, Err(failure)))
+        );
+        first
+            .flush_platform(vec![open(3, OpenPanelKind::Folder)])
+            .unwrap();
+        first.request_close().unwrap();
+        assert_eq!(first.poll_event().unwrap(), Some(WindowEvent::Destroyed));
+        assert!(matches!(
+            driver.desktop_panel_reply(first_id, RequestId(3), Ok(None)),
+            Err(DriverError::Platform(Error::WindowDestroyed))
+        ));
+        assert_eq!(second.poll_event().unwrap(), None);
+    });
+}
+
+#[test]
+fn menu_drop_and_chrome_observe_applied_desktop_requests() {
+    run(|mut endpoint, driver| {
+        let id = endpoint.id();
+        assert_eq!(driver.window_chrome(id).unwrap(), WindowChrome::default());
+        let action = MenuItemId(1);
+        let disabled = MenuItemId(2);
+        let menus = vec![Menu {
+            title: "File".into(),
+            items: vec![
+                MenuItem::Action {
+                    id: action,
+                    title: "Open".into(),
+                    enabled: true,
+                },
+                MenuItem::Separator,
+                MenuItem::Action {
+                    id: disabled,
+                    title: "Save".into(),
+                    enabled: false,
+                },
+            ],
+        }];
+        let chrome = WindowChrome {
+            title_bar: TitleBarStyle::Extended,
+            material: WindowMaterial::Sidebar,
+        };
+        let requests = [
+            DesktopCommand::SetMenu(menus),
+            DesktopCommand::SetDropAcceptance(DropAcceptance {
+                files: true,
+                text: false,
+            }),
+            DesktopCommand::SetWindowChrome(chrome),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|(command, id)| DesktopRequest {
+            id: RequestId(id),
+            command,
+        })
+        .collect::<Vec<_>>();
+        endpoint
+            .flush_platform(
+                requests
+                    .iter()
+                    .cloned()
+                    .map(PlatformCommand::Desktop)
+                    .collect(),
+            )
+            .unwrap();
+        assert_eq!(driver.take_desktop_requests(id).unwrap(), requests);
+        assert!(driver.take_desktop_requests(id).unwrap().is_empty());
+        assert_eq!(driver.window_chrome(id).unwrap(), chrome);
+        for request in requests {
+            assert_eq!(
+                endpoint.poll_event().unwrap(),
+                Some(desktop_response(request.id.0, Ok(DesktopResponse::Applied)))
+            );
+        }
+
+        assert!(driver.menu_activate(id, disabled).is_err());
+        assert!(driver.menu_activate(id, MenuItemId(99)).is_err());
+        driver.menu_activate(id, action).unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(WindowEvent::Desktop(DesktopEvent::MenuActivated(action)))
+        );
+        let position = Point::new(10.0, 20.0);
+        let payload = DropPayload {
+            files: vec![PathBuf::from("/notes.md")],
+            text: Some("notes".into()),
+        };
+        driver.drop_payload(id, position, payload.clone()).unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(WindowEvent::Desktop(DesktopEvent::Dropped {
+                position,
+                payload: DropPayload {
+                    files: payload.files.clone(),
+                    text: None
+                },
+            }))
+        );
+        endpoint
+            .flush_platform(vec![
+                desktop_command(4, DesktopCommand::SetMenu(Vec::new())),
+                desktop_command(
+                    5,
+                    DesktopCommand::SetDropAcceptance(DropAcceptance {
+                        files: false,
+                        text: true,
+                    }),
+                ),
+            ])
+            .unwrap();
+        for id in [4, 5] {
+            assert_eq!(
+                endpoint.poll_event().unwrap(),
+                Some(desktop_response(id, Ok(DesktopResponse::Applied)))
+            );
+        }
+        assert!(driver.menu_activate(id, action).is_err());
+        driver
+            .drop_payload(
+                id,
+                position,
+                DropPayload {
+                    files: payload.files.clone(),
+                    text: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(endpoint.poll_event().unwrap(), None);
+        driver.drop_payload(id, position, payload.clone()).unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(WindowEvent::Desktop(DesktopEvent::Dropped {
+                position,
+                payload: DropPayload {
+                    files: Vec::new(),
+                    text: payload.text
+                },
+            }))
+        );
+    });
+}
+
+#[test]
+fn title_bar_drag_regions_are_per_window_and_keep_unclipped_snapshots() {
+    run_two(|mut first, mut second, driver| {
+        let first_id = first.id();
+        let second_id = second.id();
+        assert!(first.capabilities().desktop.extended_title_bar);
+        assert_eq!(driver.title_bar_drag_regions(first_id).unwrap(), None);
+        assert_eq!(driver.title_bar_drag_regions(second_id).unwrap(), None);
+
+        let regions = vec![
+            Rect::new(-10.0, -5.0, 200.0, 100.0),
+            Rect::new(20.0, 4.0, 20.0, 4.0),
+        ];
+        for (endpoint, request, setting) in [
+            (&mut first, 1, Some(regions.clone())),
+            (&mut second, 1, Some(Vec::new())),
+        ] {
+            endpoint
+                .flush_platform(vec![desktop_command(
+                    request,
+                    DesktopCommand::SetTitleBarDragRegions(setting.clone()),
+                )])
+                .unwrap();
+            assert_eq!(
+                endpoint.poll_event().unwrap(),
+                Some(desktop_response(request, Ok(DesktopResponse::Applied)))
+            );
+            assert_eq!(
+                driver.title_bar_drag_regions(endpoint.id()).unwrap(),
+                setting
+            );
+        }
+
+        let snapshot = driver.title_bar_drag_regions(first_id).unwrap();
+        first
+            .flush_platform(vec![desktop_command(
+                2,
+                DesktopCommand::SetTitleBarDragRegions(None),
+            )])
+            .unwrap();
+        assert_eq!(
+            first.poll_event().unwrap(),
+            Some(desktop_response(2, Ok(DesktopResponse::Applied)))
+        );
+        assert_eq!(driver.title_bar_drag_regions(first_id).unwrap(), None);
+        assert_eq!(
+            driver.title_bar_drag_regions(second_id).unwrap(),
+            Some(Vec::new())
+        );
+        assert_eq!(snapshot, Some(regions));
+        assert_eq!(second.poll_event().unwrap(), None);
+    });
+}
+
+#[test]
+fn title_bar_drag_regions_reject_invalid_geometry_without_replacing_the_setting() {
+    run(|mut endpoint, driver| {
+        let window = endpoint.id();
+        let regions = Some(vec![Rect::new(10.0, 0.0, 90.0, 20.0)]);
+        endpoint
+            .flush_platform(vec![desktop_command(
+                1,
+                DesktopCommand::SetTitleBarDragRegions(regions.clone()),
+            )])
+            .unwrap();
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(desktop_response(1, Ok(DesktopResponse::Applied)))
+        );
+
+        let invalid_rects = [
+            Rect::new(f64::NAN, 0.0, 10.0, 20.0),
+            Rect::new(0.0, 0.0, 10.0, f64::INFINITY),
+            Rect::new(10.0, 0.0, 0.0, 20.0),
+            Rect::new(0.0, 20.0, 10.0, 0.0),
+            Rect::new(-f64::MAX, 0.0, f64::MAX, 20.0),
+            Rect::new(0.0, -f64::MAX, 10.0, f64::MAX),
+        ];
+        for (request, invalid) in (2..).zip(invalid_rects) {
+            endpoint
+                .flush_platform(vec![desktop_command(
+                    request,
+                    DesktopCommand::SetTitleBarDragRegions(Some(vec![
+                        Rect::new(5.0, 0.0, 15.0, 20.0),
+                        invalid,
+                    ])),
+                )])
+                .unwrap();
+            assert!(matches!(
+                endpoint.poll_event().unwrap(),
+                Some(WindowEvent::Desktop(DesktopEvent::Response {
+                    id: RequestId(id),
+                    result: Err(DesktopError::Failed(_)),
+                })) if id == request
+            ));
+            assert_eq!(driver.title_bar_drag_regions(window).unwrap(), regions);
+        }
+        assert_eq!(endpoint.poll_event().unwrap(), None);
+    });
+}
+
+#[test]
+fn desktop_drag_routes_filtered_files_to_target_and_completion_to_source() {
+    run_two(|mut source, mut target, driver| {
+        assert!(source.capabilities().desktop.drag_source);
+        assert!(!DesktopCapabilities::default().drag_source);
+        target
+            .flush_platform(vec![desktop_command(
+                1,
+                DesktopCommand::SetDropAcceptance(DropAcceptance {
+                    files: true,
+                    text: false,
+                }),
+            )])
+            .unwrap();
+        assert_eq!(
+            target.poll_event().unwrap(),
+            Some(desktop_response(1, Ok(DesktopResponse::Applied)))
+        );
+        let files = vec![PathBuf::from("/one.md"), PathBuf::from("/two.md")];
+        source
+            .flush_platform(vec![desktop_command(
+                1,
+                DesktopCommand::BeginDrag(DropPayload {
+                    files: files.clone(),
+                    text: Some("notes".into()),
+                }),
+            )])
+            .unwrap();
+        assert_eq!(
+            source.poll_event().unwrap(),
+            Some(desktop_response(1, Ok(DesktopResponse::Applied)))
+        );
+        assert_eq!(target.poll_event().unwrap(), None);
+
+        let position = Point::new(10.25, 20.5);
+        driver
+            .finish_drag(source.id(), RequestId(1), Some((target.id(), position)))
+            .unwrap();
+        assert_eq!(
+            target.poll_event().unwrap(),
+            Some(WindowEvent::Desktop(DesktopEvent::Dropped {
+                position,
+                payload: DropPayload { files, text: None },
+            }))
+        );
+        assert_eq!(source.poll_event().unwrap(), Some(drag_ended(1, true)));
+        assert_eq!(source.poll_event().unwrap(), None);
+        assert_eq!(target.poll_event().unwrap(), None);
+    });
+}
+
+fn drag_ended(id: u64, dropped: bool) -> WindowEvent {
+    WindowEvent::Desktop(DesktopEvent::DragEnded {
+        id: RequestId(id),
+        dropped,
+    })
+}
+
+#[test]
+fn desktop_drag_cancel_retires_only_the_started_request() {
+    run(|mut source, driver| {
+        let payload = DropPayload {
+            text: Some("notes".into()),
+            ..DropPayload::default()
+        };
+        source
+            .flush_platform(vec![
+                desktop_command(1, DesktopCommand::BeginDrag(DropPayload::default())),
+                desktop_command(2, DesktopCommand::BeginDrag(payload.clone())),
+                desktop_command(3, DesktopCommand::BeginDrag(payload.clone())),
+            ])
+            .unwrap();
+        assert!(matches!(
+            source.poll_event().unwrap(),
+            Some(WindowEvent::Desktop(DesktopEvent::Response {
+                id: RequestId(1),
+                result: Err(DesktopError::Failed(_)),
+            }))
+        ));
+        assert_eq!(
+            source.poll_event().unwrap(),
+            Some(desktop_response(2, Ok(DesktopResponse::Applied)))
+        );
+        assert!(matches!(
+            source.poll_event().unwrap(),
+            Some(WindowEvent::Desktop(DesktopEvent::Response {
+                id: RequestId(3),
+                result: Err(DesktopError::Failed(_)),
+            }))
+        ));
+        driver.finish_drag(source.id(), RequestId(2), None).unwrap();
+        assert_eq!(source.poll_event().unwrap(), Some(drag_ended(2, false)));
+        assert_eq!(source.poll_event().unwrap(), None);
+        source
+            .flush_platform(vec![desktop_command(4, DesktopCommand::BeginDrag(payload))])
+            .unwrap();
+        assert_eq!(
+            source.poll_event().unwrap(),
+            Some(desktop_response(4, Ok(DesktopResponse::Applied)))
+        );
+        assert!(matches!(
+            driver.finish_drag(source.id(), RequestId(2), None),
+            Err(DriverError::Invalid(_))
+        ));
+        driver.finish_drag(source.id(), RequestId(4), None).unwrap();
+        assert_eq!(source.poll_event().unwrap(), Some(drag_ended(4, false)));
+    });
+}
+
+#[test]
+fn desktop_drag_invalid_completions_preserve_both_pending_drags() {
+    run_two(|mut first, mut second, driver| {
+        let first_id = first.id();
+        let second_id = second.id();
+        let unknown = WindowId::new(99);
+        let position = Point::new(10.0, 20.0);
+        for (source, id) in [(&mut first, 1), (&mut second, 2)] {
+            source
+                .flush_platform(vec![desktop_command(
+                    id,
+                    DesktopCommand::BeginDrag(DropPayload {
+                        text: Some("notes".into()),
+                        ..DropPayload::default()
+                    }),
+                )])
+                .unwrap();
+            assert_eq!(
+                source.poll_event().unwrap(),
+                Some(desktop_response(id, Ok(DesktopResponse::Applied)))
+            );
+        }
+        for (source, request, target) in [
+            (first_id, 2, None),
+            (second_id, 1, None),
+            (unknown, 1, None),
+            (first_id, 1, Some((unknown, position))),
+            (first_id, 1, Some((second_id, Point::new(f64::NAN, 0.0)))),
+        ] {
+            assert!(matches!(
+                driver.finish_drag(source, RequestId(request), target),
+                Err(DriverError::Invalid(_))
+            ));
+        }
+        assert_eq!(first.poll_event().unwrap(), None);
+        assert_eq!(second.poll_event().unwrap(), None);
+
+        driver.finish_drag(first_id, RequestId(1), None).unwrap();
+        assert_eq!(first.poll_event().unwrap(), Some(drag_ended(1, false)));
+        assert!(matches!(
+            driver.finish_drag(first_id, RequestId(1), None),
+            Err(DriverError::Invalid(_))
+        ));
+        driver.finish_drag(second_id, RequestId(2), None).unwrap();
+        assert_eq!(second.poll_event().unwrap(), Some(drag_ended(2, false)));
+    });
+}
+
+#[test]
+fn desktop_drag_same_window_delivers_drop_before_completion() {
+    run(|mut endpoint, driver| {
+        let source = endpoint.id();
+        let position = Point::new(10.0, 20.0);
+        let payload = DropPayload {
+            text: Some("notes".into()),
+            ..DropPayload::default()
+        };
+        for (acceptance_id, drag_id, text) in [(1, 2, false), (3, 4, true)] {
+            endpoint
+                .flush_platform(vec![
+                    desktop_command(
+                        acceptance_id,
+                        DesktopCommand::SetDropAcceptance(DropAcceptance { files: false, text }),
+                    ),
+                    desktop_command(drag_id, DesktopCommand::BeginDrag(payload.clone())),
+                ])
+                .unwrap();
+            driver
+                .finish_drag(source, RequestId(drag_id), Some((source, position)))
+                .unwrap();
+            for id in [acceptance_id, drag_id] {
+                assert_eq!(
+                    endpoint.poll_event().unwrap(),
+                    Some(desktop_response(id, Ok(DesktopResponse::Applied)))
+                );
+            }
+            if text {
+                assert_eq!(
+                    endpoint.poll_event().unwrap(),
+                    Some(WindowEvent::Desktop(DesktopEvent::Dropped {
+                        position,
+                        payload: payload.clone(),
+                    }))
+                );
+            }
+            assert_eq!(
+                endpoint.poll_event().unwrap(),
+                Some(drag_ended(drag_id, text))
+            );
+            assert_eq!(endpoint.poll_event().unwrap(), None);
+        }
+    });
+}
+
+#[test]
+fn desktop_drag_destroyed_window_receives_no_events() {
+    run_two(|mut source, mut target, driver| {
+        let position = Point::new(10.0, 20.0);
+        let payload = DropPayload {
+            text: Some("notes".into()),
+            ..DropPayload::default()
+        };
+        for endpoint in [&mut source, &mut target] {
+            endpoint
+                .flush_platform(vec![
+                    desktop_command(
+                        1,
+                        DesktopCommand::SetDropAcceptance(DropAcceptance {
+                            files: false,
+                            text: true,
+                        }),
+                    ),
+                    desktop_command(2, DesktopCommand::BeginDrag(payload.clone())),
+                ])
+                .unwrap();
+        }
+        target.request_close().unwrap();
+        assert_eq!(target.poll_event().unwrap(), Some(WindowEvent::Destroyed));
+        assert!(matches!(
+            driver.finish_drag(target.id(), RequestId(2), Some((source.id(), position))),
+            Err(DriverError::Platform(Error::WindowDestroyed))
+        ));
+        driver
+            .finish_drag(source.id(), RequestId(2), Some((target.id(), position)))
+            .unwrap();
+        for id in [1, 2] {
+            assert_eq!(
+                source.poll_event().unwrap(),
+                Some(desktop_response(id, Ok(DesktopResponse::Applied)))
+            );
+        }
+        assert_eq!(source.poll_event().unwrap(), Some(drag_ended(2, false)));
+        assert_eq!(source.poll_event().unwrap(), None);
+        assert!(matches!(target.poll_event(), Err(Error::WindowDestroyed)));
     });
 }
 

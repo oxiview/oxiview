@@ -1,6 +1,7 @@
 use crate::{
-    ClipboardResponse, EditorCapabilities, Error, KeyCode, KeyModifiers, LogicalKey,
-    PlatformCommand, RequestId, TextInputEvent,
+    ClipboardResponse, DesktopCapabilities, DesktopEvent, EditorCapabilities, Error,
+    EventLoopDispatcher, KeyCode, KeyModifiers, LogicalKey, PlatformCommand, RequestId,
+    TextInputEvent,
 };
 use oxiview_base::{Color, NativeSurfaceHandle, Point, Size};
 use std::path::PathBuf;
@@ -75,6 +76,8 @@ pub struct Capabilities {
     /// Preference fields the backend can observe or inject. A snapshot carries
     /// the values currently available for its particular window.
     pub system_preferences: Vec<SystemPreference>,
+    /// Desktop services implemented by this backend.
+    pub desktop: DesktopCapabilities,
 }
 
 /// Identifies a system preference in a backend capability query.
@@ -273,6 +276,8 @@ pub enum WindowEvent {
         /// Selected path, cancellation, or an owned failure description.
         result: Result<Option<PathBuf>, String>,
     },
+    /// A desktop request reply or unsolicited desktop input for this window.
+    Desktop(DesktopEvent),
     /// A system preference snapshot delivered on the assigned window thread.
     PreferencesChanged {
         /// Current preferences, including any unavailable fields.
@@ -351,10 +356,17 @@ pub trait EventLoopContext {
     fn capabilities(&self) -> Capabilities;
 
     /// Creates a window on the main thread, returning both thread-specific sides.
-    /// The initial size/scale is delivered as `Resized` after initialization returns,
-    /// so endpoint transfer cannot deadlock behind the initial resize wait.
+    /// The initial size/scale is delivered as `Resized` after initialization or
+    /// the dispatched operation returns, so endpoint transfer precedes the resize wait.
     /// Each window starts on-demand, without an automatically requested frame.
     fn create_window(&mut self, attributes: WindowAttributes) -> Result<CreatedWindow, Error>;
+
+    /// Obtains a handle for dispatching work to a running main event loop.
+    fn dispatcher(&self) -> Result<EventLoopDispatcher, Error> {
+        Err(Error::OperationFailed(
+            "main-thread dispatch is unavailable".into(),
+        ))
+    }
 
     /// Requests orderly event-loop exit on the main thread. Delivers destruction
     /// to all windows and services teardown until their endpoints are dropped.
@@ -474,6 +486,19 @@ pub trait WindowEndpoint: Send {
     /// Polls once on the assigned window thread. None means an empty live channel;
     /// termination and disconnection follow `wait_event`'s error contract.
     fn poll_event(&mut self) -> Result<Option<WindowEvent>, Error>;
+    /// Registers a nonblocking notification for a multiplexed window thread.
+    /// Notify on registration and after making events (including destruction)
+    /// or virtual-clock changes observable. The callback must not call the backend.
+    fn set_event_notifier(&mut self, _notify: Arc<dyn Fn() + Send + Sync>) -> Result<(), Error> {
+        Err(Error::OperationFailed(
+            "shared-thread mode is unavailable".into(),
+        ))
+    }
+    /// Converts an absolute deadline into a wall-clock wait for a multiplexed
+    /// window thread. Virtual clocks return None and notify on clock advancement.
+    fn deadline_timeout(&self, deadline: Duration) -> Option<Duration> {
+        Some(deadline.saturating_sub(self.now()))
+    }
     /// Arms one frame on the next display (or virtual) vsync, from the window thread.
     /// Repeated requests before delivery coalesce. Delivery disarms the request;
     /// no further frames arrive until rearmed. A resize wait must not block delivery.
@@ -486,7 +511,7 @@ pub trait WindowEndpoint: Send {
     /// with the resize transaction (or suspending presentation for zero size).
     /// Returns `Error::InvalidResizeToken` for expired, foreign, or duplicate tokens.
     fn acknowledge_resize(&mut self, token: ResizeToken) -> Result<(), Error>;
-    /// Gets the owned surface description on the window thread. Headless returns
+    /// Gets an owning surface handle on the window thread. Headless returns
     /// None. After destruction returns `Error::WindowDestroyed`.
     fn native_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error>;
     /// Publishes editor state and queues desktop requests in command order.

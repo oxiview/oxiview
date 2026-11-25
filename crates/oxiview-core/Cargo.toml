@@ -38,3 +38,8 @@ harness = false
 name = "interaction"
 path = "../../benches/interaction.rs"
 harness = false
+
+[[bench]]
+name = "m8"
+path = "../../benches/m8.rs"
+harness = false

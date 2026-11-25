@@ -3,11 +3,12 @@
 //! in capture order until that turn has published the editor's new snapshot.
 
 use super::{Native, RESIZE_DEPTH, keyboard, native_time, text_input::Session};
-use objc2::{Message, rc::Retained};
+use objc2::{DefinedClass, Message, rc::Retained};
 use objc2_app_kit::{NSEvent, NSTextInputContext};
 use objc2_foundation::NSArray;
 use oxiview_platform::{
-    KeyCode, PlatformCommand, TextInputSession, TextInputSnapshot, WindowEvent,
+    DesktopCommand, DesktopEvent, DesktopRequest, DesktopResponse, KeyCode, PlatformCommand,
+    TextInputSession, TextInputSnapshot, WindowEvent,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -148,6 +149,7 @@ impl Native {
                         self.route_input(reply);
                     }
                     PlatformCommand::FilePanel(request) => self.panels.show(self, request),
+                    PlatformCommand::Desktop(request) => self.apply_desktop(request),
                     PlatformCommand::Close => {
                         let _ = self.shared.close();
                     }
@@ -167,6 +169,50 @@ impl Native {
         {
             self.shared.signal();
         }
+    }
+
+    fn apply_desktop(&self, request: DesktopRequest) {
+        let DesktopRequest { id, command } = request;
+        let result = match command {
+            DesktopCommand::SetMenu(menus) => {
+                super::menu::WindowMenu::replace(self, menus);
+                Ok(DesktopResponse::Applied)
+            }
+            DesktopCommand::SetDropAcceptance(acceptance) => {
+                super::file_drop::Acceptance::apply(self, acceptance);
+                Ok(DesktopResponse::Applied)
+            }
+            DesktopCommand::SetWindowChrome(chrome) => {
+                self.chrome.apply(self, chrome);
+                Ok(DesktopResponse::Applied)
+            }
+            DesktopCommand::SetTitleBarDragRegions(regions) => self
+                .chrome
+                .set_drag_regions(regions)
+                .map(|()| DesktopResponse::Applied),
+            DesktopCommand::ReadClipboard | DesktopCommand::WriteClipboard(_) => {
+                super::desktop_services::rich_clipboard(&command)
+            }
+            DesktopCommand::OpenPanel(kind) => {
+                self.panels.show_desktop(self, id, kind);
+                return;
+            }
+            DesktopCommand::BeginDrag(payload) => {
+                let (result, ended) = match self.view.ivars().drag_source.begin(self, id, payload) {
+                    Ok(ended) => (Ok(DesktopResponse::Applied), ended),
+                    Err(error) => (Err(error), None),
+                };
+                self.route_input(WindowEvent::Desktop(DesktopEvent::Response { id, result }));
+                if let Some(dropped) = ended {
+                    self.route_input(WindowEvent::Desktop(DesktopEvent::DragEnded {
+                        id,
+                        dropped,
+                    }));
+                }
+                return;
+            }
+        };
+        self.route_input(WindowEvent::Desktop(DesktopEvent::Response { id, result }));
     }
 
     fn publish_text(&self, snapshot: Option<TextInputSnapshot>) {

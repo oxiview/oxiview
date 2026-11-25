@@ -2,13 +2,22 @@
 //! Application and presenter state are initialized on each window thread.
 
 mod file_watch;
+mod multi_window;
 mod theme_file;
 pub use file_watch::FileWatch;
+pub use multi_window::{
+    AppConfig, AppContext, AppError, AppWindow, WindowOpen, WindowOpenError,
+    run_headless_multi_window, run_headless_multi_window_with_options, run_multi_window,
+    run_multi_window_with_options,
+};
+#[cfg(target_os = "macos")]
+pub use multi_window::{run_macos_multi_window, run_macos_multi_window_with_options};
 pub use theme_file::{ThemeFile, ThemeReloadError};
 
 use oxiview_core::{Application, PaintedScene, PresentationOutcome, Presenter};
 pub use oxiview_core::{
-    RichText, TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text, text,
+    RichText, TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem,
+    WindowRunOptions as AppRunOptions, rich_text, text,
 };
 use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttributes, WindowId};
 use oxiview_platform_headless::HeadlessPlatform;
@@ -29,7 +38,7 @@ pub enum Error {
     #[error("window failed: {0}")]
     Core(#[from] oxiview_core::Error),
     /// Thread creation, joining, or observation failed.
-    #[error("headless composition failed: {0}")]
+    #[error("application composition failed: {0}")]
     Operation(String),
 }
 /// CPU presentation state, copied on demand by tests.
@@ -56,6 +65,18 @@ struct CpuPresenter {
     renderer: CpuRenderer,
     size: PhysicalSize,
     output: HeadlessOutput,
+}
+impl CpuPresenter {
+    fn new(output: HeadlessOutput) -> Self {
+        Self {
+            renderer: CpuRenderer,
+            size: PhysicalSize {
+                width: 0,
+                height: 0,
+            },
+            output,
+        }
+    }
 }
 impl Presenter for CpuPresenter {
     fn configure(
@@ -111,6 +132,28 @@ pub fn run_headless<A: Application>(
         HeadlessOutput,
     ) -> Result<(), oxiview_platform::Error>,
 ) -> Result<(), Error> {
+    run_headless_with_options(
+        platform,
+        AppRunOptions::default(),
+        attributes,
+        application,
+        ready,
+    )
+}
+
+/// Runs one headless window with the supplied options for new UI trees.
+/// See [`run_headless`] for the factory and readiness contract.
+pub fn run_headless_with_options<A: Application>(
+    platform: HeadlessPlatform,
+    options: AppRunOptions,
+    attributes: WindowAttributes,
+    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    ready: impl FnOnce(
+        &mut dyn EventLoopContext,
+        WindowId,
+        HeadlessOutput,
+    ) -> Result<(), oxiview_platform::Error>,
+) -> Result<(), Error> {
     let mut worker = None;
     let result = platform.run(|context| {
         let window = context.create_window(attributes)?;
@@ -121,18 +164,8 @@ pub fn run_headless<A: Application>(
             thread::Builder::new()
                 .name("oxiview-window".into())
                 .spawn(move || {
-                    oxiview_core::run_window(window.endpoint, move |_| {
-                        Ok((
-                            application()?,
-                            CpuPresenter {
-                                renderer: CpuRenderer,
-                                size: PhysicalSize {
-                                    width: 0,
-                                    height: 0,
-                                },
-                                output,
-                            },
-                        ))
+                    oxiview_core::run_window_with_options(window.endpoint, options, move |_| {
+                        Ok((application()?, CpuPresenter::new(output)))
                     })
                 })
                 .map_err(|error| oxiview_platform::Error::OperationFailed(error.to_string()))?,
@@ -152,10 +185,11 @@ pub fn run_headless<A: Application>(
 
 #[cfg(target_os = "macos")]
 struct SurfacePresenter {
+    // Release an unsubmitted display-link drawable before the surface lease.
+    drawable: Option<oxiview_platform_macos::MetalDrawable>,
     surface: oxiview_render_wgpu::WindowSurface,
     sync_windowed: bool,
     metal: Option<oxiview_platform_macos::MetalFrames>,
-    drawable: Option<oxiview_platform_macos::MetalDrawable>,
 }
 #[cfg(target_os = "macos")]
 impl Presenter for SurfacePresenter {
@@ -228,6 +262,34 @@ impl Presenter for SurfacePresenter {
 }
 #[cfg(target_os = "macos")]
 impl SurfacePresenter {
+    fn new(
+        endpoint: &mut dyn oxiview_platform::WindowEndpoint,
+        sync_windowed: bool,
+        metal: Option<oxiview_platform_macos::MetalFrames>,
+    ) -> Result<Self, oxiview_core::Error> {
+        let handle = endpoint
+            .native_surface_handle()?
+            .ok_or_else(|| oxiview_core::Error::Present("native surface unavailable".into()))?;
+        let mut surface = oxiview_render_wgpu::RenderContext::new()
+            .and_then(|context| context.create_surface(handle.clone()))
+            .map_err(|error| {
+                if handle.is_valid() {
+                    oxiview_core::Error::Present(error.to_string())
+                } else {
+                    oxiview_platform::Error::WindowDestroyed.into()
+                }
+            })?;
+        if metal.is_some() {
+            surface.enable_metal_drawables();
+        }
+        Ok(Self {
+            surface,
+            sync_windowed,
+            metal,
+            drawable: None,
+        })
+    }
+
     fn present_metal(
         &mut self,
         scene: &PaintedScene,
@@ -283,7 +345,19 @@ pub fn run_macos<A: Application>(
     attributes: WindowAttributes,
     application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
 ) -> Result<(), Error> {
-    run_macos_window(platform, attributes, false, application)
+    run_macos_with_options(platform, AppRunOptions::default(), attributes, application)
+}
+
+/// Runs one native macOS window with the supplied options for new UI trees.
+/// See [`run_macos`] for the threading contract.
+#[cfg(target_os = "macos")]
+pub fn run_macos_with_options<A: Application>(
+    platform: oxiview_platform_macos::MacOsPlatform,
+    options: AppRunOptions,
+    attributes: WindowAttributes,
+    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+) -> Result<(), Error> {
+    run_macos_window(platform, options, attributes, false, application)
 }
 
 /// Runs one native macOS window with presentation synchronized to the display
@@ -295,12 +369,19 @@ pub fn run_macos_with_display_sync<A: Application>(
     attributes: WindowAttributes,
     application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
 ) -> Result<(), Error> {
-    run_macos_window(platform, attributes, true, application)
+    run_macos_window(
+        platform,
+        AppRunOptions::default(),
+        attributes,
+        true,
+        application,
+    )
 }
 
 #[cfg(target_os = "macos")]
 fn run_macos_window<A: Application>(
     platform: oxiview_platform_macos::MacOsPlatform,
+    options: AppRunOptions,
     attributes: WindowAttributes,
     sync_windowed: bool,
     application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
@@ -314,25 +395,9 @@ fn run_macos_window<A: Application>(
             thread::Builder::new()
                 .name("oxiview-window".into())
                 .spawn(move || {
-                    oxiview_core::run_window(window.endpoint, |endpoint| {
-                        let handle = endpoint.native_surface_handle()?.ok_or_else(|| {
-                            oxiview_core::Error::Present("native surface unavailable".into())
-                        })?;
-                        let mut surface = oxiview_render_wgpu::RenderContext::new()
-                            .and_then(|context| context.create_surface(handle))
-                            .map_err(|error| oxiview_core::Error::Present(error.to_string()))?;
-                        if metal.is_some() {
-                            surface.enable_metal_drawables();
-                        }
-                        Ok((
-                            application()?,
-                            SurfacePresenter {
-                                surface,
-                                sync_windowed,
-                                metal,
-                                drawable: None,
-                            },
-                        ))
+                    oxiview_core::run_window_with_options(window.endpoint, options, |endpoint| {
+                        let presenter = SurfacePresenter::new(endpoint, sync_windowed, metal)?;
+                        Ok((application()?, presenter))
                     })
                 })
                 .map_err(|e| oxiview_platform::Error::OperationFailed(e.to_string()))?,

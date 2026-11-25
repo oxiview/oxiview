@@ -25,6 +25,24 @@ performance baseline comparison passed. See the [execution record](docs/plans/m1
 for measured results and remaining latency work.
 The toolchain is pinned to Rust stable 1.97.0 with edition 2024.
 
+## Motion Lab
+
+Drag the spring puck, change its destination during flight, or compare four easing curves and three timeline arrangements. The same retained view runs interactively on macOS and under a virtual clock in the headless replay. [Motion Lab controls](examples/motion-lab/README.md) · [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-record)
+
+```sh
+cargo run --release -p motion-lab
+cargo run --release -p motion-lab -- --headless
+```
+
+## Desktop workbench
+
+Open two native project windows, attach files, paste an image or switch window materials. The same workbench runs with one thread per window or a shared window thread. Its headless replay exercises both placements. [Workbench controls](examples/desktop-workbench/README.md) · [M9 acceptance record](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record)
+
+```sh
+cargo run --release -p desktop-workbench
+cargo run --release -p desktop-workbench -- --headless
+```
+
 ## Log viewer
 
 M7 delivered Oxiview Logs. Open a local log or explore 100,000 sample records. The list expands messages inline. The table supports column sorting and resizing, cell navigation and copying rectangular selections. Follow keeps the latest matching record visible until the reader scrolls back. [Log viewer and keyboard controls](examples/log-viewer-oxi/README.md) · [Delivery and scrolling follow-up](docs/plans/m7-widgets-and-scrolling.md#acceptance-record)

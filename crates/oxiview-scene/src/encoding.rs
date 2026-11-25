@@ -115,8 +115,21 @@ impl Scene {
                     output.nodes.push(EncodedNode::BeginOpacity(*opacity));
                     stack.push(Work::EndOpacity);
                 }
+                NodeKind::Composite {
+                    transform: local,
+                    opacity,
+                } => {
+                    if *local != Affine::IDENTITY {
+                        stack.push(Work::RestoreTransform(transform));
+                        transform = local.then(transform);
+                    }
+                    if *opacity != 1.0 {
+                        output.nodes.push(EncodedNode::BeginOpacity(*opacity));
+                        stack.push(Work::EndOpacity);
+                    }
+                }
             }
-            stack.extend(node.children.iter().rev().copied().map(Work::Visit));
+            stack.extend(node.children().iter().rev().copied().map(Work::Visit));
             if let NodeKind::Reference(target, _) = node.kind {
                 stack.push(Work::Visit(target));
             }

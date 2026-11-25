@@ -23,8 +23,8 @@ use oxiview_core::{
 };
 use oxiview_platform::{
     ClipboardRequest, ClipboardResponse, FilePanelKind, FilePanelRequest, PhysicalSize,
-    PlatformCommand, RequestId, TextEditingCommand, TextInputEdit, TextInputEvent, WindowEvent,
-    WindowWaker,
+    PlatformCommand, RequestId, SystemPreferences, TextEditingCommand, TextInputEdit,
+    TextInputEvent, WindowEvent, WindowWaker,
 };
 use oxiview_text::{EditMode, Editor, Selection};
 use std::{
@@ -239,6 +239,11 @@ fn contains(rect: Rect, point: Point) -> bool {
 }
 
 impl Application for EditorApp {
+    fn initialize_preferences(&mut self, preferences: SystemPreferences) -> Result<(), Error> {
+        self.tree.set_system_preferences(preferences)?;
+        Ok(())
+    }
+
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -322,7 +327,9 @@ impl Application for EditorApp {
             self.perform(command, waker)?;
             app_changed = true;
         }
-        self.sync(waker, scheduler, app_changed)
+        self.sync(waker, scheduler, app_changed)?;
+        scheduler.set_ui_frame_demand(self.tree.frame_demand());
+        Ok(())
     }
     fn flush_platform(&mut self, commands: &mut Vec<PlatformCommand>) -> Result<(), Error> {
         self.publish_input(commands)?;

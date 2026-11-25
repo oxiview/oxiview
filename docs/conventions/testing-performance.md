@@ -145,6 +145,39 @@ Both native checks resolve Cargo's release executable and stage it using the vie
 
 The 120 Hz reference display has 1,200 expected slots in the native sample. `list_100k_scroll_presented_fps` measures advancing displayed content against this cadence. A second command, `cargo xtask bench --m7-hitches`, selects Xcode's Hitches and Display instruments for the release viewer. This records the Apple hitch events and physical display lifetimes while keeping trace size and profiling overhead down. The observer can also read a saved Animation Hitches template recording. Allow about 15 seconds for the window and additional time for Instruments to save and export its trace. The command writes `target/xtask/bench-m7-hitches-results.json` and retains a unique artifact directory with the original trace, viewer report, exports and observer verdict. The limit is 1.2 ms/s during active scrolling. A below-limit observation requires corroborating Metal feedback and sufficient Apple frame coverage. [Measurement decision](../adr/0046-native-scroll-cadence-and-hitches.md)
 
+## M8 interruptible animation benchmarks
+
+`cargo xtask bench --m8` runs three window-free workloads. Each metric is the median of three Divan medians. The report is written to `target/xtask/bench-m8-results.json`. [Workload source](../../benches/m8.rs)
+
+| Metric | Timed operation | Samples × iterations per round |
+| --- | --- | --- |
+| `m8/interrupted_motion_256` | Sample 256 moving spring or easing tracks, retargeting every fourth track before sampling it. | 100 × 64 |
+| `m8/mixed_timeline_64` | Sample a nested schedule of 64 clips with parallel, sequential and staggered start times. | 100 × 256 |
+| `m8/composite_subtrees_64` | Change transform and opacity on 64 laid-out subtrees and prepare an updated Scene. The fixture checks that layout, content paint and full Scene builds stay constant. | 100 × 32 |
+
+The owner's confirmed `--m8 --record` records these three metrics. The full benchmark includes the same workloads. Motion Lab separately checks idle frame counts after motion finishes. Its native smoke also reports process CPU time over the measured quiet interval. [Motion Lab verification](../plans/m8-interruptible-animation.md)
+
+## M9 desktop integration benchmarks
+
+`cargo xtask bench --m9` measures two CPU workloads on two live headless
+windows. The backend keeps both windows in memory and uses a virtual clock.
+Endpoint creation, initial resize acknowledgments, menu installation, and
+construction of file-panel commands and paths happen outside timing.
+[Benchmark source](../../benches/m9.rs)
+
+| Metric | Timed operation | Samples × iterations per round |
+| --- | --- | --- |
+| `m9/menu_activation_to_endpoint` | Activate the same enabled menu item ID on alternating windows and read the event from the target endpoint. | 100 × 128 |
+| `m9/file_panel_round_trip_pair` | Dispatch a folder request and a multiple-file request with the same ID on different windows, complete them in reverse order, and read both replies. Each iteration measures the pair. | 100 × 64 |
+
+Before sampling, each workload verifies the destination and event payload.
+File-panel request traces are drained between samples. The scoped check uses
+the median of three Divan medians and writes `target/xtask/bench-m9-results.json`,
+with raw rounds in `target/xtask/bench-m9-1.log` through `bench-m9-3.log`.
+Full `cargo xtask bench` discovers the same target and includes both metrics
+in its report for archived campaigns. `--m9 --record` updates only the two M9
+baseline entries and requires human confirmation.
+
 ## Recording and updating
 
 ### Publishing measurements in the READMEs
@@ -189,7 +222,7 @@ baseline updates still use the separate human-confirmed `bench --record` workflo
 ### Updating the regression baseline
 
 1. Close heavy workloads and confirm the current code and benchmark inputs are as intended.
-2. After human confirmation, use `cargo xtask bench --record` for the full suite or add `--m2`, `--m3` or `--m4` to record only that milestone. Review and commit the approved changes to `perf/baselines/<machine-id>.json`. Default bench and verify never write baselines.
+2. After human confirmation, use `cargo xtask bench --record` for the full suite or select the approved milestone scope, such as `cargo xtask bench --m8 --record`. Review the resulting entries in `perf/baselines/<machine-id>.json` before committing. Default comparisons and verification read the recorded baseline.
 3. Immediately repeat the comparison for the same scope to confirm reproducibility. Investigate code and environment on regression. Do not repeatedly record to hide failures.
 4. Full recording preserves each metric's `regression_percent` (default 10, individually configurable from 0–100), except the fixed 15% pixel margin, while updating values, machine description, and recording time. Scoped recording updates the selected milestone's values and preserves the existing machine description, recording time, thresholds, and other entries. A first scoped recording creates the machine baseline with the selected values and pending hard-target entries. Full comparison requires baselines for all full-suite measurements. Missing measurements within the selected scope also fail in recording mode. Deleting or renaming metrics requires human review of baseline changes.
 
@@ -254,7 +287,7 @@ actual displayed FPS and P95 display gap with physical size, scale and
 sample duration. This is a standalone diagnostic. The `xtask bench` gates
 above use the M1 pointer and idle workloads.
 
-The hosting layer has a process-lifetime delegate returning nil for window. This bypasses wgpu-hal 30.0.2's metal/surface.rs hosting_window/acquire_texture occlusion check (gfx-rs/wgpu#8309), which misclassifies visibly rendering fullscreen windows on the tested macOS 27.2 process. Truly occluded nextDrawable may block until its timeout; nil becomes wgpu Timeout, FrameOutcome::Skipped, and a retained pending frame retried by core. The existing skipped-frame tests exercise that retry path.
+The native surface owner retains the hosting layer's weak delegate, which returns nil for window. This bypasses wgpu-hal 30.0.2's metal/surface.rs hosting_window/acquire_texture occlusion check (gfx-rs/wgpu#8309), which misclassifies visibly rendering fullscreen windows on the tested macOS 27.2 process. The renderer restores the layer's drawable timeout after wgpu configuration. On an occluded layer, a nil drawable becomes wgpu Timeout, then FrameOutcome::Skipped, and core retries the pending frame. [Surface ownership](../adr/0048-reclaimable-native-surface-handles.md)
 
 Fullscreen input-to-pixel latency baselines remain deferred to M10. The example's
 `--fullscreen-check` now exercises sustained input in windowed, fullscreen and

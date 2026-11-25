@@ -224,6 +224,7 @@ fn resize_token_waits_for_a_presented_retry() {
                 frame_policies: vec![FramePolicy::OnDemand],
                 native_surface: false,
                 system_preferences: vec![],
+                desktop: Default::default(),
             }
         }
         fn now(&self) -> Duration {

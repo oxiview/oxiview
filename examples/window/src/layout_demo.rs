@@ -6,7 +6,9 @@ use oxiview_core::{
     Application, FrameTiming, LatencyRecord, NodeId, PaintedScene, PointerEventKind, Scheduler,
     UiCommands, UiError, UiPointerEvent, UiTree,
 };
-use oxiview_platform::{PhysicalSize, PointerButton, WindowAttributes, WindowEvent, WindowWaker};
+use oxiview_platform::{
+    PhysicalSize, PointerButton, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
+};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, Clip, NodeKind, Primitive};
 use oxiview_style::{
@@ -856,6 +858,14 @@ fn application_error(error: impl std::fmt::Display) -> oxiview_core::Error {
     oxiview_core::Error::Application(error.to_string())
 }
 impl Application for LayoutDemo {
+    fn initialize_preferences(
+        &mut self,
+        preferences: SystemPreferences,
+    ) -> Result<(), oxiview_core::Error> {
+        self.tree.set_system_preferences(preferences)?;
+        Ok(())
+    }
+
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -865,6 +875,7 @@ impl Application for LayoutDemo {
         if self.input(event)? {
             scheduler.invalidate();
         }
+        scheduler.set_ui_frame_demand(self.tree.frame_demand());
         Ok(())
     }
     fn paint(

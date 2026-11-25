@@ -147,6 +147,12 @@ _Avoid_: selector, CSS rule
 An additional style override for a node's interaction state, such as hover, pressed, focused, or disabled.
 _Avoid_: pseudo-class
 
+**Motion sample**:
+The position, velocity and running state of an animated value at a supplied timestamp.
+
+**Timeline**:
+A schedule of animation clips with parallel, sequential or staggered start times.
+
 **Layout protocol**:
 The framework-defined interface for node measurement and positioning, implemented by specific layout algorithms.
 _Avoid_: layout engine (reserved for a specific implementation)
@@ -222,7 +228,7 @@ A painting unit that can update independently and then compose with other layers
 _Avoid_: Layer (without qualification), surface
 
 **Native surface handle**:
-An owned framework description of a native presentation object passed from a platform adapter to a rendering adapter. It owns the representation, not the native object's storage.
+A cloneable owning reference to a native presentation object passed from a platform adapter to a rendering adapter.
 
 **Native child view**:
 A native system view embedded in a framework window, always above self-drawn content.

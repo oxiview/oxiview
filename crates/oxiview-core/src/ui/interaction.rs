@@ -38,7 +38,7 @@ pub(super) struct Interaction {
     pub(super) armed: Option<ArmedActivation>,
     pub(super) keyboard: KeyboardState,
     active: bool,
-    visible: bool,
+    pub(super) visible: bool,
 }
 
 impl Default for Interaction {

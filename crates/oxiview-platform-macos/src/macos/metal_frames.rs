@@ -4,7 +4,7 @@ use objc2_metal::MTLDrawable;
 use objc2_quartz_core::{
     CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate, CAMetalDrawable,
 };
-use std::any::Any;
+use std::{any::Any, mem::ManuallyDrop};
 
 /// One pass through the window thread for a drawable supplied by Core Animation.
 pub struct MetalDrawable {
@@ -89,7 +89,7 @@ impl MetalDrawable {
     /// Borrows the retained display-link resource for the compatible renderer.
     /// The adapter downcasts it using the same pinned native bindings.
     pub fn resource(&self) -> &dyn Any {
-        &self.offered.raw
+        &*self.offered.raw
     }
 
     /// Returns whether this frame belongs to the current layer configuration
@@ -117,7 +117,7 @@ impl MetalDrawable {
             if self.offered.feedback.diagnostics.load(Ordering::Relaxed) {
                 presentation_probe::track(
                     &self.offered.feedback,
-                    ProtocolObject::from_ref(&*self.offered.raw),
+                    ProtocolObject::from_ref(&**self.offered.raw),
                     self.offered.slot,
                     false,
                 );
@@ -185,7 +185,7 @@ impl Mailbox {
 }
 
 struct Offered {
-    raw: Retained<ProtocolObject<dyn CAMetalDrawable>>,
+    raw: ManuallyDrop<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
     deadline: f64,
     slot: Duration,
     interval: Duration,
@@ -198,6 +198,18 @@ struct Offered {
 // and presentation on that thread. No AppKit object is transferred, and this
 // wrapper does not confer Sync on the drawable.
 unsafe impl Send for Offered {}
+
+impl Drop for Offered {
+    fn drop(&mut self) {
+        // A drawable's final release can autorelease its CAMetalLayer. The
+        // Rust window thread may discard it without an AppKit event pool.
+        autoreleasepool(|_| {
+            // SAFETY: Every Offered starts with one retain of its raw drawable.
+            // This is its only destructor, and the retain is never moved out.
+            unsafe { ManuallyDrop::drop(&mut self.raw) };
+        });
+    }
+}
 
 /// Per-window, single-slot handoff from the display-link delegate to the renderer.
 #[derive(Clone, Default)]
@@ -265,13 +277,17 @@ impl MetalFrames {
     }
 
     pub(super) fn detach(&self) {
-        if let Ok(mut state) = self.0.lock()
-            && state.active
-        {
+        // A submission callback can unwind while it holds the lock. Cleanup
+        // still owns the pending drawable, even though frame use stays poisoned.
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.active {
             state.active = false;
             state.epoch = state.epoch.wrapping_add(1);
-            state.pending = None;
         }
+        state.pending = None;
     }
 
     pub(super) fn drain(&self) -> Vec<MetalTiming> {
@@ -366,7 +382,7 @@ impl MetalFrames {
             return;
         }
         state.pending = Some(Offered {
-            raw,
+            raw: ManuallyDrop::new(raw),
             deadline,
             slot,
             interval,
@@ -452,6 +468,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn discarding_a_display_link_drawable_releases_its_layer_on_a_rust_thread()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (weak_layer, handle, offered) = autoreleasepool(|_| {
+            let device =
+                objc2_metal::MTLCreateSystemDefaultDevice().ok_or("missing Metal device")?;
+            let (layer, handle) =
+                presentation_probe::layer(Arc::new(presentation_probe::Feedback::default()))?;
+            CATransaction::begin();
+            layer.setDevice(Some(&device));
+            layer.setDrawableSize(NSSize::new(16.0, 16.0));
+            CATransaction::commit();
+            let weak_layer = objc2::rc::Weak::from_retained(&layer);
+            let raw = layer.nextDrawable().ok_or("detached layer drawable")?;
+            let offered = Offered {
+                raw: ManuallyDrop::new(raw),
+                deadline: 0.0,
+                slot: Duration::ZERO,
+                interval: Duration::ZERO,
+                sample: None,
+                feedback: Arc::new(presentation_probe::Feedback::default()),
+            };
+            Ok::<_, Box<dyn std::error::Error>>((weak_layer, handle, offered))
+        })?;
+        assert!(weak_layer.load().is_some());
+        std::thread::spawn(move || {
+            drop(offered);
+            drop(handle);
+        })
+        .join()
+        .map_err(|_| "drawable release worker panicked")?;
+        assert!(weak_layer.load().is_none());
+        Ok(())
+    }
+
+    #[test]
     fn unclaimed_drawable_waits_for_demand_and_never_overwrites_dispatched_frame()
     -> Result<(), Box<dyn std::error::Error>> {
         autoreleasepool(|_| {
@@ -472,7 +523,7 @@ mod tests {
                 let staged = state.can_stage(slot, deadline, now);
                 if staged {
                     state.pending = Some(Offered {
-                        raw: raw.clone(),
+                        raw: ManuallyDrop::new(raw.clone()),
                         deadline,
                         slot,
                         interval,
@@ -564,7 +615,7 @@ mod tests {
                 state.offered_at = Some(at);
                 state.awaiting_take = true;
                 state.pending = Some(Offered {
-                    raw,
+                    raw: ManuallyDrop::new(raw),
                     deadline,
                     slot: at,
                     interval: Duration::from_micros(8333),

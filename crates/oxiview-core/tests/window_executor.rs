@@ -5,11 +5,11 @@
 use oxiview_base::{NativeSurfaceHandle, Point, Size};
 use oxiview_core::{
     Application, Error, FrameTiming, PaintedScene, PointerEventKind, PresentationOutcome,
-    Presenter, Scheduler, UiTree, node, run_window,
+    Presenter, Scheduler, UiTree, WindowTask, WindowTurn, node, run_window,
 };
 use oxiview_platform::{
-    Capabilities, FramePolicy, KeyCode, PhysicalSize, PointerButton, ResizeToken, WindowEndpoint,
-    WindowEvent, WindowId, WindowWake, WindowWaker,
+    Capabilities, FramePolicy, KeyCode, PhysicalSize, PointerButton, ResizeToken,
+    SystemPreferences, WindowEndpoint, WindowEvent, WindowId, WindowWake, WindowWaker,
 };
 use oxiview_reactive::{ReactiveError, Signal, signal, spawn_local};
 use oxiview_style::{Length, Position, Style};
@@ -109,6 +109,7 @@ impl WindowEndpoint for Endpoint {
             frame_policies: vec![FramePolicy::OnDemand],
             native_surface: false,
             system_preferences: vec![],
+            desktop: Default::default(),
         }
     }
     fn now(&self) -> Duration {
@@ -119,14 +120,8 @@ impl WindowEndpoint for Endpoint {
     }
     fn wait_event(&mut self) -> Result<WindowEvent, oxiview_platform::Error> {
         loop {
-            {
-                let mut observed = self.observed.lock().unwrap();
-                if let Some(event) = observed.events.pop_front() {
-                    if matches!(event, WindowEvent::Wake) {
-                        observed.wake_pending = false;
-                    }
-                    return Ok(event);
-                }
+            if let Some(event) = self.poll_event()? {
+                return Ok(event);
             }
             match self
                 .script
@@ -146,7 +141,12 @@ impl WindowEndpoint for Endpoint {
         panic!("sleeping local tasks must not install polling deadlines")
     }
     fn poll_event(&mut self) -> Result<Option<WindowEvent>, oxiview_platform::Error> {
-        Ok(None)
+        let mut observed = self.observed.lock().unwrap();
+        let event = observed.events.pop_front();
+        if matches!(event, Some(WindowEvent::Wake)) {
+            observed.wake_pending = false;
+        }
+        Ok(event)
     }
     fn request_frame(&mut self) -> Result<(), oxiview_platform::Error> {
         let mut observed = self.observed.lock().unwrap();
@@ -244,6 +244,89 @@ fn resize() -> WindowEvent {
         refresh_interval: Duration::from_millis(16),
         token: ResizeToken::new(WindowId::new(1), 1),
     }
+}
+
+#[test]
+fn retained_frame_demand_stays_with_its_window_on_a_shared_thread() -> Result<(), Error> {
+    struct Retained(UiTree);
+
+    impl Application for Retained {
+        fn event(
+            &mut self,
+            event: &WindowEvent,
+            _: &mut Scheduler,
+            _: &WindowWaker,
+        ) -> Result<(), Error> {
+            if matches!(event, WindowEvent::PointerMoved { .. }) {
+                use oxiview_style::motion::{Easing, MotionSpec};
+                let root = self.0.root();
+                let mut target = self.0.style(root)?.clone();
+                target.opacity = 0.0;
+                self.0.transition_style(
+                    root,
+                    target,
+                    MotionSpec::Timed {
+                        duration: Duration::from_millis(20),
+                        easing: Easing::Linear,
+                    },
+                )?;
+            }
+            Ok(())
+        }
+
+        fn paint(
+            &mut self,
+            _: FrameTiming,
+            _: PhysicalSize,
+            scale: f64,
+        ) -> Result<PaintedScene, Error> {
+            Ok(self.0.paint(Size::new(200.0, 100.0), scale)?)
+        }
+    }
+
+    #[allow(clippy::panic)] // The test queues a single event for each expected turn.
+    fn progress(window: WindowTask<'_>) -> Result<WindowTask<'_>, Error> {
+        let WindowTurn::Progress(window) = window.poll()? else {
+            panic!("expected a window event");
+        };
+        Ok(window)
+    }
+
+    let start = || -> Result<_, Error> {
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        observed.lock().unwrap().events.push_back(resize());
+        let endpoint = Endpoint {
+            script: VecDeque::new(),
+            observed: Arc::clone(&observed),
+        };
+        let window = WindowTask::new(Box::new(endpoint), |_| {
+            Ok((
+                Box::new(Retained(UiTree::new()?)),
+                Box::new(Output(Arc::clone(&observed))),
+            ))
+        })?;
+        Ok((progress(window)?, observed))
+    };
+
+    let (first, first_events) = start()?;
+    let (peer, peer_events) = start()?;
+    first_events
+        .lock()
+        .unwrap()
+        .events
+        .push_back(WindowEvent::PointerMoved {
+            position: Point::new(1.0, 1.0),
+            timestamp: Duration::from_millis(16),
+        });
+    let first = progress(first)?;
+    assert!(matches!(
+        peer.poll()?,
+        WindowTurn::Idle { timeout: None, .. }
+    ));
+    let _first = progress(first)?;
+    assert_eq!(first_events.lock().unwrap().requests, 1);
+    assert_eq!(peer_events.lock().unwrap().requests, 0);
+    Ok(())
 }
 
 fn move_to(x: f64, millis: u64) -> Step {
@@ -503,6 +586,102 @@ fn window_automatically_runs_woken_tasks_and_disposes_node_and_window_tasks() {
 }
 
 #[test]
+fn interleaved_window_tasks_isolate_signals_and_local_work() -> Result<(), Error> {
+    #[derive(Clone, Default)]
+    struct ScopedApp {
+        observed: Arc<Mutex<Observed>>,
+        gate: Arc<Gate>,
+        value: Rc<Cell<Option<Signal<i32>>>>,
+    }
+    impl ScopedApp {
+        fn start(&self) -> Result<WindowTask<'static>, Error> {
+            self.send(WindowEvent::RedrawRequested);
+            let endpoint = Endpoint {
+                script: VecDeque::new(),
+                observed: Arc::clone(&self.observed),
+            };
+            WindowTask::new(Box::new(endpoint), |_| {
+                Ok((
+                    Box::new(self.clone()),
+                    Box::new(Output(Arc::clone(&self.observed))),
+                ))
+            })
+        }
+
+        fn send(&self, event: WindowEvent) {
+            self.observed.lock().unwrap().events.push_back(event);
+        }
+    }
+    impl Application for ScopedApp {
+        fn event(
+            &mut self,
+            event: &WindowEvent,
+            _: &mut Scheduler,
+            _: &WindowWaker,
+        ) -> Result<(), Error> {
+            if *event == WindowEvent::RedrawRequested {
+                let value = signal(0)?;
+                self.value.set(Some(value));
+                let gate = Arc::clone(&self.gate);
+                spawn_local(async move {
+                    WaitGate(gate).await;
+                    value.set(1)
+                })?;
+            }
+            Ok(())
+        }
+
+        #[allow(clippy::panic)] // The endpoint never receives a resize in this test.
+        fn paint(
+            &mut self,
+            _: FrameTiming,
+            _: PhysicalSize,
+            _: f64,
+        ) -> Result<PaintedScene, Error> {
+            panic!("a suspended window must not paint")
+        }
+    }
+
+    #[allow(clippy::panic)] // Every nonterminal turn in this script has a queued event.
+    fn advance(window: WindowTask<'_>) -> Result<WindowTask<'_>, Error> {
+        let WindowTurn::Progress(window) = window.poll()? else {
+            panic!("expected the window to process a queued event");
+        };
+        Ok(window)
+    }
+
+    let first = ScopedApp::default();
+    let peer = ScopedApp::default();
+    let first_window = first.start()?;
+    let peer_window = peer.start()?;
+    let first_window = advance(first_window)?;
+    let peer_window = advance(peer_window)?;
+    let first_value = first.value.get().unwrap();
+    let peer_value = peer.value.get().unwrap();
+
+    let first_window = advance(first_window)?;
+    assert_eq!(first.gate.polls.load(Ordering::Relaxed), 1);
+    assert_eq!(peer.gate.polls.load(Ordering::Relaxed), 0);
+    let peer_window = advance(peer_window)?;
+    assert_eq!(peer.gate.polls.load(Ordering::Relaxed), 1);
+
+    first.send(WindowEvent::Destroyed);
+    assert!(matches!(first_window.poll()?, WindowTurn::Finished));
+    assert_eq!(first_value.get(), Err(ReactiveError::Disposed));
+    assert_eq!(peer_value.get(), Ok(0));
+
+    peer.gate.open();
+    let peer_window = advance(peer_window)?;
+    assert_eq!(peer.gate.polls.load(Ordering::Relaxed), 2);
+    assert_eq!(peer_value.get(), Ok(1));
+
+    peer.send(WindowEvent::Destroyed);
+    assert!(matches!(peer_window.poll()?, WindowTurn::Finished));
+    assert_eq!(peer_value.get(), Err(ReactiveError::Disposed));
+    Ok(())
+}
+
+#[test]
 fn a_failed_local_task_uses_normal_window_error_cleanup() {
     let observed = Arc::new(Mutex::new(Observed::default()));
     let endpoint = Endpoint {
@@ -539,4 +718,94 @@ fn a_failed_local_task_uses_normal_window_error_cleanup() {
         observed.lock().unwrap().drops,
         vec!["presenter", "endpoint"]
     );
+}
+
+fn window_with_startup_task(
+    observed: &Arc<Mutex<Observed>>,
+    gate: &Arc<Gate>,
+    fail_preferences: bool,
+) -> Result<WindowTask<'static>, Error> {
+    struct StartupApp {
+        _probe: Probe,
+        fail_preferences: bool,
+    }
+    impl Application for StartupApp {
+        fn initialize_preferences(&mut self, _: SystemPreferences) -> Result<(), Error> {
+            if self.fail_preferences {
+                return Err(Error::Application("initial preferences failed".into()));
+            }
+            Ok(())
+        }
+        fn event(
+            &mut self,
+            _: &WindowEvent,
+            _: &mut Scheduler,
+            _: &WindowWaker,
+        ) -> Result<(), Error> {
+            Err(Error::Application("unexpected event".into()))
+        }
+        fn paint(
+            &mut self,
+            _: FrameTiming,
+            _: PhysicalSize,
+            _: f64,
+        ) -> Result<PaintedScene, Error> {
+            Err(Error::Application("unexpected paint".into()))
+        }
+    }
+
+    let endpoint = Endpoint {
+        script: VecDeque::new(),
+        observed: Arc::clone(observed),
+    };
+    WindowTask::new(Box::new(endpoint), |_| {
+        let task = Probe("task", Arc::clone(observed));
+        let gate = Arc::clone(gate);
+        spawn_local(async move {
+            WaitGate(gate).await;
+            drop(task);
+            Ok(())
+        })?;
+        Ok((
+            Box::new(StartupApp {
+                _probe: Probe("application", Arc::clone(observed)),
+                fail_preferences,
+            }),
+            Box::new(Output(Arc::clone(observed))),
+        ))
+    })
+}
+
+#[test]
+fn preference_initialization_error_cancels_factory_task_before_window_state_drops() {
+    let observed = Arc::new(Mutex::new(Observed::default()));
+    let gate = Arc::new(Gate::default());
+
+    let result = window_with_startup_task(&observed, &gate, true);
+    assert!(
+        matches!(result, Err(Error::Application(message)) if message == "initial preferences failed")
+    );
+    assert_eq!(gate.polls.load(Ordering::Relaxed), 0);
+    let observed = observed.lock().unwrap();
+    assert_eq!(observed.wakes, 1);
+    assert_eq!(
+        observed.drops,
+        ["task", "presenter", "application", "endpoint"]
+    );
+}
+
+#[test]
+fn dropping_initialized_window_before_running_cancels_its_pending_task() -> Result<(), Error> {
+    let observed = Arc::new(Mutex::new(Observed::default()));
+    let gate = Arc::new(Gate::default());
+
+    let window = window_with_startup_task(&observed, &gate, false)?;
+    assert_eq!(gate.polls.load(Ordering::Relaxed), 1);
+    assert!(observed.lock().unwrap().drops.is_empty());
+    drop(window);
+    assert_eq!(
+        observed.lock().unwrap().drops,
+        ["task", "application", "presenter", "endpoint"]
+    );
+    Ok(())
 }

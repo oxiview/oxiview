@@ -164,24 +164,35 @@ impl Driver {
         Ok(image.pixels()[..4].try_into()?)
     }
     fn settle(&mut self, config: Config) -> Result<()> {
-        if self.scheduler.schedule().request_frame && self.scheduler.frame() {
-            self.app.game.render(
-                PhysicalSize {
-                    width: config.width,
-                    height: config.height,
-                },
-                1.0,
-            )?;
-            self.scheduler.produced(
-                FrameTiming {
-                    kind: oxiview_core::FrameKind::Vsync,
-                    predicted_presentation_timestamp: self.now,
-                    refresh_interval: Duration::from_millis(16),
-                },
-                self.now,
-            );
+        let refresh_interval = Duration::from_millis(16);
+        for _ in 0..120 {
+            if !self.scheduler.schedule().request_frame {
+                return Ok(());
+            }
+            self.now += refresh_interval;
+            self.event(WindowEvent::Frame {
+                predicted_presentation_timestamp: self.now,
+                refresh_interval,
+            })?;
+            if self.scheduler.frame() {
+                self.app.game.render(
+                    PhysicalSize {
+                        width: config.width,
+                        height: config.height,
+                    },
+                    1.0,
+                )?;
+                self.scheduler.produced(
+                    FrameTiming {
+                        kind: oxiview_core::FrameKind::Vsync,
+                        predicted_presentation_timestamp: self.now,
+                        refresh_interval,
+                    },
+                    self.now,
+                );
+            }
         }
-        Ok(())
+        Err("Pending replay frames did not settle".into())
     }
 }
 

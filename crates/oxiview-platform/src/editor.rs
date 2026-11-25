@@ -2,6 +2,7 @@
 //! and platform adapters. Source file bytes and editor models stay on the
 //! application side of the port.
 
+use crate::DesktopRequest;
 use oxiview_base::Rect;
 use std::{ops::Range, time::Duration};
 
@@ -13,7 +14,10 @@ use std::{ops::Range, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextInputSession(pub u64);
 
-/// Identity allocated by the application for one outstanding desktop request.
+/// Identity allocated by the application for an outstanding request on a window.
+///
+/// Clipboard, file panel, and desktop replies use distinct identity namespaces.
+/// Use a fresh identity within each namespace to distinguish delayed replies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RequestId(pub u64);
 
@@ -304,6 +308,8 @@ pub enum PlatformCommand {
     Clipboard(ClipboardRequest),
     /// Show a single-file panel.
     FilePanel(FilePanelRequest),
+    /// Run a desktop service on behalf of this window.
+    Desktop(DesktopRequest),
     /// Close this window after the application resolved any outstanding intent.
     Close,
 }

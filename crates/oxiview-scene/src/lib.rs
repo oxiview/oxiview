@@ -10,12 +10,13 @@
 
 use oxiview_base::{Affine, Color, CornerRadii, Glyph, Point, Rect};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 
 pub use oxiview_base::{BezierPath, PathCommand, PixelSize, RgbaImage};
 
+mod arena;
 mod encoding;
 pub use encoding::{EncodedNode, EncodedScene, ResolvedClip};
 
@@ -90,6 +91,13 @@ pub enum NodeKind {
     Clip(Clip),
     /// Composite the entire group once with this opacity.
     Opacity(f64),
+    /// A retained transform and opacity group. Unit opacity passes through.
+    Composite {
+        /// Transform applied to the entire subtree.
+        transform: Affine,
+        /// Group opacity in the inclusive unit interval.
+        opacity: f64,
+    },
     /// Visit an existing subtree under a placement transform.
     Reference(NodeId, Affine),
 }
@@ -114,6 +122,9 @@ pub enum Error {
         /// Available positions end here, inclusively.
         len: usize,
     },
+    /// A proposed order must contain each of the current children once.
+    #[error("child order must contain each current child once")]
+    InvalidChildOrder,
     /// Ownership and reference edges would form a cycle.
     #[error("scene edit would create a cycle")]
     Cycle,
@@ -126,6 +137,9 @@ pub enum Error {
     /// Opacity must be finite and in range.
     #[error("opacity must lie in 0..=1")]
     InvalidOpacity,
+    /// All affine coefficients must be finite.
+    #[error("transform coefficients must be finite")]
+    InvalidTransform,
     /// Stroke widths must be finite and nonnegative.
     #[error("stroke width must be finite and nonnegative")]
     InvalidStrokeWidth,
@@ -138,24 +152,77 @@ pub enum Error {
 struct Node {
     kind: NodeKind,
     parent: Option<NodeId>,
-    children: Vec<NodeId>,
+    children: Children,
 }
 
+impl Node {
+    fn children(&self) -> &[NodeId] {
+        self.children.as_slice()
+    }
+}
+
+/// Most draw and scope nodes have at most one child. Store that case inline
+/// and share the larger lists across snapshots.
 #[derive(Clone, Debug, Default)]
-struct Forest {
-    nodes: BTreeMap<NodeId, Node>,
-    roots: Vec<NodeId>,
+enum Children {
+    #[default]
+    Empty,
+    One(NodeId),
+    Many(Arc<Vec<NodeId>>),
+}
+
+impl Children {
+    fn as_slice(&self) -> &[NodeId] {
+        match self {
+            Self::Empty => &[],
+            Self::One(id) => std::slice::from_ref(id),
+            Self::Many(ids) => ids,
+        }
+    }
+
+    fn insert(&mut self, index: usize, id: NodeId) {
+        match self {
+            Self::Empty => *self = Self::One(id),
+            Self::One(sibling) => {
+                let ids = if index == 0 {
+                    vec![id, *sibling]
+                } else {
+                    vec![*sibling, id]
+                };
+                *self = Self::Many(Arc::new(ids));
+            }
+            Self::Many(ids) => Arc::make_mut(ids).insert(index, id),
+        }
+    }
+
+    fn remove(&mut self, id: NodeId) {
+        match self {
+            Self::Empty => {}
+            Self::One(child) if *child == id => *self = Self::Empty,
+            Self::One(_) => {}
+            Self::Many(ids) => {
+                Arc::make_mut(ids).retain(|child| *child != id);
+                match ids.as_slice() {
+                    [] => *self = Self::Empty,
+                    [child] => *self = Self::One(*child),
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 /// An editable retained forest, including reusable subtree definitions.
 ///
 /// Equality compares ordered structure, content, and reference topology, ignoring
 /// allocated identity values and removed-node history. It does not compare pixels.
-/// Clones share the forest until an edit. Already published scenes keep their contents.
+/// Clones share nodes and child lists. Edits preserve already published scenes.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-    forest: Arc<Forest>,
+    nodes: arena::Arena,
+    roots: Children,
     next_id: u64,
+    references: usize,
 }
 
 impl Scene {
@@ -166,7 +233,7 @@ impl Scene {
 
     /// Returns roots in their ownership order.
     pub fn roots(&self) -> &[NodeId] {
-        &self.forest.roots
+        self.roots.as_slice()
     }
 
     /// Returns a node's content.
@@ -177,7 +244,7 @@ impl Scene {
     /// Returns ordered children, or roots when `parent` is `None`.
     pub fn children(&self, parent: Option<NodeId>) -> Result<&[NodeId], Error> {
         match parent {
-            Some(id) => Ok(&self.node(id)?.children),
+            Some(id) => Ok(self.node(id)?.children()),
             None => Ok(self.roots()),
         }
     }
@@ -206,12 +273,13 @@ impl Scene {
         }
         let id = NodeId(self.next_id);
         self.attach(parent, index, id)?;
-        Arc::make_mut(&mut self.forest).nodes.insert(
+        self.references += usize::from(matches!(kind, NodeKind::Reference(..)));
+        self.nodes.insert(
             id,
             Node {
                 kind,
                 parent,
-                children: Vec::new(),
+                children: Children::Empty,
             },
         );
         self.next_id = next;
@@ -220,12 +288,17 @@ impl Scene {
 
     /// Replaces content while preserving identity, parent, and children.
     pub fn replace(&mut self, id: NodeId, kind: NodeKind) -> Result<(), Error> {
-        self.node(id)?;
-        self.validate_kind(&kind)?;
+        if let Err(error) = self.validate_kind(&kind) {
+            self.node(id)?;
+            return Err(error);
+        }
         if let NodeKind::Reference(target, _) = &kind {
+            self.node(id)?;
             self.validate_edge(id, *target)?;
         }
-        self.node_mut(id)?.kind = kind;
+        let is_reference = matches!(kind, NodeKind::Reference(..));
+        let was_reference = self.nodes.replace_kind(id, kind)?;
+        self.references = self.references - usize::from(was_reference) + usize::from(is_reference);
         Ok(())
     }
 
@@ -254,6 +327,30 @@ impl Scene {
         Ok(())
     }
 
+    /// Changes only the order of an existing child list, preserving all node
+    /// identities and edges. A parent of `None` reorders the roots.
+    pub fn reorder_children(
+        &mut self,
+        parent: Option<NodeId>,
+        order: Vec<NodeId>,
+    ) -> Result<(), Error> {
+        let children = self.children(parent)?;
+        if children == order {
+            return Ok(());
+        }
+        let mut seen = HashSet::with_capacity(order.len());
+        if children.len() != order.len()
+            || order.iter().any(|&id| {
+                !seen.insert(id) || self.node(id).map_or(true, |node| node.parent != parent)
+            })
+        {
+            return Err(Error::InvalidChildOrder);
+        }
+        // With zero or one child, any valid order equals the current order.
+        *self.children_mut(parent)? = Children::Many(Arc::new(order));
+        Ok(())
+    }
+
     /// Removes the ownership subtree, but not referenced definitions.
     /// Fails atomically if any surviving node references a removed node.
     pub fn remove(&mut self, id: NodeId) -> Result<(), Error> {
@@ -262,52 +359,54 @@ impl Scene {
         let mut stack = vec![id];
         while let Some(current) = stack.pop() {
             removed.insert(current);
-            stack.extend(&self.node(current)?.children);
+            stack.extend(self.node(current)?.children());
         }
-        for (key, node) in &self.forest.nodes {
-            if !removed.contains(key)
-                && let NodeKind::Reference(target, _) = node.kind
-                && removed.contains(&target)
-            {
-                return Err(Error::SubtreeReferenced(target));
+        if self.references != 0 {
+            let mut survivors = self.roots().to_vec();
+            while let Some(current) = survivors.pop() {
+                if !removed.contains(&current) {
+                    let node = self.node(current)?;
+                    if let NodeKind::Reference(target, _) = node.kind
+                        && removed.contains(&target)
+                    {
+                        return Err(Error::SubtreeReferenced(target));
+                    }
+                    survivors.extend(node.children().iter().copied());
+                }
             }
         }
         self.detach(id)?;
-        Arc::make_mut(&mut self.forest)
-            .nodes
-            .retain(|key, _| !removed.contains(key));
+        for id in removed {
+            self.references -= usize::from(matches!(self.node(id)?.kind, NodeKind::Reference(..)));
+            self.nodes.remove(id);
+        }
         Ok(())
     }
 
     fn node(&self, id: NodeId) -> Result<&Node, Error> {
-        self.forest.nodes.get(&id).ok_or(Error::MissingNode(id))
+        self.nodes.get(id).ok_or(Error::MissingNode(id))
     }
     fn node_mut(&mut self, id: NodeId) -> Result<&mut Node, Error> {
-        Arc::make_mut(&mut self.forest)
-            .nodes
-            .get_mut(&id)
-            .ok_or(Error::MissingNode(id))
+        self.nodes.get_mut(id).ok_or(Error::MissingNode(id))
     }
-    fn children_mut(&mut self, parent: Option<NodeId>) -> Result<&mut Vec<NodeId>, Error> {
+    fn children_mut(&mut self, parent: Option<NodeId>) -> Result<&mut Children, Error> {
         match parent {
             Some(id) => Ok(&mut self.node_mut(id)?.children),
-            None => Ok(&mut Arc::make_mut(&mut self.forest).roots),
+            None => Ok(&mut self.roots),
         }
     }
     fn attach(&mut self, parent: Option<NodeId>, index: usize, id: NodeId) -> Result<(), Error> {
         let children = self.children_mut(parent)?;
-        if index > children.len() {
-            return Err(Error::ChildIndex {
-                index,
-                len: children.len(),
-            });
+        let len = children.as_slice().len();
+        if index > len {
+            return Err(Error::ChildIndex { index, len });
         }
         children.insert(index, id);
         Ok(())
     }
     fn detach(&mut self, id: NodeId) -> Result<(), Error> {
         let parent = self.node(id)?.parent;
-        self.children_mut(parent)?.retain(|child| *child != id);
+        self.children_mut(parent)?.remove(id);
         Ok(())
     }
     fn validate_kind(&self, kind: &NodeKind) -> Result<(), Error> {
@@ -315,8 +414,15 @@ impl Scene {
             NodeKind::Reference(id, _) => {
                 self.node(*id)?;
             }
-            NodeKind::Opacity(value) if !(0.0..=1.0).contains(value) => {
+            NodeKind::Opacity(value) | NodeKind::Composite { opacity: value, .. }
+                if !(0.0..=1.0).contains(value) =>
+            {
                 return Err(Error::InvalidOpacity);
+            }
+            NodeKind::Composite { transform, .. }
+                if !transform.coefficients().into_iter().all(f64::is_finite) =>
+            {
+                return Err(Error::InvalidTransform);
             }
             NodeKind::Draw(primitive) => {
                 let brush = match primitive {
@@ -370,6 +476,16 @@ impl Scene {
     fn validate_edge(&self, source: NodeId, target: NodeId) -> Result<(), Error> {
         // The existing graph is acyclic. An added edge can only create a cycle
         // if its target already reaches its source through children/references.
+        if self.references == 0 {
+            let mut ancestor = Some(source);
+            while let Some(id) = ancestor {
+                if id == target {
+                    return Err(Error::Cycle);
+                }
+                ancestor = self.node(id)?.parent;
+            }
+            return Ok(());
+        }
         let mut visited = BTreeSet::new();
         let mut stack = vec![target];
         while let Some(current) = stack.pop() {
@@ -380,7 +496,7 @@ impl Scene {
                 continue;
             }
             let node = self.node(current)?;
-            stack.extend(&node.children);
+            stack.extend(node.children());
             if let NodeKind::Reference(target, _) = node.kind {
                 stack.push(target);
             }
@@ -391,9 +507,9 @@ impl Scene {
         let mut order = Vec::new();
         let mut stack: Vec<_> = self.roots().iter().rev().copied().collect();
         while let Some(id) = stack.pop() {
-            if let Some(node) = self.forest.nodes.get(&id) {
+            if let Some(node) = self.nodes.get(id) {
                 order.push(id);
-                stack.extend(node.children.iter().rev());
+                stack.extend(node.children().iter().rev());
             }
         }
         let ids: BTreeMap<_, _> = order
@@ -403,7 +519,7 @@ impl Scene {
             .collect();
         order
             .iter()
-            .filter_map(|id| self.forest.nodes.get(id))
+            .filter_map(|id| self.nodes.get(*id))
             .map(|node| {
                 let mut kind = node.kind.clone();
                 if let NodeKind::Reference(target, _) = &mut kind
@@ -411,7 +527,7 @@ impl Scene {
                 {
                     *target = *canonical;
                 }
-                (kind, node.children.len())
+                (kind, node.children().len())
             })
             .collect()
     }

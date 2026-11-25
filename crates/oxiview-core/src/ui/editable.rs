@@ -634,7 +634,12 @@ impl UiTree {
         }
         let geometry = editor.prepare_geometry(self.editor_viewport(id)?)?;
         let layout = editor.committed_layout(&geometry)?;
-        let caret = layout.hit_test(geometry.local(event.position));
+        let origin = self.bounds(id)?.origin();
+        let point = Point::new(
+            origin.x() + event.local_position.x(),
+            origin.y() + event.local_position.y(),
+        );
+        let caret = layout.hit_test(geometry.local(point));
         let anchor = match event.kind {
             PointerEventKind::Down => {
                 editor.drag_anchor.set(Some(caret));

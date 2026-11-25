@@ -28,7 +28,7 @@ Language: **English**
 | [0022](0022-foundation-libraries.md) | Foundation library choices | Engineering |
 | [0023](0023-agent-conventions-dual-harness.md) | Agent conventions: one canonical source for Claude Code and Codex | Engineering |
 | [0024](0024-project-name-oxiview.md) | Project name: oxiview | Engineering |
-| [0025](0025-owned-native-surface-handle.md) | Owned native surface handle and one unsafe constructor declaration in oxiview-base | 2 Platform abstraction |
+| [0025](0025-owned-native-surface-handle.md) | Owned native surface handle and one unsafe constructor declaration in oxiview-base (superseded by [0048](0048-reclaimable-native-surface-handles.md)) | 2 Platform abstraction |
 | [0026](0026-m1-native-latency-gates.md) | M1 native latency gates: one-interval submission and actual presentation within a human-recorded baseline margin | Performance |
 | [0027](0027-z-index-stacking-contexts.md) | Z-index: CSS stacking contexts for supported typed properties | 7 Styling and themes / 11 Rendering |
 | [0028](0028-pointer-capture-ownership-and-lifecycle.md) | Pointer capture: explicit ownership, lifecycle, and hover | 10 IME and input |
@@ -51,3 +51,6 @@ Language: **English**
 | [0045](0045-nested-scroll-distance.md) | Pass unused scroll distance to enclosing viewports | 8 Layout / 10 IME and input |
 | [0046](0046-native-scroll-cadence-and-hitches.md) | Measure native scrolling by visible updates and hitch time | 1 Goals and non-goals / 11 Rendering |
 | [0047](0047-present-display-link-drawables.md) | Present the display link's drawable from its final render command | 3 Frame scheduling / 11 Rendering |
+| [0048](0048-reclaimable-native-surface-handles.md) | Reclaim native surface resources after the last owner releases them | 2 Platform abstraction / 11 Rendering |
+| [0049](0049-route-desktop-services-through-the-window-endpoint.md) | Route desktop service requests and completions through their window endpoint | 2 Platform abstraction / 16 Native integration |
+| [0050](0050-sample-motion-in-the-retained-tree.md) | Sample motion in the retained tree and share presentation geometry with input | 3 Frame scheduling / 11 Rendering / 14 Animation |

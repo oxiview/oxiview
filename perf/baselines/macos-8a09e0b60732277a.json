@@ -250,6 +250,41 @@
       "direction": "lower",
       "regression_percent": 10.0,
       "target": null
+    },
+    "m9/file_panel_round_trip_pair": {
+      "value": 341.5,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m9/menu_activation_to_endpoint": {
+      "value": 74.57,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m8/composite_subtrees_64": {
+      "value": 6249.0,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m8/interrupted_motion_256": {
+      "value": 21170.0,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m8/mixed_timeline_64": {
+      "value": 197.0,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
     }
   }
 }

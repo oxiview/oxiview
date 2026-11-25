@@ -1,8 +1,12 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Owned native surface handle with one unsafe constructor in oxiview-base
+
+## Status
+
+Superseded by [ADR-0048](0048-reclaimable-native-surface-handles.md).
 
 Place the owned `NativeSurfaceHandle` and non-exhaustive `NativeSurfaceKind` in `oxiview-base`. M1 supports only a macOS `CAMetalLayer`. A private `NonZeroUsize` address makes the value `Send + Sync + Copy` without unsafe implementations. Safe accessors expose its kind and address, not a third-party type. Owned means the framework owns the representation; copying it does not retain the native object.
 

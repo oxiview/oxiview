@@ -423,7 +423,7 @@ impl Application for ViewerApp {
         if let Some(deadline) = caret_deadline {
             scheduler.request_at(deadline);
         }
-        scheduler.set_scroll_animation_active(self.tree.scroll_animation_active());
+        scheduler.set_ui_frame_demand(self.tree.frame_demand());
         if self.drag_can_scroll()? {
             let interval = match event {
                 WindowEvent::Frame {

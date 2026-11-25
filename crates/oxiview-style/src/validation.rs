@@ -126,9 +126,19 @@ impl LayoutStyle {
 }
 
 impl crate::Style {
-    /// Validates layout and painting properties without changing this style.
+    /// Validates layout, painting, and compositing properties without changing this style.
     pub fn validate(&self) -> Result<(), StyleError> {
         self.layout.validate()?;
+        if !self
+            .transform
+            .coefficients()
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return Err(StyleError {
+                property: "transform",
+            });
+        }
         if !self.opacity.is_finite() || !(0.0..=1.0).contains(&self.opacity) {
             return Err(StyleError {
                 property: "opacity",
@@ -157,6 +167,36 @@ impl crate::Style {
 #[cfg(test)]
 mod tests {
     use crate::*;
+
+    #[test]
+    fn style_and_patch_require_finite_transform_coefficients() {
+        let singular = Affine::new([0.0, 0.0, 0.0, 1.0, 0.0, -2.0]);
+        let mut style = Style {
+            transform: singular,
+            ..Style::default()
+        };
+        let mut patch = StylePatch {
+            transform: Some(singular),
+            ..StylePatch::default()
+        };
+        assert_eq!(style.validate(), Ok(()));
+        assert_eq!(patch.validate(), Ok(()));
+
+        for index in 0..6 {
+            for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                let mut coefficients = Affine::IDENTITY.coefficients();
+                coefficients[index] = value;
+                style.transform = Affine::new(coefficients);
+                patch.transform = Some(style.transform);
+                let error = Err(StyleError {
+                    property: "transform",
+                });
+                assert_eq!(style.validate(), error);
+                assert_eq!(patch.validate(), error);
+            }
+        }
+    }
+
     #[test]
     fn rejects_nonfinite_and_negative_interior_values() {
         let mut style = Style::default();

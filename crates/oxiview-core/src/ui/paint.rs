@@ -1,10 +1,12 @@
-use super::{Node, NodeId, UiError, UiTree, editable::EditorDraws};
+use super::{
+    MAX_DEPTH, Node, NodeId, UiError, UiTree, composition::place_transform, editable::EditorDraws,
+};
 use crate::PaintedScene;
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_scene::{Brush, Clip, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
 use oxiview_style::{Display, FocusRing, Position};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 struct PaintItem {
     id: NodeId,
@@ -14,8 +16,7 @@ struct PaintItem {
     ordinal: usize,
 }
 
-// The node owns its prepared drawing. Stacking and ancestor scopes are resolved
-// for each new Scene, since a descendant may paint outside its parent's context.
+// Prepared drawing is independent of its placement in the stacking order.
 pub(super) struct NodePainting {
     rect: Rect,
     text_key: Option<(LayoutBox, f64)>,
@@ -41,8 +42,24 @@ struct ContentPainting {
 struct PaintFrame {
     scene: Scene,
     prepared: Vec<(NodeId, Box<NodePainting>)>,
-    draws: HashMap<NodeId, DrawHandles>,
     editors: HashMap<NodeId, EditorDraws>,
+    groups: HashMap<NodeId, CompositeGroup>,
+}
+
+struct CompositeGroup {
+    placement: Placement,
+    ring: Option<Box<Placement>>,
+    draws: DrawHandles,
+    origin: Point,
+    own_draws: usize,
+    context: bool,
+}
+
+/// The payload keeps its Scene identity when it changes stacking context.
+struct Placement {
+    node: SceneNodeId,
+    clip_root: Option<SceneNodeId>,
+    scope: SceneNodeId,
 }
 
 #[derive(Default)]
@@ -50,7 +67,6 @@ struct DrawHandles {
     background: Option<SceneNodeId>,
     content_root: Option<SceneNodeId>,
     border: Option<SceneNodeId>,
-    focus_ring: Option<SceneNodeId>,
     custom: Vec<SceneNodeId>,
 }
 
@@ -67,9 +83,11 @@ pub(super) struct PaintCache {
     scene: Scene,
     root: SceneNodeId,
     scale: f64,
-    draws: HashMap<NodeId, DrawHandles>,
+    geometry_stale: bool,
     editors: HashMap<NodeId, EditorDraws>,
+    groups: HashMap<NodeId, CompositeGroup>,
     changes: HashMap<NodeId, DrawChanges>,
+    composites: HashSet<NodeId>,
 }
 
 impl PaintCache {
@@ -81,7 +99,10 @@ impl PaintCache {
     }
 
     fn update(&mut self, tree: &UiTree) -> Result<(), UiError> {
-        for (id, changes) in std::mem::take(&mut self.changes) {
+        if !self.composites.is_empty() {
+            self.update_composites(tree)?;
+        }
+        for (id, changes) in self.changes.drain() {
             if changes.editor
                 && let Some(draws) = self.editors.get_mut(&id)
                 && let Some(editor) = tree.editors.get(&id)
@@ -94,16 +115,127 @@ impl PaintCache {
                 )?;
             }
             // A suppressed node has no draws in the retained Scene.
-            if let Some(draws) = self.draws.get(&id) {
-                draws.replace(&mut self.scene, tree.node(id)?, changes)?;
+            if let Some(group) = self.groups.get(&id) {
+                group.draws.replace(
+                    &mut self.scene,
+                    tree.node(id)?,
+                    group.ring.as_ref().map(|ring| ring.node),
+                    changes,
+                )?;
             }
         }
         Ok(())
     }
+
+    fn update_composites(&mut self, tree: &UiTree) -> Result<(), UiError> {
+        let mut reflow = HashSet::new();
+        for id in self.composites.drain() {
+            let Some(group) = self.groups.get_mut(&id) else {
+                continue;
+            };
+            let node = tree.node(id)?;
+            let kind = composite_kind(node, group.origin);
+            if self.scene.content(group.placement.node)? != &kind {
+                self.scene.replace(group.placement.node, kind)?;
+            }
+            let context = id == tree.root || tree.stacking_context(node)?;
+            if group.context != context {
+                group.context = context;
+                if let Some(parent) = tree.enclosing_context(id)? {
+                    reflow.insert(parent);
+                }
+                if context {
+                    reflow.insert(id);
+                }
+            }
+        }
+        let mut orders = Vec::with_capacity(reflow.len());
+        for id in reflow {
+            orders.push(self.reflow_context(tree, id)?);
+        }
+        // Moving a placement between contexts can change both child lists.
+        // Publish each final order after all of these moves are complete.
+        for (scope, order) in orders {
+            self.scene.reorder_children(Some(scope), order)?;
+        }
+        Ok(())
+    }
+
+    fn reflow_context(
+        &mut self,
+        tree: &UiTree,
+        id: NodeId,
+    ) -> Result<(SceneNodeId, Vec<SceneNodeId>), UiError> {
+        let group = self.groups.get(&id).ok_or(UiError::StaleNode)?;
+        let scope = group.placement.node;
+        let mut order: Vec<_> = self
+            .scene
+            .children(Some(scope))?
+            .iter()
+            .take(group.own_draws)
+            .copied()
+            .collect();
+        let mut rings = Vec::new();
+        if group.ring.is_some() {
+            rings.push(id);
+        }
+        for item in tree.items(id)? {
+            let group = self.groups.get_mut(&item.id).ok_or(UiError::StaleNode)?;
+            order.push(
+                group
+                    .placement
+                    .move_to(tree, &mut self.scene, item.id, id, scope)?,
+            );
+            if !item.context && group.ring.is_some() {
+                rings.push(item.id);
+            }
+        }
+        for node in rings {
+            if let Some(ring) = self
+                .groups
+                .get_mut(&node)
+                .and_then(|group| group.ring.as_mut())
+            {
+                order.push(ring.move_to(tree, &mut self.scene, node, id, scope)?);
+            }
+        }
+        Ok((scope, order))
+    }
+}
+
+impl Placement {
+    fn move_to(
+        &mut self,
+        tree: &UiTree,
+        scene: &mut Scene,
+        id: NodeId,
+        context: NodeId,
+        parent: SceneNodeId,
+    ) -> Result<SceneNodeId, UiError> {
+        if self.scope == parent {
+            return Ok(self.clip_root.unwrap_or(self.node));
+        }
+        let index = scene.children(Some(parent))?.len();
+        let (scope, clip_root) = tree.ancestor_clips(scene, parent, index, id, Some(context))?;
+        let index = scene.children(Some(scope))?.len();
+        scene.reparent(self.node, Some(scope), index)?;
+        if let Some(old_clip) = self.clip_root {
+            scene.remove(old_clip)?;
+        }
+        self.clip_root = clip_root;
+        self.scope = parent;
+        Ok(clip_root.unwrap_or(self.node))
+    }
 }
 
 impl DrawHandles {
-    fn replace(&self, scene: &mut Scene, node: &Node, changes: DrawChanges) -> Result<(), UiError> {
+    fn replace(
+        &self,
+        scene: &mut Scene,
+        node: &Node,
+        ring: Option<SceneNodeId>,
+        changes: DrawChanges,
+    ) -> Result<(), UiError> {
         if let Some(painting) = &node.painting {
             if changes.background
                 && let Some((id, primitive)) = self
@@ -121,7 +253,7 @@ impl DrawHandles {
                 )?;
             }
             if changes.focus_ring
-                && let Some((id, primitive)) = self.focus_ring.zip(painting.focus_ring(node))
+                && let Some((id, primitive)) = ring.zip(painting.focus_ring(node))
             {
                 scene.replace(id, NodeKind::Draw(primitive))?;
             }
@@ -137,16 +269,31 @@ impl DrawHandles {
 }
 
 impl UiTree {
+    fn current_paint_cache(&self) -> Option<&PaintCache> {
+        self.paint_cache
+            .as_ref()
+            .filter(|cache| !cache.geometry_stale)
+    }
+
     /// Scene transform containing the glyphs and custom draws from the most
     /// recent paint of this node. Inspect it before changing the tree.
     pub fn painted_content_node(&self, id: NodeId) -> Option<SceneNodeId> {
-        self.paint_cache.as_ref()?.draws.get(&id)?.content_root
+        self.current_paint_cache()?
+            .groups
+            .get(&id)?
+            .draws
+            .content_root
     }
 
     /// Returns the logical rectangle actually emitted for a node's background.
     /// Inspect the snapshot from the most recent paint before changing the tree.
     pub fn painted_background_bounds(&self, snapshot: &PaintedScene, id: NodeId) -> Option<Rect> {
-        let draw = self.paint_cache.as_ref()?.draws.get(&id)?.background?;
+        let draw = self
+            .current_paint_cache()?
+            .groups
+            .get(&id)?
+            .draws
+            .background?;
         match snapshot.scene.content(draw).ok()? {
             NodeKind::Draw(Primitive::Fill(rect, _, _)) => Some(*rect),
             _ => None,
@@ -155,18 +302,41 @@ impl UiTree {
 
     /// Prepares a complete scene with one logical-to-physical root transform.
     /// Paint-only draw edits reuse the existing Scene structure.
+    /// Inside a window's paint callback, retained motion uses that frame's prediction.
     pub fn paint(&mut self, viewport: Size, scale: f64) -> Result<PaintedScene, UiError> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(UiError::InvalidViewport);
         }
-        self.layout(viewport)?;
-        if let Some(cache) = &self.paint_cache
+        let frame = self.frame_clock.paint_frame();
+        if let Some((_, timing)) = &frame {
+            self.advance_style_transitions(timing.predicted_presentation_timestamp)?;
+        }
+        if !self.layout_is_current(viewport) {
+            self.layout(viewport)?;
+        }
+        if let Some((_, timing)) = &frame
+            && timing.kind == crate::FrameKind::Vsync
+            && self.scroll_sample_due(timing.predicted_presentation_timestamp)
+        {
+            self.advance_scroll(timing.predicted_presentation_timestamp)?;
+        }
+        let scene = self.paint_scene(scale)?;
+        if let Some((window, _)) = frame {
+            self.register_painted_tree(&window);
+        }
+        Ok(scene)
+    }
+
+    fn paint_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {
+        if let Some(cache) = self.current_paint_cache()
             && cache.scale == scale
             && cache.changes.is_empty()
+            && cache.composites.is_empty()
         {
+            let scene = cache.snapshot();
             self.diagnostics.scene_cache_hits = self.diagnostics.scene_cache_hits.saturating_add(1);
-            self.paint_dirty = false;
-            return Ok(cache.snapshot());
+            self.set_paint_dirty(false);
+            return Ok(scene);
         }
         self.repaint(scale)
     }
@@ -174,27 +344,53 @@ impl UiTree {
     fn repaint(&mut self, scale: f64) -> Result<PaintedScene, UiError> {
         if let Some(mut cache) = self.paint_cache.take()
             && cache.scale == scale
+            && !cache.geometry_stale
         {
-            let changed_nodes = cache.changes.len();
-            let _span = tracing::info_span!("ui_paint_update", nodes = changed_nodes).entered();
+            let draw_changes = cache.changes.len();
+            let _span = tracing::info_span!(
+                "ui_paint_update",
+                draw_changes,
+                composite_changes = cache.composites.len()
+            )
+            .entered();
             // A failed replacement drops this cache. Earlier snapshots are
             // independent, and the next paint rebuilds from the live tree.
             cache.update(self)?;
-            self.diagnostics.record_scene_update(changed_nodes);
+            self.diagnostics.record_scene_update(draw_changes);
             let painted = cache.snapshot();
             self.paint_cache = Some(cache);
-            self.paint_dirty = false;
+            self.set_paint_dirty(false);
             return Ok(painted);
         }
-        self.paint_dirty = true;
+        self.set_paint_dirty(true);
         self.build_scene(scale)
     }
 
     pub(super) fn dirty_draws(&mut self, id: NodeId) -> Option<&mut DrawChanges> {
-        self.paint_dirty = true;
+        self.set_paint_dirty(true);
         self.paint_cache
             .as_mut()
+            .filter(|cache| !cache.geometry_stale)
             .map(|cache| cache.changes.entry(id).or_default())
+    }
+
+    pub(super) fn dirty_composite(&mut self, id: NodeId) {
+        if let Some(cache) = &mut self.paint_cache
+            && !cache.geometry_stale
+            && cache.groups.contains_key(&id)
+        {
+            cache.composites.insert(id);
+            self.set_paint_dirty(true);
+        }
+    }
+
+    pub(super) fn invalidate_paint_geometry(&mut self) {
+        // Layout can publish geometry without preparing a frame. Retire the
+        // old Scene when a subsequent paint can replace it.
+        if let Some(cache) = &mut self.paint_cache {
+            cache.geometry_stale = true;
+        }
+        self.set_paint_dirty(true);
     }
 
     fn build_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {
@@ -216,25 +412,31 @@ impl UiTree {
         let PaintFrame {
             scene,
             prepared,
-            draws,
             editors,
+            groups,
         } = frame;
         let painted_nodes = prepared.len();
         for (id, painting) in prepared {
-            self.node_mut(id)?.painting = Some(painting);
+            let node = self.node_mut(id)?;
+            node.painting = Some(painting);
+            if let Some(styles) = &mut node.theme {
+                styles.painted = true;
+            }
         }
         span.record("painted_nodes", painted_nodes);
         self.diagnostics
-            .record_scene_build(draws.len(), painted_nodes);
+            .record_scene_build(groups.len(), painted_nodes);
         self.paint_cache = Some(PaintCache {
             scene: scene.clone(),
             root,
             scale,
-            draws,
+            geometry_stale: false,
             editors,
+            groups,
             changes: HashMap::new(),
+            composites: HashSet::new(),
         });
-        self.paint_dirty = false;
+        self.set_paint_dirty(false);
         Ok(PaintedScene { scene, root })
     }
 
@@ -255,33 +457,84 @@ impl UiTree {
             if !node.style.hit_test {
                 continue;
             }
-            let rect = self.bounds(id)?;
-            if !rounded_contains(
-                rect,
-                normalized_radii(rect, node.style.border_radii),
-                position,
-            ) {
-                continue;
-            }
-            let mut clipped = false;
-            for ancestor in self
-                .path(id)?
-                .into_iter()
-                .filter(|ancestor| *ancestor != id)
-            {
-                if self.node(ancestor)?.clips_descendants() {
-                    let (clip, radii) = self.padding_clip(ancestor)?;
-                    if !rounded_contains(clip, radii, position) {
-                        clipped = true;
-                        break;
-                    }
+            if let Some((point, origin)) = self.inverse_hit_path(node, position, true, MAX_DEPTH)? {
+                let rect = Rect::from_origin_size(origin, node.layout.size);
+                if rounded_contains(rect, normalized_radii(rect, node.style.border_radii), point) {
+                    return Ok(Some(id));
                 }
-            }
-            if !clipped {
-                return Ok(Some(id));
             }
         }
         Ok(None)
+    }
+
+    /// Captured routes can still deliver input when a transform is singular.
+    /// In that case the border-box offset supplies coordinates for that delivery.
+    pub(super) fn pointer_local_position(
+        &self,
+        id: NodeId,
+        point: Point,
+    ) -> Result<Point, UiError> {
+        let (point, origin) =
+            match self.inverse_hit_path(self.node(id)?, point, false, MAX_DEPTH)? {
+                Some(mapped) => mapped,
+                None => (point, self.bounds(id)?.origin()),
+            };
+        Ok(Point::new(point.x() - origin.x(), point.y() - origin.y()))
+    }
+
+    fn inverse_hit_path(
+        &self,
+        node: &Node,
+        point: Point,
+        clip_ancestors: bool,
+        remaining_depth: usize,
+    ) -> Result<Option<(Point, Point)>, UiError> {
+        let location = node.layout.location;
+        let (mut point, origin) = if let Some(parent) = node.parent {
+            if remaining_depth <= 1 {
+                return Err(UiError::DepthLimit);
+            }
+            let parent = self.node(parent)?;
+            let Some((point, origin)) =
+                self.inverse_hit_path(parent, point, clip_ancestors, remaining_depth - 1)?
+            else {
+                return Ok(None);
+            };
+            if clip_ancestors && parent.clips_descendants() {
+                let rect = Rect::from_origin_size(origin, parent.layout.size);
+                let radii = normalized_radii(rect, parent.style.border_radii);
+                let (clip, radii) = padding_box(rect, radii, parent.style.layout.border_width);
+                if !rounded_contains(clip, radii, point) {
+                    return Ok(None);
+                }
+            }
+            let offset = parent
+                .scroll
+                .as_ref()
+                .map_or(Point::default(), |view| view.offset);
+            (
+                point,
+                Point::new(
+                    origin.x() - offset.x() + location.x(),
+                    origin.y() - offset.y() + location.y(),
+                ),
+            )
+        } else {
+            (point, location)
+        };
+        let transform = node.composite_transform();
+        if transform != &Affine::IDENTITY {
+            let Ok(inverse) = transform.inverse() else {
+                return Ok(None);
+            };
+            let local =
+                inverse.transform_point(Point::new(point.x() - origin.x(), point.y() - origin.y()));
+            point = Point::new(local.x() + origin.x(), local.y() + origin.y());
+            if !point.x().is_finite() || !point.y().is_finite() {
+                return Ok(None);
+            }
+        }
+        Ok(Some((point, origin)))
     }
 
     fn z_eligible(&self, node: &Node) -> Result<bool, UiError> {
@@ -296,6 +549,27 @@ impl UiTree {
         }
         Ok(false)
     }
+    fn effective_z_index(&self, node: &Node) -> Result<Option<i32>, UiError> {
+        match node.style.z_index {
+            Some(z) if self.z_eligible(node)? => Ok(Some(z)),
+            _ => Ok(None),
+        }
+    }
+
+    fn stacking_context(&self, node: &Node) -> Result<bool, UiError> {
+        Ok(node.is_composited() || self.effective_z_index(node)?.is_some())
+    }
+
+    fn enclosing_context(&self, id: NodeId) -> Result<Option<NodeId>, UiError> {
+        for ancestor in self.ancestors(id).skip(1) {
+            let ancestor = ancestor?;
+            if ancestor.id == self.root || self.stacking_context(ancestor)? {
+                return Ok(Some(ancestor.id));
+            }
+        }
+        Ok(None)
+    }
+
     fn items(&self, root: NodeId) -> Result<Vec<PaintItem>, UiError> {
         let mut items = Vec::new();
         let mut stack = Vec::new();
@@ -307,11 +581,8 @@ impl UiTree {
             if node.hidden || node.style.layout.display == Display::None {
                 continue;
             }
-            let z_index = match node.style.z_index {
-                Some(z) if self.z_eligible(node)? => Some(z),
-                _ => None,
-            };
-            let context = node.style.opacity < 1.0 || z_index.is_some();
+            let z_index = self.effective_z_index(node)?;
+            let context = node.is_composited() || z_index.is_some();
             let positioned = positioned_ancestor || node.style.layout.position != Position::Static;
             let z = z_index.unwrap_or(0);
             let phase = if context && z < 0 {
@@ -358,27 +629,17 @@ impl UiTree {
         clip_from: Option<NodeId>,
         scale: f64,
     ) -> Result<(), UiError> {
-        let mut scope = self.ancestor_clips(&mut frame.scene, parent, id, clip_from)?;
-        if self.node(id)?.style.opacity < 1.0 {
-            scope = append(
-                &mut frame.scene,
-                scope,
-                NodeKind::Opacity(self.node(id)?.style.opacity),
-            )?;
-        }
         let mut focus_rings = Vec::new();
-        self.paint_node(frame, scope, id, scale, &mut focus_rings)?;
+        let scope = self.paint_node(frame, parent, id, clip_from, scale, &mut focus_rings)?;
         for item in self.items(id)? {
             if item.context {
                 self.paint_context(frame, scope, item.id, Some(id), scale)?;
             } else {
-                let clipped = self.ancestor_clips(&mut frame.scene, scope, item.id, Some(id))?;
-                self.paint_node(frame, clipped, item.id, scale, &mut focus_rings)?;
+                self.paint_node(frame, scope, item.id, Some(id), scale, &mut focus_rings)?;
             }
         }
         for node in focus_rings {
-            let clipped = self.ancestor_clips(&mut frame.scene, scope, node, Some(id))?;
-            self.paint_focus_ring(frame, clipped, node)?;
+            self.paint_focus_ring(frame, scope, node, id)?;
         }
         Ok(())
     }
@@ -386,40 +647,74 @@ impl UiTree {
         &self,
         scene: &mut Scene,
         mut parent: SceneNodeId,
+        mut index: usize,
         id: NodeId,
         clip_from: Option<NodeId>,
-    ) -> Result<SceneNodeId, UiError> {
-        let mut active = clip_from.is_none();
-        for ancestor in self
-            .path(id)?
-            .into_iter()
-            .filter(|ancestor| *ancestor != id)
-        {
-            active |= clip_from == Some(ancestor);
-            if !active {
-                continue;
+    ) -> Result<(SceneNodeId, Option<SceneNodeId>), UiError> {
+        let Some(clip_from) = clip_from.filter(|&from| from != id) else {
+            return Ok((parent, None));
+        };
+        let mut ancestors = Vec::new();
+        for ancestor in self.ancestors(id).skip(1) {
+            let ancestor = ancestor?;
+            if ancestor.clips_descendants() {
+                ancestors.push(ancestor.id);
             }
-            if self.node(ancestor)?.clips_descendants() {
-                let (rect, radii) = self.padding_clip(ancestor)?;
-                parent = append(
-                    scene,
-                    parent,
-                    NodeKind::Clip(Clip::RoundedRect(rect, radii)),
-                )?;
+            if clip_from == ancestor.id {
+                break;
             }
         }
-        Ok(parent)
+        let mut clip_root = None;
+        for ancestor in ancestors.into_iter().rev() {
+            let (rect, radii) = self.padding_clip(ancestor)?;
+            parent = scene.insert(
+                Some(parent),
+                index,
+                NodeKind::Clip(Clip::RoundedRect(rect, radii)),
+            )?;
+            clip_root.get_or_insert(parent);
+            index = 0;
+        }
+        Ok((parent, clip_root))
     }
+
+    fn mount_placement(
+        &self,
+        scene: &mut Scene,
+        parent: SceneNodeId,
+        id: NodeId,
+        context: Option<NodeId>,
+        kind: NodeKind,
+    ) -> Result<Placement, UiError> {
+        let index = scene.children(Some(parent))?.len();
+        let (scope, clip_root) = self.ancestor_clips(scene, parent, index, id, context)?;
+        Ok(Placement {
+            node: append(scene, scope, kind)?,
+            clip_root,
+            scope: parent,
+        })
+    }
+
     fn paint_node(
         &self,
         frame: &mut PaintFrame,
         parent: SceneNodeId,
         id: NodeId,
+        context: Option<NodeId>,
         scale: f64,
         focus_rings: &mut Vec<NodeId>,
-    ) -> Result<(), UiError> {
+    ) -> Result<SceneNodeId, UiError> {
         let node = self.node(id)?;
         let rect = self.bounds(id)?;
+        let origin = rect.origin();
+        let placement = self.mount_placement(
+            &mut frame.scene,
+            parent,
+            id,
+            context,
+            composite_kind(node, origin),
+        )?;
+        let group = placement.node;
         // Absolute logical origin is part of rect. A fractional ancestor
         // translation can change device glyph phase even with a clean local box.
         let text_key = node.text.as_ref().map(|_| (node.layout, scale));
@@ -427,27 +722,37 @@ impl UiTree {
             && painting.rect == rect
             && painting.text_key == text_key
         {
-            painting.emit(&mut frame.scene, parent, node)?
+            painting.emit(&mut frame.scene, group, node)?
         } else {
             let painting = Box::new(NodePainting::prepare(node, rect, text_key)?);
-            let draws = painting.emit(&mut frame.scene, parent, node)?;
+            let draws = painting.emit(&mut frame.scene, group, node)?;
             frame.prepared.push((id, painting));
             draws
         };
-        frame.draws.insert(id, draws);
         if !self.editors.is_empty()
             && let Some(editor) = self.editors.get(&id)
         {
             let viewport = self.editor_viewport(id)?;
             frame.editors.insert(
                 id,
-                EditorDraws::mount(&mut frame.scene, parent, editor, viewport, scale)?,
+                EditorDraws::mount(&mut frame.scene, group, editor, viewport, scale)?,
             );
         }
         if node_focus_ring(node).is_some() {
             focus_rings.push(id);
         }
-        Ok(())
+        frame.groups.insert(
+            id,
+            CompositeGroup {
+                placement,
+                ring: None,
+                draws,
+                origin,
+                own_draws: frame.scene.children(Some(group))?.len(),
+                context: context.is_none() || self.stacking_context(node)?,
+            },
+        );
+        Ok(group)
     }
 
     fn paint_focus_ring(
@@ -455,15 +760,23 @@ impl UiTree {
         frame: &mut PaintFrame,
         parent: SceneNodeId,
         id: NodeId,
+        context: NodeId,
     ) -> Result<(), UiError> {
         let node = self.node(id)?;
         let rect = self.bounds(id)?;
         let radii = normalized_radii(rect, node.style.border_radii);
         if let Some(ring) =
             node_focus_ring(node).and_then(|ring| focus_ring_shape(rect, radii, ring))
-            && let Some(draws) = frame.draws.get_mut(&id)
+            && let Some(group) = frame.groups.get_mut(&id)
         {
-            draws.focus_ring = Some(append(&mut frame.scene, parent, NodeKind::Draw(ring))?);
+            let ring = self.mount_placement(
+                &mut frame.scene,
+                parent,
+                id,
+                Some(context),
+                NodeKind::Draw(ring),
+            )?;
+            group.ring = Some(Box::new(ring));
         }
         Ok(())
     }
@@ -472,6 +785,14 @@ impl UiTree {
         let rect = self.bounds(id)?;
         let radii = normalized_radii(rect, node.style.border_radii);
         Ok(padding_box(rect, radii, node.style.layout.border_width))
+    }
+}
+
+fn composite_kind(node: &Node, origin: Point) -> NodeKind {
+    let composite = node.composite();
+    NodeKind::Composite {
+        transform: place_transform(composite.transform, origin),
+        opacity: composite.opacity,
     }
 }
 
@@ -654,3 +975,7 @@ fn rounded_contains(rect: Rect, radii: CornerRadii, point: Point) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+#[path = "composition_tests.rs"]
+mod composition_tests;

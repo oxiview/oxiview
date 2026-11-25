@@ -239,8 +239,8 @@ fn cpu_repaint_reuses_clean_nodes_across_content_and_context_changes() {
         assert_eq!(updated, pixels(&mut new_tree.tree, scale));
         assert_eq!(tree.diagnostics().painted_nodes, before.painted_nodes + 3);
         assert_eq!(tree.diagnostics().layout_passes, before.layout_passes);
-        assert_eq!(tree.diagnostics().scene_builds, before.scene_builds + 6);
-        assert_eq!(tree.diagnostics().scene_updates, before.scene_updates);
+        assert_eq!(tree.diagnostics().scene_builds, before.scene_builds + 5);
+        assert_eq!(tree.diagnostics().scene_updates, before.scene_updates + 1);
     }
 }
 

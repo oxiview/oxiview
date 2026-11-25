@@ -20,7 +20,9 @@ pub use glyph::{Glyph, GlyphFont, GlyphKind};
 pub use image::{PixelSize, RgbaImage};
 pub use path::{BezierPath, PathCommand};
 pub use services::{Clock, ManualClock, ManualRng, ManualScheduler, Rng, Scheduler};
-pub use surface::{NativeSurfaceHandle, NativeSurfaceKind};
+pub use surface::{
+    NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind, NativeSurfaceLease,
+};
 
 /// Recoverable foundation failures, independent of implementation libraries.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

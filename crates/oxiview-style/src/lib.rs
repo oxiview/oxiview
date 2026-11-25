@@ -1,9 +1,10 @@
 //! Typed UI properties for the styling port. Values remain framework-owned.
 
+pub mod motion;
 mod patch;
 mod theme;
 mod types;
-use oxiview_base::{Color, CornerRadii};
+use oxiview_base::{Affine, Color, CornerRadii};
 pub use patch::{FocusRing, InteractionState, LayoutPatch, StateVariant, StylePatch};
 pub use theme::{AppearanceMode, Theme, ThemeEnvironment, ThemeError, ThemeStyle};
 pub use types::*;
@@ -29,6 +30,8 @@ pub struct Style {
     pub border_color: Color,
     /// Circular corner radii in clockwise order.
     pub border_radii: CornerRadii,
+    /// Local affine transform about the node's logical border-box origin.
+    pub transform: Affine,
     /// Group opacity between zero and one.
     pub opacity: f64,
     /// Optional stacking level; none is auto.
@@ -47,6 +50,7 @@ impl Default for Style {
             background: Color::from_rgba8(0, 0, 0, 0),
             border_color: Color::from_rgba8(0, 0, 0, 255),
             border_radii: CornerRadii::default(),
+            transform: Affine::IDENTITY,
             opacity: 1.0,
             z_index: None,
             overflow: Overflow::Visible,

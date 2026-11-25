@@ -1,6 +1,6 @@
 //! Guard the sole non-adapter unsafe declaration and the transferable handle.
 
-use oxiview_base::NativeSurfaceHandle;
+use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceLease};
 use std::{fs, path::Path};
 
 fn check_source(
@@ -63,6 +63,12 @@ fn base_has_only_the_surface_constructor_declaration() -> std::io::Result<()> {
 
 #[test]
 fn handle_is_transferable_without_native_access() {
-    fn require_traits<T: Send + Sync + Copy>() {}
-    require_traits::<NativeSurfaceHandle>();
+    fn transferable<T: Send + Sync>() {}
+    fn cloneable<T: Clone>() {}
+    struct Owner;
+    impl NativeSurfaceKeepAlive for Owner {}
+    transferable::<NativeSurfaceHandle>();
+    transferable::<NativeSurfaceLease>();
+    cloneable::<NativeSurfaceHandle>();
+    let _: std::sync::Arc<dyn NativeSurfaceKeepAlive> = std::sync::Arc::new(Owner);
 }

@@ -14,3 +14,11 @@ oxiview-base.workspace = true
 oxiview-platform.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+
+[[bench]]
+name = "m9"
+path = "../../benches/m9.rs"
+harness = false

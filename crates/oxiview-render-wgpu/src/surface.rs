@@ -1,11 +1,11 @@
 use crate::{Error, PixelSize, RenderContext, acquisition::Acquisition, device};
-use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKind};
+use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKind, NativeSurfaceLease};
 use oxiview_scene::{NodeId, Scene};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::task::Poll;
+use std::{mem::ManuallyDrop, ops::Deref, task::Poll};
 
 /// Result of a synchronous window-thread presentation attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,16 +37,67 @@ pub enum MetalFrameOutcome<'a> {
 /// synchronously inside the native resize transaction. The platform manages
 /// presentsWithTransaction and its bounded resize acknowledgement wait.
 pub struct WindowSurface {
-    acquisition: Option<Acquisition<wgpu::CurrentSurfaceTexture>>,
-    prepared: Option<wgpu::CurrentSurfaceTexture>,
+    // Field order joins the worker and releases pending textures and the wgpu
+    // surface before the lease lets another renderer use the layer.
+    acquisition: Option<Acquisition<AcquiredTexture>>,
+    prepared: Option<AcquiredTexture>,
+    surface: Arc<NativeSurface>,
+    configuration: Option<Configuration>,
     context: RenderContext,
-    handle: NativeSurfaceHandle,
-    surface: Arc<wgpu::Surface<'static>>,
     size: PixelSize,
     display_sync: bool,
     #[cfg(target_os = "macos")]
     metal_drawables: bool,
-    configuration: Option<Configuration>,
+    lease: NativeSurfaceLease,
+}
+
+fn with_surface_pool<T>(operation: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    {
+        objc2::rc::autoreleasepool(|_| operation())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        operation()
+    }
+}
+
+struct NativeSurface(ManuallyDrop<wgpu::Surface<'static>>);
+
+impl Deref for NativeSurface {
+    type Target = wgpu::Surface<'static>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for NativeSurface {
+    fn drop(&mut self) {
+        with_surface_pool(|| {
+            // SAFETY: The native surface stays initialized until this sole
+            // destructor runs. It may still own a texture after device loss.
+            unsafe { ManuallyDrop::drop(&mut self.0) };
+        });
+    }
+}
+
+struct AcquiredTexture(Option<wgpu::CurrentSurfaceTexture>);
+
+impl AcquiredTexture {
+    fn take(mut self) -> Option<wgpu::CurrentSurfaceTexture> {
+        self.0.take()
+    }
+}
+
+impl Drop for AcquiredTexture {
+    fn drop(&mut self) {
+        // A discarded Metal drawable can autorelease its layer. The result
+        // may be discarded on either Rust thread, which has no AppKit pool.
+        if let Some(texture) = self.0.take() {
+            with_surface_pool(|| drop(texture));
+        }
+    }
 }
 
 struct Configuration {
@@ -84,29 +135,23 @@ pub(crate) fn validate_kind(kind: NativeSurfaceKind, metal: bool) -> Result<(), 
     }
 }
 
-fn create(
-    instance: &wgpu::Instance,
-    handle: NativeSurfaceHandle,
-) -> Result<wgpu::Surface<'static>, Error> {
-    validate_kind(handle.kind(), cfg!(target_os = "macos"))?;
+fn create(instance: &wgpu::Instance, lease: &NativeSurfaceLease) -> Result<NativeSurface, Error> {
     #[cfg(target_os = "macos")]
     {
+        let handle = lease.handle();
         let pointer = std::ptr::with_exposed_provenance_mut(handle.address().get());
-        // SAFETY: NativeSurfaceHandle::from_macos_metal_layer's contract
-        // (ADR-0025) guarantees a live initialized CAMetalLayer, exposed pointer
-        // provenance, process-lifetime validity even for stale copies, attachment
-        // through destruction and surface release, synchronized native mutations,
-        // and off-main-thread creation/presentation including copied handles.
-        // We reconstruct only the validated Metal kind and retain the surface
-        // on its window thread; no extra lifetime obligations reach safe callers.
+        // SAFETY: This is the live CAMetalLayer with exposed provenance from
+        // the producing adapter. The lease outlives this surface and all its
+        // acquisition work, including across platform invalidation.
         unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(pointer))
         }
+        .map(|surface| NativeSurface(ManuallyDrop::new(surface)))
         .map_err(|e| Error::Surface(e.to_string()))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = instance;
+        let _ = (instance, lease);
         Err(Error::UnsupportedSurface)
     }
 }
@@ -124,18 +169,21 @@ pub(crate) fn validate_size(size: PixelSize, limit: u32) -> Result<bool, Error> 
 
 impl WindowSurface {
     pub(crate) fn new(context: RenderContext, handle: NativeSurfaceHandle) -> Result<Self, Error> {
+        validate_kind(handle.kind(), cfg!(target_os = "macos"))?;
+        let lease = handle
+            .try_acquire()
+            .ok_or_else(|| Error::Surface("native surface is closed or already in use".into()))?;
         let surface = {
             let process = context
                 .process
                 .lock()
                 .map_err(|e| Error::DeviceLost(e.to_string()))?;
-            create(&process.instance, handle)?
+            create(&process.instance, &lease)?
         };
         Ok(Self {
             acquisition: None,
             prepared: None,
             context,
-            handle,
             surface: Arc::new(surface),
             size: PixelSize {
                 width: 0,
@@ -145,6 +193,7 @@ impl WindowSurface {
             #[cfg(target_os = "macos")]
             metal_drawables: false,
             configuration: None,
+            lease,
         })
     }
 
@@ -152,11 +201,8 @@ impl WindowSurface {
     /// Invalid dimensions leave the previous size intact. GPU loss is recoverable
     /// through the shared context; the next use configures the replacement device.
     pub fn configure(&mut self, size: PixelSize, display_sync: bool) -> Result<(), Error> {
-        self.prepared.take();
-        if size.width == 0 || size.height == 0 {
-            if let Some(worker) = &mut self.acquisition {
-                worker.stop();
-            }
+        if size.width == 0 || size.height == 0 || !self.lease.handle().is_valid() {
+            self.stop_preparation();
             self.size = size;
             self.configuration = None;
             return Ok(());
@@ -164,6 +210,7 @@ impl WindowSurface {
         // wgpu requires all old surface textures to be released before
         // reconfiguration. Join outside the shared device lock. Metal's
         // acquisition timeout also applies when the old window is occluded.
+        self.prepared.take();
         self.acquisition.take();
         let mut process = self
             .context
@@ -175,7 +222,7 @@ impl WindowSurface {
             .gpu
             .as_mut()
             .ok_or_else(|| Error::DeviceLost("device unavailable".into()))?;
-        let config = configure(&self.surface, gpu, size, display_sync)?;
+        let config = configure(&self.surface, &self.lease, gpu, size, display_sync)?;
         #[cfg(target_os = "macos")]
         if self.metal_drawables {
             gpu.metal_blitter.warm_up(&gpu.device, config.format)?;
@@ -228,7 +275,11 @@ impl WindowSurface {
     ) -> Result<MetalFrameOutcome<'_>, Error> {
         use crate::metal_output::{MetalPresentation, MetalRenderEvent, Target, drawable_resource};
 
-        if self.size.width == 0 || self.size.height == 0 || !(checks.can_submit)() {
+        if !self.lease.handle().is_valid()
+            || self.size.width == 0
+            || self.size.height == 0
+            || !(checks.can_submit)()
+        {
             return Ok(MetalFrameOutcome::Skipped);
         }
         let Some(drawable) = drawable_resource(resource) else {
@@ -284,6 +335,10 @@ impl WindowSurface {
         &mut self,
         notify: impl FnOnce() + Send + 'static,
     ) -> Result<Poll<()>, Error> {
+        if !self.lease.handle().is_valid() {
+            self.stop_preparation();
+            return Ok(Poll::Ready(()));
+        }
         if self.prepared.is_some() {
             return Ok(Poll::Ready(()));
         }
@@ -314,7 +369,11 @@ impl WindowSurface {
         worker.start(
             move || {
                 let _span = tracing::trace_span!("drawable_acquisition").entered();
-                device::scoped(&device, &lost, || surface.get_current_texture())
+                with_surface_pool(|| {
+                    device::scoped(&device, &lost, || {
+                        AcquiredTexture(Some(surface.get_current_texture()))
+                    })
+                })
             },
             notify,
         )?;
@@ -323,18 +382,33 @@ impl WindowSurface {
 
     fn take_preparation(&mut self) -> Result<Option<wgpu::CurrentSurfaceTexture>, Error> {
         if let Some(acquired) = self.prepared.take() {
-            return Ok(Some(acquired));
+            return Ok(acquired.take());
         }
         if let Some(worker) = &mut self.acquisition {
-            return worker.take();
+            return Ok(worker.take()?.and_then(AcquiredTexture::take));
         }
         Ok(None)
+    }
+
+    fn stop_preparation(&mut self) {
+        self.prepared.take();
+        if let Some(worker) = &mut self.acquisition {
+            worker.stop();
+        }
     }
 
     /// Renders and presents on the window thread, or reports suspension/skipping.
     /// Outdated/lost surfaces are reconfigured and acquisition retried once.
     /// Loss also recreates the native surface, as required by wgpu 30.
     pub fn render(&mut self, scene: &Scene, root: NodeId) -> Result<FrameOutcome, Error> {
+        with_surface_pool(|| self.render_frame(scene, root))
+    }
+
+    fn render_frame(&mut self, scene: &Scene, root: NodeId) -> Result<FrameOutcome, Error> {
+        if !self.lease.handle().is_valid() {
+            self.stop_preparation();
+            return Ok(FrameOutcome::Skipped);
+        }
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(FrameOutcome::Suspended);
         }
@@ -358,7 +432,13 @@ impl WindowSurface {
             .is_some_and(|config| Arc::ptr_eq(&config.generation, &gpu.lost))
         {
             drop(prepared.take());
-            self.configuration = Some(configure(&self.surface, gpu, self.size, self.display_sync)?);
+            self.configuration = Some(configure(
+                &self.surface,
+                &self.lease,
+                gpu,
+                self.size,
+                self.display_sync,
+            )?);
         }
         let mut frame = None;
         for attempt in 0..2 {
@@ -384,10 +464,19 @@ impl WindowSurface {
                 wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost
                     if attempt == 0 =>
                 {
-                    // Recreating also handles Lost; no drawable is held here.
-                    self.surface = Arc::new(create(instance, self.handle)?);
-                    self.configuration =
-                        Some(configure(&self.surface, gpu, self.size, self.display_sync)?);
+                    if !self.lease.handle().is_valid() {
+                        return Ok(FrameOutcome::Skipped);
+                    }
+                    // Acquisition finished and no drawable is held here.
+                    // Replace the old wgpu surface before configuring the new one.
+                    self.surface = Arc::new(create(instance, &self.lease)?);
+                    self.configuration = Some(configure(
+                        &self.surface,
+                        &self.lease,
+                        gpu,
+                        self.size,
+                        self.display_sync,
+                    )?);
                 }
                 other => {
                     if gpu.lost.load(Ordering::Acquire) {
@@ -420,6 +509,7 @@ impl WindowSurface {
 
 fn configure(
     surface: &wgpu::Surface<'_>,
+    lease: &NativeSurfaceLease,
     gpu: &device::Gpu,
     size: PixelSize,
     display_sync: bool,
@@ -455,11 +545,34 @@ fn configure(
     // block for an interval. Actual drawable availability paces painting.
     config.desired_maximum_frame_latency = 2;
     config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    scoped(gpu, || {
+    // The Metal HAL uses this mode to keep CAMetalLayer nonopaque across
+    // reconfiguration. Core Animation composites the premultiplied output
+    // over the native window background or material.
+    #[cfg(target_os = "macos")]
+    {
+        config.alpha_mode = wgpu::CompositeAlphaMode::PostMultiplied;
+    }
+    let configure_surface = || {
         #[cfg(target_os = "macos")]
         let _layer_changes = LayerConfigurationTransaction::begin();
         surface.configure(&gpu.device, &config);
-    })?;
+        #[cfg(target_os = "macos")]
+        {
+            let pointer = std::ptr::with_exposed_provenance::<objc2_quartz_core::CAMetalLayer>(
+                lease.handle().address().get(),
+            );
+            // SAFETY: Only the Metal layer kind can obtain this lease here.
+            // Its owner retains the layer and configuration has retired acquisition.
+            // wgpu-hal disables this timeout on each configure; restore it so
+            // dropping a window can join an acquire even when no drawable frees.
+            unsafe { &*pointer }.setAllowsNextDrawableTimeout(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = lease;
+    };
+    // QuartzCore can autorelease temporary native references during a commit.
+    // A Rust window thread has no AppKit event pool to drain them.
+    with_surface_pool(|| scoped(gpu, configure_surface))?;
     Ok(Configuration {
         generation: Arc::clone(&gpu.lost),
         device: gpu.device.clone(),
