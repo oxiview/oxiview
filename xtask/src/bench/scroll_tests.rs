@@ -9,6 +9,8 @@ const START: u64 = PHASE + WARMUP_SLOTS * INTERVAL;
 const END: u64 = START + SLOTS * INTERVAL;
 const SUBMIT_LEAD: u64 = 1_000_000;
 const FIRST: usize = WARMUP_SLOTS as usize;
+// Keep the fixture geometry independent of the parser's reference constant.
+const FIXTURE_ROW_POINTS: u64 = 32;
 
 fn parse_drop(text: &str, code: Option<i32>) -> Result<native::Measurement> {
     parse(text, code).map(|capture| capture.dropped)
@@ -24,7 +26,7 @@ fn at_interval(dropped_slot: Option<u64>, interval: u64) -> Value {
     let start = PHASE + warmup_slots * interval;
     let end = start + slots * interval;
     let dropped_index = dropped_slot.map(|slot| warmup_slots + slot);
-    let key = |index| ((index + 1) * 12) / 34 + 1;
+    let key = |index| ((index + 1) * 12) / FIXTURE_ROW_POINTS + 1;
     let ticks: Vec<_> = (0..warmup_slots + slots + 4)
         .map(|index| PHASE + index * interval)
         .collect();
@@ -40,7 +42,7 @@ fn at_interval(dropped_slot: Option<u64>, interval: u64) -> Value {
                 "refresh_ns": interval, "first_key": key(index),
                 "offset_y": (index + 1) * 12, "presented_ns": presented,
                 "target_ns": presented, "scene_fingerprint": index + 1, "paint_sequence": index + 1,
-                "row_top_y": -((((index + 1) * 12) % 34) as f64),
+                "row_top_y": -((((index + 1) * 12) % FIXTURE_ROW_POINTS) as f64),
             })
         })
         .collect();
@@ -152,15 +154,42 @@ fn a_warmup_clock_gap_does_not_change_the_measured_slots() {
 fn the_scene_witness_matches_the_painted_row_and_applied_distance() {
     let source = fixture_120(None);
     let full = parse(&source.to_string(), Some(0)).expect("reference frame sequence");
+    assert_eq!(full.fps.hard_pass, Some(true));
     assert_eq!(
         full.fps.details["occupied_slots_per_second"],
         json!(vec![120; 10])
     );
-    for (field, value) in [("row_top_y", json!(99.0)), ("paint_sequence", json!(12))] {
-        let mut stale = source.clone();
-        stale["frames"][301][field] = value;
+    let boundary = 247;
+    for (index, offset, key, top) in [
+        (boundary - 1, 2964, 93, -20.0),
+        (boundary, 2976, 94, 0.0),
+        (boundary + 1, 2988, 94, -12.0),
+    ] {
+        let frame = &source["frames"][index];
+        assert_eq!(frame["offset_y"], offset);
+        assert_eq!(frame["first_key"], key);
+        assert_eq!(frame["row_top_y"].as_f64(), Some(top));
+    }
+
+    let mut wrong_key = source.clone();
+    wrong_key["frames"][boundary]["first_key"] = json!(93);
+    wrong_key["frames"][boundary]["row_top_y"] = json!(-32.0);
+    let mut wrong_top = source.clone();
+    wrong_top["frames"][boundary]["row_top_y"] = json!(-0.25);
+    let mut wrong_paint_sequence = source;
+    wrong_paint_sequence["frames"][boundary]["paint_sequence"] = json!(12);
+    for (field, stale) in [
+        ("first_key", wrong_key),
+        ("row_top_y", wrong_top),
+        ("paint_sequence", wrong_paint_sequence),
+    ] {
         let capture = parse(&stale.to_string(), Some(0)).expect("read incomplete evidence");
         assert_eq!(capture.fps.hard_pass, Some(false), "{field}");
+        assert_eq!(
+            capture.reference_issues,
+            ["The painted row geometry or displacement does not match the fixed scroll sequence"],
+            "{field}"
+        );
     }
 }
 
@@ -433,7 +462,7 @@ fn physical_geometry_and_exact_visible_content_are_required() {
     for frame in wrong_step["frames"].as_array_mut().expect("frames") {
         let offset = frame["offset_y"].as_u64().expect("offset") * 2;
         frame["offset_y"] = json!(offset);
-        frame["first_key"] = json!(offset / 34 + 1);
+        frame["first_key"] = json!(offset / FIXTURE_ROW_POINTS + 1);
     }
     wrong_step["first_key"] = wrong_step["frames"][241]["first_key"].clone();
     wrong_step["last_key"] = wrong_step["frames"][1440]["first_key"].clone();
@@ -491,7 +520,7 @@ fn an_extra_drawable_at_an_occupied_timestamp_invalidates_the_reference_run() {
     for frame in &mut frames[242..] {
         let offset = frame["offset_y"].as_u64().expect("offset") + 12;
         frame["offset_y"] = json!(offset);
-        frame["first_key"] = json!(offset / 34 + 1);
+        frame["first_key"] = json!(offset / FIXTURE_ROW_POINTS + 1);
     }
     raw["last_key"] = frames[1441]["first_key"].clone();
     raw["displayed_frames"] = json!(1201);

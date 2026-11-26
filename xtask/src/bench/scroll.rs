@@ -22,7 +22,8 @@ const MIN_INTERVAL_NS: u64 = 1_000_000;
 const MAX_INTERVAL_NS: u64 = 100_000_000;
 const ROWS: u64 = 100_000;
 const STRIDE_POINTS: f64 = 12.0;
-const LIST_ROW_POINTS: f64 = 34.0;
+// Check the log viewer's compact row geometry independently of its captured values.
+const LIST_ROW_POINTS: f64 = 32.0;
 const REFERENCE_SLOTS: u64 = 1200;
 // Use the same timestamp correlation tolerance as the Apple observer.
 const PRESENTATION_MATCH_NS: u64 = 200_000;
