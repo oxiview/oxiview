@@ -218,14 +218,24 @@ pub(crate) fn mount(
         move |index| emit.push(Intent::Appearance(index)),
     )?;
     let emit = intents.clone();
-    let numbers = controls.numbers.view(
-        system.clone(),
-        "Show row numbers",
-        button.clone(),
-        ToggleKind::Checkbox,
-        true,
-        move |checked| emit.push(Intent::Numbers(checked)),
-    );
+    let numbers = controls
+        .numbers
+        .view(
+            system.clone(),
+            "Show row numbers",
+            button.clone(),
+            ToggleKind::Checkbox,
+            true,
+            move |checked| emit.push(Intent::Numbers(checked)),
+        )
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                width: Some(Length::Percent(1.)),
+                justify_content: Some(ContentAlignment::Start),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
     let emit = intents.clone();
     let reset = controls
         .reset

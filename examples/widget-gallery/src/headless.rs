@@ -15,6 +15,10 @@ use std::{
 };
 
 #[cfg(test)]
+mod checkbox;
+#[cfg(test)]
+mod pointer_cursor;
+#[cfg(test)]
 mod regression;
 
 const TICK: Duration = Duration::from_millis(16);

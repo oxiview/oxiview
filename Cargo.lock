@@ -3476,6 +3476,7 @@ dependencies = [
  "oxiview-base",
  "oxiview-core",
  "oxiview-platform",
+ "oxiview-platform-headless",
  "oxiview-platform-macos",
  "oxiview-render-cpu",
  "oxiview-style",

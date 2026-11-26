@@ -78,6 +78,8 @@ Use an 80 ms ease-out for hover, press and focus color changes. A transient surf
 
 Expose native accessibility roles, labels, values and supported actions on the retained control. Pointer and keyboard activation use the same Action. Keep ordinary Tab order, visible keyboard focus, concise verb-first action labels and platform-appropriate shortcut names. Opening a modal moves focus inside it, and closing it restores a valid invoker or the next eligible focus target.
 
+Show the pointing hand across the full hit area of an enabled click target, including its label and padding. Use the I-beam throughout an editable field and the arrow over ordinary content. A pointer entering a control transitions directly to one hover background. Moving between its label, icon and padding preserves that state.
+
 | State | Required treatment |
 | --- | --- |
 | Default | Semantic surface, foreground and 1-point subtle border |
@@ -96,7 +98,7 @@ During active IME composition, Enter confirms preedit and Escape cancels it. The
 ## Component recipes
 
 - **Input.** Place a secondary LabelSm above a 36-point elevated field with a 6-point radius, a hairline border, 8 points of vertical and 12 of horizontal padding. A multiline note starts at 76 points. Use BodyMd for input and BodySm for validation. Reserve room for the focus outline and make the error message available with the field.
-- **Button, toggle and segment.** Center a LabelLg and optional 14-point indicator. Give a primary button a filled accent surface. Show the checked mark or segment indicator geometrically. Apply disabled and busy state to action routing as well as paint.
+- **Button, toggle and segment.** Center a LabelLg and optional 14-point indicator. Align the visible checkbox label with the vertical center of the box and make the entire option row clickable. Give a primary button a filled accent surface. Show the checked mark or segment indicator geometrically. Apply disabled and busy state to action routing as well as paint.
 - **List and table.** Use compact density and a sticky LabelSm header where applicable. Use the selected fill and leading bar for the model selection and a separate inset focus ring on the keyboard target. Keep figures aligned during scrolling and sorting.
 - **Command palette.** Use a 560-point modal constrained to the available window. Use an elevated surface, 8-point corners, a 44-point search row, a 16-point search icon and an Escape keycap. The list has a 4-point gutter, 2-point gaps and 34-point rows with 4-point corners and 8-point horizontal padding. Use semibold accent text for matches, a selection tint and an inset focus stroke on the active command. Keycaps use CodeSm, a subtle border and 2 by 6 padding.
 - **Workbench and review content.** Place navigation on canvas, tools on base and the reading document on elevated. Use signed diff rows and explicit warning or approval labels. Keep document content legible when application appearance changes.

@@ -58,6 +58,14 @@ impl Node {
             .as_ref()
             .map_or(&[], |interaction| &interaction.actions)
     }
+
+    pub(super) fn activation_action(&self) -> Option<&str> {
+        let action = self.interaction.as_ref()?.activation.as_deref()?;
+        self.actions()
+            .iter()
+            .any(|registered| registered.action.id == action)
+            .then_some(action)
+    }
 }
 
 impl View {
@@ -99,15 +107,21 @@ impl UiTree {
             action,
             handler: Rc::new(RefCell::new(Box::new(handler))),
         };
-        let actions = &mut self.node_mut(id)?.interaction_mut().actions;
-        if let Some(old) = actions
+        let interaction = self.node_mut(id)?.interaction_mut();
+        let enables_activation =
+            interaction.activation.as_deref() == Some(registration.action.id.as_str());
+        if let Some(old) = interaction
+            .actions
             .iter_mut()
             .find(|old| old.action.id == registration.action.id)
         {
             *old = registration;
             self.cancel_activation_for(id)?;
         } else {
-            actions.push(registration);
+            interaction.actions.push(registration);
+            if enables_activation && !self.layout_dirty {
+                self.publish_pointer_cursor();
+            }
         }
         self.sync_action_semantics(id)
     }
@@ -132,14 +146,21 @@ impl UiTree {
         if action.as_ref().is_some_and(|name| name.trim().is_empty()) {
             return Err(UiError::InvalidAction);
         }
-        if node
+        let previous = node
             .interaction
             .as_ref()
-            .and_then(|interaction| interaction.activation.as_ref())
-            != action.as_ref()
-        {
-            node.interaction_mut().activation = action;
-            self.cancel_activation_for(id)?;
+            .and_then(|interaction| interaction.activation.as_ref());
+        if previous == action.as_ref() {
+            return Ok(());
+        }
+        let had_assignment = previous.is_some();
+        let has_assignment = action.is_some();
+        node.interaction_mut().activation = action;
+        self.activation_nodes += usize::from(has_assignment);
+        self.activation_nodes -= usize::from(had_assignment);
+        self.cancel_activation_for(id)?;
+        if !self.layout_dirty {
+            self.publish_pointer_cursor();
         }
         Ok(())
     }
@@ -167,15 +188,7 @@ impl UiTree {
     }
 
     pub(super) fn activation_action(&self, id: NodeId) -> Result<Option<&str>, UiError> {
-        let Some(interaction) = &self.node(id)?.interaction else {
-            return Ok(None);
-        };
-        Ok(interaction.activation.as_deref().filter(|action| {
-            interaction
-                .actions
-                .iter()
-                .any(|registered| registered.action.id == *action)
-        }))
+        Ok(self.node(id)?.activation_action())
     }
 
     pub(super) fn perform_focused_action(

@@ -25,11 +25,38 @@ struct RasterCache {
     width: f64,
     left: f64,
     top: f64,
+    ink_target: Option<f64>,
     scale: f64,
     phase_x: f64,
     phase_y: f64,
     primitives: Vec<Primitive>,
     appearance: TextAppearance,
+}
+
+fn raster_ink_center(glyphs: &[GlyphDraw]) -> Option<f64> {
+    let mut ink = 0.0;
+    let mut moment = 0.0;
+    for draw in glyphs {
+        let GlyphDraw::Image(glyph) = draw else {
+            return None;
+        };
+        let pixels = glyph.image.pixels();
+        if pixels.is_empty() {
+            continue;
+        }
+        let width = glyph.image.width();
+        let size = glyph.rect.size();
+        let row_height = size.height() / f64::from(glyph.image.height());
+        let pixel_area = row_height * size.width() / f64::from(width);
+        let top = glyph.rect.origin().y();
+        for (y, row) in pixels.chunks_exact(width as usize * 4).enumerate() {
+            let alpha: u64 = row.chunks_exact(4).map(|pixel| u64::from(pixel[3])).sum();
+            let weight = alpha as f64 * pixel_area;
+            ink += weight;
+            moment += weight * (top + (y as f64 + 0.5) * row_height);
+        }
+    }
+    (ink > 0.0).then(|| moment / ink)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +71,7 @@ pub(super) struct TextNode {
     source: RefCell<RichText>,
     style: TextStyle,
     shaping: TextShaping,
+    center_ink: Cell<bool>,
     appearance: Cell<TextAppearance>,
     cached: RefCell<VecDeque<Cached>>,
     raster: RefCell<Option<RasterCache>>,
@@ -162,6 +190,10 @@ impl TextNode {
         let top = geometry.border.top + geometry.padding.top;
         let width = (geometry.size.width() - left - geometry.border.right - geometry.padding.right)
             .max(0.0);
+        let ink_target = self.center_ink.get().then(|| {
+            let bottom = geometry.size.height() - geometry.border.bottom - geometry.padding.bottom;
+            top.midpoint(bottom.max(top))
+        });
         let device_x = (window_origin.x() + left) * scale;
         let device_y = (window_origin.y() + top) * scale;
         let phase_x = device_x - device_x.floor();
@@ -175,6 +207,7 @@ impl TextNode {
             && cached.width == width
             && cached.left == left
             && cached.top == top
+            && cached.ink_target == ink_target
             && cached.scale == scale
             && cached.phase_x == phase_x
             && cached.phase_y == phase_y
@@ -183,7 +216,7 @@ impl TextNode {
             return Ok(cached.primitives.clone());
         }
         let layout = self.paragraph(Some(width))?;
-        let glyphs = self
+        let mut glyphs = self
             .system
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?
@@ -199,21 +232,38 @@ impl TextNode {
                     window_origin.y() * scale,
                 ]),
             )
-            .map_err(|error| UiError::Text(error.to_string()))?
-            .into_iter()
-            .map(|draw| match draw {
-                GlyphDraw::Image(glyph) => Primitive::Image(glyph.rect, glyph.image),
-                GlyphDraw::Vector(glyph) => Primitive::Glyph(glyph),
-                GlyphDraw::Path(path, color) => {
-                    Primitive::FillPath(path, FillRule::NonZero, Brush::Solid(color))
+            .map_err(|error| UiError::Text(error.to_string()))?;
+        let offset = ink_target
+            .filter(|_| layout.line_count() == 1)
+            .and_then(|target| {
+                let center = raster_ink_center(&glyphs)?;
+                // Translate the masks already drawn by a whole device-pixel distance.
+                Some(((target - center) * scale).round() / scale)
+            })
+            .filter(|offset| offset.is_finite())
+            .unwrap_or(0.0);
+        if offset != 0.0 {
+            for draw in &mut glyphs {
+                if let GlyphDraw::Image(glyph) = draw {
+                    let [x0, y0, x1, y1] = glyph.rect.edges();
+                    glyph.rect = Rect::new(x0, y0 + offset, x1, y1 + offset);
                 }
-            });
+            }
+        }
+        let glyphs = glyphs.into_iter().map(|draw| match draw {
+            GlyphDraw::Image(glyph) => Primitive::Image(glyph.rect, glyph.image),
+            GlyphDraw::Vector(glyph) => Primitive::Glyph(glyph),
+            GlyphDraw::Path(path, color) => {
+                Primitive::FillPath(path, FillRule::NonZero, Brush::Solid(color))
+            }
+        });
+        let paint_top = top + offset;
         let mut primitives = Vec::new();
         let mut strikethroughs = Vec::new();
         for decoration in layout.decorations() {
             let [x0, y0, x1, y1] = decoration.rect.edges();
             let primitive = Primitive::Fill(
-                Rect::new(x0 + left, y0 + top, x1 + left, y1 + top),
+                Rect::new(x0 + left, y0 + paint_top, x1 + left, y1 + paint_top),
                 CornerRadii::default(),
                 Brush::Solid(decoration.color),
             );
@@ -231,6 +281,7 @@ impl TextNode {
             width,
             left,
             top,
+            ink_target,
             scale,
             phase_x,
             phase_y,
@@ -311,6 +362,7 @@ pub fn rich_text(system: Rc<RefCell<TextSystem>>, source: RichText, style: TextS
         source: RefCell::new(source),
         shaping: linear_shaping(&style),
         style,
+        center_ink: Cell::new(false),
         appearance: Cell::new(appearance),
         cached: RefCell::new(VecDeque::new()),
         raster: RefCell::new(None),
@@ -381,6 +433,23 @@ fn scaled_spans(source: &RichText, scale: f64) -> Result<Option<RichText>, UiErr
         .map_err(|error| UiError::Text(error.to_string()))
 }
 impl View {
+    /// Centers single-line raster ink in the text node's content box. Glyphs and
+    /// decorations move together by whole device pixels. Empty, wrapped, and
+    /// vector-containing labels use their ordinary placement. Intrinsic size and
+    /// the layout baseline are preserved.
+    pub fn center_single_line_ink(mut self) -> Self {
+        self.setup.push(Box::new(|tree, id, _| {
+            let text = tree
+                .node(id)?
+                .text
+                .as_ref()
+                .ok_or_else(|| UiError::Text("node has no text content".into()))?;
+            text.center_ink.set(true);
+            Ok(())
+        }));
+        self
+    }
+
     /// Binds the source string of a `text` node without remounting it.
     pub fn bind_text(
         self,

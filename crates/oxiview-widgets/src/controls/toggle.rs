@@ -79,6 +79,11 @@ impl Toggle {
             ),
             ToggleKind::Switch => (SWITCH_WIDTH, SWITCH_HEIGHT, knob(checked)),
         };
+        let label = label(system, name, typography, TypeRole::LabelLg, "toggle-label");
+        let label = match kind {
+            ToggleKind::Checkbox => label.center_single_line_ink(),
+            ToggleKind::Switch => label,
+        };
         self.face.mount(
             activating(
                 face(
@@ -111,13 +116,7 @@ impl Toggle {
                         .child(self.detail.mount(detail)),
                 ),
             )
-            .child(label(
-                system,
-                name,
-                typography,
-                TypeRole::LabelLg,
-                "toggle-label",
-            )),
+            .child(label),
         )
     }
 

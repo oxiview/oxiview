@@ -653,6 +653,7 @@ impl UiTree {
                     }
                 }
                 self.disabled_nodes = 0;
+                self.activation_nodes = 0;
                 self.clear_theme_consumers();
                 self.clear_style_transitions();
                 self.identities

@@ -4,8 +4,9 @@
 
 use oxiview_base::{NativeSurfaceHandle, Point, Size};
 use oxiview_core::{
-    Application, Error, FrameTiming, NodeId, PaintedScene, PointerEventKind, PresentationOutcome,
-    Presenter, Scheduler, UiTree, WindowTask, WindowTurn, node, run_window,
+    Action, Application, EditMode, Editable, Error, FrameTiming, NodeId, PaintedScene,
+    PointerEventKind, PresentationOutcome, Presenter, Scheduler, TextStyle, TextSystem, UiTree,
+    WindowTask, WindowTurn, editable_text, node, run_window,
 };
 use oxiview_platform::{
     Capabilities, DesktopCapabilities, FramePolicy, KeyCode, PhysicalSize, PlatformCommand,
@@ -13,9 +14,9 @@ use oxiview_platform::{
     WindowId, WindowWake, WindowWaker,
 };
 use oxiview_reactive::{ReactiveError, Signal, signal, spawn_local};
-use oxiview_style::{Length, Position, Style};
+use oxiview_style::{Edges, Length, Position, Style};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     future::Future,
     pin::Pin,
@@ -268,17 +269,25 @@ fn resize() -> WindowEvent {
     }
 }
 
+const EDITOR_CHILD_ACTION: &str = "test.editor-child";
+
 #[derive(Clone, Copy)]
 enum CursorMutation {
     Enable,
     Disable,
     Remove,
+    SetEditorDisabled(bool),
+    ReplaceEditorText,
+    BindEditorChildAction(bool),
 }
 
 struct CursorApp {
     tree: UiTree,
     disabled_parent: NodeId,
     enabled_control: NodeId,
+    editor_parent: NodeId,
+    editor_child: NodeId,
+    editor: Editable,
     mutation: Rc<Cell<Option<CursorMutation>>>,
 }
 
@@ -322,6 +331,22 @@ impl Application for CursorApp {
                     .flush_updates(Size::new(200.0, 100.0), |_, _, _| {})?;
             }
             Some(CursorMutation::Remove) => self.tree.remove(self.disabled_parent)?,
+            Some(CursorMutation::SetEditorDisabled(disabled)) => {
+                self.tree.set_disabled(self.editor_parent, disabled)?;
+            }
+            Some(CursorMutation::ReplaceEditorText) => {
+                let model = self.editor.editor();
+                let end = model.borrow().source().len();
+                model
+                    .borrow_mut()
+                    .replace(0..end, "New name", Duration::ZERO)
+                    .unwrap();
+                assert!(self.tree.refresh_editor(self.editor.node().unwrap())?);
+            }
+            Some(CursorMutation::BindEditorChildAction(bind)) => self.tree.set_activation_action(
+                self.editor_child,
+                bind.then(|| EDITOR_CHILD_ACTION.into()),
+            )?,
             None => {}
         }
         Ok(())
@@ -364,13 +389,55 @@ impl CursorWindow {
             let child = tree.append(disabled_parent, style(0.0))?;
             tree.set_disabled(disabled_parent, true)?;
             let enabled_control = tree.append(tree.root(), style(60.0))?;
+            let mut fonts = TextSystem::without_system_fonts();
+            fonts
+                .register_font(
+                    include_bytes!("../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
+                )
+                .unwrap();
+            let editor_parent = tree.append(tree.root(), style(120.0))?;
+            let parent_action = "test.editor-parent";
+            tree.register_action(
+                editor_parent,
+                Action::new(parent_action, "Editor parent action"),
+                |_, _, _| {},
+            )?;
+            tree.set_activation_action(editor_parent, Some(parent_action.into()))?;
+            let editor = Editable::new("Studio", EditMode::SingleLine);
+            let mut editor_style = style(0.0);
+            editor_style.layout.padding = Edges::all(Length::Points(8.0));
+            let mut child_style = style(14.0);
+            child_style.layout.width = Length::Points(16.0);
+            let field = tree.mount(
+                editor_parent,
+                editable_text(
+                    Rc::new(RefCell::new(fonts)),
+                    editor.clone(),
+                    TextStyle {
+                        family: Some("Noto Sans".into()),
+                        ..TextStyle::default()
+                    },
+                )
+                .style(editor_style),
+            )?;
+            let field_child = tree.append(field, child_style)?;
+            tree.register_action(
+                field_child,
+                Action::new(EDITOR_CHILD_ACTION, "Editor child action"),
+                |_, _, _| {},
+            )?;
             tree.layout(Size::new(200.0, 100.0))?;
             assert_eq!(tree.hit_test(Point::new(5.0, 5.0))?, Some(child));
+            assert_eq!(tree.hit_test(Point::new(125.0, 5.0))?, Some(field));
+            assert_eq!(tree.hit_test(Point::new(135.0, 5.0))?, Some(field_child));
             Ok((
                 Box::new(CursorApp {
                     tree,
                     disabled_parent,
                     enabled_control,
+                    editor_parent,
+                    editor_child: field_child,
+                    editor,
                     mutation: Rc::clone(&mutation),
                 }),
                 Box::new(Output(Arc::clone(&observed))),
@@ -407,16 +474,64 @@ impl CursorWindow {
     }
 
     fn assert_cursor_commands(&self, expected: &[PointerCursor]) {
-        assert_eq!(
-            self.observed.lock().unwrap().pointer_cursor_commands,
-            expected
-        );
+        let commands = self
+            .observed
+            .lock()
+            .unwrap()
+            .pointer_cursor_commands
+            .clone();
+        assert_eq!(commands, expected);
     }
 }
 
 #[test]
+fn pointer_cursor_is_published_on_editor_hover_without_clicking() -> Result<(), Error> {
+    use PointerCursor::{Default, Hand, NotAllowed, Text};
+
+    // The editor takes priority over its actionable parent.
+    let window = CursorWindow::start(true)?.move_to(125.0)?;
+    window.assert_cursor_commands(&[Text]);
+    let window = window.move_to(65.0)?.move_to(135.0)?;
+    window.assert_cursor_commands(&[Text, Default, Text]);
+
+    window.mutation.set(Some(CursorMutation::ReplaceEditorText));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[Text, Default, Text]);
+
+    // Binding the hovered child gives it priority over the editor.
+    window
+        .mutation
+        .set(Some(CursorMutation::BindEditorChildAction(true)));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[Text, Default, Text, Hand]);
+
+    window
+        .mutation
+        .set(Some(CursorMutation::SetEditorDisabled(true)));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[Text, Default, Text, Hand, NotAllowed]);
+    window
+        .mutation
+        .set(Some(CursorMutation::SetEditorDisabled(false)));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[Text, Default, Text, Hand, NotAllowed, Hand]);
+
+    window
+        .mutation
+        .set(Some(CursorMutation::BindEditorChildAction(false)));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[Text, Default, Text, Hand, NotAllowed, Hand, Text]);
+
+    let window = window.send(WindowEvent::PointerLeft {
+        timestamp: Duration::ZERO,
+    })?;
+    window.assert_cursor_commands(&[Text, Default, Text, Hand, NotAllowed, Hand, Text, Default]);
+    Ok(())
+}
+
+#[test]
 fn pointer_cursor_follows_geometric_hit_during_capture() -> Result<(), Error> {
-    use PointerCursor::{Default, NotAllowed};
+    use PointerCursor::{Default, NotAllowed, Text};
     let first = CursorWindow::start(true)?
         .move_to(65.0)?
         .send(WindowEvent::PointerButton {
@@ -426,20 +541,20 @@ fn pointer_cursor_follows_geometric_hit_during_capture() -> Result<(), Error> {
             timestamp: Duration::ZERO,
         })?;
     first.assert_cursor_commands(&[]);
-    let first = first.move_to(5.0)?.move_to(8.0)?;
-    first.assert_cursor_commands(&[NotAllowed]);
+    let first = first.move_to(5.0)?.move_to(8.0)?.move_to(125.0)?;
+    first.assert_cursor_commands(&[NotAllowed, Text]);
     let first = first.send(WindowEvent::PointerLeft {
         timestamp: Duration::ZERO,
     })?;
-    first.assert_cursor_commands(&[NotAllowed, Default]);
+    first.assert_cursor_commands(&[NotAllowed, Text, Default]);
     let first = first.move_to(5.0)?.move_to(65.0)?;
-    first.assert_cursor_commands(&[NotAllowed, Default, NotAllowed, Default]);
+    first.assert_cursor_commands(&[NotAllowed, Text, Default, NotAllowed, Default]);
     Ok(())
 }
 
 #[test]
 fn pointer_cursor_handles_stationary_mutations_and_window_lifecycle() -> Result<(), Error> {
-    use PointerCursor::{Default, NotAllowed};
+    use PointerCursor::{Default, NotAllowed, Text};
     let window = CursorWindow::start(true)?.move_to(5.0)?;
     window.assert_cursor_commands(&[NotAllowed]);
     window.mutation.set(Some(CursorMutation::Enable));
@@ -450,22 +565,23 @@ fn pointer_cursor_handles_stationary_mutations_and_window_lifecycle() -> Result<
     window.assert_cursor_commands(&[NotAllowed, Default, NotAllowed]);
 
     let window = window
+        .move_to(125.0)?
         .send(WindowEvent::ActivationChanged {
             active: false,
             timestamp: Duration::ZERO,
         })?
-        .move_to(5.0)?
+        .move_to(125.0)?
         .send(WindowEvent::ActivationChanged {
             active: true,
             timestamp: Duration::ZERO,
         })?;
-    window.assert_cursor_commands(&[NotAllowed, Default, NotAllowed, Default]);
+    window.assert_cursor_commands(&[NotAllowed, Default, NotAllowed, Text, Default]);
     let window = window.move_to(5.0)?.send(WindowEvent::VisibilityChanged {
         visible: false,
         timestamp: Duration::ZERO,
     })?;
     window.assert_cursor_commands(&[
-        NotAllowed, Default, NotAllowed, Default, NotAllowed, Default,
+        NotAllowed, Default, NotAllowed, Text, Default, NotAllowed, Default,
     ]);
     let window = window
         .send(WindowEvent::VisibilityChanged {
@@ -476,17 +592,17 @@ fn pointer_cursor_handles_stationary_mutations_and_window_lifecycle() -> Result<
     window.mutation.set(Some(CursorMutation::Remove));
     let window = window.send(WindowEvent::Wake)?;
     window.assert_cursor_commands(&[
-        NotAllowed, Default, NotAllowed, Default, NotAllowed, Default, NotAllowed, Default,
+        NotAllowed, Default, NotAllowed, Text, Default, NotAllowed, Default, NotAllowed, Default,
     ]);
     Ok(())
 }
 
 #[test]
 fn pointer_cursor_stays_with_its_window_on_a_shared_thread() -> Result<(), Error> {
-    use PointerCursor::{Default, NotAllowed};
-    let first = CursorWindow::start(true)?.move_to(5.0)?;
+    use PointerCursor::{Default, NotAllowed, Text};
+    let first = CursorWindow::start(true)?.move_to(125.0)?;
     let peer = CursorWindow::start(true)?.move_to(65.0)?;
-    first.assert_cursor_commands(&[NotAllowed]);
+    first.assert_cursor_commands(&[Text]);
     peer.assert_cursor_commands(&[]);
     let peer = peer.move_to(5.0)?;
     peer.assert_cursor_commands(&[NotAllowed]);
@@ -505,13 +621,14 @@ fn pointer_cursor_stays_with_its_window_on_a_shared_thread() -> Result<(), Error
     assert!(matches!(closing.poll()?, WindowTurn::Finished));
     assert_eq!(
         observed.lock().unwrap().pointer_cursor_commands,
-        [NotAllowed, Default]
+        [Text, Default]
     );
     let peer = peer.send(WindowEvent::Wake)?;
     peer.assert_cursor_commands(&[NotAllowed]);
 
     CursorWindow::start(false)?
         .move_to(5.0)?
+        .move_to(125.0)?
         .assert_cursor_commands(&[]);
     Ok(())
 }

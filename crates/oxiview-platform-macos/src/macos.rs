@@ -499,12 +499,12 @@ impl Native {
     }
 
     fn set_pointer_cursor(&self, requested: PointerCursor) {
-        let cursor = if requested == PointerCursor::NotAllowed && self.cursor_window_active() {
+        let cursor = if requested != PointerCursor::Default && self.cursor_window_active() {
             let point = self
                 .view
                 .convertPoint_fromView(self.window.mouseLocationOutsideOfEventStream(), None);
             if NSMouseInRect(point, self.view.visibleRect(), self.view.isFlipped()) {
-                PointerCursor::NotAllowed
+                requested
             } else {
                 PointerCursor::Default
             }
@@ -1197,15 +1197,20 @@ define_class!(
         #[unsafe(method(resetCursorRects))]
         fn reset_cursor_rects(&self) {
             boundary(|| {
-                if self.ivars().pointer_cursor.get() == PointerCursor::NotAllowed
-                    && self.ivars().id.get().and_then(find).is_some_and(|w| w.cursor_window_active())
+                let rect = self.visibleRect();
+                if rect.is_empty()
+                    || !self.ivars().id.get().and_then(find).is_some_and(|w| w.cursor_window_active())
                 {
-                    // Core has already resolved the retained hit. AppKit owns content exit.
-                    let rect = self.visibleRect();
-                    if !rect.is_empty() {
-                        self.addCursorRect_cursor(rect, &NSCursor::operationNotAllowedCursor());
-                    }
+                    return;
                 }
+                let cursor = match self.ivars().pointer_cursor.get() {
+                    PointerCursor::NotAllowed => NSCursor::operationNotAllowedCursor(),
+                    PointerCursor::Text => NSCursor::IBeamCursor(),
+                    PointerCursor::Hand => NSCursor::pointingHandCursor(),
+                    _ => return,
+                };
+                // Core has already resolved the retained hit. AppKit owns content exit.
+                self.addCursorRect_cursor(rect, &cursor);
             });
         }
         #[unsafe(method_id(inputContext))]

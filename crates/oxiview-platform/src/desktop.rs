@@ -56,6 +56,10 @@ pub enum PointerCursor {
     Default,
     /// Indicate that the target does not allow the action.
     NotAllowed,
+    /// Indicate a text insertion or selection target.
+    Text,
+    /// Indicate a target with a primary click Action.
+    Hand,
 }
 
 /// A desktop operation and the identity used for its reply on the same window.

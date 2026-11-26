@@ -21,6 +21,9 @@ oxiview-style.workspace = true
 oxiview-widgets.workspace = true
 png.workspace = true
 
+[dev-dependencies]
+oxiview-platform-headless.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 oxiview-app.workspace = true
 oxiview-platform-macos.workspace = true

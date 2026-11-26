@@ -383,6 +383,7 @@ pub struct UiTree {
     scroll_input: scroll::ScrollInput,
     interaction: interaction::Interaction,
     disabled_nodes: usize,
+    activation_nodes: usize,
     queue: VecDeque<input::Batch>,
     mailbox: UiCommandSender,
     report_handler: Option<Rc<RefCell<Box<input::ReportHandler>>>>,
@@ -459,6 +460,7 @@ impl UiTree {
             scroll_input: scroll::ScrollInput::default(),
             interaction: interaction::Interaction::default(),
             disabled_nodes: 0,
+            activation_nodes: 0,
             queue: VecDeque::new(),
             mailbox,
             report_handler: None,
@@ -1083,6 +1085,13 @@ impl UiTree {
             let node = self.nodes.get_mut(current.slot).and_then(Option::take);
             if node.as_ref().is_some_and(|node| node.disabled) {
                 self.disabled_nodes -= 1;
+            }
+            if node
+                .as_ref()
+                .and_then(|node| node.interaction.as_ref())
+                .is_some_and(|interaction| interaction.activation.is_some())
+            {
+                self.activation_nodes -= 1;
             }
             if node.as_ref().is_some_and(|node| node.scroll.is_some()) {
                 self.scroll_input.viewports -= 1;

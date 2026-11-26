@@ -817,8 +817,18 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
     }
 
     fn color(&mut self, field: &'static str, from: Color, to: Color) -> Color {
-        let a = from.to_srgb();
-        let b = to.to_srgb();
+        let mut a = from.to_srgb();
+        let mut b = to.to_srgb();
+        // A fully transparent endpoint has no visible RGB. Carry the visible
+        // endpoint's RGB through the fade so transparency does not darken it.
+        if a[3] == 0.0 {
+            if b[3] == 0.0 {
+                return to;
+            }
+            a[..3].copy_from_slice(&b[..3]);
+        } else if b[3] == 0.0 {
+            b[..3].copy_from_slice(&a[..3]);
+        }
         let sample = std::array::from_fn(|index| {
             let (min, max) = if index == 3 {
                 (0.0, 1.0)
