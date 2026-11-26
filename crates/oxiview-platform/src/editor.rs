@@ -310,6 +310,8 @@ pub enum PlatformCommand {
     FilePanel(FilePanelRequest),
     /// Run a desktop service on behalf of this window.
     Desktop(DesktopRequest),
+    /// Set this window's content cursor. Requires [`crate::DesktopCapabilities::pointer_cursor`].
+    SetPointerCursor(crate::PointerCursor),
     /// Close this window after the application resolved any outstanding intent.
     Close,
 }

@@ -121,7 +121,7 @@ fn node_properties_navigate_to_their_rust_builder_and_find_real_uses() -> Result
     )?);
     assert!(includes(
         &app,
-        position(&app_text, "<Node style={style}>", 6)?
+        position(&app_text, "<Node style={background}>", 6)?
     )?);
     assert!(!includes(&builder, method)?);
     assert!(!includes(
@@ -280,9 +280,7 @@ fn navigates_the_mixed_snake_example_and_resolves_fragment_captures() -> Result<
         (5, src.join("controls.rs"), "title"),
         (
             6,
-            project
-                .join("../snake/src/presentation.rs")
-                .canonicalize()?,
+            project.join("../snake/src/chrome.rs").canonicalize()?,
             "label",
         ),
     ] {
@@ -312,7 +310,7 @@ fn navigates_the_mixed_snake_example_and_resolves_fragment_captures() -> Result<
     assert!(
         response(&replies, 4)?["result"]
             .as_array()
-            .is_some_and(|items| items.iter().any(|i| i["name"] == "phase_badge"))
+            .is_some_and(|items| items.iter().any(|i| i["name"] == "window_surface"))
     );
     Ok(())
 }

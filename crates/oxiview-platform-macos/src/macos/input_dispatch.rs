@@ -8,7 +8,7 @@ use objc2_app_kit::{NSEvent, NSTextInputContext};
 use objc2_foundation::NSArray;
 use oxiview_platform::{
     DesktopCommand, DesktopEvent, DesktopRequest, DesktopResponse, KeyCode, PlatformCommand,
-    TextInputSession, TextInputSnapshot, WindowEvent,
+    PointerCursor, TextInputSession, TextInputSnapshot, WindowEvent,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -70,6 +70,15 @@ impl Native {
     pub(super) fn route_input(&self, event: WindowEvent) {
         if self.closed.get() {
             return;
+        }
+        if matches!(
+            event,
+            WindowEvent::PointerLeft { .. }
+                | WindowEvent::PointerInterrupted { .. }
+                | WindowEvent::ActivationChanged { active: false, .. }
+                | WindowEvent::VisibilityChanged { visible: false, .. }
+        ) {
+            self.set_pointer_cursor(PointerCursor::Default);
         }
         if self.input.enabled.get() {
             self.input
@@ -150,6 +159,7 @@ impl Native {
                     }
                     PlatformCommand::FilePanel(request) => self.panels.show(self, request),
                     PlatformCommand::Desktop(request) => self.apply_desktop(request),
+                    PlatformCommand::SetPointerCursor(cursor) => self.set_pointer_cursor(cursor),
                     PlatformCommand::Close => {
                         let _ = self.shared.close();
                     }

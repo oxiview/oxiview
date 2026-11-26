@@ -1,5 +1,6 @@
 use super::{
     NodeId, UiError, UiTree,
+    editable::EditorDecorations,
     input::{Handler, Work},
     motion::{StyleChange, StyleTarget, validate_transition_spec},
     reactive_error,
@@ -10,12 +11,14 @@ use oxiview_platform::{SystemAppearance, SystemPreferences};
 use oxiview_reactive::{ReactiveError, Signal, batch, signal};
 use oxiview_style::{
     AppearanceMode, FocusRing, InteractionState, StateVariant, Style, StylePatch, Theme,
-    ThemeEnvironment, ThemeStyle, motion::MotionSpec,
+    ThemeEnvironment, ThemeStyle, linear::LinearPalette, motion::MotionSpec,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     rc::Rc,
 };
+
+mod role;
 
 /// Tracks the native preferences of one retained window. Each read observes its own field.
 #[derive(Clone, Copy, Debug)]
@@ -71,15 +74,15 @@ impl PreferenceSignals {
 /// Sparse declarations moved from a Builder into the mounted node.
 #[derive(Default)]
 pub(super) struct ViewStyles {
-    pub(super) widget: Option<Rc<str>>,
+    pub(super) role: Option<ThemeRole>,
     pub(super) base: Option<Box<StylePatch>>,
     pub(super) variants: [Option<Box<StylePatch>>; 4],
 }
 
 impl ViewStyles {
     pub(super) fn overlay(&mut self, other: Self) {
-        if other.widget.is_some() {
-            self.widget = other.widget;
+        if other.role.is_some() {
+            self.role = other.role;
         }
         merge_patch(&mut self.base, other.base);
         for (current, later) in self.variants.iter_mut().zip(other.variants) {
@@ -105,6 +108,23 @@ impl ViewStyles {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ThemeRole {
+    pub(super) widget: Rc<str>,
+    pub(super) base: Option<Rc<str>>,
+}
+
+impl ThemeRole {
+    fn uses_linear_palette(&self, theme: &Theme, fallback: &Theme) -> bool {
+        theme.uses_linear_palette_for(&self.widget)
+            || self
+                .base
+                .as_deref()
+                .is_some_and(|base| theme.uses_linear_palette_for(base))
+            || fallback.uses_linear_palette_for(&self.widget)
+    }
+}
+
 pub(super) fn merge_patch(current: &mut Option<Box<StylePatch>>, later: Option<Box<StylePatch>>) {
     if let Some(later) = later {
         if let Some(current) = current {
@@ -115,6 +135,7 @@ pub(super) fn merge_patch(current: &mut Option<Box<StylePatch>>, later: Option<B
     }
 }
 
+#[derive(Default)]
 pub(super) struct NodeStyles {
     local: ViewStyles,
     complete: Option<Box<Style>>,
@@ -123,12 +144,18 @@ pub(super) struct NodeStyles {
     pub(super) painted: bool,
     pending: bool,
     consumer: Option<Consumer>,
-    pub(super) focus_ring: Option<FocusRing>,
+    pub(super) focus_ring: Option<PositionedFocusRing>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PositionedFocusRing {
+    pub(super) ring: FocusRing,
+    pub(super) offset: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Consumer {
-    widget: Rc<str>,
+    role: ThemeRole,
     state: InteractionState,
     usage: ThemeUsage,
 }
@@ -143,27 +170,97 @@ struct ThemeUsage {
     focus_ring: bool,
     text_size: bool,
     text_color: bool,
+    editor: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct ResolvedTheme {
+    style: ThemeStyle,
+    ring_offset: f64,
+    editor: Option<EditorDecorations>,
 }
 
 impl Consumer {
-    fn resolve(&self, theme: &Theme, environment: ThemeEnvironment) -> ThemeStyle {
-        let source = theme.resolve(&self.widget, self.state, environment);
-        ThemeStyle {
-            background: source.background.filter(|_| self.usage.background),
-            border_color: source.border_color.filter(|_| self.usage.border_color),
-            border_radii: source.border_radii.filter(|_| self.usage.border_radii),
-            padding: source.padding.filter(|_| self.usage.padding),
-            opacity: source.opacity.filter(|_| self.usage.opacity),
-            focus_ring: source.focus_ring.filter(|_| self.usage.focus_ring),
-            text_size: source.text_size.filter(|_| self.usage.text_size),
-            text_color: source.text_color.filter(|_| self.usage.text_color),
+    fn resolve(
+        &self,
+        theme: &Theme,
+        fallback: &Theme,
+        environment: ThemeEnvironment,
+    ) -> ResolvedTheme {
+        let (source, offset) =
+            theme.resolve_with_focus_offset(&self.role.widget, self.state, environment);
+        let (base, base_offset) = self
+            .role
+            .base
+            .as_deref()
+            .map(|base| theme.resolve_with_focus_offset(base, self.state, environment))
+            .unwrap_or_default();
+        let (defaults, default_offset) =
+            fallback.resolve_with_focus_offset(&self.role.widget, self.state, environment);
+        let style = ThemeStyle {
+            background: source
+                .background
+                .or(base.background)
+                .or(defaults.background)
+                .filter(|_| self.usage.background),
+            border_color: source
+                .border_color
+                .or(base.border_color)
+                .or(defaults.border_color)
+                .filter(|_| self.usage.border_color),
+            border_radii: source
+                .border_radii
+                .or(base.border_radii)
+                .or(defaults.border_radii)
+                .filter(|_| self.usage.border_radii),
+            padding: source
+                .padding
+                .or(base.padding)
+                .or(defaults.padding)
+                .filter(|_| self.usage.padding),
+            opacity: source
+                .opacity
+                .or(base.opacity)
+                .or(defaults.opacity)
+                .filter(|_| self.usage.opacity),
+            focus_ring: source
+                .focus_ring
+                .or(base.focus_ring)
+                .or(defaults.focus_ring)
+                .filter(|_| self.usage.focus_ring),
+            text_size: source
+                .text_size
+                .or(base.text_size)
+                .or(defaults.text_size)
+                .filter(|_| self.usage.text_size),
+            text_color: source
+                .text_color
+                .or(base.text_color)
+                .or(defaults.text_color)
+                .filter(|_| self.usage.text_color),
+        };
+        let ring_offset = if style.focus_ring.is_none() {
+            0.0
+        } else if source.focus_ring.is_some() {
+            offset
+        } else if base.focus_ring.is_some() {
+            base_offset
+        } else {
+            default_offset
+        };
+        let editor = (self.usage.editor && self.role.uses_linear_palette(theme, fallback))
+            .then(|| EditorDecorations::linear(LinearPalette::for_dark(environment.dark)));
+        ResolvedTheme {
+            style,
+            ring_offset,
+            editor,
         }
     }
 }
 
 impl NodeStyles {
-    fn consumer(&self, state: InteractionState, text: bool) -> Option<Consumer> {
-        let widget = Rc::clone(self.local.widget.as_ref()?);
+    fn consumer(&self, state: InteractionState, text: bool, editor: bool) -> Option<Consumer> {
+        let role = self.local.role.clone()?;
         let sparse = self.complete.is_none();
         let mut usage = ThemeUsage {
             background: sparse,
@@ -173,7 +270,8 @@ impl NodeStyles {
             opacity: sparse,
             focus_ring: state.focused,
             text_size: text,
-            text_color: text,
+            text_color: text || editor,
+            editor,
         };
         for local in self.local.active(state) {
             usage.background &= local.background.is_none();
@@ -185,35 +283,35 @@ impl NodeStyles {
             usage.text_size &= local.text_size.is_none();
             usage.text_color &= local.text_color.is_none();
         }
-        Some(Consumer {
-            widget,
-            state,
-            usage,
-        })
+        Some(Consumer { role, state, usage })
     }
 
-    fn resolve(&self, state: InteractionState, mut theme: ThemeStyle) -> (Style, ThemeStyle) {
+    fn resolve(&self, state: InteractionState, mut theme: ResolvedTheme) -> (Style, ResolvedTheme) {
         let mut style = self.complete.as_deref().cloned().unwrap_or_default();
         if self.complete.is_none() {
-            theme.apply_to(&mut style);
+            theme.style.apply_to(&mut style);
         }
         for local in self.local.active(state) {
             local.apply_to(&mut style);
-            theme.focus_ring = local.focus_ring.or(theme.focus_ring);
-            theme.text_size = local.text_size.or(theme.text_size);
-            theme.text_color = local.text_color.or(theme.text_color);
+            if let Some(ring) = local.focus_ring {
+                theme.style.focus_ring = Some(ring);
+                theme.ring_offset = 0.0;
+            }
+            theme.style.text_size = local.text_size.or(theme.style.text_size);
+            theme.style.text_color = local.text_color.or(theme.style.text_color);
         }
         (style, theme)
     }
 }
 
 struct Consumers {
-    values: ThemeStyle,
+    values: ResolvedTheme,
     nodes: HashSet<NodeId>,
 }
 
 pub(super) struct ThemeState {
     theme: Theme,
+    fallback: Theme,
     mode: AppearanceMode,
     preferences: SystemPreferences,
     signals: PreferenceSignals,
@@ -226,6 +324,7 @@ impl ThemeState {
     pub(super) fn new() -> Result<Self, ReactiveError> {
         Ok(Self {
             theme: Theme::default(),
+            fallback: Theme::default(),
             mode: AppearanceMode::default(),
             preferences: SystemPreferences::default(),
             signals: PreferenceSignals {
@@ -249,9 +348,15 @@ impl ThemeState {
         self.preferences.reduced_motion == Some(true)
     }
 
-    fn values_for(&self, consumer: &Consumer) -> ThemeStyle {
+    fn values_for(&self, consumer: &Consumer) -> ResolvedTheme {
         self.consumers.get(consumer).map_or_else(
-            || consumer.resolve(&self.theme, environment(self.mode, self.preferences)),
+            || {
+                consumer.resolve(
+                    &self.theme,
+                    &self.fallback,
+                    environment(self.mode, self.preferences),
+                )
+            },
             |group| group.values,
         )
     }
@@ -266,6 +371,11 @@ impl ThemeState {
     }
 }
 
+enum ThemeRevision {
+    Override(Theme),
+    Fallback(Theme),
+}
+
 impl UiTree {
     /// Returns the independent, window-owned system preference signals.
     pub fn preference_signals(&self) -> PreferenceSignals {
@@ -277,6 +387,11 @@ impl UiTree {
         self.theme.mode
     }
 
+    /// Returns the official Linear Precision colors for the effective appearance.
+    pub fn linear_palette(&self) -> LinearPalette {
+        LinearPalette::for_dark(environment(self.theme.mode, self.theme.preferences).dark)
+    }
+
     /// Selects the palette for the window and returns whether visual work changed.
     pub fn set_appearance_mode(&mut self, mode: AppearanceMode) -> Result<bool, UiError> {
         self.update_theme(None, mode, self.theme.preferences)
@@ -284,7 +399,20 @@ impl UiTree {
 
     /// Installs a validated theme revision and returns whether visual work changed.
     pub fn set_theme(&mut self, theme: Theme) -> Result<bool, UiError> {
-        self.update_theme(Some(theme), self.theme.mode, self.theme.preferences)
+        self.update_theme(
+            Some(ThemeRevision::Override(theme)),
+            self.theme.mode,
+            self.theme.preferences,
+        )
+    }
+
+    /// Updates default widget rules while keeping the installed theme's declarations.
+    pub fn set_theme_fallback(&mut self, theme: Theme) -> Result<bool, UiError> {
+        self.update_theme(
+            Some(ThemeRevision::Fallback(theme)),
+            self.theme.mode,
+            self.theme.preferences,
+        )
     }
 
     /// Publishes an owned preference snapshot and resolves affected visual properties.
@@ -305,7 +433,7 @@ impl UiTree {
 
     fn update_theme(
         &mut self,
-        candidate: Option<Theme>,
+        candidate: Option<ThemeRevision>,
         mode: AppearanceMode,
         preferences: SystemPreferences,
     ) -> Result<bool, UiError> {
@@ -315,15 +443,20 @@ impl UiTree {
         let current = &self.theme;
         let next_environment = environment(mode, preferences);
         let scale = preferences.text_scale.unwrap_or(1.0);
-        let theme = candidate.as_ref().unwrap_or(&current.theme);
+        let (theme, fallback) = match &candidate {
+            Some(ThemeRevision::Override(theme)) => (theme, &current.fallback),
+            Some(ThemeRevision::Fallback(fallback)) => (&current.theme, fallback),
+            None => (&current.theme, &current.fallback),
+        };
         let mut affected = HashMap::new();
         let mut group_updates = Vec::new();
 
         if theme != &current.theme
+            || fallback != &current.fallback
             || next_environment != environment(current.mode, current.preferences)
         {
             for (consumer, group) in &current.consumers {
-                let values = consumer.resolve(theme, next_environment);
+                let values = consumer.resolve(theme, fallback, next_environment);
                 if values != group.values {
                     affected.extend(group.nodes.iter().map(|id| (*id, values)));
                     group_updates.push((consumer.clone(), values));
@@ -339,7 +472,7 @@ impl UiTree {
                         .as_ref()
                         .and_then(|styles| styles.consumer.as_ref())
                         .and_then(|consumer| current.consumers.get(consumer))
-                        .map_or_else(ThemeStyle::default, |group| group.values);
+                        .map_or_else(ResolvedTheme::default, |group| group.values);
                     entry.insert(values);
                 }
             }
@@ -368,8 +501,10 @@ impl UiTree {
                 group.values = values;
             }
         }
-        if let Some(theme) = candidate {
-            self.theme.theme = theme;
+        match candidate {
+            Some(ThemeRevision::Override(theme)) => self.theme.theme = theme,
+            Some(ThemeRevision::Fallback(fallback)) => self.theme.fallback = fallback,
+            None => {}
         }
         self.theme.mode = mode;
         if preferences != self.theme.preferences {
@@ -385,12 +520,17 @@ impl UiTree {
         local: ViewStyles,
         complete: Option<Style>,
     ) -> Result<(), UiError> {
+        if let Some(role) = &local.role
+            && let Some(base) = &role.base
+        {
+            ThemeRole::validate(&role.widget, Some(base))?;
+        }
         for patch in local.base.iter().chain(local.variants.iter().flatten()) {
             patch
                 .validate()
                 .map_err(|error| UiError::Style(error.to_string()))?;
         }
-        let tracks_state = local.widget.is_some()
+        let tracks_state = local.role.is_some()
             || local.variants.iter().any(Option::is_some)
             || local
                 .base
@@ -423,6 +563,18 @@ impl UiTree {
             &mut |_, _, _| {},
             &mut Work::default(),
         )?;
+        Ok(())
+    }
+
+    pub(super) fn install_editor_style(&mut self, id: NodeId) -> Result<(), UiError> {
+        if self.node(id)?.theme.is_some() {
+            self.refresh_resolved_style(
+                id,
+                StyleChange::Immediate,
+                &mut |_, _, _| {},
+                &mut Work::default(),
+            )?;
+        }
         Ok(())
     }
 
@@ -504,13 +656,21 @@ impl UiTree {
             .theme
             .as_ref()
             .and_then(|styles| styles.consumer.clone());
-        let consumer = node
-            .theme
-            .as_ref()
-            .and_then(|styles| styles.consumer(state, node.text.is_some()));
+        let consumer = node.theme.as_ref().and_then(|styles| {
+            styles.consumer(state, node.text.is_some(), self.editors.contains_key(&id))
+        });
+        if matches!(change, StyleChange::StateVariant)
+            && consumer.as_ref().is_some_and(|consumer| {
+                consumer
+                    .role
+                    .uses_linear_palette(&self.theme.theme, &self.theme.fallback)
+            })
+        {
+            change = StyleChange::LinearStateVariant;
+        }
         let values = consumer
             .as_ref()
-            .map_or_else(ThemeStyle::default, |key| self.theme.values_for(key));
+            .map_or_else(ResolvedTheme::default, |key| self.theme.values_for(key));
         let target = self.resolve_style_target(
             id,
             state,
@@ -601,7 +761,7 @@ impl UiTree {
         &self,
         id: NodeId,
         state: InteractionState,
-        values: ThemeStyle,
+        values: ResolvedTheme,
         scale: f64,
     ) -> Result<StyleTarget, UiError> {
         let node = self.node(id)?;
@@ -612,15 +772,28 @@ impl UiTree {
         } else {
             (node.style.clone(), values)
         };
-        let text = node
-            .text
-            .as_ref()
-            .map(|text| text.resolve_appearance(values.text_color, values.text_size, scale));
+        let text = node.text.as_ref().map(|text| {
+            text.resolve_appearance(values.style.text_color, values.style.text_size, scale)
+        });
+        let editor = self
+            .editors
+            .get(&id)
+            .map(|editor| editor.resolve_appearance(values.style.text_color, values.editor));
         self.style_target_remeasures(id, text)?;
         let ring = values
+            .style
             .focus_ring
-            .filter(|ring| state.focused && ring.width > 0.0);
-        Ok(StyleTarget { style, text, ring })
+            .filter(|ring| state.focused && ring.width > 0.0)
+            .map(|ring| PositionedFocusRing {
+                ring,
+                offset: values.ring_offset,
+            });
+        Ok(StyleTarget {
+            style,
+            text,
+            editor,
+            ring,
+        })
     }
 
     pub(super) fn current_style_target(&self, id: NodeId) -> Result<StyleTarget, UiError> {
@@ -628,6 +801,7 @@ impl UiTree {
         Ok(StyleTarget {
             style: node.style.clone(),
             text: node.text.as_ref().map(|text| text.appearance()),
+            editor: self.editors.get(&id).map(|editor| editor.appearance()),
             ring: node.theme.as_ref().and_then(|styles| styles.focus_ring),
         })
     }
@@ -679,14 +853,22 @@ impl UiTree {
         } else if repaint_text {
             self.dirty_paint();
         }
-        if previous_ring.map(|ring| ring.width) != target.ring.map(|ring| ring.width) {
+        let repaint_editor = target
+            .editor
+            .zip(self.editors.get(&id))
+            .is_some_and(|(appearance, editor)| editor.set_appearance(appearance));
+        if repaint_editor {
+            self.dirty_editor(id);
+        }
+        let ring_geometry = |ring: PositionedFocusRing| (ring.ring.width, ring.offset);
+        if previous_ring.map(ring_geometry) != target.ring.map(ring_geometry) {
             self.dirty_paint();
         } else if previous_ring != target.ring
             && let Some(draws) = self.dirty_draws(id)
         {
             draws.focus_ring = true;
         }
-        Ok(changed || repaint_text || previous_ring != target.ring)
+        Ok(changed || repaint_text || repaint_editor || previous_ring != target.ring)
     }
 }
 

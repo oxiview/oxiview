@@ -110,6 +110,8 @@ struct Window {
     event_waiters: usize,
     resize_waiters: usize,
     text_input: Option<TextInputSnapshot>,
+    pointer_cursor: PointerCursor,
+    pointer_cursor_commands: u64,
     clipboard_requests: Vec<ClipboardRequest>,
     file_panel_requests: Vec<FilePanelRequest>,
     desktop: desktop::WindowDesktop,
@@ -190,6 +192,7 @@ fn destroy(w: &mut Window) {
         w.wake = false;
         w.events.clear();
         w.text_input = None;
+        w.pointer_cursor = PointerCursor::default();
         w.clipboard_requests.clear();
         w.file_panel_requests.clear();
         w.desktop = desktop::WindowDesktop::default();
@@ -431,6 +434,8 @@ impl EventLoopContext for Context {
             event_waiters: 0,
             resize_waiters: 0,
             text_input: None,
+            pointer_cursor: PointerCursor::default(),
+            pointer_cursor_commands: 0,
             clipboard_requests: Vec::new(),
             file_panel_requests: Vec::new(),
             desktop: desktop::WindowDesktop::default(),
@@ -644,6 +649,10 @@ impl WindowEndpoint for Endpoint {
                 PlatformCommand::Clipboard(request) => w.clipboard_requests.push(request),
                 PlatformCommand::FilePanel(request) => desktop::apply_file_panel(w, request),
                 PlatformCommand::Desktop(request) => desktop::apply(w, clipboard, request),
+                PlatformCommand::SetPointerCursor(cursor) => {
+                    w.pointer_cursor = cursor;
+                    w.pointer_cursor_commands = w.pointer_cursor_commands.saturating_add(1);
+                }
                 PlatformCommand::Close => {
                     destroy(w);
                     break;
@@ -689,6 +698,18 @@ impl WindowWake for Wake {
 }
 
 impl Driver {
+    /// Returns the last requested cursor for this window. Destroyed windows report the default.
+    pub fn pointer_cursor(&self, id: WindowId) -> Result<PointerCursor> {
+        let mut state = self.shared.lock()?;
+        Ok(window(&mut state, id)?.pointer_cursor)
+    }
+
+    /// Counts cursor commands received for this window, including repeated values.
+    pub fn pointer_cursor_commands(&self, id: WindowId) -> Result<u64> {
+        let mut state = self.shared.lock()?;
+        Ok(window(&mut state, id)?.pointer_cursor_commands)
+    }
+
     /// Reads virtual time, reporting poison explicitly.
     pub fn now(&self) -> Result<Duration> {
         Ok(self.shared.lock()?.clock.now())

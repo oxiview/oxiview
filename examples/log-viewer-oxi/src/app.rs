@@ -21,7 +21,7 @@ use oxiview_platform::{
 use oxiview_style::Theme;
 use oxiview_widgets::{
     collection::{VirtualList, VirtualTable},
-    controls::{CONTROL_THEME, ScrollbarAxis},
+    controls::{ScrollbarAxis, install_theme},
 };
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, time::Duration};
 
@@ -123,8 +123,8 @@ impl ViewerApp {
         let intents = Intents::default();
         let ui = Ui::new(text, intents.clone());
         let mut tree = UiTree::new()?;
-        tree.set_theme(Theme::from_toml(CONTROL_THEME).map_err(error)?)?;
-        tree.set_style(tree.root(), view::shell_style())?;
+        tree.set_theme(Theme::from_toml(include_str!("view/theme.toml")).map_err(error)?)?;
+        install_theme(&mut tree)?;
         tree.mount(tree.root(), view::screen(ui.clone(), ui.inputs()?))?;
         input::register(&mut tree, &ui, &intents)?;
         let list = VirtualList::new(view::LIST_HEIGHT, 3).map_err(error)?;
@@ -338,6 +338,7 @@ impl ViewerApp {
 impl Application for ViewerApp {
     fn initialize_preferences(&mut self, preferences: SystemPreferences) -> Result<(), Error> {
         self.tree.set_system_preferences(preferences)?;
+        self.sync()?;
         Ok(())
     }
 

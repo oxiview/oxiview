@@ -4,6 +4,8 @@ use oxiview_core::{Action, Editable, KeyBinding, KeyChord, Keymap, NodeId, UiErr
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
+pub(crate) const EMPTY_QUERY_NOTICE: &str = "Enter text to find.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     New,

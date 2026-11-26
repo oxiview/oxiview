@@ -1,0 +1,62 @@
+
+[rules.button]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+[rules.button.hovered]
+background = "@container"
+border_color = "@border_strong"
+[rules.button.pressed]
+background = "@container_high"
+[rules.button.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.button.disabled]
+background = "@elevated"
+border_color = "@border_subtle"
+opacity = 0.48
+
+[rules.button-label]
+text_color = "@text_primary"
+[rules.button-label.disabled]
+text_color = "@text_muted"
+
+[rules.button-loading]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+# Keep busy buttons fully opaque when this document is installed as the application theme.
+opacity = 1
+[rules.button-loading-indicator]
+background = "@text_secondary"
+border_radii = 1
+
+[rules.button-primary]
+background = "@accent"
+border_color = "@accent"
+border_radii = 6
+[rules.button-primary.hovered]
+background = "@accent_readable_hover"
+border_color = "@accent_hover"
+[rules.button-primary.pressed]
+background = "@accent"
+border_color = "@accent_hover"
+[rules.button-primary.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.button-primary.disabled]
+background = "@elevated"
+border_color = "@border_subtle"
+opacity = 0.48
+
+[rules.button-primary-label]
+text_color = "@on_accent"
+[rules.button-primary-label.disabled]
+text_color = "@text_muted"
+
+[rules.button-primary-loading]
+background = "@accent"
+border_color = "@accent"
+border_radii = 6
+opacity = 1
+[rules.button-primary-loading-indicator]
+background = "@on_accent"
+border_radii = 1

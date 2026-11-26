@@ -2,25 +2,30 @@
 
 use crate::{
     board,
+    chrome::{self, label},
     debug::{DebugOverlay, SceneInfo},
     game::{Board, Collision, Difficulty, Direction, Game, Phase, SeededRng, Snapshot, TickClock},
     presentation::{
-        BOARD, BORDER, INK, MUTED, PAPER, RunSummary, ScreenProps, Slots, Ui, WHITE, blank,
-        button_style, centered_label, color, column, label, phase_caption, primary_caption, px,
-        row, surface,
+        BOARD, RunSummary, ScreenProps, Slots, Ui, blank, button_style, color, column,
+        phase_caption, pressed_background, px, row, surface,
     },
 };
-use oxiview_base::{Color, Rect, Size};
+use oxiview_base::{Rect, Size};
 use oxiview_core::{
     Application, FrameSubmission, FrameTiming, LatencyRecord, NodeId, PaintedScene, Scheduler,
     UiBatchReport, UiError, UiTree, View, component, keyed_for, show,
 };
 use oxiview_macros::{Props, view};
 use oxiview_platform::{
-    KeyCode, PhysicalSize, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
+    KeyCode, PhysicalSize, SystemAppearance, SystemPreferences, WindowAttributes, WindowEvent,
+    WindowWaker,
 };
 use oxiview_reactive::{Memo, Scope, Signal, batch, memo, signal};
-use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, Length, Overflow, Position};
+use oxiview_style::{
+    Alignment, AppearanceMode, ContentAlignment, Edges, LayoutStyle, Length, Overflow, Position,
+    Style, Theme,
+    linear::{LinearPalette, TypeRole},
+};
 use oxiview_text::TextSystem;
 use std::{
     cell::RefCell,
@@ -114,10 +119,11 @@ struct ButtonProps {
 fn action_button(props: ButtonProps) -> View {
     component(move || {
         let pressed = signal(false).map_err(|error| UiError::Reactive(error.to_string()))?;
-        Ok(button_content(props, pressed))
+        let hovered = signal(false).map_err(|error| UiError::Reactive(error.to_string()))?;
+        Ok(button_content(props, pressed, hovered))
     })
 }
-fn button_content(props: ButtonProps, pressed: Signal<bool>) -> View {
+fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<bool>) -> View {
     let ButtonProps {
         ui,
         action,
@@ -128,35 +134,25 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>) -> View {
     } = props;
     let phase = ui.phase;
     let difficulty = ui.difficulty;
-    let title = if action == Action::Primary {
-        label(&ui, "Start game", 15.0, 700, INK)
-            .bind_text(move || Ok(primary_caption(phase.get()?).into()))
-    } else {
-        label(
-            &ui,
-            caption,
-            if matches!(action, Action::Turn(_)) {
-                22.0
-            } else if compact {
-                13.0
-            } else {
-                14.0
-            },
-            650,
-            INK,
-        )
-    };
+    let title = chrome::button_label(&ui, action, caption, primary);
     let slot = if overlay {
         Rc::clone(&ui.slots.overlay_primary)
     } else {
         ui.slots.button(action)
     };
-    let pointer = ui.button_pointer(action, pressed);
+    let pointer = ui.clone().button_pointer(action, pressed, hovered);
     view! {
         <Node
             bind_style={move || {
-                let mut style = button_style(action, phase.get()?, difficulty.get()?, primary, compact);
-                if pressed.get()? { style.opacity *= 0.78; }
+                let palette = ui.linear_palette()?;
+                let mut style = button_style(action, phase.get()?, difficulty.get()?, primary, compact, hovered.get()?, palette);
+                if style.hit_test && pressed.get()? {
+                    if overlay {
+                        return Ok(chrome::pressed_overlay_button(style, palette));
+                    }
+                    style.background = pressed_background(palette, primary);
+                    if primary { style.opacity = 0.78; }
+                }
                 Ok(style)
             }}
             on_mount={move |id| slot.set(Some(id))}
@@ -180,31 +176,18 @@ fn score_card(props: ScoreProps) -> View {
         value,
         accent,
     } = props;
-    let mut style = surface(
-        LayoutStyle {
-            height: px(100.0),
-            flex_grow: 1.0,
-            flex_basis: px(0.0),
-            padding: Edges::all(px(15.0)),
-            row_gap: px(6.0),
-            border_width: 1.0,
-            ..column()
-        },
-        if accent { [226, 237, 210] } else { WHITE },
-        16.0,
-    );
-    style.border_color = color(if accent { [205, 222, 184] } else { BORDER });
-    let caption = label(&ui, caption, 11.0, 650, MUTED);
-    let number = label(&ui, "0", 36.0, 800, INK).bind_text(move || Ok(value.get()?.to_string()));
-    view! { <Node style={style}> {caption} {number} </Node> }
+    let caption = label(&ui, caption, TypeRole::LabelSm, "muted");
+    let number = label(&ui, "0", TypeRole::DisplayLg, "text")
+        .bind_text(move || Ok(value.get()?.to_string()));
+    view! { <Node theme_type={if accent { "score_accent" } else { "score" }} style_patch={chrome::score_card()}> {caption} {number} </Node> }
 }
 
 fn overlay(ui: Ui) -> View {
     ui.counters.overlay_mounts.fetch_add(1, Ordering::SeqCst);
     let phase = ui.phase;
     let snapshot = ui.state;
-    let mut background = surface(
-        LayoutStyle {
+    let background = Style {
+        layout: LayoutStyle {
             width: Length::Percent(1.0),
             height: Length::Percent(1.0),
             justify_content: ContentAlignment::Center,
@@ -213,13 +196,11 @@ fn overlay(ui: Ui) -> View {
             row_gap: px(18.0),
             ..column()
         },
-        BOARD,
-        22.0,
-    );
-    background.background = Color::from_rgba8(13, 28, 22, 225);
-    background.hit_test = true;
-    let title = centered_label(&ui, "Ready when you are.", 31.0, 800, [239, 246, 226]).bind_text(
-        move || {
+        hit_test: true,
+        ..Default::default()
+    };
+    let title = chrome::centered_label(&ui, "Ready when you are.", TypeRole::HeadlineLg, "text")
+        .bind_text(move || {
             Ok(match phase.get()? {
                 Phase::Ready => "Ready when you are.",
                 Phase::Paused => "Take a breath.",
@@ -228,14 +209,12 @@ fn overlay(ui: Ui) -> View {
                 Phase::Running => "",
             }
             .into())
-        },
-    );
-    let subtitle = centered_label(
+        });
+    let subtitle = chrome::centered_label(
         &ui,
         "Collect the coral food.\nLeave yourself room to turn.",
-        15.0,
-        400,
-        [174, 196, 177],
+        TypeRole::BodyMd,
+        "text",
     )
     .bind_text(move || {
         let game = snapshot.get()?;
@@ -267,6 +246,7 @@ fn overlay(ui: Ui) -> View {
     };
     view! {
         <Node style={background}>
+            {chrome::overlay_backdrop()}
             <Node style={blank(LayoutStyle { width: Length::Percent(1.0), max_width: px(420.0), row_gap: px(14.0), align_items: Alignment::Center, ..column() })}>
                 {title} {subtitle}
                 <Node style={blank(LayoutStyle { width: px(184.0), height: px(46.0), margin: Edges { top: px(8.0), ..Edges::all(px(0.0)) }, ..row() })}>
@@ -328,7 +308,7 @@ fn game_panel(ui: Ui) -> View {
 
 fn history_row(ui: Ui, run: Signal<RunSummary>) -> View {
     ui.counters.history_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Run", 13.0, 500, MUTED)
+    let title = label(&ui, "Run", TypeRole::BodyMd, "muted")
         .bind_text(move || {
             let item = run.get()?;
             Ok(format!(
@@ -346,7 +326,8 @@ fn history_row(ui: Ui, run: Signal<RunSummary>) -> View {
             min_width: px(0.0),
             ..Default::default()
         }));
-    let score = label(&ui, "0", 14.0, 700, INK).bind_text(move || Ok(run.get()?.score.to_string()));
+    let score = label(&ui, "0", TypeRole::CodeSm, "text")
+        .bind_text(move || Ok(run.get()?.score.to_string()));
     view! { <Node style={blank(LayoutStyle { height: px(23.0), flex_shrink: 0.0, column_gap: px(8.0), ..row() })}> {title} {score} </Node> }
 }
 
@@ -379,7 +360,7 @@ fn sidebar(ui: Ui) -> View {
         compact: false,
         overlay: false,
     };
-    let pace_heading = label(&ui, "PACE", 11.0, 700, MUTED);
+    let pace_heading = label(&ui, "PACE", TypeRole::LabelSm, "muted");
     let choices: Vec<_> = [Difficulty::Chill, Difficulty::Classic, Difficulty::Swift]
         .into_iter()
         .map(|difficulty| {
@@ -409,16 +390,15 @@ fn sidebar(ui: Ui) -> View {
     let left = make_direction(Direction::Left, "←");
     let down = make_direction(Direction::Down, "↓");
     let right = make_direction(Direction::Right, "→");
-    let instructions = centered_label(&ui, "ARROWS OR WASD", 10.5, 650, MUTED);
-    let history_title = label(&ui, "RECENT RUNS", 11.0, 700, MUTED);
+    let instructions = chrome::centered_label(&ui, "ARROWS OR WASD", TypeRole::CodeSm, "muted");
+    let history_title = label(&ui, "RECENT RUNS", TypeRole::LabelSm, "muted");
     let empty_ui = ui.clone();
     let empty_history = show(ui.history_empty, move || {
         Ok(label(
             &empty_ui,
             "Your completed runs\nwill appear here.",
-            13.0,
-            400,
-            MUTED,
+            TypeRole::BodySm,
+            "muted",
         ))
     })
     .style(blank(column()));
@@ -461,50 +441,57 @@ fn sidebar(ui: Ui) -> View {
 pub fn screen(props: ScreenProps) -> View {
     let ui = props.ui;
     ui.counters.screen_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Snake", 38.0, 800, INK);
-    let subtitle = label(&ui, "Collect food. Keep moving.", 14.0, 400, MUTED);
+    let title = label(&ui, "Snake", TypeRole::DisplayLg, "text");
+    let subtitle = label(&ui, "Collect food. Keep moving.", TypeRole::BodyMd, "muted");
     let phase = ui.phase;
-    let badge_label = centered_label(&ui, "Ready", 13.0, 650, INK)
+    let badge_label = chrome::centered_label(&ui, "Ready", TypeRole::LabelLg, "text")
         .bind_text(move || Ok(phase_caption(phase.get()?).into()));
     let game_props = ui.clone();
     let sidebar_props = ui.clone();
     let state = ui.state;
     let notice = ui.notice;
-    let note = label(&ui, "Press Enter or choose Start game.", 12.0, 400, MUTED)
-        .bind_text(move || {
-            let game = state.get()?;
-            let note = notice.get()?;
-            Ok(if note.is_empty() {
-                format!("Level {}  ·  {} pace", game.level, game.difficulty.name())
-            } else {
-                note
-            })
+    let note = label(
+        &ui,
+        "Press Enter or choose Start game.",
+        TypeRole::BodySm,
+        "muted",
+    )
+    .bind_text(move || {
+        let game = state.get()?;
+        let note = notice.get()?;
+        Ok(if note.is_empty() {
+            format!("Level {}  ·  {} pace", game.level, game.difficulty.name())
+        } else {
+            note
         })
-        .style(blank(LayoutStyle {
-            flex_grow: 1.0,
-            min_width: px(0.0),
-            ..Default::default()
-        }));
-    let keys = label(&ui, "SPACE  pause   ·   ENTER  new game", 12.0, 500, MUTED).style(blank(
-        LayoutStyle {
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    ));
+    })
+    .style(blank(LayoutStyle {
+        flex_grow: 1.0,
+        min_width: px(0.0),
+        ..Default::default()
+    }));
+    let keys = label(
+        &ui,
+        "SPACE  pause   ·   ENTER  new game",
+        TypeRole::CodeSm,
+        "muted",
+    )
+    .style(blank(LayoutStyle {
+        flex_shrink: 0.0,
+        ..Default::default()
+    }));
     view! {
-        <Node style={surface(LayoutStyle { width: Length::Percent(1.0), height: Length::Percent(1.0), padding: Edges::all(px(28.0)), row_gap: px(20.0), ..column() }, PAPER, 0.0)}>
-            <Node style={blank(LayoutStyle { height: px(64.0), flex_shrink: 0.0, column_gap: px(20.0), ..row() })}>
+        <Node theme_type={"window"} style_patch={chrome::themed_layout(LayoutStyle { width: Length::Percent(1.0), height: Length::Percent(1.0), padding: Edges::all(px(28.0)), row_gap: px(20.0), ..column() })}>
+            <Node theme_type={"toolbar"} style_patch={chrome::themed_layout(LayoutStyle { height: px(64.0), flex_shrink: 0.0, column_gap: px(20.0), ..row() })}>
                 <Node style={blank(LayoutStyle { flex_grow: 1.0, row_gap: px(1.0), ..column() })}>{title}{subtitle}</Node>
                 <Node bind_style={move || {
-                    let phase = phase.get()?;
-                    let tone = match phase { Phase::Running | Phase::Won => [226,237,210], Phase::Over(_) => [249,222,209], _ => [232,235,225] };
-                    Ok(surface(LayoutStyle { width: px(124.0), height: px(32.0), justify_content: ContentAlignment::Center, align_items: Alignment::Center, flex_shrink: 0.0, ..row() }, tone, 16.0))
+                    Ok(chrome::phase_badge(phase.get()?, ui.linear_palette()?))
                 }}>{badge_label}</Node>
             </Node>
             <Node style={blank(LayoutStyle { flex_grow: 1.0, min_height: px(400.0), column_gap: px(20.0), align_items: Alignment::Stretch, ..row() })}>
                 <game_panel props={game_props}/><sidebar props={sidebar_props}/>
             </Node>
-            <Node style={blank(LayoutStyle { height: px(22.0), flex_shrink: 0.0, column_gap: px(12.0), ..row() })}>{note}{keys}</Node>
+            <Node theme_type={"footer"} style_patch={chrome::themed_layout(LayoutStyle { height: px(22.0), flex_shrink: 0.0, column_gap: px(12.0), ..row() })}>{note}{keys}</Node>
         </Node>
     }
 }
@@ -517,6 +504,7 @@ pub struct SnakeApp {
     // Dispose view-owned effects before the external game-data scope.
     tree: UiTree,
     _scope: Scope,
+    palette_source: (AppearanceMode, Option<SystemAppearance>),
     ui: Ui,
     model: Game<SeededRng>,
     clock: TickClock,
@@ -603,6 +591,9 @@ impl SnakeApp {
             .map_err(app_error)?;
         let (sender, receiver) = mpsc::channel();
         let (error_sender, errors) = mpsc::channel();
+        let palette = scope
+            .run(|| signal(LinearPalette::light()))
+            .map_err(app_error)?;
         let ui = Ui {
             text: Rc::new(RefCell::new(TextSystem::new())),
             state,
@@ -618,10 +609,12 @@ impl SnakeApp {
             slots: Rc::new(Slots::default()),
             actions: sender,
             errors: error_sender,
+            palette,
             counters,
         };
         let viewport = Size::new(f64::from(config.width), f64::from(config.height));
         let mut tree = UiTree::new()?;
+        tree.set_theme_fallback(Theme::from_toml(include_str!("chrome.toml")).map_err(app_error)?)?;
         tree.set_style(
             tree.root(),
             blank(LayoutStyle {
@@ -640,6 +633,7 @@ impl SnakeApp {
         let mut app = Self {
             tree,
             _scope: scope,
+            palette_source: (AppearanceMode::System, None),
             ui,
             model,
             clock: TickClock::default(),
@@ -1067,6 +1061,20 @@ impl SnakeApp {
         }
     }
     fn sync_ui(&mut self) -> Result<bool, oxiview_core::Error> {
+        let source = (
+            self.tree.appearance_mode(),
+            self.tree
+                .preference_signals()
+                .appearance()
+                .map_err(app_error)?,
+        );
+        if self.palette_source != source {
+            self.ui
+                .palette
+                .set_if_changed(self.tree.linear_palette())
+                .map_err(app_error)?;
+            self.palette_source = source;
+        }
         let updates = self.tree.flush_updates(self.viewport, |_, _, _| {})?;
         self.observe_reports(updates.reports);
         self.tree.layout(self.viewport)?;

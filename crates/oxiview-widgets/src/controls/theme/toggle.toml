@@ -1,0 +1,59 @@
+
+[rules.checkbox]
+border_radii = 4
+[rules.checkbox.hovered]
+background = "@container"
+[rules.checkbox.pressed]
+background = "@container_high"
+[rules.checkbox.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.checkbox.disabled]
+opacity = 0.48
+
+[rules.switch]
+border_radii = 6
+[rules.switch.hovered]
+background = "@container"
+[rules.switch.pressed]
+background = "@container_high"
+[rules.switch.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.switch.disabled]
+opacity = 0.48
+
+[rules.checkbox-mark]
+background = "@elevated"
+border_color = "@border_strong"
+border_radii = 4
+
+[rules.checkbox-mark-selected]
+background = "@accent"
+border_color = "@accent"
+border_radii = 4
+
+[rules.checkbox-check]
+background = "@on_accent"
+border_radii = 1
+
+[rules.switch-track]
+background = "@container_high"
+border_color = "@border_strong"
+border_radii = 8
+
+[rules.switch-track-selected]
+background = "@accent"
+border_color = "@accent"
+border_radii = 8
+
+[rules.switch-knob]
+background = "@text_secondary"
+border_radii = 5
+
+[rules.switch-knob-selected]
+background = "@on_accent"
+border_radii = 5
+
+[rules.toggle-label]
+text_color = "@text_primary"
+[rules.toggle-label.disabled]
+text_color = "@text_muted"

@@ -1,0 +1,39 @@
+version = 1
+palette = "linear"
+
+[rules.lab-text]
+text_color = "@text_primary"
+
+[rules.lab-text-secondary]
+text_color = "@text_secondary"
+
+[rules.lab-on-accent]
+text_color = "@on_accent"
+
+[rules.lab-canvas]
+background = "@canvas"
+
+[rules.lab-panel]
+background = "@elevated"
+border_color = "@border_subtle"
+
+[rules.lab-divider]
+background = "@border_subtle"
+
+[rules.lab-outline]
+background = "@border_strong"
+
+[rules.lab-track]
+background = "@container"
+
+[rules.lab-accent]
+background = "@accent"
+
+[rules.lab-accent-center]
+background = "@on_accent"
+
+[rules.lab-target]
+border_color = "@accent"
+
+[rules.lab-control.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }

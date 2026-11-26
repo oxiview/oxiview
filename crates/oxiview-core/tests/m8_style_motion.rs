@@ -132,6 +132,45 @@ fn theme_state_arms_real_demand_and_paints_the_final_sample_before_idling() -> T
 }
 
 #[test]
+fn automatic_state_motion_eases_out_in_eighty_milliseconds_or_snaps() -> TestResult {
+    for reduced in [false, true] {
+        let mut tree = UiTree::new()?;
+        tree.set_theme_fallback(Theme::from_linear_toml(
+            "version = 1\n[rules.button.hovered]\nopacity = 0.5",
+        )?)?;
+        tree.set_system_preferences(SystemPreferences {
+            reduced_motion: Some(reduced),
+            ..Default::default()
+        })?;
+        tree.mount(
+            tree.root(),
+            node().theme_type("button").style_patch(StylePatch {
+                background: Some(dark()),
+                layout: LayoutPatch {
+                    width: Some(Length::Points(60.0)),
+                    height: Some(Length::Points(40.0)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )?;
+        tree.paint(VIEW, 1.0)?;
+        tree.dispatch(&moving_at(10), VIEW, |_, _, _| {})?;
+        assert_eq!(tree.frame_demand().style_animation, !reduced);
+        if !reduced {
+            assert!(tree.advance_style_transitions(ms(50))?);
+            assert_eq!(background_composite(&tree.paint(VIEW, 1.0)?)?.1, 0.625);
+            assert!(tree.advance_style_transitions(ms(89))?);
+            assert!(tree.frame_demand().style_animation);
+            assert!(tree.advance_style_transitions(ms(90))?);
+        }
+        assert_eq!(background_composite(&tree.paint(VIEW, 1.0)?)?.1, 0.5);
+        assert_eq!(tree.frame_demand(), FrameDemand::default());
+    }
+    Ok(())
+}
+
+#[test]
 fn custom_frame_path_anchors_after_idle_and_steps_discrete_properties_immediately() -> TestResult {
     let mut tree = UiTree::new()?;
     let id = tree.append(tree.root(), base())?;

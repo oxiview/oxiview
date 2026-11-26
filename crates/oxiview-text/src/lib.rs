@@ -17,8 +17,8 @@ pub use edit_layout::EditLayout;
 
 use oxiview_base::{Color, PixelSize, Rect, RgbaImage, Size};
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, FontStyle, FontWeight, Layout,
-    LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
+    Alignment, AlignmentOptions, FontContext, FontFamily, FontFeatures, FontStyle, FontWeight,
+    Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
 use std::{collections::HashMap, sync::Arc};
 use swash::{
@@ -56,7 +56,7 @@ pub struct TextStyle {
     pub font_size: f64,
     /// Monochrome glyph foreground; color glyphs retain their own RGB.
     pub color: Color,
-    /// Preferred family; None selects the system UI family. Missing glyphs fall back.
+    /// Preferred family or ordered family list. None selects the system UI family.
     pub family: Option<String>,
     /// OpenType weight from 1 through 1000.
     pub weight: u16,
@@ -76,6 +76,15 @@ impl Default for TextStyle {
             align: TextAlign::Start,
         }
     }
+}
+
+/// Additional paragraph shaping options.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextShaping {
+    /// Extra spacing between letters in logical pixels. May be negative.
+    pub tracking: f64,
+    /// Requests the OpenType `tnum` feature from fonts that provide it.
+    pub tabular_nums: bool,
 }
 
 /// Text validation, font, or rasterization failure.
@@ -323,7 +332,7 @@ impl TextSystem {
         style: &TextStyle,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        self.layout_spans(text, &[], style, max_width)
+        self.layout_spans(text, &[], style, TextShaping::default(), max_width)
     }
 
     /// Shapes and wraps a paragraph with validated per-span overrides.
@@ -333,7 +342,18 @@ impl TextSystem {
         style: &TextStyle,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        self.layout_spans(text.as_str(), text.spans(), style, max_width)
+        self.layout_rich_with_shaping(text, style, TextShaping::default(), max_width)
+    }
+
+    /// Shapes a rich paragraph with explicit tracking and numeric features.
+    pub fn layout_rich_with_shaping(
+        &mut self,
+        text: &RichText,
+        style: &TextStyle,
+        shaping: TextShaping,
+        max_width: Option<f64>,
+    ) -> Result<TextLayout, Error> {
+        self.layout_spans(text.as_str(), text.spans(), style, shaping, max_width)
     }
 
     fn layout_spans(
@@ -341,12 +361,14 @@ impl TextSystem {
         text: &str,
         spans: &[TextSpan],
         style: &TextStyle,
+        shaping: TextShaping,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
         if !valid_font_size(style.font_size)
             || !valid_line_height(style.line_height)
             || !valid_weight(style.weight)
             || !valid_color(style.color)
+            || !(shaping.tracking as f32).is_finite()
             || !valid_width(max_width)
         {
             return Err(Error::InvalidInput);
@@ -359,13 +381,28 @@ impl TextSystem {
         builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
             style.weight,
         ))));
-        builder.push_default(StyleProperty::FontFamily(FontFamily::from(
-            style.family.as_deref().unwrap_or("system-ui"),
-        )));
+        let families = style.family.as_deref().unwrap_or("system-ui");
+        // Fontique exposes AppKit's UI family as system-ui.
+        #[cfg(target_os = "macos")]
+        let native_families;
+        #[cfg(target_os = "macos")]
+        let families = if families.contains("-apple-system, BlinkMacSystemFont,") {
+            native_families = families.replace("-apple-system, BlinkMacSystemFont,", "system-ui,");
+            &native_families
+        } else {
+            families
+        };
+        builder.push_default(StyleProperty::FontFamily(FontFamily::from(families)));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             style.line_height as f32,
         )));
         builder.push_default(StyleProperty::Brush(TextBrush(style.color)));
+        if shaping.tracking != 0.0 {
+            builder.push_default(StyleProperty::LetterSpacing(shaping.tracking as f32));
+        }
+        if shaping.tabular_nums {
+            builder.push_default(StyleProperty::FontFeatures(FontFeatures::from("\"tnum\"")));
+        }
         for span in spans {
             let range = &span.range;
             let style = &span.style;

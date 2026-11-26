@@ -1,8 +1,9 @@
 //! Synchronizes the retained shell and shared virtual collections with the model.
 
 use super::*;
+use oxiview_base::Color;
 use oxiview_core::{NodeId, NodeSemantics};
-use oxiview_style::Display;
+use oxiview_style::linear::LinearPalette;
 use oxiview_widgets::{
     collection::{CellKey, CellSelection, ListAnchor, RowOrderChange},
     controls::{ScrollbarMetrics, ToggleKind},
@@ -18,6 +19,8 @@ struct Canvas {
     selected: Option<u64>,
     range: Option<CellSelection>,
     expanded: Option<u64>,
+    focus_visible: bool,
+    canvas_color: Color,
 }
 
 #[derive(Default)]
@@ -105,6 +108,8 @@ impl ViewerApp {
         }
         self.display.reveal_tail = false;
         let offset = self.tree.scroll_offset(collection)?;
+        let palette = self.tree.linear_palette();
+        let focus_visible = self.tree.interaction_state(collection)?.focused;
         let stamp = Canvas {
             mode: self.mode,
             bounds,
@@ -114,6 +119,8 @@ impl ViewerApp {
             selected: self.active_key(),
             range: self.table.selection(),
             expanded: self.expanded,
+            focus_visible,
+            canvas_color: palette.canvas,
         };
         if self.display.canvas != Some(stamp) {
             let can_reuse = self
@@ -126,6 +133,14 @@ impl ViewerApp {
                     .canvas
                     .is_some_and(|old| old.selected != stamp.selected || old.range != stamp.range);
             let refresh_content = can_reuse && data_changed;
+            let palette_changed = self
+                .display
+                .canvas
+                .is_some_and(|old| old.canvas_color != palette.canvas);
+            let focus_changed = self
+                .display
+                .canvas
+                .is_some_and(|old| old.focus_visible != focus_visible);
             match self.mode {
                 Mode::List => {
                     let (ui, book, expanded) = (&self.ui, &self.book, self.expanded);
@@ -137,11 +152,38 @@ impl ViewerApp {
                                 row,
                                 stamp.selected == Some(row.key),
                                 expanded == Some(row.key),
+                                palette,
                             )
                         })
                         .map_err(error)?;
-                    if refresh_content || selection_changed {
-                        self.update_list_rows(refresh_content)?;
+                    self.tree.layout(self.viewport)?;
+                    if refresh_content
+                        || order_changed
+                        || selection_changed
+                        || palette_changed
+                        || focus_changed
+                        || (focus_visible && stamp.selected.is_some())
+                    {
+                        self.update_list_rows(
+                            refresh_content,
+                            palette_changed,
+                            focus_visible,
+                            palette,
+                        )?;
+                    } else if expansion_changed
+                        && let Some(key) = expanded.filter(|&key| stamp.selected == Some(key))
+                        && let Some(node) = self.list.row_node(key)
+                        && let Some(index) = self.list.index_of(key)
+                    {
+                        // Reconciliation resizes retained rows without rebuilding their marks.
+                        view::apply_record_style(
+                            &mut self.tree,
+                            node,
+                            index,
+                            true,
+                            focus_visible,
+                            palette,
+                        )?;
                     }
                 }
                 Mode::Table => {
@@ -149,18 +191,29 @@ impl ViewerApp {
                     self.table
                         .reconcile(&mut self.tree, collection, header, offset, bounds, |item| {
                             if let Some(column) = column(item.column) {
-                                view::table_item(ui, book, item, column)
+                                view::table_item(ui, book, item, column, palette)
                             } else {
                                 oxiview_core::node()
                             }
                         })
                         .map_err(error)?;
-                    if refresh_content || selection_changed || stamp.selected.is_some() {
-                        self.update_table_cells(refresh_content)?;
+                    self.tree.layout(self.viewport)?;
+                    if refresh_content
+                        || order_changed
+                        || selection_changed
+                        || palette_changed
+                        || focus_changed
+                        || stamp.selected.is_some()
+                    {
+                        self.update_table_cells(
+                            refresh_content,
+                            palette_changed,
+                            focus_visible,
+                            palette,
+                        )?;
                     }
                 }
             }
-            self.tree.layout(self.viewport)?;
             self.configure_expanded_viewport()?;
             self.display.canvas = Some(stamp);
             changed = true;
@@ -225,13 +278,7 @@ impl ViewerApp {
             (self.ui.legend.get()?, !table),
             (self.ui.horizontal_bar.get()?, table),
         ] {
-            let mut style = self.tree.style(id)?.clone();
-            style.layout.display = if visible {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            self.tree.set_style(id, style)?;
+            self.tree.set_visible(id, visible)?;
         }
         let mut semantics = self
             .tree
@@ -398,109 +445,134 @@ impl ViewerApp {
         Ok(())
     }
 
-    fn update_list_rows(&mut self, content: bool) -> Result<(), Error> {
+    fn update_list_rows(
+        &mut self,
+        content: bool,
+        palette_changed: bool,
+        focus_visible: bool,
+        palette: LinearPalette,
+    ) -> Result<(), Error> {
         for (key, node) in self.list.mounted_rows() {
             let Some(index) = self.book.index_of(key) else {
                 continue;
             };
-            let mut style = self.tree.style(node)?.clone();
-            let background = view::row_background(index, self.list_key == Some(key), false);
-            if style.background != background {
-                style.background = background;
-                self.tree.set_style(node, style)?;
+            let selected = self.list_key == Some(key);
+            view::apply_record_style(
+                &mut self.tree,
+                node,
+                index,
+                selected,
+                selected && focus_visible,
+                palette,
+            )?;
+            if !(content || palette_changed) {
+                continue;
+            }
+            let Some(record) = self.book.record_at(index) else {
+                continue;
+            };
+            let [disclosure, line, time, level, message] = self.tree.children(node)? else {
+                continue;
+            };
+            let (disclosure, line, time, level, message) =
+                (*disclosure, *line, *time, *level, *message);
+            let expanded = self.expanded == Some(key);
+            if palette_changed {
+                self.tree.set_content(
+                    disclosure,
+                    view::disclosure_indicator(expanded, palette.accent),
+                )?;
+            }
+            if let Some(mut semantics) = self.tree.semantics(node)?.cloned()
+                && (palette_changed || semantics.value != record.severity.label())
+            {
+                self.tree.set_rich_text(
+                    level,
+                    view::severity_text(record.severity, palette).map_err(error)?,
+                )?;
+                semantics.value = record.severity.label().into();
+                self.tree.set_semantics(node, Some(semantics))?;
             }
             if content {
-                let Some(record) = self.book.record_at(index) else {
-                    continue;
-                };
-                let children = self.tree.children(node)?;
-                if let [_, line, time, level, message] = children {
-                    let (line, time, level, message) = (*line, *time, *level, *message);
-                    self.tree.set_text(line, format!("#{}", record.line))?;
+                self.tree.set_text(line, format!("#{}", record.line))?;
+                self.tree
+                    .set_text(time, self.book.cell(index, Column::Time).as_ref())?;
+                if expanded {
+                    if let Some(text) = self.tree.children(message)?.first().copied() {
+                        self.tree.set_text(text, record.message.as_str())?;
+                    }
+                } else {
                     self.tree
-                        .set_text(time, self.book.cell(index, Column::Time).as_ref())?;
-                    if let Some(mut semantics) = self.tree.semantics(node)?.cloned()
-                        && semantics.value != record.severity.label()
-                    {
-                        self.tree.set_rich_text(
-                            level,
-                            view::severity_text(record.severity).map_err(error)?,
-                        )?;
-                        semantics.value = record.severity.label().into();
-                        self.tree.set_semantics(node, Some(semantics))?;
-                    }
-                    if self.expanded == Some(key) {
-                        if let Some(text) = self.tree.children(message)?.first().copied() {
-                            self.tree.set_text(text, record.message.as_str())?;
-                        }
-                    } else {
-                        self.tree
-                            .set_text(message, view::compact(&record.message))?;
-                    }
+                        .set_text(message, view::compact(&record.message))?;
                 }
             }
         }
         Ok(())
     }
 
-    fn update_table_cells(&mut self, content: bool) -> Result<(), Error> {
-        let active = self.table.selection().map(|selection| selection.active);
+    fn update_table_cells(
+        &mut self,
+        content: bool,
+        palette_changed: bool,
+        focus_visible: bool,
+        palette: LinearPalette,
+    ) -> Result<(), Error> {
+        let selection = self.table.selection();
+        let active = selection.map(|range| range.active);
         for (cell, node) in self.table.mounted_cells() {
             let Some(index) = self.book.index_of(cell.row) else {
                 continue;
             };
-            let whole_row = active.is_some_and(|active| {
-                active.row == cell.row
-                    && active.column == Column::Number as u64
-                    && self
-                        .table
-                        .selection()
-                        .is_some_and(|range| range.anchor == range.active)
+            let whole_row = selection.is_some_and(|range| {
+                range.anchor == range.active
+                    && range.active.row == cell.row
+                    && range.active.column == Column::Number as u64
             });
-            let mut style = self.tree.style(node)?.clone();
-            let background = view::row_background(
+            view::apply_record_style(
+                &mut self.tree,
+                node,
                 index,
                 whole_row || self.table.is_selected(cell),
-                active == Some(cell),
-            );
-            if style.background != background {
-                style.background = background;
-                self.tree.set_style(node, style)?;
-            }
-            if content
+                focus_visible && active == Some(cell),
+                palette,
+            )?;
+            if (content || palette_changed)
                 && let Some(column) = column(cell.column)
                 && let Some(text) = self.tree.children(node)?.first().copied()
+                && let Some(mut semantics) = self.tree.semantics(node)?.cloned()
             {
                 let value = view::compact(self.book.cell(index, column).as_ref());
-                if let Some(mut semantics) = self.tree.semantics(node)?.cloned()
-                    && semantics.label != value
+                if column == Column::Level
+                    && (palette_changed || semantics.label != value)
+                    && let Some(record) = self.book.record_at(index)
                 {
-                    if column == Column::Level
-                        && let Some(record) = self.book.record_at(index)
-                    {
-                        self.tree.set_rich_text(
-                            text,
-                            view::severity_text(record.severity).map_err(error)?,
-                        )?;
-                    } else {
-                        self.tree.set_text(text, value.as_str())?;
-                    }
+                    self.tree.set_rich_text(
+                        text,
+                        view::severity_text(record.severity, palette).map_err(error)?,
+                    )?;
+                } else if semantics.label != value {
+                    self.tree.set_text(text, value.as_str())?;
+                }
+                if semantics.label != value {
                     semantics.label = value;
                     self.tree.set_semantics(node, Some(semantics))?;
                 }
             }
         }
-        if content {
+        if content || palette_changed {
             for (key, node) in self.table.mounted_headers() {
-                if let Some(column) = column(key)
-                    && let Some(indicator) = self.tree.children(node)?.last().copied()
-                {
+                let Some(column) = column(key) else {
+                    continue;
+                };
+                if let Some(indicator) = self.tree.children(node)?.last().copied() {
                     let heading = view::heading_label(&self.book, column);
                     if let Some(mut semantics) = self.tree.semantics(node)?.cloned()
-                        && semantics.label != heading
+                        && (palette_changed || semantics.label != heading)
                     {
-                        self.tree
-                            .set_content(indicator, view::heading_indicator(&self.book, column))?;
+                        self.tree.set_content(
+                            indicator,
+                            view::heading_indicator(&self.book, column, palette.accent),
+                        )?;
                         semantics.label = heading;
                         self.tree.set_semantics(node, Some(semantics))?;
                     }
@@ -544,20 +616,12 @@ impl ViewerApp {
             self.tree.set_text(self.ui.detail_label.get()?, label)?;
             self.tree.set_text(self.ui.detail_body.get()?, message)?;
         }
+        self.tree.layout(self.viewport)?;
         let height = self
-            .ui
-            .text
-            .borrow_mut()
-            .layout(
-                message,
-                &view::detail_typeface(),
-                Some(view::detail_content_width(width)),
-            )
-            .map_err(error)?
-            .size()
+            .tree
+            .text_size(self.ui.detail_body.get()?)?
             .height()
-            .ceil()
-            + 14.;
+            .ceil();
         self.tree
             .set_scroll_content_extent(detail, Size::new(width, height))?;
         if key != previous {

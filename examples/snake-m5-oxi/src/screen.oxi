@@ -1,30 +1,28 @@
-use crate::{Ui, board::game_panel, settings, sidebar::sidebar, styles::geometry};
+use crate::{Ui, board::game_panel, settings, sidebar::sidebar};
 use oxiview_core::show;
-use oxiview_base::CornerRadii;
-use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, Length};
+use oxiview_style::{Alignment, Edges, LayoutStyle, Length, linear::TypeRole};
 use snake::{
-    game::Phase,
-    presentation::{INK, MUTED, PAPER, blank, centered_label, column,
-                   color, label, phase_caption, px, row},
+    chrome::{centered_label, label, phase_badge, themed_layout},
+    presentation::{blank, column, phase_caption, px, row},
 };
 use std::sync::atomic::Ordering;
 
 /// Constructs the persistent Snake screen from the shared application state.
 pub(crate) view screen(ui: Ui) {
     ui.counters.screen_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Snake", 38.0, 800, INK).theme_type("text");
-    let subtitle = label(&ui, "Collect food. Keep moving.", 14.0, 400, MUTED).theme_type("muted");
+    let title = label(&ui, "Snake", TypeRole::DisplayLg, "text");
+    let subtitle = label(&ui, "Collect food. Keep moving.", TypeRole::BodyMd, "muted");
     let open = settings::opener(&ui);
     let panel_ui = ui.clone();
     let panel = show(ui.settings.open, move || Ok(settings::panel(panel_ui.clone()))).style(blank(column()));
     let phase = ui.phase;
-    let badge_label = centered_label(&ui, "Ready", 13.0, 650, INK)
+    let badge_label = centered_label(&ui, "Ready", TypeRole::LabelLg, "text")
         .bind_text(move || Ok(phase_caption(phase.get()?).into()));
     let game_props = ui.clone();
     let sidebar_props = ui.clone();
     let state = ui.state;
     let notice = ui.notice;
-    let note = label(&ui, "Press Enter or choose Start game.", 12.0, 400, MUTED).theme_type("muted")
+    let note = label(&ui, "Press Enter or choose Start game.", TypeRole::BodySm, "muted")
         .bind_text(move || {
             let game = state.get()?;
             let note = notice.get()?;
@@ -40,17 +38,17 @@ pub(crate) view screen(ui: Ui) {
             ..Default::default()
         }));
     let hint = ui.settings.footer;
-    let keys = label(&ui, "", 12.0, 500, MUTED).theme_type("muted").bind_text(move || hint.get()).style(blank(
+    let keys = label(&ui, "", TypeRole::CodeSm, "muted").bind_text(move || hint.get()).style(blank(
         LayoutStyle {
             flex_shrink: 0.0,
             ..Default::default()
         },
     ));
-    <Node theme_type={"window"} style_patch={geometry(window_surface())}>
-        <Node style={header()}>
+    <Node theme_type={"window"} style_patch={themed_layout(window_surface().layout)}>
+        <Node theme_type={"toolbar"} style_patch={themed_layout(header().layout)}>
             <Node style={heading()}>{title}{subtitle}</Node>
             {open}
-            <Node bind_style={move || Ok(phase_badge(phase.get()?))}>
+            <Node bind_style={move || Ok(phase_badge(phase.get()?, ui.linear_palette()?))}>
                 {badge_label}
             </Node>
         </Node>
@@ -59,7 +57,7 @@ pub(crate) view screen(ui: Ui) {
             <game_panel props={game_props}/>
             <sidebar props={sidebar_props}/>
         </Node>
-        <Node style={footer()}>{note}{keys}</Node>
+        <Node theme_type={"footer"} style_patch={themed_layout(footer().layout)}>{note}{keys}</Node>
     </Node>
 }
 
@@ -111,24 +109,5 @@ style window_surface() {
         row_gap: px(12.0),
         ..column()
     },
-    background: color(PAPER),
-    hit_test: false,
-}
-
-style phase_badge(phase: Phase) {
-    layout: LayoutStyle {
-        width: px(124.0),
-        height: px(32.0),
-        justify_content: ContentAlignment::Center,
-        align_items: Alignment::Center,
-        flex_shrink: 0.0,
-        ..row()
-    },
-    background: color(match phase {
-        Phase::Running | Phase::Won => [226, 237, 210],
-        Phase::Over(_) => [249, 222, 209],
-        _ => [232, 235, 225],
-    }),
-    border_radii: CornerRadii::uniform(16.0),
     hit_test: false,
 }

@@ -514,7 +514,7 @@ pub trait WindowEndpoint: Send {
     /// Gets an owning surface handle on the window thread. Headless returns
     /// None. After destruction returns `Error::WindowDestroyed`.
     fn native_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error>;
-    /// Publishes editor state and queues desktop requests in command order.
+    /// Publishes editor and cursor state and queues desktop requests in command order.
     /// Call after processing a received event, even when no commands were
     /// generated. Native backends can use the turn boundary to release input
     /// captured while the application determines the current focus.

@@ -1,4 +1,4 @@
-//! Owned clipboard, panel, menu, drop, and window chrome messages.
+//! Owned clipboard, panel, menu, drop, and window appearance messages.
 
 use crate::RequestId;
 use oxiview_base::{Point, Rect};
@@ -25,6 +25,8 @@ pub struct DesktopCapabilities {
     pub extended_title_bar: bool,
     /// Supports a sidebar window material.
     pub window_material: bool,
+    /// Supports setting the native cursor over a window's content.
+    pub pointer_cursor: bool,
 }
 
 impl DesktopCapabilities {
@@ -40,8 +42,20 @@ impl DesktopCapabilities {
             drag_source: true,
             extended_title_bar: true,
             window_material: true,
+            pointer_cursor: true,
         }
     }
+}
+
+/// System pointer cursor requested for a window's content.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerCursor {
+    /// Allow the platform's default cursor.
+    #[default]
+    Default,
+    /// Indicate that the target does not allow the action.
+    NotAllowed,
 }
 
 /// A desktop operation and the identity used for its reply on the same window.

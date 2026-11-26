@@ -12,6 +12,7 @@ use oxiview_platform::PointerButton;
 use oxiview_reactive::{Memo, Signal};
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Style,
+    linear::{LinearMetrics as M, LinearPalette},
 };
 use oxiview_text::{TextAlign, TextStyle, TextSystem};
 use std::{
@@ -20,18 +21,6 @@ use std::{
     sync::{Arc, mpsc::Sender},
 };
 
-/// Window background.
-pub const PAPER: [u8; 3] = [245, 246, 239];
-/// Light panel surface.
-pub const WHITE: [u8; 3] = [255, 255, 250];
-/// Primary text.
-pub const INK: [u8; 3] = [31, 49, 39];
-/// Secondary text.
-pub const MUTED: [u8; 3] = [105, 120, 108];
-/// Primary button surface.
-const GREEN: [u8; 3] = [184, 232, 118];
-/// Panel border.
-pub const BORDER: [u8; 3] = [216, 223, 211];
 /// Board background.
 pub const BOARD: [u8; 3] = [18, 35, 30];
 
@@ -157,6 +146,7 @@ pub struct Ui {
     pub slots: Rc<Slots>,
     pub(crate) actions: Sender<Action>,
     pub(crate) errors: Sender<String>,
+    pub(crate) palette: Signal<LinearPalette>,
     /// Component and binding diagnostics.
     pub counters: Arc<Counters>,
 }
@@ -226,7 +216,8 @@ pub fn phase_caption(phase: Phase) -> &'static str {
         Phase::Won => "Board cleared",
     }
 }
-fn button_enabled(action: Action, phase: Phase) -> bool {
+/// Whether the current phase accepts the button's action.
+pub fn button_enabled(action: Action, phase: Phase) -> bool {
     match action {
         Action::Difficulty(_) => !matches!(phase, Phase::Running | Phase::Paused),
         Action::Turn(_) => phase == Phase::Running,
@@ -240,12 +231,14 @@ pub fn button_style(
     difficulty: Difficulty,
     primary: bool,
     compact: bool,
+    hovered: bool,
+    palette: LinearPalette,
 ) -> Style {
     let enabled = button_enabled(action, phase);
     let selected = matches!(action, Action::Difficulty(choice) if choice == difficulty);
     let directional = matches!(action, Action::Turn(_));
-    let mut style = surface(
-        LayoutStyle {
+    Style {
+        layout: LayoutStyle {
             width: if directional {
                 px(38.0)
             } else if compact {
@@ -264,31 +257,50 @@ pub fn button_style(
             }),
             flex_grow: if compact && !directional { 1.0 } else { 0.0 },
             flex_shrink: 0.0,
-            border_width: 1.0,
+            border_width: M::BORDER_WIDTH,
             padding: Edges::all(px(0.0)),
             justify_content: ContentAlignment::Center,
             align_items: Alignment::Center,
             ..row()
         },
-        if primary {
-            GREEN
+        background: if primary {
+            palette.accent
         } else if selected {
-            [226, 237, 210]
+            palette.accent_container
+        } else if directional && hovered && enabled {
+            palette.container_high
+        } else if directional || (hovered && enabled) {
+            palette.container
         } else {
-            WHITE
+            palette.elevated
         },
-        if compact { 9.0 } else { 12.0 },
-    );
-    style.hit_test = enabled;
-    style.opacity = if enabled { 1.0 } else { 0.48 };
-    style.border_color = color(if primary {
-        [160, 207, 101]
-    } else if selected {
-        [139, 169, 112]
+        border_radii: CornerRadii::uniform(if directional {
+            M::RADIUS_SM
+        } else {
+            M::RADIUS_BASE
+        }),
+        border_color: if primary && hovered {
+            palette.accent_hover
+        } else if primary || selected {
+            palette.accent
+        } else if hovered && enabled {
+            palette.border_strong
+        } else {
+            palette.border_subtle
+        },
+        hit_test: enabled,
+        opacity: if enabled { 1.0 } else { M::DISABLED_OPACITY },
+        ..Default::default()
+    }
+}
+
+/// Applies press feedback to a shared pointer-driven button style.
+pub fn pressed_background(palette: LinearPalette, primary: bool) -> Color {
+    if primary {
+        palette.accent
     } else {
-        BORDER
-    });
-    style
+        palette.container_high
+    }
 }
 
 /// Inputs passed once when mounting the screen component.
@@ -299,6 +311,11 @@ pub struct ScreenProps {
 }
 
 impl Ui {
+    /// Reads the effective palette and tracks appearance changes in reactive bindings.
+    pub fn linear_palette(&self) -> Result<LinearPalette, oxiview_reactive::ReactiveError> {
+        self.palette.get()
+    }
+
     /// Queues a game operation for the window's next safe input boundary.
     pub fn request_action(&self, action: Action) {
         // A closed receiver means the window has already released its game.
@@ -310,6 +327,7 @@ impl Ui {
         self,
         action: Action,
         pressed: Signal<bool>,
+        hovered: Signal<bool>,
     ) -> impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands) {
         let actions = self.actions;
         let errors = self.errors;
@@ -318,6 +336,13 @@ impl Ui {
                 return;
             }
             match event.kind {
+                PointerEventKind::Enter | PointerEventKind::Leave => {
+                    if let Err(error) =
+                        hovered.set_if_changed(event.kind == PointerEventKind::Enter)
+                    {
+                        let _ = errors.send(error.to_string());
+                    }
+                }
                 PointerEventKind::Down if event.button == Some(PointerButton::Primary) => {
                     commands.capture(event.current_target);
                     if let Err(error) = pressed.set(true) {
@@ -345,6 +370,9 @@ impl Ui {
                 }
                 PointerEventKind::Cancel => {
                     if let Err(error) = pressed.set(false) {
+                        let _ = errors.send(error.to_string());
+                    }
+                    if let Err(error) = hovered.set_if_changed(false) {
                         let _ = errors.send(error.to_string());
                     }
                 }

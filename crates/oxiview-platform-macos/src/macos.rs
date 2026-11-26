@@ -2,15 +2,15 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSDragOperation,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSDragOperation,
     NSDraggingContext, NSDraggingDestination, NSDraggingInfo, NSDraggingSession, NSDraggingSource,
     NSEvent, NSEventPhase, NSEventType, NSScreen, NSTextInputContext, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSWindow, NSWindowDelegate,
     NSWindowStyleMask,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSSize, NSString,
-    ns_string,
+    MainThreadMarker, NSMouseInRect, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop,
+    NSSize, NSString, ns_string,
 };
 use objc2_quartz_core::{CADisplayLink, CAMetalLayer, CATransaction};
 use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, Point};
@@ -490,6 +490,32 @@ struct Native {
     handle: NativeSurfaceHandle,
 }
 impl Native {
+    fn cursor_window_active(&self) -> bool {
+        !self.closed.get()
+            && self.window.isKeyWindow()
+            && self.window.isVisible()
+            && !self.window.isMiniaturized()
+            && !NSApplication::sharedApplication(self.view.mtm()).isHidden()
+    }
+
+    fn set_pointer_cursor(&self, requested: PointerCursor) {
+        let cursor = if requested == PointerCursor::NotAllowed && self.cursor_window_active() {
+            let point = self
+                .view
+                .convertPoint_fromView(self.window.mouseLocationOutsideOfEventStream(), None);
+            if NSMouseInRect(point, self.view.visibleRect(), self.view.isFlipped()) {
+                PointerCursor::NotAllowed
+            } else {
+                PointerCursor::Default
+            }
+        } else {
+            PointerCursor::Default
+        };
+        if self.view.ivars().pointer_cursor.replace(cursor) != cursor {
+            self.window.invalidateCursorRectsForView(&self.view);
+        }
+    }
+
     fn is_exposed(&self) -> bool {
         self.window.isVisible()
             && !self.window.isMiniaturized()
@@ -525,6 +551,7 @@ impl Native {
     }
 
     fn destroy_surface(&self) {
+        self.set_pointer_cursor(PointerCursor::Default);
         #[cfg(feature = "presentation-diagnostics")]
         self.shared
             .feedback
@@ -1113,6 +1140,7 @@ struct ViewState {
     id: Cell<Option<WindowId>>,
     drag_source: drag_source::Source,
     setting_frame: Cell<bool>,
+    pointer_cursor: Cell<PointerCursor>,
 }
 define_class!(
     // SAFETY: NSView supports subclassing; all AppKit access stays on the main thread.
@@ -1166,6 +1194,20 @@ define_class!(
         fn accepts_first(&self) -> bool { true }
         #[unsafe(method(mouseDownCanMoveWindow))]
         fn mouse_down_can_move_window(&self) -> bool { false }
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            boundary(|| {
+                if self.ivars().pointer_cursor.get() == PointerCursor::NotAllowed
+                    && self.ivars().id.get().and_then(find).is_some_and(|w| w.cursor_window_active())
+                {
+                    // Core has already resolved the retained hit. AppKit owns content exit.
+                    let rect = self.visibleRect();
+                    if !rect.is_empty() {
+                        self.addCursorRect_cursor(rect, &NSCursor::operationNotAllowedCursor());
+                    }
+                }
+            });
+        }
         #[unsafe(method_id(inputContext))]
         fn editor_input_context(&self) -> Option<Retained<NSTextInputContext>> {
             boundary(|| self.ivars().id.get().and_then(find).and_then(|w| w.input.context()))

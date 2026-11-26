@@ -127,7 +127,17 @@ impl UiTree {
             timestamp: *timestamp,
         };
         let held = HeldKey::from_input(&input);
-        if consumed {
+        // A raw Enter cannot supply the chosen candidate. Escape can discard
+        // the marked range locally when the input method did not consume it.
+        let named = match input.logical {
+            LogicalKey::Named(code) => *code,
+            LogicalKey::Unidentified => input.code,
+            _ => KeyCode::Unidentified,
+        };
+        if consumed
+            || (matches!(named, KeyCode::Enter | KeyCode::Escape)
+                && self.handle_preedit_key(named == KeyCode::Escape && *pressed)?)
+        {
             self.interaction.keyboard.clear_sequence();
             self.take_arm(|source| matches!(source, ArmedInput::Keyboard(_)))?;
             if *pressed {

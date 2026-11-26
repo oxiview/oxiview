@@ -1,0 +1,23 @@
+[package]
+name = "widget-gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+oxiview-base.workspace = true
+oxiview-core.workspace = true
+oxiview-platform.workspace = true
+oxiview-render-cpu.workspace = true
+oxiview-style.workspace = true
+oxiview-widgets.workspace = true
+png.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+oxiview-app.workspace = true
+oxiview-platform-macos.workspace = true

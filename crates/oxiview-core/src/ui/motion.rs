@@ -1,17 +1,27 @@
-use super::{NodeId, UiError, UiTree, composition::Composite, text::TextAppearance};
+use super::{
+    NodeId, UiError, UiTree, composition::Composite, editable::EditorAppearance,
+    text::TextAppearance, theme::PositionedFocusRing,
+};
 use crate::FrameDemand;
 use oxiview_base::{Affine, Color, CornerRadii};
 use oxiview_platform::WindowEvent;
 use oxiview_style::{
     Edges, FocusRing, Length, Style, TrackBreadth, TrackSize,
+    linear::LinearMetrics,
     motion::{Easing, Motion, MotionSpec},
 };
 use std::{collections::HashMap, time::Duration};
+
+mod repeating;
 
 const LIMIT: f64 = f32::MAX as f64;
 const POSITIVE: f64 = f32::from_bits(1) as f64;
 const STATE_TRANSITION: MotionSpec = MotionSpec::Timed {
     duration: Duration::from_millis(160),
+    easing: Easing::EaseOut,
+};
+const LINEAR_STATE_TRANSITION: MotionSpec = MotionSpec::Timed {
+    duration: LinearMetrics::STATE_CHANGE,
     easing: Easing::EaseOut,
 };
 
@@ -32,6 +42,7 @@ pub(super) struct StyleMotion {
     prediction: Option<Duration>,
     event_time: Option<Duration>,
     transitions: HashMap<NodeId, Transition>,
+    repeating: HashMap<NodeId, repeating::RepeatingRotation>,
 }
 
 impl StyleMotion {
@@ -47,7 +58,8 @@ impl StyleMotion {
 pub(super) struct StyleTarget {
     pub(super) style: Style,
     pub(super) text: Option<TextAppearance>,
-    pub(super) ring: Option<FocusRing>,
+    pub(super) editor: Option<EditorAppearance>,
+    pub(super) ring: Option<PositionedFocusRing>,
 }
 
 impl StyleTarget {
@@ -81,6 +93,7 @@ impl StyleTarget {
             && *hit_test == style.hit_test
             && *stationary_hover_updates == style.stationary_hover_updates
             && self.text == other.text
+            && self.editor == other.editor
             && self.ring == other.ring
     }
 }
@@ -90,6 +103,7 @@ pub(super) enum StyleChange {
     Immediate,
     ThemeRevision,
     StateVariant,
+    LinearStateVariant,
     Explicit(MotionSpec),
 }
 
@@ -126,6 +140,7 @@ struct Transition {
     target: StyleTarget,
     channels: HashMap<Property, Channel>,
     state_variant: bool,
+    step_layout: bool,
 }
 
 impl Transition {
@@ -156,7 +171,7 @@ impl Transition {
                 }
             }
             TransitionKind::Mixed { from } => {
-                let sample = interpolate(from, &self.target, channel);
+                let sample = interpolate(from, &self.target, self.step_layout, channel);
                 tree.apply_style_target(id, sample)?
             }
         };
@@ -247,12 +262,12 @@ impl UiTree {
         }
         FrameDemand {
             needs_paint: self.paint_dirty,
-            style_animation: !self.style_motion.transitions.is_empty(),
+            style_animation: self.style_animation_active(),
             scroll_animation: self.scroll_animation_active(),
         }
     }
 
-    /// Samples transitions at a predicted presentation time.
+    /// Samples style transitions and repeating rotations at a predicted presentation time.
     /// Frame and nonzero resize dispatch and window-scoped paint sample automatically.
     /// Standalone frame paths can call this before layout and paint. Older predictions are ignored.
     pub fn advance_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
@@ -260,14 +275,19 @@ impl UiTree {
         if self
             .style_motion
             .prediction
-            .is_some_and(|previous| at <= previous)
+            .is_some_and(|previous| at < previous)
         {
             return Ok(false);
         }
-        if self.style_motion.transitions.is_empty() {
-            self.style_motion.prediction = Some(at);
-            return Ok(false);
-        }
+        let transitioned = self.style_motion.prediction != Some(at)
+            && !self.style_motion.transitions.is_empty()
+            && self.sample_style_transitions(at)?;
+        let rotated = self.advance_repeating_rotations(at)?;
+        self.style_motion.prediction = Some(at);
+        Ok(transitioned || rotated)
+    }
+
+    fn sample_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
         let mut transitions = std::mem::take(&mut self.style_motion.transitions);
         let mut changed = false;
         let result = (|| {
@@ -284,9 +304,6 @@ impl UiTree {
         transitions.retain(|_, transition| !transition.channels.is_empty());
         self.style_motion.transitions = transitions;
         self.publish_style_demand();
-        if result.is_ok() {
-            self.style_motion.prediction = Some(at);
-        }
         result
     }
 
@@ -326,6 +343,13 @@ impl UiTree {
         self.style_motion.event_time = None;
     }
 
+    pub(super) fn style_transition_target(&self, id: NodeId) -> Option<&Style> {
+        self.style_motion
+            .transitions
+            .get(&id)
+            .map(|transition| &transition.target.style)
+    }
+
     #[inline]
     pub(super) fn cancel_style_transition(&mut self, id: NodeId) -> Result<bool, UiError> {
         if self.style_motion.transitions.is_empty() {
@@ -353,7 +377,11 @@ impl UiTree {
 
     fn publish_style_demand(&self) {
         self.frame_clock
-            .update(|demand| demand.style_animation = !self.style_motion.transitions.is_empty());
+            .update(|demand| demand.style_animation = self.style_animation_active());
+    }
+
+    fn style_animation_active(&self) -> bool {
+        !self.style_motion.transitions.is_empty() || self.repeating_rotation_active()
     }
 
     pub(super) fn finish_invisible_style_transitions(&mut self) -> Result<bool, UiError> {
@@ -365,11 +393,9 @@ impl UiTree {
     pub(super) fn apply_reduced_motion(&mut self) -> Result<bool, UiError> {
         let reduced = self.reduced_motion();
         self.set_scroll_reduced_motion(reduced);
-        if reduced {
-            self.finish_style_transitions(|_, _, _| Ok(true))
-        } else {
-            Ok(false)
-        }
+        let rotation_changed = self.refresh_repeating_rotations()?;
+        let transition_changed = reduced && self.finish_style_transitions(|_, _, _| Ok(true))?;
+        Ok(rotation_changed || transition_changed)
     }
 
     pub(super) fn change_style_target(
@@ -379,14 +405,22 @@ impl UiTree {
         change: StyleChange,
     ) -> Result<bool, UiError> {
         let old = self.style_motion.transitions.get(&id);
+        // A Linear state change must settle layout channels even when their targets match.
         if !matches!(change, StyleChange::Immediate)
-            && old.is_some_and(|transition| transition.target == target)
+            && old.is_some_and(|transition| {
+                transition.target == target
+                    && (transition.step_layout
+                        || !matches!(change, StyleChange::LinearStateVariant))
+            })
         {
             return Ok(false);
         }
 
         let spec = match change {
             StyleChange::StateVariant if self.state_transitions_enabled() => Some(STATE_TRANSITION),
+            StyleChange::LinearStateVariant if self.state_transitions_enabled() => {
+                Some(LINEAR_STATE_TRANSITION)
+            }
             StyleChange::Explicit(spec) => Some(spec),
             _ => None,
         };
@@ -443,7 +477,8 @@ impl UiTree {
         });
         let mut channels = HashMap::new();
         let mut error = None;
-        let initial = interpolate(&from, &target, |key, from, to| {
+        let step_layout = matches!(change, StyleChange::LinearStateVariant);
+        let initial = interpolate(&from, &target, step_layout, |key, from, to| {
             if error.is_some() {
                 return to;
             }
@@ -485,7 +520,11 @@ impl UiTree {
                 kind,
                 target,
                 channels,
-                state_variant: matches!(change, StyleChange::StateVariant),
+                state_variant: matches!(
+                    change,
+                    StyleChange::StateVariant | StyleChange::LinearStateVariant
+                ),
+                step_layout,
             },
         ))
     }
@@ -589,67 +628,70 @@ fn prepare_channel(
 fn interpolate(
     from: &StyleTarget,
     to: &StyleTarget,
+    step_layout: bool,
     channel: impl FnMut(Property, f64, f64) -> f64,
 ) -> StyleTarget {
     let mut mix = Mixer { channel };
     let mut result = to.clone();
-    let a = &from.style.layout;
-    let b = &to.style.layout;
-    let layout = &mut result.style.layout;
+    if !step_layout {
+        let a = &from.style.layout;
+        let b = &to.style.layout;
+        let layout = &mut result.style.layout;
 
-    macro_rules! lengths {
-        ($($field:ident),+ $(,)?) => {$(
-            layout.$field = mix.length(Property(stringify!($field), 0, 0), a.$field, b.$field, 0.0);
-        )+};
-    }
-    lengths!(
-        width, height, min_width, min_height, max_width, max_height, flex_basis, row_gap,
-        column_gap
-    );
-    if let (Some(a), Some(b)) = (a.aspect_ratio, b.aspect_ratio) {
-        layout.aspect_ratio =
-            Some(mix.number(Property("aspect_ratio", 0, 0), a, b, POSITIVE, LIMIT));
-    }
-    layout.inset = mix.edges("inset", a.inset, b.inset, -LIMIT);
-    layout.margin = mix.edges("margin", a.margin, b.margin, -LIMIT);
-    layout.padding = mix.edges("padding", a.padding, b.padding, 0.0);
-    layout.border_width = mix.number(
-        Property("border_width", 0, 0),
-        a.border_width,
-        b.border_width,
-        0.0,
-        LIMIT,
-    );
-    layout.flex_grow = mix.number(
-        Property("flex_grow", 0, 0),
-        a.flex_grow,
-        b.flex_grow,
-        0.0,
-        LIMIT,
-    );
-    layout.flex_shrink = mix.number(
-        Property("flex_shrink", 0, 0),
-        a.flex_shrink,
-        b.flex_shrink,
-        0.0,
-        LIMIT,
-    );
+        macro_rules! lengths {
+            ($($field:ident),+ $(,)?) => {$(
+                layout.$field = mix.length(Property(stringify!($field), 0, 0), a.$field, b.$field, 0.0);
+            )+};
+        }
+        lengths!(
+            width, height, min_width, min_height, max_width, max_height, flex_basis, row_gap,
+            column_gap
+        );
+        if let (Some(a), Some(b)) = (a.aspect_ratio, b.aspect_ratio) {
+            layout.aspect_ratio =
+                Some(mix.number(Property("aspect_ratio", 0, 0), a, b, POSITIVE, LIMIT));
+        }
+        layout.inset = mix.edges("inset", a.inset, b.inset, -LIMIT);
+        layout.margin = mix.edges("margin", a.margin, b.margin, -LIMIT);
+        layout.padding = mix.edges("padding", a.padding, b.padding, 0.0);
+        layout.border_width = mix.number(
+            Property("border_width", 0, 0),
+            a.border_width,
+            b.border_width,
+            0.0,
+            LIMIT,
+        );
+        layout.flex_grow = mix.number(
+            Property("flex_grow", 0, 0),
+            a.flex_grow,
+            b.flex_grow,
+            0.0,
+            LIMIT,
+        );
+        layout.flex_shrink = mix.number(
+            Property("flex_shrink", 0, 0),
+            a.flex_shrink,
+            b.flex_shrink,
+            0.0,
+            LIMIT,
+        );
 
-    macro_rules! tracks {
-        ($($field:ident),+ $(,)?) => {$(
-            if a.$field.len() == b.$field.len() {
-                for (index, ((item, &a), &b)) in layout.$field.iter_mut().zip(&a.$field).zip(&b.$field).enumerate() {
-                    *item = mix.track(stringify!($field), index, a, b);
+        macro_rules! tracks {
+            ($($field:ident),+ $(,)?) => {$(
+                if a.$field.len() == b.$field.len() {
+                    for (index, ((item, &a), &b)) in layout.$field.iter_mut().zip(&a.$field).zip(&b.$field).enumerate() {
+                        *item = mix.track(stringify!($field), index, a, b);
+                    }
                 }
-            }
-        )+};
+            )+};
+        }
+        tracks!(
+            grid_template_columns,
+            grid_template_rows,
+            grid_auto_columns,
+            grid_auto_rows
+        );
     }
-    tracks!(
-        grid_template_columns,
-        grid_template_rows,
-        grid_auto_columns,
-        grid_auto_rows
-    );
 
     let a = &from.style;
     let b = &to.style;
@@ -672,27 +714,34 @@ fn interpolate(
     result.style.opacity = composite.opacity;
 
     if let (Some(a), Some(b)) = (from.ring, to.ring) {
-        result.ring = Some(FocusRing {
-            color: mix.color("focus_ring_color", a.color, b.color),
-            width: mix.number(
-                Property("focus_ring_width", 0, 0),
-                a.width,
-                b.width,
-                0.0,
-                LIMIT,
-            ),
+        result.ring = Some(PositionedFocusRing {
+            ring: FocusRing {
+                color: mix.color("focus_ring_color", a.ring.color, b.ring.color),
+                width: mix.number(
+                    Property("focus_ring_width", 0, 0),
+                    a.ring.width,
+                    b.ring.width,
+                    0.0,
+                    LIMIT,
+                ),
+            },
+            offset: b.offset,
         });
     }
     if let (Some(a), Some(b)) = (from.text, to.text) {
         result.text = Some(TextAppearance {
             color: mix.color("text_color", a.color, b.color),
-            font_size: mix.number(
-                Property("font_size", 0, 0),
-                a.font_size,
-                b.font_size,
-                POSITIVE,
-                1024.0,
-            ),
+            font_size: if step_layout {
+                b.font_size
+            } else {
+                mix.number(
+                    Property("font_size", 0, 0),
+                    a.font_size,
+                    b.font_size,
+                    POSITIVE,
+                    1024.0,
+                )
+            },
             scale: b.scale,
         });
     }

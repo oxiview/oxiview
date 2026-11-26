@@ -1,8 +1,8 @@
 //! Drives the acceptance demo through a real headless window and CPU presenter.
 
-use crate::{app::Demo, settings::storage::Preferences};
+use crate::{app::Demo, settings::storage::Preferences, shortcuts::action_id};
 use oxiview_app::{HeadlessOutput, run_headless};
-use oxiview_base::Size;
+use oxiview_base::{Color, Size};
 use oxiview_core::{
     Application, Error, FrameKind, FrameSubmission, FrameTiming, KeyChord, Keymap, PaintedScene,
     Scheduler,
@@ -12,7 +12,14 @@ use oxiview_platform::{
     WindowAttributes, WindowEvent, WindowId, WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyTransition, ResizeOutcome, WaitKind};
-use snake::{application::Config, game::Phase};
+use oxiview_style::{
+    AppearanceMode,
+    linear::{LinearMetrics as M, LinearPalette},
+};
+use snake::{
+    application::{Action, Config},
+    game::{Difficulty, Phase},
+};
 use std::{
     fs,
     path::PathBuf,
@@ -38,6 +45,12 @@ struct State {
     phase: Phase,
     focus: Option<Focus>,
     appearance: Option<SystemAppearance>,
+    mode: AppearanceMode,
+    settings_surface: Option<Color>,
+    appearance_button: Option<(Color, Color)>,
+    focus_pixel: Option<(usize, usize)>,
+    menu_pixel: (usize, usize),
+    menu_action_pixel: (usize, usize),
     reduced_motion: Option<bool>,
     settings_open: bool,
     recording: bool,
@@ -65,18 +78,63 @@ impl ObservedDemo {
         let preferences = tree.preference_signals();
         let settings = &self.demo.settings;
         let focused = tree.focused_node();
+        let board = self.demo.board()?;
+        let origin = tree.bounds(board)?.origin();
+        let menu_pixel = ((origin.x() + 40.0) as usize, (origin.y() + 40.0) as usize);
+        let action = self.demo.game.control_bounds(Action::Primary)?;
+        let menu_action_pixel = (
+            (action.origin().x() + 12.0) as usize,
+            (action.origin().y() + action.size().height() / 2.0) as usize,
+        );
         let focus = [
-            (Some(self.demo.board()?), Focus::Board),
+            (Some(board), Focus::Board),
             (settings.controls.appearance.get(), Focus::Appearance),
             (settings.controls.selection.get(), Focus::Selection),
             (settings.controls.record.get(), Focus::Record),
         ]
         .into_iter()
         .find_map(|(node, control)| (node.is_some() && node == focused).then_some(control));
+        let panel = settings
+            .controls
+            .panel
+            .get()
+            .filter(|id| tree.contains(*id));
+        let appearance_control = settings
+            .controls
+            .appearance
+            .get()
+            .filter(|id| tree.contains(*id));
+        let appearance_button = appearance_control
+            .map(|id| {
+                tree.style(id)
+                    .map(|style| (style.background, style.border_color))
+            })
+            .transpose()?;
+        let focus_pixel = if focus == Some(Focus::Appearance) {
+            appearance_control
+                .map(|id| {
+                    tree.bounds(id).map(|bounds| {
+                        let x = bounds.origin().x() + bounds.size().width() / 2.0;
+                        let y = bounds.origin().y() - M::FOCUS_OUTSET - M::FOCUS_WIDTH / 2.0;
+                        (x.floor() as usize, y.ceil() as usize)
+                    })
+                })
+                .transpose()?
+        } else {
+            None
+        };
         Ok(State {
             phase: self.demo.game.snapshot().phase,
             focus,
             appearance: preferences.appearance()?,
+            mode: tree.appearance_mode(),
+            settings_surface: panel
+                .map(|id| tree.style(id).map(|style| style.background))
+                .transpose()?,
+            appearance_button,
+            focus_pixel,
+            menu_pixel,
+            menu_action_pixel,
             reduced_motion: preferences.reduced_motion()?,
             settings_open: settings.open.get()?,
             recording: settings.recording.get()?,
@@ -229,13 +287,34 @@ impl Window {
         self.submitted(FrameKind::Vsync)
     }
 
-    fn background(&self) -> TestResult<[u8; 4]> {
+    fn pixel(&self, x: usize, y: usize) -> TestResult<[u8; 4]> {
         let image = self.output.snapshot()?.image.ok_or("no presented image")?;
-        image
-            .pixels()
-            .first_chunk()
-            .copied()
-            .ok_or_else(|| "presented image has no pixels".into())
+        if x >= image.width() as usize || y >= image.height() as usize {
+            return Err("sample is outside the presented image".into());
+        }
+        let offset = (y * image.width() as usize + x) * 4;
+        Ok(image.pixels()[offset..offset + 4].try_into()?)
+    }
+
+    fn background(&self) -> TestResult<[u8; 4]> {
+        self.pixel(0, 0)
+    }
+
+    fn menu_background(&self, state: &State) -> TestResult<[u8; 4]> {
+        let (x, y) = state.menu_pixel;
+        self.pixel(x, y)
+    }
+
+    fn menu_action(&self, state: &State) -> TestResult<[u8; 4]> {
+        let (x, y) = state.menu_action_pixel;
+        self.pixel(x, y)
+    }
+
+    fn focus_color(&self, state: &State) -> TestResult<[u8; 4]> {
+        let (x, y) = state
+            .focus_pixel
+            .ok_or("appearance control is not focused")?;
+        self.pixel(x, y)
     }
 
     fn assert_idle(&self) -> TestResult<()> {
@@ -262,6 +341,12 @@ impl Window {
         ));
         Ok(())
     }
+}
+
+fn rgba8(color: Color) -> [u8; 4] {
+    color
+        .to_srgb()
+        .map(|channel| (channel * 255.0).round() as u8)
 }
 
 struct SettingsDirectory(PathBuf);
@@ -364,6 +449,7 @@ fn run_case(
 #[test]
 fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult {
     let settings = SettingsDirectory::new("preferences")?;
+    let accent = Color::from_rgba8(47, 154, 121, 255);
     let initial = SystemPreferences {
         appearance: Some(SystemAppearance::Dark),
         reduced_motion: Some(true),
@@ -371,6 +457,7 @@ fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult
     };
     let changed = SystemPreferences {
         appearance: Some(SystemAppearance::Light),
+        accent_color: Some(accent),
         reduced_motion: Some(false),
         ..initial
     };
@@ -380,7 +467,11 @@ fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult
         assert_eq!(first.focus, Some(Focus::Board));
         assert_eq!(first.appearance, initial.appearance);
         assert_eq!(first.reduced_motion, initial.reduced_motion);
-        assert_eq!(window.background()?, [0x15, 0x23, 0x1e, 0xff]);
+        let dark = LinearPalette::dark();
+        let light = LinearPalette::light();
+        assert_eq!(window.background()?, rgba8(dark.canvas));
+        assert!(window.menu_background(&first)?[0] < 40);
+        assert_eq!(window.menu_action(&first)?, rgba8(dark.accent));
 
         let no_modifiers = KeyModifiers::default();
         assert!(!window.press(KeyCode::Comma, no_modifiers)?.settings_open);
@@ -392,6 +483,11 @@ fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult
         assert!(opened.settings_open);
         assert_eq!(opened.phase, Phase::Paused);
         assert_eq!(opened.focus, Some(Focus::Appearance));
+        assert_eq!(opened.settings_surface, Some(dark.elevated));
+        assert_eq!(
+            opened.appearance_button,
+            Some((dark.elevated, dark.border_subtle))
+        );
         assert_eq!(
             window.press(KeyCode::Tab, no_modifiers)?.focus,
             Some(Focus::Selection)
@@ -400,11 +496,11 @@ fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult
             shift: true,
             ..no_modifiers
         };
-        assert_eq!(
-            window.press(KeyCode::Tab, shift)?.focus,
-            Some(Focus::Appearance)
-        );
+        let focused = window.press(KeyCode::Tab, shift)?;
+        assert_eq!(focused.focus, Some(Focus::Appearance));
         window.present_requested_frame()?;
+        assert_eq!(window.focus_color(&focused)?, rgba8(dark.focus_ring));
+        assert!(window.menu_background(&focused)?[0] < 40);
 
         window.driver.preferences_changed(window.id, changed)?;
         let (event, updated) = window.event()?;
@@ -417,10 +513,93 @@ fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult
         assert_eq!(updated.appearance, changed.appearance);
         assert_eq!(updated.reduced_motion, changed.reduced_motion);
         assert_eq!(updated.focus, Some(Focus::Appearance));
+        assert_eq!(updated.settings_surface, Some(light.elevated));
+        assert_eq!(
+            updated.appearance_button,
+            Some((light.elevated, light.border_subtle))
+        );
         window.present_requested_frame()?;
-        assert_eq!(window.background()?, [0xf5, 0xf6, 0xef, 0xff]);
+        assert_eq!(window.background()?, rgba8(light.canvas));
+        assert_eq!(window.focus_color(&updated)?, rgba8(accent));
+        assert_eq!(updated.phase, Phase::Paused);
+        assert!(window.menu_background(&updated)?[0] > 200);
+        assert_eq!(window.menu_action(&updated)?, rgba8(light.accent));
+
+        let overridden = window.press(KeyCode::ArrowRight, no_modifiers)?;
+        assert_eq!(overridden.mode, AppearanceMode::Light);
+        let contrast = SystemPreferences {
+            appearance: Some(SystemAppearance::Dark),
+            increased_contrast: Some(true),
+            ..changed
+        };
+        window.driver.preferences_changed(window.id, contrast)?;
+        let (_, updated) = window.event()?;
+        assert_eq!(updated.appearance, contrast.appearance);
+        assert_eq!(updated.mode, AppearanceMode::Light);
+        assert_eq!(updated.focus, Some(Focus::Appearance));
+        assert_eq!(updated.settings_surface, Some(light.elevated));
+        assert_eq!(
+            updated.appearance_button,
+            Some((light.elevated, Color::from_rgba8(0x8e, 0x92, 0x7a, 0xff)))
+        );
+        window.present_requested_frame()?;
+        assert_eq!(window.background()?, rgba8(light.canvas));
+        assert_eq!(window.focus_color(&updated)?, [0xe7, 0x7e, 0x0e, 0xff]);
         window.assert_idle()
     })
+}
+
+#[test]
+fn pace_selection_updates_in_place_and_survives_focus_and_appearance_changes() -> TestResult {
+    let settings = SettingsDirectory::new("pace")?;
+    let mut demo = Demo::new(Config::default(), settings.file(), None, false)?;
+    let action = Action::Difficulty(Difficulty::Chill);
+    let slots = &demo.game.ui().slots;
+    let chill = slots.button(action).get().ok_or("missing Chill control")?;
+    let classic = slots
+        .button(Action::Difficulty(Difficulty::Classic))
+        .get()
+        .ok_or("missing Classic control")?;
+    let light = LinearPalette::light();
+    let dark = LinearPalette::dark();
+    assert_eq!(
+        demo.game.tree().style(classic)?.background,
+        light.accent_container
+    );
+    demo.game.tree_mut().focus(chill)?;
+    assert_eq!(demo.game.tree().style(chill)?.background, light.elevated);
+    assert!(
+        demo.game
+            .tree_mut()
+            .invoke_action(chill, action_id(action))?
+    );
+    let mut scheduler = Scheduler::default();
+    demo.process(&WindowEvent::Wake, &mut scheduler)?;
+    assert_eq!(demo.game.snapshot().difficulty, Difficulty::Chill);
+    assert_eq!(demo.game.tree().style(classic)?.background, light.elevated);
+    assert_eq!(
+        demo.game.tree().style(chill)?.background,
+        light.accent_container
+    );
+    assert!(demo.game.tree().interaction_state(chill)?.focused);
+
+    demo.game.tree_mut().focus(classic)?;
+    demo.process(
+        &WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                appearance: Some(SystemAppearance::Dark),
+                ..Default::default()
+            },
+        },
+        &mut scheduler,
+    )?;
+    assert_eq!(
+        demo.game.tree().style(chill)?.background,
+        dark.accent_container
+    );
+    assert_eq!(demo.game.tree().style(classic)?.background, dark.elevated);
+    assert!(demo.game.tree().interaction_state(classic)?.focused);
+    Ok(())
 }
 
 #[test]

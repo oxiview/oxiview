@@ -10,6 +10,9 @@ use oxiview_style::{
 };
 use std::time::Duration;
 
+#[path = "composition_tests/repeating.rs"]
+mod repeating;
+
 const VIEWPORT: Size = Size::new(200.0, 120.0);
 fn red() -> Color {
     Color::from_rgba8(255, 0, 0, 255)

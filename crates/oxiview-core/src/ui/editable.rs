@@ -1,15 +1,17 @@
 use super::{
     FocusPolicy, NodeId, PointerEventKind, UiCommands, UiError, UiPointerEvent, UiTree, View,
-    allocate_tree_owner, input::Command, node,
+    allocate_tree_owner, input::Command, node, text::linear_shaping,
 };
-use oxiview_base::{Point, Rect, Size};
+use oxiview_base::{Color, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions};
 use oxiview_platform::{
     PointerButton, TextCommitKind, TextInputEdit, TextInputEvent, TextInputGeometry,
     TextInputSession, TextInputSnapshot,
 };
+use oxiview_style::linear::LinearPalette;
 use oxiview_text::{
-    Caret, EditError, EditLayout, EditMode, Editor, NativeEdit, Selection, TextStyle, TextSystem,
+    Caret, EditError, EditLayout, EditMode, Editor, NativeEdit, Selection, TextShaping, TextStyle,
+    TextSystem,
 };
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -178,6 +180,29 @@ struct CachedLayout {
     width: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct EditorDecorations {
+    selection: Color,
+    inactive_selection: Color,
+    ime_underline: Color,
+}
+
+impl EditorDecorations {
+    pub(super) fn linear(palette: LinearPalette) -> Self {
+        Self {
+            selection: palette.accent_container,
+            inactive_selection: palette.container_high,
+            ime_underline: palette.accent,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct EditorAppearance {
+    pub(super) color: Color,
+    decorations: Option<EditorDecorations>,
+}
+
 #[derive(Clone, Copy)]
 struct Blink {
     visible: bool,
@@ -197,6 +222,8 @@ pub(super) struct EditorNode {
     control: Editable,
     system: Rc<RefCell<TextSystem>>,
     style: TextStyle,
+    shaping: TextShaping,
+    appearance: Cell<EditorAppearance>,
     layout: RefCell<Option<CachedLayout>>,
     scroll: Cell<Point>,
     viewport: Cell<Size>,
@@ -287,6 +314,11 @@ pub fn editable_text(system: Rc<RefCell<TextSystem>>, control: Editable, style: 
             EditorNode {
                 control,
                 system,
+                appearance: Cell::new(EditorAppearance {
+                    color: style.color,
+                    decorations: None,
+                }),
+                shaping: linear_shaping(&style),
                 style,
                 layout: RefCell::new(None),
                 scroll: Cell::default(),
@@ -298,7 +330,7 @@ pub fn editable_text(system: Rc<RefCell<TextSystem>>, control: Editable, style: 
                 drag_anchor: Cell::new(None),
             },
         );
-        Ok(())
+        tree.install_editor_style(id)
     }));
     view
 }
@@ -569,6 +601,26 @@ impl UiTree {
             .filter(|id| self.accepts_input() && self.editors.contains_key(id))
     }
 
+    pub(super) fn handle_preedit_key(&mut self, cancel: bool) -> Result<bool, UiError> {
+        let Some(id) = self.active_editor_id() else {
+            return Ok(false);
+        };
+        let control = &self.editor(id)?.control;
+        if control.model()?.presentation().marked.is_none() {
+            return Ok(false);
+        }
+        if cancel {
+            let mut model = control.model_mut()?;
+            let committed_selection = model.selection();
+            model
+                .set_selection(committed_selection)
+                .map_err(ui_edit_error)?;
+            drop(model);
+            self.refresh_editor(id)?;
+        }
+        Ok(true)
+    }
+
     fn editor(&self, id: NodeId) -> Result<&EditorNode, UiError> {
         self.node(id)?;
         self.editors
@@ -619,7 +671,7 @@ impl UiTree {
         Ok(())
     }
 
-    fn dirty_editor(&mut self, id: NodeId) {
+    pub(super) fn dirty_editor(&mut self, id: NodeId) {
         if let Some(draws) = self.dirty_draws(id) {
             draws.editor = true;
         }
@@ -694,6 +746,25 @@ impl UiTree {
 }
 
 impl EditorNode {
+    pub(super) fn appearance(&self) -> EditorAppearance {
+        self.appearance.get()
+    }
+
+    pub(super) fn resolve_appearance(
+        &self,
+        color: Option<Color>,
+        decorations: Option<EditorDecorations>,
+    ) -> EditorAppearance {
+        EditorAppearance {
+            color: color.unwrap_or(self.style.color),
+            decorations,
+        }
+    }
+
+    pub(super) fn set_appearance(&self, appearance: EditorAppearance) -> bool {
+        self.appearance.replace(appearance) != appearance
+    }
+
     fn note_edit(&self, reset_column: bool) -> Result<bool, UiError> {
         let revision = self.control.model()?.presentation().revision;
         if self.last_edit.replace(revision) == revision {
@@ -724,12 +795,15 @@ impl EditorNode {
             .system
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?;
-        let layout = if let Some(cached) = cache.as_ref() {
-            fonts.update_editable_layout(&cached.layout, presented.text, &self.style, width)
-        } else {
-            fonts.layout_editable(presented.text, &self.style, width)
-        }
-        .map_err(ui_layout_error)?;
+        let layout = fonts
+            .layout_editable_with_shaping(
+                cache.as_ref().map(|cached| &cached.layout),
+                presented.text,
+                &self.style,
+                self.shaping,
+                width,
+            )
+            .map_err(ui_layout_error)?;
         *cache = Some(CachedLayout {
             layout: layout.clone(),
             revision: presented.text_revision,
@@ -748,7 +822,13 @@ impl EditorNode {
         self.system
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?
-            .update_editable_layout(&geometry.layout, model.source(), &self.style, width)
+            .layout_editable_with_shaping(
+                Some(&geometry.layout),
+                model.source(),
+                &self.style,
+                self.shaping,
+                width,
+            )
             .map_err(ui_layout_error)
     }
 

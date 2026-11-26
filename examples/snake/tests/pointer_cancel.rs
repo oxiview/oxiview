@@ -1,9 +1,9 @@
 //! Canceling a pointer press must reset the bound visual state without clicking.
 
-use oxiview_base::Point;
+use oxiview_base::{Color, Point};
 use oxiview_core::Scheduler;
-use oxiview_platform::{PhysicalSize, PointerButton, WindowEvent};
-use oxiview_scene::EncodedNode;
+use oxiview_platform::{PointerButton, WindowEvent};
+use oxiview_style::linear::LinearPalette;
 use snake::{
     application::{Action, Config, Counters, SnakeApp},
     game::Phase,
@@ -16,20 +16,16 @@ use std::{
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
-fn has_pressed_opacity(app: &mut SnakeApp, config: Config) -> TestResult<bool> {
-    let painted = app.render(
-        PhysicalSize {
-            width: config.width,
-            height: config.height,
-        },
-        1.0,
-    )?;
-    Ok(painted
-        .scene
-        .encode(painted.root)?
-        .nodes
-        .iter()
-        .any(|node| matches!(node,EncodedNode::BeginOpacity(value) if (*value-0.78).abs()<1e-9)))
+fn overlay_press_visible(app: &SnakeApp, pressed_border: Color) -> TestResult<bool> {
+    let Some(button) = app.ui().slots.overlay_primary.get() else {
+        return Ok(false);
+    };
+    if !app.tree().contains(button) {
+        return Ok(false);
+    }
+    let style = app.tree().style(button)?;
+    assert_eq!(style.opacity, 1.0, "keep the action label legible");
+    Ok(style.border_color == pressed_border)
 }
 fn pointer_button(position: Point, pressed: bool, time: u64) -> WindowEvent {
     WindowEvent::PointerButton {
@@ -44,7 +40,8 @@ fn canceled_press(interruption: WindowEvent, restore_activation: bool) -> TestRe
     let counters = Arc::new(Counters::default());
     let mut app = SnakeApp::new(config, Arc::clone(&counters))?;
     let mut scheduler = Scheduler::default();
-    assert!(!has_pressed_opacity(&mut app, config)?);
+    let pressed_border = LinearPalette::light().border_strong;
+    assert!(!overlay_press_visible(&app, pressed_border)?);
     let bounds = app.control_bounds(Action::Primary)?;
     let position = Point::new(
         bounds.origin().x() + bounds.size().width() / 2.0,
@@ -60,15 +57,15 @@ fn canceled_press(interruption: WindowEvent, restore_activation: bool) -> TestRe
     app.process(&pointer_button(position, true, 2), &mut scheduler)?;
     assert_eq!(app.snapshot().phase, Phase::Ready);
     assert!(
-        has_pressed_opacity(&mut app, config)?,
+        overlay_press_visible(&app, pressed_border)?,
         "a real primary-button Down must show the pressed style"
     );
 
     app.process(&interruption, &mut scheduler)?;
     assert_eq!(app.snapshot().phase, Phase::Ready);
     assert!(
-        !has_pressed_opacity(&mut app, config)?,
-        "Cancel must remove the pressed opacity even when phase/difficulty are unchanged"
+        !overlay_press_visible(&app, pressed_border)?,
+        "Cancel must clear the pressed style even when phase and difficulty are unchanged"
     );
     if restore_activation {
         app.process(
@@ -86,7 +83,7 @@ fn canceled_press(interruption: WindowEvent, restore_activation: bool) -> TestRe
         "Up following a canceled press must not activate Start"
     );
     assert_eq!(app.next_deadline(), None);
-    assert!(!has_pressed_opacity(&mut app, config)?);
+    assert!(!overlay_press_visible(&app, pressed_border)?);
 
     app.process(&pointer_button(position, true, 6), &mut scheduler)?;
     app.process(&pointer_button(position, false, 7), &mut scheduler)?;
@@ -96,7 +93,7 @@ fn canceled_press(interruption: WindowEvent, restore_activation: bool) -> TestRe
         "the control must accept a subsequent complete click"
     );
     assert!(app.next_deadline().is_some());
-    assert!(!has_pressed_opacity(&mut app, config)?);
+    assert!(!overlay_press_visible(&app, pressed_border)?);
     assert_eq!(counters.rejected_commands.load(Ordering::SeqCst), 0);
     assert_eq!(counters.screen_mounts.load(Ordering::SeqCst), 1);
     Ok(())

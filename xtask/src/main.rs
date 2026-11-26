@@ -8,6 +8,8 @@ mod check;
 mod deps;
 mod docs;
 mod hooks;
+#[cfg(test)]
+mod house_style_tests;
 mod perf_report;
 mod report;
 mod scaffold;

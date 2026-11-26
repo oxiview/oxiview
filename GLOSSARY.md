@@ -13,7 +13,7 @@ The macOS, Windows, and Linux desktop operating systems, accessed directly throu
 _Avoid_: cross-platform (without qualification, it may imply Web or mobile support)
 
 **House style**:
-The framework's default visual style, consistent across all three platforms and replaceable or customizable through themes.
+The framework's default visual style across all three platforms. The official house style is [Linear Precision](docs/conventions/ui-design.md). Applications can customize or replace it through themes.
 _Avoid_: native look and feel, default skin
 
 ## Platforms and threads

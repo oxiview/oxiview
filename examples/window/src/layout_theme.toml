@@ -1,0 +1,52 @@
+version = 1
+palette = "linear"
+
+[rules.toolbar]
+background = "@base"
+
+[rules.panel]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.badge]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 4
+
+[rules.button]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+
+[rules.button.hovered]
+background = "@container"
+border_color = "@border_strong"
+
+[rules.button.pressed]
+background = "@container_high"
+
+[rules.button.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+
+[rules.primary]
+background = "@accent"
+border_color = "@accent"
+border_radii = 6
+
+[rules.primary.hovered]
+background = "@accent_readable_hover"
+border_color = "@accent_hover"
+
+[rules.primary.pressed]
+background = "@accent"
+border_color = "@accent_hover"
+
+[rules.primary.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+
+[rules.button_label]
+text_color = "@text_primary"
+
+[rules.primary_label]
+text_color = "@on_accent"

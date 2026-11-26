@@ -7,8 +7,14 @@ use oxiview_core::{
     View, node,
 };
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
-use oxiview_style::{Edges, LayoutPatch, LayoutStyle, Length, Position, Style, StylePatch};
+use oxiview_style::{
+    Edges, LayoutPatch, LayoutStyle, Length, Position, Style, StylePatch, linear::LinearMetrics,
+};
 use std::{cell::Cell, rc::Rc};
+
+const TRACK_THICKNESS: f64 = LinearMetrics::SPACE_3;
+const THUMB_THICKNESS: f64 = LinearMetrics::SPACE_2;
+const THUMB_INSET: f64 = (TRACK_THICKNESS - THUMB_THICKNESS) / 2.;
 
 /// The axis of a scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,8 +96,8 @@ impl Scrollbar {
         let metrics = self.metrics.clone();
         let mut drag = None;
         let (width, height) = match axis {
-            ScrollbarAxis::Horizontal => (Length::Auto, px(12.)),
-            ScrollbarAxis::Vertical => (px(12.), Length::Auto),
+            ScrollbarAxis::Horizontal => (Length::Auto, px(TRACK_THICKNESS)),
+            ScrollbarAxis::Vertical => (px(TRACK_THICKNESS), Length::Auto),
         };
         let mut track = node()
             .theme_type("scrollbar")
@@ -267,13 +273,13 @@ fn thumb_geometry(axis: ScrollbarAxis, start: f64, length: f64) -> Style {
     let (width, height) = match axis {
         ScrollbarAxis::Horizontal => {
             inset.left = px(start);
-            inset.top = px(2.);
-            (length, 8.)
+            inset.top = px(THUMB_INSET);
+            (length, THUMB_THICKNESS)
         }
         ScrollbarAxis::Vertical => {
-            inset.left = px(2.);
+            inset.left = px(THUMB_INSET);
             inset.top = px(start);
-            (8., length)
+            (THUMB_THICKNESS, length)
         }
     };
     Style {

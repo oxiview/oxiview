@@ -17,7 +17,7 @@ description: Use when creating an oxiview crate, retained control or desktop cap
 ## Add a retained control
 
 1. Implement a reusable control in `oxiview-widgets`. Follow the [Button implementation](../../../crates/oxiview-widgets/src/controls.rs) for a handle, a View constructor, a theme type, and a shared Action for mouse and keyboard activation.
-2. Expose the role, label, value and supported Actions through the retained node. Use core focus and disabled state. Put default colors and state variants in the [control theme](../../../crates/oxiview-widgets/src/controls/theme.toml).
+2. Expose the role, label, value and supported Actions through the retained node. Use core focus and disabled state. Build official controls with the semantic palette, type roles, dimensions and applicable state recipes in [Linear Precision](../../../docs/conventions/ui-design.md). Put adaptive state rules in the component's [theme fragment](../../../crates/oxiview-widgets/src/controls/theme/).
 3. Drive pointer, keyboard and disabled behavior through the [control tests](../../../crates/oxiview-widgets/src/controls/tests.rs). Exercise the control in its owning milestone's application and review normal and boundary states under the [snapshot conventions](../../../docs/conventions/testing-snapshots.md).
 
 ```rust

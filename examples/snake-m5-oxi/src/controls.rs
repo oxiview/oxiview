@@ -3,11 +3,14 @@
 use crate::{Ui, shortcuts::action_id};
 use oxiview_core::{Action as UiAction, FocusPolicy, View};
 use oxiview_macros::oxi_view;
-use oxiview_style::{Alignment, ContentAlignment, LayoutPatch, StylePatch};
+use oxiview_style::{
+    Alignment, ContentAlignment, LayoutPatch, StylePatch,
+    linear::{LinearMetrics as M, TypeRole},
+};
 use snake::{
     application::Action,
-    game::Phase,
-    presentation::{INK, centered_label, color, primary_caption, px},
+    chrome::centered_label,
+    presentation::{button_enabled, primary_caption, px},
 };
 use std::rc::Rc;
 
@@ -26,7 +29,7 @@ pub(crate) fn button_patch(width: f64, height: f64) -> StylePatch {
             min_width: Some(px(width)),
             height: Some(px(height)),
             flex_shrink: Some(0.0),
-            border_width: Some(1.0),
+            border_width: Some(M::BORDER_WIDTH),
             justify_content: Some(ContentAlignment::Center),
             align_items: Some(Alignment::Center),
             ..Default::default()
@@ -68,24 +71,13 @@ pub(crate) fn action_button(props: ButtonProps) -> View {
     if overlay {
         face.layout.width = Some(oxiview_style::Length::Percent(1.0));
     }
-    if action == Action::NewGame {
-        face.background = Some(color([154, 55, 51]));
-    }
-    let kind = if primary { "primary" } else { "button" };
-    let mut title = centered_label(
-        &ui,
-        caption,
-        if directional { 19.0 } else { 14.0 },
-        650,
-        INK,
-    )
-    .theme_type(if action == Action::NewGame {
-        "restart_label"
-    } else if primary {
-        "primary_label"
-    } else {
-        "button_label"
-    });
+    let (kind, label_type) = match action {
+        Action::Turn(_) => ("keycap", "button_label"),
+        Action::NewGame => ("restart", "restart_label"),
+        _ if primary => ("primary", "primary_label"),
+        _ => ("button", "button_label"),
+    };
+    let mut title = centered_label(&ui, caption, TypeRole::LabelLg, label_type);
     match action {
         Action::Primary => {
             title = title.bind_text(move || Ok(primary_caption(phase.get()?).into()))
@@ -114,11 +106,5 @@ pub(crate) fn action_button(props: ButtonProps) -> View {
             ui.queue_game(action, commands);
         })
         .activate_with(id)
-        .bind_disabled(move || {
-            Ok(match action {
-                Action::Difficulty(_) => matches!(phase.get()?, Phase::Running | Phase::Paused),
-                Action::Turn(_) => phase.get()? != Phase::Running,
-                _ => false,
-            })
-        })
+        .bind_disabled(move || Ok(!button_enabled(action, phase.get()?)))
 }

@@ -312,8 +312,21 @@ impl Window {
         )
     }
 
+    fn settle_frame_demand(&self) -> Result<()> {
+        let limit = Duration::from_secs(1).as_millis() / INTERVAL.as_millis();
+        for _ in 0..limit {
+            let demand = self.inspect(|app| Ok(app.tree.frame_demand()))?;
+            self.driver.wait_until_blocked(self.id, WaitKind::Event)?;
+            if !demand.needs_paint && !demand.style_animation && !demand.scroll_animation {
+                return Ok(());
+            }
+            self.driver.advance_by(INTERVAL)?;
+        }
+        Err("Viewer rendering did not settle within one virtual second".into())
+    }
+
     pub(super) fn capture(&self) -> Result<RgbaImage> {
-        self.inspect(|_| Ok(()))?;
+        self.settle_frame_demand()?;
         let target = self.frames.redraws.load(Ordering::Acquire) + 1;
         self.driver.request_redraw(self.id)?;
         self.until("CPU presentation of requested redraw", || {
@@ -342,7 +355,7 @@ impl Window {
             self.driver.wait_until_blocked(self.id, WaitKind::Event)?;
             Ok(())
         };
-        settle()?;
+        self.settle_frame_demand()?;
         let submitted = self.frames.submissions.load(Ordering::Acquire);
         let presented = self.output.snapshot()?.presents;
         for _ in 0..opportunities {

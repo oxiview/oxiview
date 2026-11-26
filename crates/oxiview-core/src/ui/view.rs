@@ -3,7 +3,7 @@ use super::{
     UiTree,
     focus::FocusScope,
     input::{Command, NodeHandler},
-    theme::{ViewStyles, merge_patch},
+    theme::{ThemeRole, ViewStyles, merge_patch},
 };
 use oxiview_reactive::{Owner, ReactiveError, Scope, Signal, batch, effect, signal};
 use oxiview_scene::Primitive;
@@ -63,9 +63,24 @@ impl View {
         self.style = Some(style);
         self
     }
-    /// Selects an explicit widget type for this node's theme rules.
+    /// Selects a single widget type for this node's theme rules.
     pub fn theme_type(mut self, widget: impl Into<String>) -> Self {
-        self.theme.get_or_insert_with(Box::default).widget = Some(Rc::from(widget.into()));
+        self.theme.get_or_insert_with(Box::default).role = Some(ThemeRole {
+            widget: Rc::from(widget.into()),
+            base: None,
+        });
+        self
+    }
+    /// Selects a variant role with compatibility for the application's base role rules.
+    ///
+    /// For each property, the application's variant then base rules take precedence over
+    /// the fallback theme's variant rules. Local declarations take precedence over all
+    /// theme rules. Both role names are validated at mount.
+    pub fn theme_variant(mut self, base: impl Into<String>, variant: impl Into<String>) -> Self {
+        self.theme.get_or_insert_with(Box::default).role = Some(ThemeRole {
+            widget: Rc::from(variant.into()),
+            base: Some(Rc::from(base.into())),
+        });
         self
     }
     /// Adds sparse local properties above theme rules and complete local values.

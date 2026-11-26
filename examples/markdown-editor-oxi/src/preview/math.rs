@@ -2,9 +2,11 @@ use oxiview_base::{
     BezierPath, Color, CornerRadii, Glyph, GlyphFont, GlyphKind, PathCommand, Point, Rect, Size,
 };
 use oxiview_scene::{Brush, FillRule, Primitive};
+use oxiview_style::linear::LinearPalette;
 use ratex_layout::{LayoutOptions, layout, to_display_list, validate_layout};
 use ratex_types::{
-    display_item::DisplayItem, math_style::MathStyle, path_command::PathCommand as MathCommand,
+    color::Color as MathColor, display_item::DisplayItem, math_style::MathStyle,
+    path_command::PathCommand as MathCommand,
 };
 use resvg::tiny_skia::{PathBuilder, PathSegment, Stroke};
 use skrifa::{FontRef, MetadataProvider};
@@ -14,9 +16,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use super::{Graphic, GraphicContent, GraphicError, ink};
+use super::{Graphic, GraphicContent, GraphicError, MathPrimitive};
 
 pub(super) const MAX_SOURCE_BYTES: usize = 8 * 1024;
+
+// TeX colors can specify alpha from 0 through 1. Use an out-of-band alpha
+// to carry the inherited foreground through the compiler's color fields.
+const INHERITED_FOREGROUND: MathColor = MathColor::new(0.0, 0.0, 0.0, -1.0);
 
 struct Face {
     metrics: FontRef<'static>,
@@ -31,14 +37,13 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
     }
     let parsed =
         ratex_parser::parse(source.trim()).map_err(|error| GraphicError::new(error.to_string()))?;
-    let [r, g, b, a] = ink().to_srgb();
     let options = LayoutOptions {
         style: if display {
             MathStyle::Display
         } else {
             MathStyle::Text
         },
-        color: ratex_types::color::Color::new(r, g, b, a),
+        color: INHERITED_FOREGROUND,
         ..LayoutOptions::default()
     };
     let formula = layout(&parsed, &options);
@@ -80,15 +85,17 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
                     .ok_or_else(|| {
                         GraphicError::new(format!("math font has no glyph for U+{char_code:04X}"))
                     })?;
-                primitives.push(Primitive::Glyph(Glyph {
-                    font: face.drawing.clone(),
-                    face_index: 0,
-                    glyph_id: id,
-                    size: scale as f32,
-                    origin: Point::new(x, y),
-                    color: color(value),
-                    variations: variations.clone(),
-                    kind: GlyphKind::Outline,
+                primitives.push(paint(value, |color| {
+                    Primitive::Glyph(Glyph {
+                        font: face.drawing.clone(),
+                        face_index: 0,
+                        glyph_id: id,
+                        size: scale as f32,
+                        origin: Point::new(x, y),
+                        color,
+                        variations: variations.clone(),
+                        kind: GlyphKind::Outline,
+                    })
                 }));
             }
             DisplayItem::Line {
@@ -103,7 +110,6 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
                     return Err(GraphicError::new("invalid rule geometry in formula"));
                 }
                 let bounds = Rect::new(x, y - thickness * 0.5, x + width, y + thickness * 0.5);
-                let color = color(value);
                 if dashed && width > 0.0 && thickness > 0.0 {
                     let dash = (4.0 * thickness).max(width / 4096.0);
                     let count = (width / (2.0 * dash)).ceil() as usize;
@@ -113,11 +119,11 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
                         fill(
                             &mut primitives,
                             Rect::new(left, top, (left + dash).min(right), bottom),
-                            color,
+                            value,
                         );
                     }
                 } else {
-                    fill(&mut primitives, bounds, color);
+                    fill(&mut primitives, bounds, value);
                 }
             }
             DisplayItem::Rect {
@@ -133,7 +139,7 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
                 fill(
                     &mut primitives,
                     Rect::new(x, y, x + width, y + height),
-                    color(value),
+                    value,
                 );
             }
             DisplayItem::Path {
@@ -144,11 +150,9 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
                 color: value,
             } => {
                 if let Some(path) = path(x, y, &commands, fill)? {
-                    primitives.push(Primitive::FillPath(
-                        path,
-                        FillRule::NonZero,
-                        Brush::Solid(color(value)),
-                    ));
+                    primitives.push(paint(value, |color| {
+                        Primitive::FillPath(path, FillRule::NonZero, Brush::Solid(color))
+                    }));
                 }
             }
         }
@@ -180,21 +184,28 @@ fn face(faces: &mut HashMap<String, Face>, name: String) -> Result<&Face, Graphi
     }
 }
 
-fn color(value: ratex_types::color::Color) -> Color {
-    Color::from_srgb([value.r, value.g, value.b, value.a])
+fn paint(value: MathColor, draw: impl FnOnce(Color) -> Primitive) -> MathPrimitive {
+    let inherits_foreground = value == INHERITED_FOREGROUND;
+    let color = if inherits_foreground {
+        LinearPalette::light().text_primary
+    } else {
+        Color::from_srgb([value.r, value.g, value.b, value.a])
+    };
+    MathPrimitive {
+        draw: draw(color),
+        inherits_foreground,
+    }
 }
 
 fn geometry(values: &[f64]) -> bool {
     values.iter().all(|value| value.abs() <= 4096.0)
 }
 
-fn fill(output: &mut Vec<Primitive>, bounds: Rect, color: Color) {
+fn fill(output: &mut Vec<MathPrimitive>, bounds: Rect, value: MathColor) {
     if bounds.size().width() > 0.0 && bounds.size().height() > 0.0 {
-        output.push(Primitive::Fill(
-            bounds,
-            CornerRadii::default(),
-            Brush::Solid(color),
-        ));
+        output.push(paint(value, |color| {
+            Primitive::Fill(bounds, CornerRadii::default(), Brush::Solid(color))
+        }));
     }
 }
 

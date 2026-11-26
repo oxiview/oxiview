@@ -1,0 +1,291 @@
+use super::*;
+use oxiview_base::Rect;
+use oxiview_platform::{PhysicalSize, ResizeToken, TextInputSnapshot, WindowId};
+
+impl Replay {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            gallery: Gallery::new(true)?,
+            scheduler: Scheduler::default(),
+            time: Duration::ZERO,
+        })
+    }
+
+    fn resize(&mut self, width: u32, height: u32, scale: u32) -> Result {
+        self.send(|timestamp| WindowEvent::Resized {
+            display_sync: false,
+            physical_size: PhysicalSize {
+                width: width * scale,
+                height: height * scale,
+            },
+            scale_factor: f64::from(scale),
+            predicted_presentation_timestamp: timestamp,
+            refresh_interval: TICK,
+            token: ResizeToken::new(WindowId::new(1), timestamp.as_millis() as u64),
+        })?;
+        self.gallery.tree.layout(self.gallery.viewport)?;
+        Ok(())
+    }
+
+    fn wheel(&mut self, position: Point, delta_y: f64) -> Result {
+        self.send(|timestamp| WindowEvent::Wheel {
+            position,
+            delta_x: 0.,
+            delta_y,
+            timestamp,
+        })
+    }
+
+    fn input(&mut self) -> Result<TextInputSnapshot> {
+        self.gallery
+            .tree
+            .focused_text_input_snapshot(self.gallery.viewport)?
+            .ok_or_else(|| "Missing focused text input snapshot".into())
+    }
+
+    fn edit(&mut self, edit: TextInputEdit) -> Result {
+        let input = self.input()?;
+        self.send(|timestamp| {
+            WindowEvent::TextInput(TextInputEvent {
+                session: input.session,
+                revision: input.revision,
+                sequence: input.acknowledged + 1,
+                timestamp,
+                edit,
+            })
+        })
+    }
+
+    fn assert_visible(&self, node: NodeId) -> Result {
+        let tree = &self.gallery.tree;
+        let bounds = tree.bounds(node)?;
+        assert_inside(bounds, tree.bounds(self.gallery.nodes.page)?);
+        let mut hit = tree.hit_test(self.center(node)?)?;
+        while let Some(target) = hit {
+            if target == node {
+                return Ok(());
+            }
+            hit = tree.parent(target)?;
+        }
+        Err(format!("Control {node:?} is not hittable at {bounds:?}").into())
+    }
+}
+
+fn assert_inside(inner: Rect, outer: Rect) {
+    let [left, top, right, bottom] = inner.edges();
+    let [x0, y0, x1, y1] = outer.edges();
+    let tolerance = 0.01;
+    assert!(
+        right > left
+            && bottom > top
+            && left >= x0 - tolerance
+            && top >= y0 - tolerance
+            && right <= x1 + tolerance
+            && bottom <= y1 + tolerance,
+        "{inner:?} is outside {outer:?}"
+    );
+}
+
+#[test]
+fn gallery_reflows_and_routes_nested_scrolling() -> Result {
+    let mut replay = Replay::new()?;
+    let controls = &replay.gallery.controls;
+    let light = controls.appearance.node(0).ok_or("Missing Light segment")?;
+    let dark = controls.appearance.node(1).ok_or("Missing Dark segment")?;
+    let field = controls.name.node().ok_or("Missing field")?;
+    let numbers = controls.numbers.node().ok_or("Missing checkbox")?;
+    let apply = controls.apply.node().ok_or("Missing Apply button")?;
+    let reset = controls.reset.node().ok_or("Missing Reset button")?;
+    let finish = controls.finish.node().ok_or("Missing Finish button")?;
+    let scrollbar = controls.scrollbar.node().ok_or("Missing scrollbar")?;
+    let page = replay.gallery.nodes.page;
+    let list = replay.gallery.nodes.viewport;
+
+    // A short, wide window retains the two columns and exposes the form through page scrolling.
+    replay.resize(view::WIDTH, 220, 1)?;
+    assert!(replay.gallery.tree.scroll_max_offset(page)?.y() > 0.);
+    assert!(
+        replay.gallery.tree.bounds(field)?.edges()[2]
+            < replay.gallery.tree.bounds(list)?.edges()[0]
+    );
+    replay.resize(view::WIDTH, view::HEIGHT, 1)?;
+    assert_eq!(
+        replay.gallery.tree.scroll_max_offset(page)?,
+        Point::default()
+    );
+    replay.wheel(replay.center(list)?, 160.)?;
+    let row = replay
+        .gallery
+        .records
+        .row_node(6)
+        .ok_or("Missing scrolled row")?;
+    replay.click(field)?;
+    let original = replay.input()?;
+    replay.edit(TextInputEdit::SetMarked {
+        range: 0..original.text.len(),
+        text: "Design".into(),
+        selection: 6..6,
+    })?;
+    let marked = replay.input()?;
+    assert_eq!(marked.marked, Some(0..6));
+
+    // Resize across the breakpoint using logical points on a high-density screen.
+    replay.resize(320, 220, 2)?;
+    assert_eq!(replay.gallery.tree.focused_node(), Some(field));
+    assert_eq!(replay.gallery.controls.name.node(), Some(field));
+    assert_eq!(replay.gallery.nodes.viewport, list);
+    assert_eq!(replay.gallery.records.row_node(6), Some(row));
+    assert_eq!(replay.gallery.tree.scroll_offset(list)?.y(), 160.);
+    let narrowed = replay.input()?;
+    assert_eq!(narrowed.session, marked.session);
+    assert_eq!(narrowed.marked, marked.marked);
+    assert_eq!(narrowed.text, marked.text);
+    assert_inside(narrowed.caret, replay.gallery.tree.bounds(field)?);
+    replay.assert_visible(field)?;
+    replay.edit(TextInputEdit::Commit {
+        range: narrowed.marked.ok_or("Missing active mark")?,
+        text: "Design".into(),
+        kind: TextCommitKind::Composition,
+    })?;
+    assert_eq!(replay.value(field)?, "Design");
+
+    replay.key(KeyCode::Tab)?;
+    assert_eq!(replay.gallery.tree.focused_node(), Some(numbers));
+    replay.assert_visible(numbers)?;
+    replay.key(KeyCode::Tab)?;
+    assert_eq!(replay.gallery.tree.focused_node(), Some(apply));
+    replay.assert_visible(apply)?;
+    replay.click(apply)?;
+    assert_eq!(replay.gallery.pending_name.as_deref(), Some("Design"));
+    replay.wheel(Point::new(8., 100.), 48.)?;
+    replay.assert_visible(reset)?;
+    replay.assert_visible(finish)?;
+    assert!(
+        replay.gallery.tree.bounds(finish)?.edges()[1]
+            > replay.gallery.tree.bounds(apply)?.edges()[1]
+    );
+    replay.click(finish)?;
+    assert!(replay.gallery.pending_name.is_none());
+
+    let outer_before = replay.gallery.tree.scroll_offset(page)?.y();
+    replay.wheel(Point::new(8., 100.), 1_000.)?;
+    let outer_end = replay.gallery.tree.scroll_offset(page)?.y();
+    assert!(outer_end > outer_before);
+    assert_eq!(outer_end, replay.gallery.tree.scroll_max_offset(page)?.y());
+    assert_eq!(replay.gallery.tree.scroll_offset(list)?.y(), 160.);
+    let list_bounds = replay.gallery.tree.bounds(list)?;
+    let bar_bounds = replay.gallery.tree.bounds(scrollbar)?;
+    let page_bounds = replay.gallery.tree.bounds(page)?;
+    assert_inside(list_bounds, page_bounds);
+    assert_inside(bar_bounds, page_bounds);
+    assert!(list_bounds.edges()[2] < bar_bounds.edges()[0]);
+    assert_inside(replay.gallery.tree.bounds(row)?, list_bounds);
+    assert!(replay.gallery.records.mounted_rows().count() < view::COUNT);
+
+    let position = replay.center(list)?;
+    replay.wheel(position, 32.)?;
+    assert_eq!(replay.gallery.tree.scroll_offset(list)?.y(), 192.);
+    assert_eq!(replay.gallery.tree.scroll_offset(page)?.y(), outer_end);
+    replay.click(scrollbar)?;
+    replay.key(KeyCode::End)?;
+    let last = replay
+        .gallery
+        .records
+        .row_node(view::COUNT as u64)
+        .ok_or("Missing last row")?;
+    replay.gallery.tree.layout(replay.gallery.viewport)?;
+    assert_inside(replay.gallery.tree.bounds(last)?, list_bounds);
+    assert_eq!(replay.value(scrollbar)?, "100%");
+
+    // Once the list reaches its top, the remaining wheel delta moves the page.
+    let list_end = replay.gallery.tree.scroll_offset(list)?.y();
+    replay.wheel(position, -list_end - 24.)?;
+    assert_eq!(replay.gallery.tree.scroll_offset(list)?, Point::default());
+    assert_eq!(
+        replay.gallery.tree.scroll_offset(page)?.y(),
+        outer_end - 24.
+    );
+    replay.wheel(Point::new(8., 100.), -outer_end)?;
+    assert_eq!(replay.gallery.tree.scroll_offset(page)?, Point::default());
+    replay.assert_visible(light)?;
+    replay.assert_visible(dark)?;
+    replay.click(dark)?;
+    assert_eq!(replay.gallery.tree.appearance_mode(), AppearanceMode::Dark);
+
+    replay.resize(view::WIDTH, view::HEIGHT, 1)?;
+    assert_eq!(replay.gallery.tree.focused_node(), Some(dark));
+    assert_eq!(replay.gallery.controls.scrollbar.node(), Some(scrollbar));
+    assert_eq!(replay.gallery.tree.scroll_offset(page)?, Point::default());
+    assert_eq!(
+        replay.gallery.tree.scroll_max_offset(page)?,
+        Point::default()
+    );
+    Ok(())
+}
+
+fn editor_pixels(replay: &mut Replay, field: NodeId) -> Result<Vec<u8>> {
+    let frame = replay
+        .gallery
+        .paint(timing(replay.time), replay.gallery.physical_size, 1.)?;
+    let pixels = CpuRenderer.render(
+        &frame.scene,
+        frame.root,
+        PixelSize {
+            width: view::WIDTH,
+            height: view::HEIGHT,
+        },
+    )?;
+    let [left, top, right, bottom] = replay
+        .gallery
+        .tree
+        .bounds(field)?
+        .edges()
+        .map(|edge| edge as usize);
+    let stride = pixels.width() as usize * 4;
+    let interior = (top + 4..bottom - 4).flat_map(|y| {
+        let start = y * stride + (left + 4) * 4;
+        let end = y * stride + (right - 4) * 4;
+        pixels.pixels()[start..end].iter().copied()
+    });
+    Ok(interior.collect())
+}
+
+#[test]
+fn reset_repaints_a_previously_valid_name() -> Result {
+    let mut replay = Replay::new()?;
+    let field = replay.gallery.controls.name.node().ok_or("Missing field")?;
+    let reset = replay
+        .gallery
+        .controls
+        .reset
+        .node()
+        .ok_or("Missing Reset button")?;
+    replay.click(reset)?;
+    assert!(replay.gallery.validation.is_none());
+    let clean = editor_pixels(&mut replay, field)?;
+
+    replay.click(field)?;
+    let input = replay.input()?;
+    let previous = "Design Studio";
+    replay.edit(TextInputEdit::Commit {
+        range: 0..input.text.len(),
+        text: previous.into(),
+        kind: TextCommitKind::Typing,
+    })?;
+    assert!(replay.gallery.validation.is_none());
+    assert_eq!(replay.value(field)?, previous);
+    replay.gallery.tree.focus(reset)?;
+    assert!(editor_pixels(&mut replay, field)? != clean);
+
+    replay.click(reset)?;
+    assert_eq!(replay.value(field)?, crate::DEFAULT_NAME);
+    assert_eq!(
+        replay.gallery.controls.name.editor().borrow().source(),
+        crate::DEFAULT_NAME
+    );
+    assert!(
+        editor_pixels(&mut replay, field)? == clean,
+        "Reset left stale editor pixels"
+    );
+    Ok(())
+}

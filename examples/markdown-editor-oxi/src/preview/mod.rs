@@ -5,7 +5,7 @@ mod layout;
 mod markdown;
 mod math;
 
-use oxiview_base::{Color, RgbaImage, Size};
+use oxiview_base::{RgbaImage, Size};
 use oxiview_scene::Primitive;
 use std::{
     collections::HashMap,
@@ -19,10 +19,6 @@ pub use layout::PreviewLayout;
 
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 128;
-
-fn ink() -> Color {
-    Color::from_rgba8(34, 43, 47, 255)
-}
 
 /// Cumulative work performed by one preview worker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,12 +202,14 @@ impl Graphic {
 
     fn cache_bytes(&self) -> usize {
         match &self.content {
-            GraphicContent::Raster(image) => image.pixels().len(),
+            GraphicContent::Raster(image) | GraphicContent::Diagram(image) => image.pixels().len(),
             GraphicContent::Math(primitives) => {
-                let paths = primitives.iter().filter_map(|primitive| match primitive {
-                    Primitive::FillPath(path, ..) => Some(size_of_val(path.commands())),
-                    _ => None,
-                });
+                let paths = primitives
+                    .iter()
+                    .filter_map(|primitive| match &primitive.draw {
+                        Primitive::FillPath(path, ..) => Some(size_of_val(path.commands())),
+                        _ => None,
+                    });
                 size_of_val(primitives.as_slice()) + paths.sum::<usize>()
             }
         }
@@ -221,7 +219,14 @@ impl Graphic {
 #[derive(Debug)]
 enum GraphicContent {
     Raster(RgbaImage),
-    Math(Vec<Primitive>),
+    Diagram(RgbaImage),
+    Math(Vec<MathPrimitive>),
+}
+
+#[derive(Debug, PartialEq)]
+struct MathPrimitive {
+    draw: Primitive,
+    inherits_foreground: bool,
 }
 
 /// A shareable preview of one committed source revision.

@@ -6,7 +6,8 @@ use oxiview_macros::oxi_view;
 use oxiview_reactive::{Signal, signal};
 use snake::{
     application::Action,
-    presentation::{INK, Ui, button_style, label, primary_caption},
+    chrome::{button_label, pressed_overlay_button},
+    presentation::{Ui, button_style},
 };
 use std::rc::Rc;
 
@@ -21,10 +22,11 @@ pub(crate) struct ButtonProps {
 pub(crate) fn action_button(props: ButtonProps) -> View {
     component(move || {
         let pressed = signal(false).map_err(|error| UiError::Reactive(error.to_string()))?;
-        Ok(button_content(props, pressed))
+        let hovered = signal(false).map_err(|error| UiError::Reactive(error.to_string()))?;
+        Ok(button_content(props, pressed, hovered))
     })
 }
-fn button_content(props: ButtonProps, pressed: Signal<bool>) -> View {
+fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<bool>) -> View {
     let ButtonProps {
         ui,
         action,
@@ -35,35 +37,30 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>) -> View {
     } = props;
     let phase = ui.phase;
     let difficulty = ui.difficulty;
-    let title = if action == Action::Primary {
-        label(&ui, "Start game", 15.0, 700, INK)
-            .bind_text(move || Ok(primary_caption(phase.get()?).into()))
-    } else {
-        label(
-            &ui,
-            caption,
-            if matches!(action, Action::Turn(_)) {
-                22.0
-            } else if compact {
-                13.0
-            } else {
-                14.0
-            },
-            650,
-            INK,
-        )
-    };
+    let title = button_label(&ui, action, caption, primary);
     let slot = if overlay {
         Rc::clone(&ui.slots.overlay_primary)
     } else {
         ui.slots.button(action)
     };
-    let pointer = ui.button_pointer(action, pressed);
+    let pointer = ui.clone().button_pointer(action, pressed, hovered);
     let appearance = move || {
-        Ok(pressed_face(
-            button_style(action, phase.get()?, difficulty.get()?, primary, compact),
-            pressed.get()?,
-        ))
+        let palette = ui.linear_palette()?;
+        let style = button_style(
+            action,
+            phase.get()?,
+            difficulty.get()?,
+            primary,
+            compact,
+            hovered.get()?,
+            palette,
+        );
+        let pressed = pressed.get()?;
+        Ok(if overlay && style.hit_test && pressed {
+            pressed_overlay_button(style, palette)
+        } else {
+            pressed_face(style, pressed, palette, primary)
+        })
     };
     oxi_view!("src/button_face.oxi")
 }

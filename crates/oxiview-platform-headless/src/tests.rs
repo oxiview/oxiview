@@ -963,6 +963,41 @@ fn run_two(test: impl FnOnce(Box<dyn WindowEndpoint>, Box<dyn WindowEndpoint>, D
     });
 }
 
+#[test]
+fn pointer_cursor_commands_update_only_their_window() {
+    run_two(|mut first, second, driver| {
+        let id = first.id();
+        let peer = second.id();
+        assert!(!DesktopCapabilities::default().pointer_cursor);
+        assert!(first.capabilities().desktop.pointer_cursor);
+        assert_eq!(driver.pointer_cursor(id).unwrap(), PointerCursor::Default);
+        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), 0);
+
+        let command = PlatformCommand::SetPointerCursor(PointerCursor::NotAllowed);
+        first.flush_platform(vec![command.clone()]).unwrap();
+        assert_eq!(
+            driver.pointer_cursor(id).unwrap(),
+            PointerCursor::NotAllowed
+        );
+        assert_eq!(driver.pointer_cursor(peer).unwrap(), PointerCursor::Default);
+        assert_eq!(driver.pointer_cursor_commands(peer).unwrap(), 0);
+
+        first
+            .flush_platform(vec![PlatformCommand::SetPointerCursor(
+                PointerCursor::Default,
+            )])
+            .unwrap();
+        assert_eq!(driver.pointer_cursor(id).unwrap(), PointerCursor::Default);
+        first
+            .flush_platform(vec![command.clone(), command])
+            .unwrap();
+        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), 4);
+        first.request_close().unwrap();
+        assert_eq!(driver.pointer_cursor(id).unwrap(), PointerCursor::Default);
+        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), 4);
+    });
+}
+
 fn desktop_command(id: u64, command: DesktopCommand) -> PlatformCommand {
     PlatformCommand::Desktop(DesktopRequest {
         id: RequestId(id),

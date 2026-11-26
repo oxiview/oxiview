@@ -1,0 +1,33 @@
+
+[rules.segments]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.segment]
+border_radii = 6
+[rules.segment.hovered]
+background = "@container_high"
+[rules.segment.pressed]
+background = "@container_high"
+[rules.segment.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.segment.disabled]
+opacity = 0.48
+
+[rules.segment-selected]
+background = "@accent_container"
+border_radii = 6
+[rules.segment-selected.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.segment-selected.disabled]
+opacity = 0.48
+
+[rules.segment-indicator]
+background = "@accent"
+border_radii = 1
+
+[rules.segment-label]
+text_color = "@text_primary"
+[rules.segment-label.disabled]
+text_color = "@text_muted"

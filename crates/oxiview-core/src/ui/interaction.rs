@@ -161,7 +161,10 @@ impl UiTree {
         self.node_mut(id)?.disabled = disabled;
         self.invalidate_focus_order();
         if disabled {
+            self.disabled_nodes += 1;
             self.apply_focus_loss(scope, recovery)?;
+        } else {
+            self.disabled_nodes -= 1;
         }
         self.publish_subtree_interaction(id)
     }
@@ -222,8 +225,12 @@ impl UiTree {
                 self.editor_focus_transition(focused, None)?;
             }
         }
+        let visibility_changed = visible != self.interaction.visible;
         self.interaction.active = active;
         self.interaction.visible = visible;
+        if visibility_changed {
+            self.refresh_repeating_rotations()?;
+        }
         if was_active == accepts_input {
             return Ok(());
         }

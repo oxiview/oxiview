@@ -1,5 +1,6 @@
 use crate::{Error, FrameDemand, FrameTiming};
-use oxiview_platform::WindowWaker;
+use oxiview_base::Point;
+use oxiview_platform::{PlatformCommand, PointerCursor, WindowEvent, WindowWaker};
 use oxiview_reactive::{LocalExecutor, Scope};
 use std::{
     cell::{Cell, RefCell},
@@ -9,30 +10,102 @@ use std::{
 const LOCAL_TASK_BUDGET: usize = 256;
 
 #[derive(Default)]
-pub(crate) struct WindowFrames(RefCell<Vec<Weak<Cell<FrameDemand>>>>);
+pub(crate) struct TreeFrame {
+    pub(crate) demand: Cell<FrameDemand>,
+    pub(crate) cursor: Cell<PointerCursor>,
+}
+
+struct WindowPointer {
+    active: bool,
+    visible: bool,
+    position: Option<Point>,
+}
+
+#[derive(Default)]
+pub(crate) struct WindowFrames {
+    trees: RefCell<Vec<Weak<TreeFrame>>>,
+    pointer: RefCell<Option<WindowPointer>>,
+    sent_cursor: Cell<PointerCursor>,
+}
 
 impl WindowFrames {
-    pub(crate) fn register(&self, demand: &Rc<Cell<FrameDemand>>) {
-        let token = Rc::downgrade(demand);
-        let mut trees = self.0.borrow_mut();
-        if !trees.iter().any(|tree| tree.ptr_eq(&token)) {
-            trees.push(token);
-        }
+    pub(crate) fn register(&self, frame: &Rc<TreeFrame>) {
+        let token = Rc::downgrade(frame);
+        let mut trees = self.trees.borrow_mut();
+        trees.retain(|tree| !tree.ptr_eq(&token));
+        trees.push(token);
     }
 
     fn demand(&self) -> FrameDemand {
         let mut demand = FrameDemand::default();
-        self.0.borrow_mut().retain(|tree| {
+        self.trees.borrow_mut().retain(|tree| {
             let Some(tree) = tree.upgrade() else {
                 return false;
             };
-            let tree = tree.get();
+            let tree = tree.demand.get();
             demand.needs_paint |= tree.needs_paint;
             demand.style_animation |= tree.style_animation;
             demand.scroll_animation |= tree.scroll_animation;
             true
         });
         demand
+    }
+
+    pub(crate) fn pointer_position(&self) -> Option<Point> {
+        self.pointer.borrow().as_ref()?.position
+    }
+
+    fn observe_pointer(&self, event: &WindowEvent) {
+        let mut pointer = self.pointer.borrow_mut();
+        let Some(pointer) = pointer.as_mut() else {
+            return;
+        };
+        let previous = pointer.position;
+        match event {
+            WindowEvent::PointerMoved { position, .. }
+            | WindowEvent::PointerButton { position, .. }
+                if pointer.active && pointer.visible =>
+            {
+                pointer.position = Some(*position);
+            }
+            WindowEvent::ActivationChanged { active, .. } => {
+                pointer.active = *active;
+                if !active {
+                    pointer.position = None;
+                }
+            }
+            WindowEvent::VisibilityChanged { visible, .. } => {
+                pointer.visible = *visible;
+                if !visible {
+                    pointer.position = None;
+                }
+            }
+            WindowEvent::PointerLeft { .. } | WindowEvent::PointerInterrupted { .. } => {
+                pointer.position = None;
+            }
+            WindowEvent::Resized { physical_size, .. }
+                if physical_size.width == 0 || physical_size.height == 0 =>
+            {
+                pointer.position = None;
+            }
+            _ => {}
+        }
+        if previous != pointer.position {
+            // A tree must sample the new position before its cursor can apply.
+            for tree in self.trees.borrow().iter().filter_map(Weak::upgrade) {
+                tree.cursor.set(PointerCursor::Default);
+            }
+        }
+    }
+
+    fn cursor(&self) -> PointerCursor {
+        // The last retained tree painted in the window callback owns its cursor.
+        self.trees
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(Weak::upgrade)
+            .map_or(PointerCursor::Default, |tree| tree.cursor.get())
     }
 }
 
@@ -66,11 +139,19 @@ pub(crate) fn current_paint_frame() -> Option<(Rc<WindowFrames>, FrameTiming)> {
     })
 }
 
+pub(crate) fn is_current_window(window: &Rc<WindowFrames>) -> bool {
+    FRAME_SCOPE.with_borrow(|scope| {
+        scope
+            .as_ref()
+            .is_some_and(|scope| Rc::ptr_eq(&scope.window, window))
+    })
+}
+
 pub(crate) fn with_frame_timing<T>(timing: FrameTiming, paint: impl FnOnce() -> T) -> T {
     let window = FRAME_SCOPE.with_borrow(|scope| scope.as_ref().map(|s| Rc::clone(&s.window)));
     let _scope = window.map(|window| {
         // Only trees painted by this application callback contribute further demand.
-        window.0.borrow_mut().clear();
+        window.trees.borrow_mut().clear();
         FrameScope {
             window,
             timing: Some(timing),
@@ -110,6 +191,25 @@ impl WindowRuntime {
     }
     pub(crate) fn frame_demand(&self) -> FrameDemand {
         self.frames.demand()
+    }
+    pub(crate) fn enable_pointer_cursor(&self) {
+        self.frames.pointer.replace(Some(WindowPointer {
+            active: true,
+            visible: true,
+            position: None,
+        }));
+    }
+    pub(crate) fn observe_pointer(&self, event: &WindowEvent) {
+        self.frames.observe_pointer(event);
+    }
+    pub(crate) fn cursor_command(&self, closing: bool) -> Option<PlatformCommand> {
+        let cursor = if closing {
+            PointerCursor::Default
+        } else {
+            self.frames.cursor()
+        };
+        (self.frames.sent_cursor.replace(cursor) != cursor)
+            .then_some(PlatformCommand::SetPointerCursor(cursor))
     }
     pub(crate) fn poll_ready(&self) -> Result<(), Error> {
         let report = self.executor.poll_ready(LOCAL_TASK_BUDGET)?;

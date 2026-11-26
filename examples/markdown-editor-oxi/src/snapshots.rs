@@ -45,6 +45,7 @@ fn marked_selection_and_markdown_preview_at_three_scales() -> Result<(), Box<dyn
         include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSansArabic.ttf").to_vec(),
     )?;
     fonts.register_font(include_bytes!("../tests/fonts/EditingFixture.otf").to_vec())?;
+    fonts.register_font(include_bytes!("../tests/fonts/CodeFixture.ttf").to_vec())?;
     let mut app = EditorApp::with_text(None, SOURCE, fonts)?;
     let mut scheduler = Scheduler::default();
     let waker = WindowWaker::new(Arc::new(Wake));

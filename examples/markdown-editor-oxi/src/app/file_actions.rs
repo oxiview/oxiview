@@ -68,8 +68,7 @@ impl EditorApp {
         self.file_actions.opening = None;
         if self.dirty() {
             let id = self.token()?;
-            self.tree
-                .set_style(self.ui.slots.guard.get()?, view::command_bar(true, true))?;
+            self.tree.set_visible(self.ui.slots.guard.get()?, true)?;
             self.tree.clear_focus()?;
             self.set_prompt_editors_disabled(true)?;
             self.file_actions.prompt = Some(Prompt { id, intent });
@@ -94,8 +93,7 @@ impl EditorApp {
             return Ok(None);
         };
         self.set_prompt_editors_disabled(false)?;
-        self.tree
-            .set_style(self.ui.slots.guard.get()?, view::command_bar(false, true))?;
+        self.tree.set_visible(self.ui.slots.guard.get()?, false)?;
         Ok(Some(prompt.intent))
     }
 
@@ -306,8 +304,7 @@ impl EditorApp {
         }
         self.matches = Matches::default();
         self.find_open = false;
-        self.tree
-            .set_style(self.ui.slots.find.get()?, view::command_bar(false, false))?;
+        self.tree.set_visible(self.ui.slots.find.get()?, false)?;
         self.refresh(&self.ui.source.clone())?;
         self.base_dir = doc.path.as_deref().map_or_else(
             || std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),

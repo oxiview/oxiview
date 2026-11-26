@@ -1,0 +1,30 @@
+version = 1
+palette = "linear"
+
+[rules.workbench-workspace]
+background = "@base"
+
+[rules.workbench-panel]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.workbench-preview]
+background = "@base"
+border_radii = 6
+
+[rules.workbench-preview-mat]
+background = "@container"
+border_radii = 4
+
+[rules.workbench-text]
+text_color = "@text_primary"
+
+[rules.workbench-text-secondary]
+text_color = "@text_secondary"
+
+[rules.workbench-file]
+border_radii = 6
+
+[rules.workbench-file.hovered]
+background = "@container"

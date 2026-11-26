@@ -192,6 +192,58 @@ fn wheel_and_width_change_keep_anchored_expanded_rows() -> Result<(), Error> {
 }
 
 #[test]
+fn selected_bar_tracks_the_retained_expanded_row_height() -> Result<(), Error> {
+    use oxiview_base::Rect;
+    use oxiview_scene::{Brush, NodeKind, Primitive};
+    use oxiview_style::linear::LinearMetrics;
+
+    let mut fixture = Fixture::new()?;
+    let key = 6;
+    let row = fixture
+        .app
+        .list
+        .row_node(key)
+        .ok_or_else(|| error("missing sample record"))?;
+    let origin = fixture.app.tree.bounds(row)?.origin();
+    fixture.click(Point::new(origin.x() + 14., origin.y() + 11.))?;
+    let row = fixture
+        .app
+        .list
+        .row_node(key)
+        .ok_or_else(|| error("missing expanded record"))?;
+    let collection = fixture.app.ui.collection.get()?;
+    let mut previous_height = view::LIST_HEIGHT;
+    for width in [1120, 850] {
+        let scene = fixture.paint(width, 720)?;
+        let tree = &fixture.app.tree;
+        assert_eq!(fixture.app.active_key(), Some(key));
+        assert!(!tree.interaction_state(collection)?.focused);
+        assert_eq!(fixture.app.list.row_node(key), Some(row));
+        let height = tree.layout_bounds(row)?.size().height();
+        assert!(height > previous_height);
+        previous_height = height;
+
+        let marks = tree
+            .painted_content_node(row)
+            .ok_or_else(|| error("missing painted row marks"))?;
+        let [bar] = scene.scene.children(Some(marks)).map_err(error)? else {
+            return Err(error("expected one selection bar"));
+        };
+        let NodeKind::Draw(Primitive::Fill(rect, _, Brush::Solid(color))) =
+            scene.scene.content(*bar).map_err(error)?
+        else {
+            return Err(error("expected a solid selection bar"));
+        };
+        assert_eq!(*color, tree.linear_palette().accent);
+        assert_eq!(
+            *rect,
+            Rect::new(0., 0., LinearMetrics::SELECTION_INDICATOR_WIDTH, height)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn table_copies_offscreen_cells_and_keeps_range_through_resize() -> Result<(), Error> {
     let mut fixture = Fixture::new()?;
     fixture.table()?;

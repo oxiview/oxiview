@@ -1,11 +1,12 @@
 use super::{
     MAX_DEPTH, Node, NodeId, UiError, UiTree, composition::place_transform, editable::EditorDraws,
+    theme::PositionedFocusRing,
 };
 use crate::PaintedScene;
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_scene::{Brush, Clip, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
-use oxiview_style::{Display, FocusRing, Position};
+use oxiview_style::{Display, Position};
 use std::collections::{HashMap, HashSet};
 
 struct PaintItem {
@@ -522,8 +523,8 @@ impl UiTree {
         } else {
             (point, location)
         };
-        let transform = node.composite_transform();
-        if transform != &Affine::IDENTITY {
+        let transform = node.composite().transform;
+        if transform != Affine::IDENTITY {
             let Ok(inverse) = transform.inverse() else {
                 return Ok(None);
             };
@@ -891,18 +892,30 @@ impl BorderPainting {
     }
 }
 
-fn node_focus_ring(node: &Node) -> Option<FocusRing> {
+fn node_focus_ring(node: &Node) -> Option<PositionedFocusRing> {
     node.theme.as_ref()?.focus_ring
 }
 
-fn focus_ring_shape(rect: Rect, radii: CornerRadii, ring: FocusRing) -> Option<Primitive> {
-    let size = rect.size();
+fn focus_ring_shape(
+    rect: Rect,
+    radii: CornerRadii,
+    PositionedFocusRing { ring, offset }: PositionedFocusRing,
+) -> Option<Primitive> {
+    if rect.size().width() <= 0.0 || rect.size().height() <= 0.0 {
+        return None;
+    }
+    let edge = inset(rect, -offset);
+    let size = edge.size();
     let width = ring.width.min(size.width() / 2.0).min(size.height() / 2.0);
     (width > 0.0).then(|| {
-        let inset_width = width / 2.0;
+        let center = if offset > 0.0 {
+            -width / 2.0
+        } else {
+            width / 2.0
+        };
         Primitive::Stroke(
-            inset(rect, inset_width),
-            reduce_radii(radii, inset_width),
+            inset(edge, center),
+            reduce_radii(radii, center - offset),
             width,
             Brush::Solid(ring.color),
         )

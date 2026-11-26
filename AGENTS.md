@@ -7,6 +7,7 @@ The [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-r
 ## Hard rules
 
 - Target native platforms only; do not use WebView, HTML/CSS, WASM, or browser targets. Implement only the specified milestone step.
+- Follow [Linear Precision](docs/conventions/ui-design.md) when creating, modifying or reviewing any official control, extension component or first-party application chrome. Use its native semantic tokens, light and dark palettes, typography, state geometry and keyboard, IME and Reduce Motion rules.
 - Use Rust stable 1.97 and edition 2024; framework builds must not use nightly or unstable features.
 - `cargo xtask verify` must pass before committing. Run verification locally only ([ADR-0019](docs/adr/0019-local-only-verification.md)).
 - Before opening native measurement windows on the owner's desktop, give the expected duration and wait for the owner to confirm readiness. This applies to full benchmark runs, including `bench --record` and `verify --full`, the M5 and M6 AppKit input probes, both `bench --m7-native` and `bench --m7-hitches`, the M8 Motion Lab native smoke, and the M9 AppKit and workbench native probes. Ordinary `verify` and the numbered `--m2` through `--m9` benchmark scopes run without a visible window.

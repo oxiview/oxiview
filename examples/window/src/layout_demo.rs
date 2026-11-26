@@ -3,8 +3,9 @@
 
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{
-    Application, FrameTiming, LatencyRecord, NodeId, PaintedScene, PointerEventKind, Scheduler,
-    UiCommands, UiError, UiPointerEvent, UiTree,
+    Action as UiAction, Application, FocusPolicy, FrameTiming, LatencyRecord, NodeId,
+    NodeSemantics, PaintedScene, PointerEventKind, Scheduler, TextAlign, TextSystem, UiCommands,
+    UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
 };
 use oxiview_platform::{
     PhysicalSize, PointerButton, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
@@ -12,15 +13,18 @@ use oxiview_platform::{
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, Clip, NodeKind, Primitive};
 use oxiview_style::{
-    Alignment, Display, Edges, FlexDirection, FlexWrap, LayoutStyle, Length, Overflow, Position,
-    Style, TrackSize,
+    Alignment, ContentAlignment, Display, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
+    Overflow, Position, Style, StylePatch, Theme, TrackSize,
+    linear::{LinearMetrics as M, TypeRole},
 };
 use std::{
+    cell::RefCell,
     collections::HashMap,
     error::Error,
     fs::File,
     io::BufWriter,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -30,10 +34,7 @@ use std::{
 
 const WIDTH: u32 = 1120;
 const HEIGHT: u32 = 800;
-const INK: [u8; 3] = [32, 45, 55];
-const MUTED: [u8; 3] = [105, 113, 119];
-const PAPER: [u8; 3] = [246, 245, 240];
-const WHITE: [u8; 3] = [255, 255, 252];
+const DIAGRAM_INK: [u8; 3] = [32, 45, 55];
 const ORANGE: [u8; 3] = [238, 150, 91];
 
 fn color([r, g, b]: [u8; 3]) -> Color {
@@ -78,21 +79,42 @@ fn surface(layout: LayoutStyle, background: [u8; 3]) -> Style {
         ..Default::default()
     }
 }
-fn panel(height: Length, grow: f64) -> Style {
-    let mut style = surface(
+fn layout_only(layout: LayoutStyle) -> Style {
+    Style {
+        layout,
+        hit_test: false,
+        ..Default::default()
+    }
+}
+fn chrome(
+    tree: &mut UiTree,
+    parent: NodeId,
+    theme: &str,
+    layout: LayoutStyle,
+) -> Result<NodeId, UiError> {
+    tree.mount(
+        parent,
+        node().theme_type(theme).style_patch(StylePatch {
+            layout: layout.into(),
+            hit_test: Some(false),
+            ..Default::default()
+        }),
+    )
+}
+fn panel(tree: &mut UiTree, parent: NodeId, height: Length, grow: f64) -> Result<NodeId, UiError> {
+    chrome(
+        tree,
+        parent,
+        "panel",
         LayoutStyle {
             height,
             flex_grow: grow,
             padding: Edges::all(px(18.0)),
-            border_width: 1.0,
-            row_gap: px(12.0),
+            border_width: M::BORDER_WIDTH,
+            row_gap: px(M::SPACE_3),
             ..column()
         },
-        WHITE,
-    );
-    style.border_color = color([220, 222, 216]);
-    style.border_radii = CornerRadii::uniform(16.0);
-    style
+    )
 }
 fn tile_style(index: usize) -> Style {
     let mut style = surface(
@@ -120,10 +142,15 @@ enum Action {
 }
 #[derive(Clone, Copy)]
 enum Role {
-    Button(Action),
     Tile(usize),
     Grid(usize),
     Drag,
+}
+#[derive(Clone, Copy)]
+enum CaptionInk {
+    Primary,
+    Secondary,
+    Diagram,
 }
 struct Label {
     node: NodeId,
@@ -131,10 +158,10 @@ struct Label {
     x: f64,
     y: f64,
     pixel: f64,
-    ink: [u8; 3],
+    ink: CaptionInk,
 }
 impl Label {
-    fn new(node: NodeId, text: impl Into<String>, pixel: f64, ink: [u8; 3]) -> Self {
+    fn new(node: NodeId, text: impl Into<String>, pixel: f64, ink: CaptionInk) -> Self {
         Self {
             node,
             text: text.into(),
@@ -192,24 +219,6 @@ fn contains(rect: Rect, point: Point) -> bool {
 impl DemoState {
     fn background(role: Role, hovered: bool, pressed: bool) -> Color {
         let base = match role {
-            Role::Button(Action::Add) => {
-                if pressed {
-                    [135, 73, 50]
-                } else if hovered {
-                    [52, 76, 87]
-                } else {
-                    INK
-                }
-            }
-            Role::Button(_) => {
-                if pressed {
-                    [237, 204, 178]
-                } else if hovered {
-                    [226, 231, 224]
-                } else {
-                    WHITE
-                }
-            }
             Role::Tile(index) | Role::Grid(index) => {
                 let [r, g, b] = palette(index);
                 if pressed {
@@ -291,7 +300,6 @@ impl DemoState {
                     && matches!(role, Role::Tile(_) | Role::Grid(_));
                 if self.pressed == Some(id) && inside {
                     match role {
-                        Role::Button(action) => self.activate(action, tree, commands),
                         Role::Tile(_) => {
                             edit(tree, commands, id, |style| {
                                 style.layout.width = if style.layout.width == px(106.0) {
@@ -351,8 +359,13 @@ impl DemoState {
                             self.tiles.push(id);
                             self.roles.insert(id, Role::Tile(number));
                             self.labels.push(
-                                Label::new(id, format!("{:02}", number + 1), 2.0, INK)
-                                    .inset(14.0, 14.0),
+                                Label::new(
+                                    id,
+                                    format!("{:02}", number + 1),
+                                    2.0,
+                                    CaptionInk::Diagram,
+                                )
+                                .inset(14.0, 14.0),
                             );
                             self.next_tile += 1;
                             self.last_action = "NODE CREATED AND MOUNTED";
@@ -431,7 +444,7 @@ impl DemoState {
 
 struct LayoutDemo {
     tree: UiTree,
-    state: DemoState,
+    state: Rc<RefCell<DemoState>>,
     viewport: Size,
     presents: Arc<AtomicU64>,
     trace_input: bool,
@@ -439,173 +452,143 @@ struct LayoutDemo {
 impl LayoutDemo {
     fn new(presents: Arc<AtomicU64>, trace_input: bool) -> Result<Self, UiError> {
         let mut tree = UiTree::new()?;
+        tree.set_theme(
+            Theme::from_toml(include_str!("layout_theme.toml"))
+                .map_err(|error| UiError::Style(error.to_string()))?,
+        )?;
         let root = tree.root();
         tree.set_style(
             root,
-            surface(
-                LayoutStyle {
+            Style {
+                layout: LayoutStyle {
                     width: Length::Percent(1.0),
                     height: Length::Percent(1.0),
                     padding: Edges::all(px(24.0)),
                     row_gap: px(16.0),
                     ..column()
                 },
-                PAPER,
-            ),
+                background: tree.linear_palette().canvas,
+                hit_test: false,
+                ..Default::default()
+            },
         )?;
         let mut labels = Vec::new();
         let mut roles = HashMap::new();
-        let mut controls = HashMap::new();
-        let header = tree.append(root, surface(row(62.0), PAPER))?;
+        let header = tree.append(root, layout_only(row(62.0)))?;
         let title_group = tree.append(
             header,
-            surface(
-                LayoutStyle {
-                    flex_grow: 1.0,
-                    row_gap: px(8.0),
-                    ..column()
-                },
-                PAPER,
-            ),
+            layout_only(LayoutStyle {
+                flex_grow: 1.0,
+                row_gap: px(8.0),
+                ..column()
+            }),
         )?;
-        let title = tree.append(title_group, surface(row(25.0), PAPER))?;
-        labels.push(Label::new(title, "OXIVIEW / LAYOUT LAB", 3.0, INK));
-        let subtitle = tree.append(title_group, surface(row(14.0), PAPER))?;
+        let title = tree.append(title_group, layout_only(row(25.0)))?;
+        labels.push(Label::new(
+            title,
+            "OXIVIEW / LAYOUT LAB",
+            3.0,
+            CaptionInk::Primary,
+        ));
+        let subtitle = tree.append(title_group, layout_only(row(14.0)))?;
         labels.push(Label::new(
             subtitle,
             "ONE TREE. NATIVE PIXELS. LIVE INTERACTION.",
             1.35,
-            MUTED,
+            CaptionInk::Secondary,
         ));
-        let mut badge_style = surface(
+        let badge = chrome(
+            &mut tree,
+            header,
+            "badge",
             LayoutStyle {
                 width: px(176.0),
                 height: px(34.0),
                 flex_shrink: 0.0,
+                border_width: M::BORDER_WIDTH,
                 ..Default::default()
             },
-            INK,
-        );
-        badge_style.border_radii = CornerRadii::uniform(17.0);
-        let badge = tree.append(header, badge_style)?;
-        labels.push(Label::new(badge, "M2 / PREVIEW", 1.65, WHITE).inset(26.0, 11.0));
+        )?;
+        labels.push(Label::new(badge, "M2 / PREVIEW", 1.65, CaptionInk::Primary).inset(26.0, 11.0));
 
-        let toolbar = tree.append(root, surface(row(44.0), PAPER))?;
-        for (action, caption, width) in [
-            (Action::Add, "+ ADD", 104.0),
-            (Action::Remove, "- REMOVE", 126.0),
-            (Action::Wrap, "WRAP", 104.0),
-            (Action::Size, "RESIZE", 110.0),
-            (Action::Layer, "LAYER", 104.0),
-            (Action::Reset, "RESET", 104.0),
-        ] {
-            let mut style = surface(
-                LayoutStyle {
-                    width: px(width),
-                    height: px(40.0),
-                    flex_shrink: 0.0,
-                    border_width: 1.0,
-                    ..Default::default()
-                },
-                if action == Action::Add { INK } else { WHITE },
-            );
-            style.border_color = color([216, 220, 214]);
-            style.border_radii = CornerRadii::uniform(10.0);
-            style.hit_test = true;
-            let id = tree.append(toolbar, style)?;
-            controls.insert(action, id);
-            roles.insert(id, Role::Button(action));
-            labels.push(
-                Label::new(
-                    id,
-                    caption,
-                    1.65,
-                    if action == Action::Add { WHITE } else { INK },
-                )
-                .inset(16.0, 14.0),
-            );
-        }
+        let toolbar = chrome(&mut tree, root, "toolbar", row(44.0))?;
         let body = tree.append(
             root,
-            surface(
-                LayoutStyle {
-                    flex_grow: 1.0,
-                    min_height: px(320.0),
-                    min_width: px(0.0),
-                    column_gap: px(18.0),
-                    ..Default::default()
-                },
-                PAPER,
-            ),
+            layout_only(LayoutStyle {
+                flex_grow: 1.0,
+                min_height: px(320.0),
+                min_width: px(0.0),
+                column_gap: px(18.0),
+                ..Default::default()
+            }),
         )?;
         let left = tree.append(
             body,
-            surface(
-                LayoutStyle {
-                    flex_grow: 1.0,
-                    flex_basis: px(0.0),
-                    row_gap: px(16.0),
-                    ..column()
-                },
-                PAPER,
-            ),
-        )?;
-        let flow_panel = tree.append(left, panel(Length::Auto, 1.0))?;
-        let flow_heading = tree.append(flow_panel, surface(row(30.0), WHITE))?;
-        labels.push(Label::new(flow_heading, "01 / FLEX FLOW", 2.0, INK));
-        let mut flow_style = surface(
-            LayoutStyle {
+            layout_only(LayoutStyle {
                 flex_grow: 1.0,
-                min_height: px(160.0),
-                min_width: px(0.0),
-                flex_wrap: FlexWrap::Wrap,
-                row_gap: px(12.0),
-                column_gap: px(12.0),
-                align_content: oxiview_style::ContentAlignment::Start,
-                ..Default::default()
-            },
-            WHITE,
-        );
+                flex_basis: px(0.0),
+                row_gap: px(16.0),
+                ..column()
+            }),
+        )?;
+        let flow_panel = panel(&mut tree, left, Length::Auto, 1.0)?;
+        let flow_heading = tree.append(flow_panel, layout_only(row(30.0)))?;
+        labels.push(Label::new(
+            flow_heading,
+            "01 / FLEX FLOW",
+            2.0,
+            CaptionInk::Primary,
+        ));
+        let mut flow_style = layout_only(LayoutStyle {
+            flex_grow: 1.0,
+            min_height: px(160.0),
+            min_width: px(0.0),
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: px(12.0),
+            column_gap: px(12.0),
+            align_content: oxiview_style::ContentAlignment::Start,
+            ..Default::default()
+        });
         flow_style.overflow = Overflow::Clip;
         let flow = tree.append(flow_panel, flow_style)?;
         let mut tiles = Vec::new();
         for index in 0..8 {
             let id = tree.append(flow, tile_style(index))?;
             roles.insert(id, Role::Tile(index));
-            labels.push(Label::new(id, format!("{:02}", index + 1), 2.0, INK).inset(14.0, 14.0));
+            labels.push(
+                Label::new(id, format!("{:02}", index + 1), 2.0, CaptionInk::Diagram)
+                    .inset(14.0, 14.0),
+            );
             tiles.push(id);
         }
-        let flow_note = tree.append(flow_panel, surface(row(13.0), WHITE))?;
+        let flow_note = tree.append(flow_panel, layout_only(row(13.0)))?;
         labels.push(Label::new(
             flow_note,
             "HOVER / CLICK TILES / ADD / REMOVE / REFLOW",
             1.2,
-            MUTED,
+            CaptionInk::Secondary,
         ));
 
-        let grid_panel = tree.append(left, panel(px(220.0), 0.0))?;
-        let grid_heading = tree.append(grid_panel, surface(row(28.0), WHITE))?;
+        let grid_panel = panel(&mut tree, left, px(220.0), 0.0)?;
+        let grid_heading = tree.append(grid_panel, layout_only(row(28.0)))?;
         labels.push(Label::new(
             grid_heading,
             "02 / GRID / 1FR 1FR 1FR",
             1.8,
-            INK,
+            CaptionInk::Primary,
         ));
         let grid = tree.append(
             grid_panel,
-            surface(
-                LayoutStyle {
-                    display: Display::Grid,
-                    flex_grow: 1.0,
-                    min_height: px(100.0),
-                    grid_template_columns: vec![TrackSize::Fr(1.0); 3],
-                    grid_template_rows: vec![TrackSize::Fr(1.0); 2],
-                    row_gap: px(10.0),
-                    column_gap: px(10.0),
-                    ..Default::default()
-                },
-                WHITE,
-            ),
+            layout_only(LayoutStyle {
+                display: Display::Grid,
+                flex_grow: 1.0,
+                min_height: px(100.0),
+                grid_template_columns: vec![TrackSize::Fr(1.0); 3],
+                grid_template_rows: vec![TrackSize::Fr(1.0); 2],
+                row_gap: px(10.0),
+                column_gap: px(10.0),
+                ..Default::default()
+            }),
         )?;
         let mut grid_tiles = Vec::new();
         for index in 0..6 {
@@ -614,25 +597,30 @@ impl LayoutDemo {
             style.border_radii = CornerRadii::uniform(8.0);
             let id = tree.append(grid, style)?;
             roles.insert(id, Role::Grid(index + 2));
-            labels.push(Label::new(id, format!("FR / {}", index + 1), 1.6, INK).inset(13.0, 13.0));
+            labels.push(
+                Label::new(id, format!("FR / {}", index + 1), 1.6, CaptionInk::Diagram)
+                    .inset(13.0, 13.0),
+            );
             grid_tiles.push(id);
         }
 
         let right = tree.append(
             body,
-            surface(
-                LayoutStyle {
-                    width: px(318.0),
-                    flex_shrink: 0.0,
-                    row_gap: px(16.0),
-                    ..column()
-                },
-                PAPER,
-            ),
+            layout_only(LayoutStyle {
+                width: px(318.0),
+                flex_shrink: 0.0,
+                row_gap: px(16.0),
+                ..column()
+            }),
         )?;
-        let layer_panel = tree.append(right, panel(px(330.0), 0.0))?;
-        let layer_heading = tree.append(layer_panel, surface(row(28.0), WHITE))?;
-        labels.push(Label::new(layer_heading, "03 / LAYERS + CLIP", 1.8, INK));
+        let layer_panel = panel(&mut tree, right, px(330.0), 0.0)?;
+        let layer_heading = tree.append(layer_panel, layout_only(row(28.0)))?;
+        labels.push(Label::new(
+            layer_heading,
+            "03 / LAYERS + CLIP",
+            1.8,
+            CaptionInk::Primary,
+        ));
         let mut stage_style = surface(
             LayoutStyle {
                 position: Position::Relative,
@@ -687,28 +675,30 @@ impl LayoutDemo {
         drag_style.hit_test = true;
         let draggable = tree.append(stage, drag_style)?;
         roles.insert(draggable, Role::Drag);
-        let layer_note = tree.append(layer_panel, surface(row(16.0), WHITE))?;
+        let layer_note = tree.append(layer_panel, layout_only(row(16.0)))?;
         labels.push(Label::new(
             layer_note,
             "DRAG ORANGE / TOGGLE LAYER",
             1.2,
-            MUTED,
+            CaptionInk::Secondary,
         ));
 
-        let block_panel = tree.append(right, panel(Length::Auto, 1.0))?;
-        let block_heading = tree.append(block_panel, surface(row(25.0), WHITE))?;
-        labels.push(Label::new(block_heading, "04 / BLOCK FLOW", 1.8, INK));
+        let block_panel = panel(&mut tree, right, Length::Auto, 1.0)?;
+        let block_heading = tree.append(block_panel, layout_only(row(25.0)))?;
+        labels.push(Label::new(
+            block_heading,
+            "04 / BLOCK FLOW",
+            1.8,
+            CaptionInk::Primary,
+        ));
         let block = tree.append(
             block_panel,
-            surface(
-                LayoutStyle {
-                    display: Display::Block,
-                    flex_grow: 1.0,
-                    min_height: px(100.0),
-                    ..Default::default()
-                },
-                WHITE,
-            ),
+            layout_only(LayoutStyle {
+                display: Display::Block,
+                flex_grow: 1.0,
+                min_height: px(100.0),
+                ..Default::default()
+            }),
         )?;
         for (index, ratio) in [0.95, 0.67, 0.82].into_iter().enumerate() {
             let mut style = surface(
@@ -727,35 +717,108 @@ impl LayoutDemo {
             style.border_radii = CornerRadii::uniform(6.0);
             tree.append(block, style)?;
         }
-        let footer = tree.append(root, surface(row(18.0), PAPER))?;
+        let footer = chrome(&mut tree, root, "toolbar", row(18.0))?;
         let viewport = Size::new(f64::from(WIDTH), f64::from(HEIGHT));
+        let state = Rc::new(RefCell::new(DemoState {
+            flow,
+            stage,
+            draggable,
+            footer,
+            tiles,
+            grid_tiles,
+            controls: HashMap::new(),
+            roles,
+            labels,
+            drag: None,
+            pressed: None,
+            wrapped: true,
+            wide: false,
+            front: false,
+            next_tile: 8,
+            last_action: "READY / RESIZE THE WINDOW OR TRY THE CONTROLS",
+            errors: Vec::new(),
+            label_dirty: false,
+        }));
+        let text_system = Rc::new(RefCell::new(TextSystem::new()));
+        let palette = tree.linear_palette();
+        for (action, id, caption, width) in [
+            (Action::Add, "layout.add", "+ Add", 104.0),
+            (Action::Remove, "layout.remove", "- Remove", 126.0),
+            (Action::Wrap, "layout.wrap", "Wrap", 104.0),
+            (Action::Size, "layout.resize", "Resize", 110.0),
+            (Action::Layer, "layout.layer", "Layer", 104.0),
+            (Action::Reset, "layout.reset", "Reset", 104.0),
+        ] {
+            let primary = action == Action::Add;
+            let (face, label, ink) = if primary {
+                ("primary", "primary_label", palette.on_accent)
+            } else {
+                ("button", "button_label", palette.text_primary)
+            };
+            let mut text_style = linear_text_style(TypeRole::LabelLg, ink);
+            text_style.align = TextAlign::Center;
+            let label = text(Rc::clone(&text_system), caption, text_style)
+                .style(layout_only(LayoutStyle {
+                    width: Length::Percent(1.0),
+                    ..Default::default()
+                }))
+                .theme_type(label);
+            let target = Rc::clone(&state);
+            let control = tree.mount(
+                toolbar,
+                node()
+                    .theme_type(face)
+                    .style_patch(StylePatch {
+                        layout: LayoutStyle {
+                            width: px(width),
+                            height: px(40.0),
+                            flex_shrink: 0.0,
+                            border_width: M::BORDER_WIDTH,
+                            justify_content: ContentAlignment::Center,
+                            align_items: Alignment::Center,
+                            ..column()
+                        }
+                        .into(),
+                        ..Default::default()
+                    })
+                    .focusable(FocusPolicy::Tab)
+                    .semantics(NodeSemantics {
+                        role: "button".into(),
+                        label: caption.into(),
+                        ..Default::default()
+                    })
+                    .on_action(UiAction::new(id, caption), move |_, tree, commands| {
+                        target.borrow_mut().activate(action, tree, commands);
+                    })
+                    .activate_with(id)
+                    .child(label),
+            )?;
+            state.borrow_mut().controls.insert(action, control);
+        }
         tree.layout(viewport)?;
         Ok(Self {
             tree,
             viewport,
             presents,
             trace_input,
-            state: DemoState {
-                flow,
-                stage,
-                draggable,
-                footer,
-                tiles,
-                grid_tiles,
-                controls,
-                roles,
-                labels,
-                drag: None,
-                pressed: None,
-                wrapped: true,
-                wide: false,
-                front: false,
-                next_tile: 8,
-                last_action: "READY / RESIZE THE WINDOW OR TRY THE CONTROLS",
-                errors: Vec::new(),
-                label_dirty: false,
-            },
+            state,
         })
+    }
+    fn refresh_canvas(&mut self) -> Result<bool, UiError> {
+        let root = self.tree.root();
+        let background = self.tree.linear_palette().canvas;
+        let style = self.tree.style(root)?;
+        if style.background == background {
+            return Ok(false);
+        }
+        self.tree.set_style(
+            root,
+            Style {
+                background,
+                ..style.clone()
+            },
+        )?;
+        Ok(true)
     }
     fn input(&mut self, event: &WindowEvent) -> Result<bool, oxiview_core::Error> {
         if let WindowEvent::Resized {
@@ -769,18 +832,18 @@ impl LayoutDemo {
                 f64::from(physical_size.height) / scale_factor,
             );
         }
-        let state = &mut self.state;
+        let draggable = self.state.borrow().draggable;
         let mut drag_events = Vec::new();
         let result = self
             .tree
             .dispatch(event, self.viewport, |event, tree, commands| {
                 if self.trace_input
-                    && event.target == state.draggable
-                    && event.current_target == state.draggable
+                    && event.target == draggable
+                    && event.current_target == draggable
                 {
                     drag_events.push(event.kind);
                 }
-                state.handle(event, tree, commands)
+                self.state.borrow_mut().handle(event, tree, commands)
             })
             .map_err(application_error)?;
         if self.trace_input
@@ -799,25 +862,28 @@ impl LayoutDemo {
             eprintln!(
                 "layout-input {event:?} viewport={:?} drag_events={drag_events:?} captured={} hovered={}",
                 self.viewport,
-                self.tree.capture_holder() == Some(state.draggable),
-                self.tree.hover_target() == Some(state.draggable),
+                self.tree.capture_holder() == Some(draggable),
+                self.tree.hover_target() == Some(draggable),
             );
         }
+        let canvas_changed =
+            matches!(event, WindowEvent::PreferencesChanged { .. }) && self.refresh_canvas()?;
+        let mut state = self.state.borrow_mut();
         for report in result.reports {
             for outcome in report.outcomes {
                 if let Err(error) = outcome.result {
-                    self.state.errors.push(format!(
+                    state.errors.push(format!(
                         "batch {} command {}: {error}",
                         report.batch, outcome.sequence
                     ));
                 }
             }
         }
-        for error in self.state.errors.drain(..) {
+        for error in state.errors.drain(..) {
             eprintln!("layout-preview: {error}");
         }
-        let label_changed = std::mem::take(&mut self.state.label_dirty);
-        Ok(result.changed || label_changed)
+        let label_changed = std::mem::take(&mut state.label_dirty);
+        Ok(result.changed || label_changed || canvas_changed)
     }
     fn compose(
         &mut self,
@@ -832,24 +898,33 @@ impl LayoutDemo {
             .tree
             .paint(self.viewport, scale)
             .map_err(application_error)?;
-        for label in &self.state.labels {
+        let state = self.state.borrow();
+        let palette = self.tree.linear_palette();
+        let diagram_ink = color(DIAGRAM_INK);
+        for label in &state.labels {
             if let Ok(bounds) = self.tree.bounds(label.node) {
-                let clip = if self.state.tiles.contains(&label.node) {
-                    self.tree.bounds(self.state.flow).ok()
+                let clip = if state.tiles.contains(&label.node) {
+                    self.tree.bounds(state.flow).ok()
                 } else {
                     None
                 };
-                caption(&mut painted, bounds, clip, label).map_err(application_error)?;
+                let ink = match label.ink {
+                    CaptionInk::Primary => palette.text_primary,
+                    CaptionInk::Secondary => palette.text_secondary,
+                    CaptionInk::Diagram => diagram_ink,
+                };
+                caption(&mut painted, bounds, clip, label, ink).map_err(application_error)?;
             }
         }
         let footer_text = format!(
             "{:02} FLOW NODES  /  {}",
-            self.state.tiles.len(),
-            self.state.last_action
+            state.tiles.len(),
+            state.last_action
         );
-        let footer = Label::new(self.state.footer, footer_text, 1.2, MUTED);
-        if let Ok(bounds) = self.tree.bounds(self.state.footer) {
-            caption(&mut painted, bounds, None, &footer).map_err(application_error)?;
+        let footer = Label::new(state.footer, footer_text, 1.2, CaptionInk::Secondary);
+        if let Ok(bounds) = self.tree.bounds(state.footer) {
+            caption(&mut painted, bounds, None, &footer, palette.text_secondary)
+                .map_err(application_error)?;
         }
         Ok(painted)
     }
@@ -863,6 +938,7 @@ impl Application for LayoutDemo {
         preferences: SystemPreferences,
     ) -> Result<(), oxiview_core::Error> {
         self.tree.set_system_preferences(preferences)?;
+        self.refresh_canvas()?;
         Ok(())
     }
 
@@ -896,6 +972,7 @@ fn caption(
     bounds: Rect,
     enclosing_clip: Option<Rect>,
     label: &Label,
+    ink: Color,
 ) -> Result<(), oxiview_scene::Error> {
     let index = painted.scene.children(Some(painted.root))?.len();
     let clip_bounds = if let Some(parent) = enclosing_clip {
@@ -947,7 +1024,7 @@ fn caption(
                             y + label.pixel,
                         ),
                         CornerRadii::uniform(0.0),
-                        Brush::Solid(color(label.ink)),
+                        Brush::Solid(ink),
                     )),
                 )?;
                 draw_index += 1;
@@ -1034,6 +1111,7 @@ fn click(demo: &mut LayoutDemo, action: Action, clock: &mut u64) -> Result<(), B
     demo.tree.layout(demo.viewport)?;
     let id = *demo
         .state
+        .borrow()
         .controls
         .get(&action)
         .ok_or("missing preview control")?;
@@ -1056,40 +1134,51 @@ fn click(demo: &mut LayoutDemo, action: Action, clock: &mut u64) -> Result<(), B
 }
 fn exercise(demo: &mut LayoutDemo) -> Result<(), Box<dyn Error>> {
     let mut clock = 10;
-    let count = demo.state.tiles.len();
+    let count = demo.state.borrow().tiles.len();
     click(demo, Action::Add, &mut clock)?;
-    let added = *demo.state.tiles.last().ok_or("add produced no node")?;
-    if demo.state.tiles.len() != count + 1 || !demo.tree.contains(added) {
+    let added = *demo
+        .state
+        .borrow()
+        .tiles
+        .last()
+        .ok_or("add produced no node")?;
+    if demo.state.borrow().tiles.len() != count + 1 || !demo.tree.contains(added) {
         return Err("add did not mount a live node".into());
     }
     click(demo, Action::Remove, &mut clock)?;
-    if demo.state.tiles.len() != count || demo.tree.contains(added) {
+    if demo.state.borrow().tiles.len() != count || demo.tree.contains(added) {
         return Err("remove did not invalidate node identity".into());
     }
     click(demo, Action::Wrap, &mut clock)?;
-    if demo.tree.style(demo.state.flow)?.layout.flex_wrap != FlexWrap::NoWrap {
+    if demo.tree.style(demo.state.borrow().flow)?.layout.flex_wrap != FlexWrap::NoWrap {
         return Err("wrap toggle did not apply".into());
     }
     click(demo, Action::Wrap, &mut clock)?;
     click(demo, Action::Size, &mut clock)?;
     demo.tree.layout(demo.viewport)?;
-    if let Some(&first) = demo.state.tiles.first()
+    if let Some(&first) = demo.state.borrow().tiles.first()
         && demo.tree.bounds(first)?.size().width() < 140.0
     {
         return Err("tile resize did not reach layout".into());
     }
     let first = *demo
         .state
+        .borrow()
         .grid_tiles
         .first()
         .ok_or("grid fixture missing")?;
-    let fourth = *demo.state.grid_tiles.get(3).ok_or("grid fixture missing")?;
+    let fourth = *demo
+        .state
+        .borrow()
+        .grid_tiles
+        .get(3)
+        .ok_or("grid fixture missing")?;
     let a = demo.tree.bounds(first)?;
     let b = demo.tree.bounds(fourth)?;
     if b.origin().y() <= a.origin().y() || (a.origin().x() - b.origin().x()).abs() > 0.1 {
         return Err("grid did not produce two aligned rows".into());
     }
-    let drag = demo.state.draggable;
+    let drag = demo.state.borrow().draggable;
     let before = demo.tree.bounds(drag)?;
     let start = Point::new(before.origin().x() + 18.0, before.origin().y() + 18.0);
     demo.input(&WindowEvent::PointerButton {
@@ -1198,9 +1287,80 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxiview_platform::{KeyCode, SystemAppearance};
+    use oxiview_style::linear::LinearPalette;
+
     #[test]
     fn preview_actions_use_live_nodes_and_capture() -> Result<(), Box<dyn Error>> {
         let mut demo = LayoutDemo::new(Arc::new(AtomicU64::new(0)), false)?;
         exercise(&mut demo)
+    }
+
+    #[test]
+    fn toolbar_follows_live_appearance_and_keeps_keyboard_activation() -> Result<(), Box<dyn Error>>
+    {
+        let mut demo = LayoutDemo::new(Arc::new(AtomicU64::new(0)), false)?;
+        let (add, remove, tile) = {
+            let state = demo.state.borrow();
+            (
+                state.controls[&Action::Add],
+                state.controls[&Action::Remove],
+                state.tiles[0],
+            )
+        };
+        let tile_style = demo.tree.style(tile)?.clone();
+        let light = LinearPalette::light();
+        let dark = LinearPalette::dark();
+        assert_eq!(demo.tree.style(add)?.background, light.accent);
+        assert_eq!(demo.tree.style(remove)?.background, light.elevated);
+
+        let position = center(demo.tree.bounds(remove)?);
+        demo.input(&WindowEvent::PointerMoved {
+            position,
+            timestamp: Duration::from_millis(1),
+        })?;
+        assert_eq!(demo.tree.style(remove)?.background, light.container);
+        assert_eq!(demo.tree.style(remove)?.border_color, light.border_strong);
+        assert!(demo.input(&WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                appearance: Some(SystemAppearance::Dark),
+                ..Default::default()
+            },
+        })?);
+        assert_eq!(demo.tree.style(demo.tree.root())?.background, dark.canvas);
+        assert_eq!(demo.tree.style(remove)?.background, dark.container);
+        assert_eq!(demo.tree.style(remove)?.border_color, dark.border_strong);
+        assert_eq!(demo.tree.style(tile)?, &tile_style);
+
+        let previous = demo.state.borrow().tiles.len();
+        for (code, pressed, time) in [
+            (KeyCode::Tab, true, 2),
+            (KeyCode::Tab, false, 3),
+            (KeyCode::Space, true, 4),
+        ] {
+            demo.input(&WindowEvent::Key {
+                code,
+                logical: code.us_logical_key(),
+                modifiers: Default::default(),
+                pressed,
+                repeat: false,
+                timestamp: Duration::from_millis(time),
+            })?;
+        }
+        assert_eq!(demo.tree.focused_node(), Some(add));
+        let interaction = demo.tree.interaction_state(add)?;
+        assert!(interaction.focused && interaction.pressed);
+        assert_eq!(demo.state.borrow().tiles.len(), previous);
+        demo.input(&WindowEvent::Key {
+            code: KeyCode::Space,
+            logical: KeyCode::Space.us_logical_key(),
+            modifiers: Default::default(),
+            pressed: false,
+            repeat: false,
+            timestamp: Duration::from_millis(5),
+        })?;
+        assert_eq!(demo.state.borrow().tiles.len(), previous + 1);
+        assert!(!demo.tree.interaction_state(add)?.pressed);
+        Ok(())
     }
 }

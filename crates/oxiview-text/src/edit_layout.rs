@@ -1,8 +1,8 @@
 use crate::{
-    Affinity, Caret, Error, GlyphDraw, Selection, TextLayout, TextStyle, TextSystem,
+    Affinity, Caret, Error, GlyphDraw, Selection, TextLayout, TextShaping, TextStyle, TextSystem,
     edit::{grapheme_boundaries, paragraph_ranges, word_ranges},
 };
-use oxiview_base::{Affine, Point, Rect, Size};
+use oxiview_base::{Affine, Color, Point, Rect, Size};
 use std::{
     ops::Range,
     sync::{Arc, OnceLock},
@@ -17,6 +17,7 @@ pub struct EditLayout(Arc<EditLayoutData>);
 struct EditLayoutData {
     source: Box<str>,
     style: TextStyle,
+    shaping: TextShaping,
     width: Option<f64>,
     paragraphs: Vec<Paragraph>,
     lines: usize,
@@ -92,7 +93,7 @@ impl TextSystem {
         style: &TextStyle,
         width: Option<f64>,
     ) -> Result<EditLayout, Error> {
-        self.build_edit_layout(None, source, style, width)
+        self.layout_editable_with_shaping(None, source, style, TextShaping::default(), width)
     }
 
     /// Reuses unchanged paragraph shapes and rewraps them when only the width changes.
@@ -103,13 +104,32 @@ impl TextSystem {
         style: &TextStyle,
         width: Option<f64>,
     ) -> Result<EditLayout, Error> {
-        if previous.0.source.as_ref() == source
-            && &previous.0.style == style
-            && previous.0.width == width
+        self.layout_editable_with_shaping(
+            Some(previous),
+            source,
+            style,
+            TextShaping::default(),
+            width,
+        )
+    }
+
+    /// Shapes editable text with explicit typography, optionally reusing a previous layout.
+    pub fn layout_editable_with_shaping(
+        &mut self,
+        previous: Option<&EditLayout>,
+        source: &str,
+        style: &TextStyle,
+        shaping: TextShaping,
+        width: Option<f64>,
+    ) -> Result<EditLayout, Error> {
+        let previous = previous.filter(|old| &old.0.style == style && old.0.shaping == shaping);
+        if let Some(old) = previous
+            && old.0.source.as_ref() == source
+            && old.0.width == width
         {
-            return Ok(previous.clone());
+            return Ok(old.clone());
         }
-        self.build_edit_layout(Some(previous), source, style, width)
+        self.build_edit_layout(previous, source, style, shaping, width)
     }
 
     fn build_edit_layout(
@@ -117,10 +137,10 @@ impl TextSystem {
         previous: Option<&EditLayout>,
         source: &str,
         style: &TextStyle,
+        shaping: TextShaping,
         width: Option<f64>,
     ) -> Result<EditLayout, Error> {
         let ranges = paragraph_ranges(source).collect::<Vec<_>>();
-        let previous = previous.filter(|old| &old.0.style == style);
         let (prefix, suffix) = previous.map_or((0, 0), |old| {
             let old_paragraphs = &old.0.paragraphs;
             let matching = |(range, _): &(Range<usize>, usize), paragraph: &Paragraph| {
@@ -169,7 +189,7 @@ impl TextSystem {
                     style,
                 )),
                 None => Arc::new(ParagraphShape::new(
-                    self.layout(paragraph_text, style, width)?,
+                    self.layout_spans(paragraph_text, &[], style, shaping, width)?,
                     paragraph_text,
                     style,
                 )),
@@ -198,6 +218,7 @@ impl TextSystem {
         Ok(EditLayout(Arc::new(EditLayoutData {
             source: source.into(),
             style: style.clone(),
+            shaping,
             width,
             paragraphs,
             lines: first_line,
@@ -213,6 +234,23 @@ impl TextSystem {
         local_to_device: Affine,
         visible_y: Range<f64>,
     ) -> Result<Vec<GlyphDraw>, Error> {
+        self.editable_glyph_draws_with_color(layout, origin, local_to_device, visible_y, None)
+    }
+
+    /// Draws visible editable glyphs with an optional foreground override.
+    ///
+    /// The override reuses the shaped layout and preserves color-glyph RGB.
+    pub fn editable_glyph_draws_with_color(
+        &mut self,
+        layout: &EditLayout,
+        origin: Point,
+        local_to_device: Affine,
+        visible_y: Range<f64>,
+        foreground: Option<Color>,
+    ) -> Result<Vec<GlyphDraw>, Error> {
+        if foreground.is_some_and(|color| !super::valid_color(color)) {
+            return Err(Error::InvalidInput);
+        }
         let mut glyphs = Vec::new();
         for paragraph in layout.paragraphs_for_y(&visible_y) {
             let range = paragraph.lines_for_y(&visible_y);
@@ -224,6 +262,7 @@ impl TextSystem {
                 origin,
                 local_to_device,
                 lines,
+                foreground,
             )?);
         }
         Ok(glyphs)

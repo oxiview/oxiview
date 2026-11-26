@@ -1,108 +1,146 @@
 version = 1
+palette = "linear"
 
-[tokens.colors]
-paper = "#f5f6ef"
-surface = "#fffffa"
-panel = "#e5eddf"
-ink = "#203428"
-muted = "#536451"
-accent_surface = "#c7e8ab"
-button = "#fafbf6"
-hover = "#e5eddf"
-pressed = "#bacfba"
-line = "#c1cdbd"
-primary = "#b8e876"
-on_primary = "#203428"
-on_restart = "#ffffff"
-system_accent = "#3868b3"
-
-[tokens.spacing]
-control = 5
-
-[tokens.radii]
-control = 8
-
-[tokens.font_sizes]
-control = 13
-
-[dark.colors]
-paper = "#15231e"
-surface = "#23362e"
-panel = "#30473b"
-ink = "#f1f5e9"
-muted = "#b4c5b7"
-accent_surface = "#354e35"
-button = "#32493d"
-hover = "#425c4b"
-pressed = "#546f5c"
-line = "#637d6a"
-primary = "#9fcd72"
-system_accent = "#92bafc"
-
+# An explicit contrast preference takes precedence over the platform accent.
 [high_contrast.colors]
 system_accent = "#e77e0e"
-line = "#8e927a"
+border_subtle = "#8e927a"
 
 [rules.window]
-background = "@paper"
+background = "@canvas"
+
+[rules.toolbar]
+background = "@base"
+
+[rules.footer]
+background = "@base"
 
 [rules.settings]
-background = "@panel"
-border_radii = 12
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.game_menu]
+background = "@elevated"
+border_color = "@border_subtle"
 
 [rules.score]
-background = "@surface"
-border_color = "@line"
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
 
 [rules.score_accent]
-background = "@accent_surface"
-border_color = "@line"
+background = "@accent_container"
+border_color = "@border_subtle"
+border_radii = 8
 
 [rules.text]
-text_color = "@ink"
+text_color = "@text_primary"
 
 [rules.muted]
-text_color = "@muted"
+text_color = "@text_secondary"
 
 [rules.button_label]
-text_color = "@ink"
-text_size = "@control"
+text_color = "@text_primary"
+
+[rules.button_label.disabled]
+text_color = "@text_muted"
 
 [rules.primary_label]
-text_color = "@on_primary"
+text_color = "@on_accent"
 
 [rules.restart_label]
-text_color = "@on_restart"
+text_color = "@text_primary"
 
 [rules.button]
-background = "@button"
-border_color = "@line"
-border_radii = "@control"
-padding = "@control"
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
 
 [rules.button.hovered]
-background = "@hover"
+background = "@container"
+border_color = "@border_strong"
 
 [rules.button.pressed]
-background = "@pressed"
-opacity = 0.86
+background = "@container_high"
 
 [rules.button.disabled]
+background = "@elevated"
+border_color = "@border_subtle"
 opacity = 0.48
 
 [rules.button.focused]
-focus_ring = { color = "@system_accent", width = 2 }
+focus_ring = { color = "@system_accent", width = 2, offset = 2 }
+
+[rules.pace_selected]
+background = "@accent_container"
+border_color = "@border_subtle"
+border_radii = 6
+
+[rules.pace_selected.hovered]
+border_color = "@border_strong"
+
+[rules.pace_selected.pressed]
+border_color = "@text_secondary"
+
+[rules.pace_selected.disabled]
+border_color = "@border_subtle"
+opacity = 0.48
+
+[rules.pace_selected.focused]
+focus_ring = { color = "@system_accent", width = 2, offset = 2 }
+
+[rules.keycap]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 4
+
+[rules.keycap.hovered]
+background = "@container_high"
+border_color = "@border_strong"
+
+[rules.keycap.pressed]
+background = "@container_high"
+border_color = "@text_secondary"
+
+[rules.keycap.disabled]
+background = "@container"
+border_color = "@border_subtle"
+opacity = 0.48
+
+[rules.keycap.focused]
+focus_ring = { color = "@system_accent", width = 2, offset = 2 }
+
+[rules.restart]
+background = "@error_bg"
+border_color = "@border_subtle"
+border_radii = 6
+
+[rules.restart.hovered]
+background = "@container"
+border_color = "@border_strong"
+
+[rules.restart.pressed]
+background = "@container_high"
+
+[rules.restart.focused]
+focus_ring = { color = "@system_accent", width = 2, offset = 2 }
 
 [rules.primary]
-background = "@primary"
-border_color = "@primary"
-border_radii = "@control"
+background = "@accent"
+border_color = "@accent"
+border_radii = 6
+
+[rules.primary.hovered]
+background = "@accent_readable_hover"
+border_color = "@accent_hover"
 
 [rules.primary.pressed]
-opacity = 0.82
+background = "@accent"
+border_color = "@accent_hover"
 
 [rules.primary.focused]
-focus_ring = { color = "@system_accent", width = 3 }
+focus_ring = { color = "@system_accent", width = 2, offset = 2 }
 
 [rules.board.focused]
-focus_ring = { color = "@system_accent", width = 3 }
+focus_ring = { color = "@system_accent", width = 2, offset = -2 }

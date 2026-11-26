@@ -1,7 +1,7 @@
 //! Commands that edit native fields, interact with the clipboard, or search source.
 
 use super::*;
-use crate::commands::Command::*;
+use crate::commands::{Command::*, EMPTY_QUERY_NOTICE};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -47,15 +47,13 @@ impl EditorApp {
             Discard => self.discard_changes()?,
             Find => {
                 self.find_open = true;
-                self.tree
-                    .set_style(self.ui.slots.find.get()?, view::command_bar(true, false))?;
+                self.tree.set_visible(self.ui.slots.find.get()?, true)?;
                 self.focus(&self.ui.query.clone())?;
             }
             Dismiss => {
                 if !self.cancel_mark()? && self.find_open {
                     self.find_open = false;
-                    self.tree
-                        .set_style(self.ui.slots.find.get()?, view::command_bar(false, false))?;
+                    self.tree.set_visible(self.ui.slots.find.get()?, false)?;
                     self.focus_source()?;
                 }
             }
@@ -105,7 +103,8 @@ impl EditorApp {
         let query_model = self.ui.query.editor();
         let query = query_model.borrow();
         if query.source().is_empty() {
-            self.notice = "Enter text to find.".into();
+            self.notice = EMPTY_QUERY_NOTICE.into();
+            self.set_find_error(self.find_open)?;
             return Ok(());
         }
         let model = self.source();
@@ -139,7 +138,8 @@ impl EditorApp {
         let query = self.ui.query.editor().borrow().source().to_owned();
         let replacement = self.ui.replacement.editor().borrow().source().to_owned();
         if query.is_empty() {
-            self.notice = "Enter text to find.".into();
+            self.notice = EMPTY_QUERY_NOTICE.into();
+            self.set_find_error(self.find_open)?;
             return Ok(());
         }
         if !all {

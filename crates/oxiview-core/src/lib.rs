@@ -30,6 +30,22 @@ pub use ui::{
 };
 pub use window_options::WindowRunOptions;
 
+/// Builds a paragraph style for an official Linear Precision type role.
+pub fn linear_text_style(
+    role: oxiview_style::linear::TypeRole,
+    color: oxiview_base::Color,
+) -> TextStyle {
+    let metrics = role.metrics();
+    TextStyle {
+        font_size: metrics.size,
+        color,
+        family: Some(metrics.font_stack.to_owned()),
+        weight: metrics.weight,
+        line_height: metrics.line_height / metrics.size,
+        align: TextAlign::Start,
+    }
+}
+
 /// Failures terminate this window loop; affected state is never resumed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -546,9 +562,12 @@ impl WindowLoop {
             height: 0,
         };
         scheduler.resize(size);
+        if endpoint.capabilities().desktop.pointer_cursor {
+            runtime.enable_pointer_cursor();
+        }
         application.initialize_preferences(endpoint.preferences())?;
         runtime.poll_ready()?;
-        let closing = flush_platform(endpoint, application, false)?;
+        let closing = flush_platform(endpoint, application, runtime, false)?;
         Ok(Self {
             scheduler,
             size,
@@ -627,6 +646,7 @@ impl WindowLoop {
         if self.closing {
             return Ok(true);
         }
+        runtime.observe_pointer(&event);
         if matches!(event, WindowEvent::Wake) {
             // Poll before application Wake handling so property bindings are ready
             // for that callback's normal UI flush and scheduler invalidation.
@@ -665,7 +685,7 @@ impl WindowLoop {
         }
         let close_requested =
             matches!(event, WindowEvent::CloseRequested) && application.should_close();
-        if flush_platform(endpoint, application, close_requested)? {
+        if flush_platform(endpoint, application, runtime, close_requested)? {
             self.closing = true;
             self.waiting_frame = None;
             self.scheduler.cancel_timed_request();
@@ -759,7 +779,7 @@ impl WindowLoop {
                 acknowledge_pending(endpoint, &mut self.pending_resize)?;
             }
         }
-        if painted && flush_platform(endpoint, application, false)? {
+        if painted && flush_platform(endpoint, application, runtime, false)? {
             self.closing = true;
             self.scheduler.cancel_timed_request();
         }
@@ -770,6 +790,7 @@ impl WindowLoop {
 fn flush_platform(
     endpoint: &mut dyn WindowEndpoint,
     application: &mut dyn Application,
+    runtime: &window_runtime::WindowRuntime,
     mut close: bool,
 ) -> Result<bool, Error> {
     let mut commands = Vec::new();
@@ -781,6 +802,7 @@ fn flush_platform(
         commands.truncate(index);
         close = true;
     }
+    commands.extend(runtime.cursor_command(close));
     match endpoint.flush_platform(commands) {
         Err(oxiview_platform::Error::WindowDestroyed) => return Ok(true),
         result => result?,

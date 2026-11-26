@@ -1,10 +1,8 @@
 use crate::{board::game_panel, sidebar::sidebar};
-use oxiview_base::CornerRadii;
-use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, Length};
+use oxiview_style::{Alignment, Edges, LayoutStyle, Length, linear::TypeRole};
 use snake::{
-    game::Phase,
-    presentation::{INK, MUTED, PAPER, ScreenProps, blank, centered_label, column,
-                   color, label, phase_caption, px, row},
+    chrome::{centered_label, label, phase_badge, themed_layout},
+    presentation::{ScreenProps, blank, column, phase_caption, px, row},
 };
 use std::sync::atomic::Ordering;
 
@@ -12,16 +10,16 @@ use std::sync::atomic::Ordering;
 pub view screen(props: ScreenProps) {
     let ui = props.ui;
     ui.counters.screen_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Snake", 38.0, 800, INK);
-    let subtitle = label(&ui, "Collect food. Keep moving.", 14.0, 400, MUTED);
+    let title = label(&ui, "Snake", TypeRole::DisplayLg, "text");
+    let subtitle = label(&ui, "Collect food. Keep moving.", TypeRole::BodyMd, "muted");
     let phase = ui.phase;
-    let badge_label = centered_label(&ui, "Ready", 13.0, 650, INK)
+    let badge_label = centered_label(&ui, "Ready", TypeRole::LabelLg, "text")
         .bind_text(move || Ok(phase_caption(phase.get()?).into()));
     let game_props = ui.clone();
     let sidebar_props = ui.clone();
     let state = ui.state;
     let notice = ui.notice;
-    let note = label(&ui, "Press Enter or choose Start game.", 12.0, 400, MUTED)
+    let note = label(&ui, "Press Enter or choose Start game.", TypeRole::BodySm, "muted")
         .bind_text(move || {
             let game = state.get()?;
             let note = notice.get()?;
@@ -36,16 +34,16 @@ pub view screen(props: ScreenProps) {
             min_width: px(0.0),
             ..Default::default()
         }));
-    let keys = label(&ui, "SPACE  pause   ·   ENTER  new game", 12.0, 500, MUTED).style(blank(
+    let keys = label(&ui, "SPACE  pause   ·   ENTER  new game", TypeRole::CodeSm, "muted").style(blank(
         LayoutStyle {
             flex_shrink: 0.0,
             ..Default::default()
         },
     ));
-    <Node style={window_surface()}>
-        <Node style={header()}>
+    <Node theme_type={"window"} style_patch={themed_layout(window_surface().layout)}>
+        <Node theme_type={"toolbar"} style_patch={themed_layout(header().layout)}>
             <Node style={heading()}>{title}{subtitle}</Node>
-            <Node bind_style={move || Ok(phase_badge(phase.get()?))}>
+            <Node bind_style={move || Ok(phase_badge(phase.get()?, ui.linear_palette()?))}>
                 {badge_label}
             </Node>
         </Node>
@@ -53,7 +51,7 @@ pub view screen(props: ScreenProps) {
             <game_panel props={game_props}/>
             <sidebar props={sidebar_props}/>
         </Node>
-        <Node style={footer()}>{note}{keys}</Node>
+        <Node theme_type={"footer"} style_patch={themed_layout(footer().layout)}>{note}{keys}</Node>
     </Node>
 }
 
@@ -105,24 +103,5 @@ style window_surface() {
         row_gap: px(20.0),
         ..column()
     },
-    background: color(PAPER),
-    hit_test: false,
-}
-
-style phase_badge(phase: Phase) {
-    layout: LayoutStyle {
-        width: px(124.0),
-        height: px(32.0),
-        justify_content: ContentAlignment::Center,
-        align_items: Alignment::Center,
-        flex_shrink: 0.0,
-        ..row()
-    },
-    background: color(match phase {
-        Phase::Running | Phase::Won => [226, 237, 210],
-        Phase::Over(_) => [249, 222, 209],
-        _ => [232, 235, 225],
-    }),
-    border_radii: CornerRadii::uniform(16.0),
     hit_test: false,
 }

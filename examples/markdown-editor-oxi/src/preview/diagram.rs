@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use super::{Graphic, GraphicError};
+use super::{Graphic, GraphicContent, GraphicError};
 
 const FONTS: &[&[u8]] = &[
     include_bytes!("../../../../crates/oxiview-text/tests/fonts/NotoSans.ttf"),
@@ -148,10 +148,11 @@ pub(super) fn render(source: &str) -> Result<Graphic, GraphicError> {
         pixmap.take_demultiplied(),
     )
     .map_err(|error| GraphicError::new(error.to_string()))?;
-    Ok(Graphic::raster(
-        image,
-        Size::new(f64::from(width), f64::from(height)),
-    ))
+    Ok(Graphic {
+        size: Size::new(f64::from(width), f64::from(height)),
+        baseline: f64::from(height),
+        content: GraphicContent::Diagram(image),
+    })
 }
 
 fn source_position(source: &str, error: &fermaid::Error) -> Option<(usize, usize)> {

@@ -1,21 +1,24 @@
 //! Palette, typography, and layout shared by the shell and record views.
 
 use super::Ui;
-use crate::model::Severity;
-use oxiview_base::Color;
-use oxiview_core::{TextStyle, View, text};
-use oxiview_style::{Edges, LayoutStyle, Length, Overflow, Style};
+use oxiview_core::{TextStyle, View, linear_text_style, node, text};
+use oxiview_style::{Edges, LayoutStyle, Length, Overflow, Style, StylePatch, linear::TypeRole};
 
-pub(super) const INK: u32 = 0x253532;
-pub(super) const MUTED: u32 = 0x526561;
-pub(super) const ACCENT: u32 = 0x286b64;
-pub(super) const WHITE: u32 = 0xffffff;
-pub(super) const LINE: u32 = 0xd6e0dd;
-pub(super) const SOFT: u32 = 0xf1f6f4;
+pub(super) const INK: &str = "log-text";
+pub(super) const MUTED: &str = "log-text-secondary";
+pub(super) const ELEVATED: &str = "log-surface-elevated";
+pub(super) const BASE: &str = "log-surface-base";
+pub(super) const CANVAS: &str = "log-surface-canvas";
+pub(super) const LINE: &str = "log-divider";
 
-pub(super) fn color(rgb: u32) -> Color {
-    let [_, red, green, blue] = rgb.to_be_bytes();
-    Color::from_rgba8(red, green, blue, 255)
+pub(super) fn surface(style: Style, role: &str) -> View {
+    node().theme_type(role).style_patch(StylePatch {
+        layout: style.layout.into(),
+        overflow: Some(style.overflow),
+        hit_test: Some(style.hit_test),
+        stationary_hover_updates: Some(style.stationary_hover_updates),
+        ..Default::default()
+    })
 }
 
 pub(super) fn px(n: f64) -> Length {
@@ -41,14 +44,14 @@ pub(super) fn fill() -> LayoutStyle {
     }
 }
 
-pub(super) fn typeface(size: f64, weight: u16, ink: u32) -> TextStyle {
-    TextStyle {
-        font_size: size,
-        weight,
-        color: color(ink),
-        family: Some("Noto Sans, system-ui".into()),
-        ..Default::default()
+pub(super) fn typeface(role: TypeRole) -> TextStyle {
+    let mut style = linear_text_style(role, TextStyle::default().color);
+    if cfg!(test)
+        && let Some(family) = &mut style.family
+    {
+        family.push_str(", \"Noto Sans\"");
     }
+    style
 }
 
 pub(super) fn label(
@@ -56,34 +59,28 @@ pub(super) fn label(
     value: impl Into<String>,
     font: TextStyle,
     layout: LayoutStyle,
+    role: &str,
 ) -> View {
-    text(ui.text.clone(), value, font).style(Style {
-        layout,
-        hit_test: false,
-        overflow: Overflow::Clip,
-        ..Default::default()
-    })
+    text(ui.text.clone(), value, font)
+        .theme_type(role)
+        .style(Style {
+            layout,
+            hit_test: false,
+            overflow: Overflow::Clip,
+            ..Default::default()
+        })
 }
 
-pub(super) fn caption(ui: &Ui, value: impl Into<String>, width: Length, ink: u32) -> View {
+pub(super) fn caption(ui: &Ui, value: impl Into<String>, width: Length, role: &str) -> View {
     label(
         ui,
         value,
-        typeface(11., 630, ink),
+        typeface(TypeRole::LabelSm),
         LayoutStyle {
             width,
             height: px(16.),
             ..Default::default()
         },
+        role,
     )
-}
-
-pub(super) fn severity_ink(level: Severity) -> u32 {
-    match level {
-        Severity::Trace => 0x596b68,
-        Severity::Debug => 0x506681,
-        Severity::Info => 0x24665e,
-        Severity::Warn => 0x8a5917,
-        Severity::Error => 0xa1363c,
-    }
 }

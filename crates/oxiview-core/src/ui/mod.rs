@@ -382,6 +382,7 @@ pub struct UiTree {
     pointer: input::PointerState,
     scroll_input: scroll::ScrollInput,
     interaction: interaction::Interaction,
+    disabled_nodes: usize,
     queue: VecDeque<input::Batch>,
     mailbox: UiCommandSender,
     report_handler: Option<Rc<RefCell<Box<input::ReportHandler>>>>,
@@ -457,6 +458,7 @@ impl UiTree {
             pointer: input::PointerState::default(),
             scroll_input: scroll::ScrollInput::default(),
             interaction: interaction::Interaction::default(),
+            disabled_nodes: 0,
             queue: VecDeque::new(),
             mailbox,
             report_handler: None,
@@ -611,12 +613,13 @@ impl UiTree {
         if self.theme.has_pending_styles() {
             self.settle_interaction_styles(&mut handler, &mut work)?;
         }
+        self.publish_pointer_cursor();
         Ok(changed)
     }
     fn apply_style(&mut self, id: NodeId, style: Style) -> Result<bool, UiError> {
         let node = self.node_mut(id)?;
         let old = &node.style;
-        let composite = node.composite_overrides.is_none()
+        let composite = node.composite_override().is_none()
             && (old.opacity != style.opacity || old.transform != style.transform);
         let layout = old.layout != style.layout;
         let box_geometry = old.border_radii != style.border_radii
@@ -628,16 +631,18 @@ impl UiTree {
         if !(layout || rebuild || background || border || composite) && old == &style {
             return Ok(false);
         }
-        let old_display = old.layout.display;
+        let suppression_changed =
+            (old.layout.display == Display::None) != (style.layout.display == Display::None);
         node.style = style;
         if box_geometry {
             node.painting = None;
         }
         if layout {
-            if (old_display == Display::None) != (node.style.layout.display == Display::None) {
-                self.invalidate_focus_order();
-            }
             self.dirty_layout(id, true, false)?;
+            if suppression_changed {
+                self.invalidate_focus_order();
+                self.refresh_repeating_rotations()?;
+            }
         } else if rebuild {
             self.dirty_paint();
         } else {
@@ -746,6 +751,7 @@ impl UiTree {
         if old_parent != parent {
             self.dirty_layout(old_parent, false, true)?;
             self.dirty_layout(id, false, false)?;
+            self.refresh_repeating_rotations()?;
         }
         Ok(())
     }
@@ -1070,10 +1076,14 @@ impl UiTree {
                 self.pointer.capture = None;
             }
             self.untrack_node_styles(current)?;
+            self.forget_repeating_rotation(current);
             if !self.editors.is_empty() {
                 self.editors.remove(&current);
             }
             let node = self.nodes.get_mut(current.slot).and_then(Option::take);
+            if node.as_ref().is_some_and(|node| node.disabled) {
+                self.disabled_nodes -= 1;
+            }
             if node.as_ref().is_some_and(|node| node.scroll.is_some()) {
                 self.scroll_input.viewports -= 1;
             }

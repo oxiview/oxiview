@@ -1,0 +1,37 @@
+version = 1
+palette = "linear"
+
+[rules.window]
+background = "@canvas"
+
+[rules.toolbar]
+background = "@base"
+
+[rules.footer]
+background = "@base"
+
+[rules.game_menu]
+background = "@elevated"
+border_color = "@border_subtle"
+
+[rules.score]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.score_accent]
+background = "@accent_container"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.text]
+text_color = "@text_primary"
+
+[rules.muted]
+text_color = "@text_secondary"
+
+[rules.primary_label]
+text_color = "@on_accent"
+
+[rules.button_label]
+text_color = "@text_primary"

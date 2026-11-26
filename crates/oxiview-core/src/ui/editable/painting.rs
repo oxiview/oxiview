@@ -1,6 +1,7 @@
 use super::{EditorNode, Rect, UiError, translate_rect, ui_layout_error};
 use oxiview_base::{Affine, Color, CornerRadii, Point};
 use oxiview_scene::{Brush, Clip, FillRule, NodeId, NodeKind, Primitive, Scene};
+use oxiview_style::linear::LinearMetrics;
 use oxiview_text::GlyphDraw;
 use std::ops::Range;
 
@@ -10,10 +11,10 @@ pub(in crate::ui) struct EditorDraws {
     glyphs: DrawGroup,
     underline: DrawGroup,
     caret: NodeId,
-    glyph_key: Option<DrawKey>,
-    selection_key: Option<(DrawKey, Range<usize>, bool)>,
-    underline_key: Option<(DrawKey, Option<Range<usize>>)>,
-    caret_rect: Option<Rect>,
+    glyph_key: Option<(DrawKey, Color)>,
+    selection_key: Option<(DrawKey, Range<usize>, Color)>,
+    underline_key: Option<UnderlineKey>,
+    caret_key: Option<(Rect, Color)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -21,6 +22,15 @@ struct DrawKey {
     text_revision: u64,
     origin: Point,
     viewport: Rect,
+}
+
+#[derive(PartialEq)]
+struct UnderlineKey {
+    draw: DrawKey,
+    marked: Option<Range<usize>>,
+    color: Color,
+    width: f64,
+    bottom_gap: f64,
 }
 
 impl EditorDraws {
@@ -45,7 +55,7 @@ impl EditorDraws {
             glyph_key: None,
             selection_key: None,
             underline_key: None,
-            caret_rect: None,
+            caret_key: None,
         };
         draws.update(scene, editor, viewport, scale)?;
         Ok(draws)
@@ -62,6 +72,7 @@ impl EditorDraws {
         let model = editor.control.model()?;
         let presentation = model.presentation();
         let focused = model.session().is_some();
+        let appearance = editor.appearance();
         let key = DrawKey {
             text_revision: presentation.text_revision,
             origin: geometry.origin,
@@ -69,19 +80,24 @@ impl EditorDraws {
         };
         let [_, top, _, bottom] = viewport.edges();
         let visible_y = top - geometry.origin.y()..bottom - geometry.origin.y();
-        if self.glyph_key.is_none_or(|old| old.viewport != viewport) {
+        if self
+            .glyph_key
+            .is_none_or(|(old, _)| old.viewport != viewport)
+        {
             scene.replace(self.clip, NodeKind::Clip(Clip::Rect(viewport)))?;
         }
-        if self.glyph_key != Some(key) {
+        let glyph_key = (key, appearance.color);
+        if self.glyph_key != Some(glyph_key) {
             let glyphs = editor
                 .system
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?
-                .editable_glyph_draws(
+                .editable_glyph_draws_with_color(
                     &geometry.layout,
                     geometry.origin,
                     Affine::new([scale, 0.0, 0.0, scale, 0.0, 0.0]),
                     visible_y.clone(),
+                    Some(appearance.color),
                 )
                 .map_err(ui_layout_error)?;
             self.glyphs.update(
@@ -94,15 +110,16 @@ impl EditorDraws {
                     }
                 }),
             )?;
-            self.glyph_key = Some(key);
+            self.glyph_key = Some(glyph_key);
         }
-        let selection_key = (key, presentation.selection.range(), focused);
+        let selection_color = match (appearance.decorations, focused) {
+            (Some(colors), true) => colors.selection,
+            (Some(colors), false) => colors.inactive_selection,
+            (None, true) => Color::from_rgba8(76, 136, 252, 120),
+            (None, false) => Color::from_rgba8(132, 140, 156, 86),
+        };
+        let selection_key = (key, presentation.selection.range(), selection_color);
         if self.selection_key.as_ref() != Some(&selection_key) {
-            let selection_color = if focused {
-                Color::from_rgba8(76, 136, 252, 120)
-            } else {
-                Color::from_rgba8(132, 140, 156, 86)
-            };
             let selection = geometry
                 .layout
                 .visible_selection_rects(selection_key.1.clone(), visible_y.clone());
@@ -114,20 +131,44 @@ impl EditorDraws {
             )?;
             self.selection_key = Some(selection_key);
         }
-        let underline_key = (key, presentation.marked);
+        let (color, width, bottom_gap) =
+            appearance
+                .decorations
+                .map_or((appearance.color, 1.0, 1.0), |colors| {
+                    (
+                        colors.ime_underline,
+                        LinearMetrics::IME_UNDERLINE_WIDTH,
+                        0.0,
+                    )
+                });
+        let underline_key = UnderlineKey {
+            draw: key,
+            marked: presentation.marked,
+            color,
+            width,
+            bottom_gap,
+        };
         if self.underline_key.as_ref() != Some(&underline_key) {
-            let underline = underline_key.1.as_ref().map_or_else(Vec::new, |range| {
-                geometry
-                    .layout
-                    .visible_selection_rects(range.clone(), visible_y)
-            });
+            let underline = underline_key
+                .marked
+                .as_ref()
+                .map_or_else(Vec::new, |range| {
+                    geometry
+                        .layout
+                        .visible_selection_rects(range.clone(), visible_y)
+                });
             self.underline.update(
                 scene,
                 underline.into_iter().map(|rect| {
                     let [x0, y0, x1, y1] = translate_rect(rect, geometry.origin).edges();
                     fill(
-                        Rect::new(x0, (y1 - 2.0).max(y0), x1, (y1 - 1.0).max(y0)),
-                        editor.style.color,
+                        Rect::new(
+                            x0,
+                            (y1 - bottom_gap - width).max(y0),
+                            x1,
+                            (y1 - bottom_gap).max(y0),
+                        ),
+                        color,
                     )
                 }),
             )?;
@@ -137,18 +178,16 @@ impl EditorDraws {
             geometry
                 .layout
                 .caret_rect(presentation.selection.active)
-                .map(|rect| translate_rect(rect, geometry.origin))
+                .map(|rect| (translate_rect(rect, geometry.origin), appearance.color))
         } else {
             None
         };
-        if self.caret_rect != caret {
+        if self.caret_key != caret {
             scene.replace(
                 self.caret,
-                NodeKind::Draw(
-                    caret.map_or_else(hidden_caret, |rect| fill(rect, editor.style.color)),
-                ),
+                NodeKind::Draw(caret.map_or_else(hidden_caret, |(rect, color)| fill(rect, color))),
             )?;
-            self.caret_rect = caret;
+            self.caret_key = caret;
         }
         Ok(())
     }

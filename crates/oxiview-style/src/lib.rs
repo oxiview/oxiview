@@ -1,5 +1,6 @@
 //! Typed UI properties for the styling port. Values remain framework-owned.
 
+pub mod linear;
 pub mod motion;
 mod patch;
 mod theme;

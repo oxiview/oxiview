@@ -84,6 +84,7 @@ impl ThemeStyle {
 /// A validated versioned theme containing typed tokens and widget-type rules.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Theme {
+    linear: bool,
     dark: Tokens,
     high_contrast: Tokens,
     rules: BTreeMap<String, WidgetRules>,
@@ -91,6 +92,10 @@ pub struct Theme {
 
 impl Theme {
     /// Parses an entire version 1 theme and validates token references and rule values.
+    ///
+    /// Set `palette = "linear"` to preload the official color tokens. A base
+    /// color declaration replaces its seed in both appearances unless a dark
+    /// or high-contrast declaration supplies a more specific value.
     ///
     /// ```
     /// use oxiview_style::{InteractionState, Theme, ThemeEnvironment};
@@ -107,7 +112,22 @@ impl Theme {
     /// # Ok::<(), oxiview_style::ThemeError>(())
     /// ```
     pub fn from_toml(source: &str) -> Result<Self, ThemeError> {
-        file::parse(source)
+        file::parse(source, false)
+    }
+
+    /// Parses a version 1 theme with the Linear Precision color tokens preloaded.
+    pub fn from_linear_toml(source: &str) -> Result<Self, ThemeError> {
+        file::parse(source, true)
+    }
+
+    /// Tests whether a widget type is valid in a theme rule.
+    pub fn is_valid_widget_type(widget: &str) -> bool {
+        file::valid_name(widget)
+    }
+
+    /// Returns whether this theme supplies Linear Precision rules for the widget.
+    pub fn uses_linear_palette_for(&self, widget: &str) -> bool {
+        self.linear && self.rules.contains_key(widget)
     }
 
     /// Resolves the widget rule and its active state variants in ascending priority.
@@ -117,19 +137,44 @@ impl Theme {
         state: InteractionState,
         environment: ThemeEnvironment,
     ) -> ThemeStyle {
+        self.resolve_with_focus_offset(widget, state, environment).0
+    }
+
+    /// Resolves declarations and the winning ring's signed offset in logical units.
+    ///
+    /// Zero keeps the stroke inside the border box. A negative offset moves it
+    /// farther inward. A positive offset leaves a gap outside the border box.
+    pub fn resolve_with_focus_offset(
+        &self,
+        widget: &str,
+        state: InteractionState,
+        environment: ThemeEnvironment,
+    ) -> (ThemeStyle, f64) {
         let mut style = ThemeStyle::default();
+        let mut focus_offset = 0.0;
         if let Some(rules) = self.rules.get(widget) {
-            self.apply(&rules.base, environment, &mut style);
+            self.apply(&rules.base, environment, &mut style, &mut focus_offset);
             for variant in StateVariant::PRIORITY {
                 if variant.applies(state) {
-                    self.apply(&rules.variants[variant as usize], environment, &mut style);
+                    self.apply(
+                        &rules.variants[variant as usize],
+                        environment,
+                        &mut style,
+                        &mut focus_offset,
+                    );
                 }
             }
         }
-        style
+        (style, focus_offset)
     }
 
-    fn apply(&self, rule: &Rule, environment: ThemeEnvironment, style: &mut ThemeStyle) {
+    fn apply(
+        &self,
+        rule: &Rule,
+        environment: ThemeEnvironment,
+        style: &mut ThemeStyle,
+        focus_offset: &mut f64,
+    ) {
         if let Some(color) = &rule.background {
             style.background = Some(self.color(color, environment));
         }
@@ -146,6 +191,7 @@ impl Theme {
         }
         style.opacity = rule.opacity.or(style.opacity);
         if let Some(ring) = &rule.focus_ring {
+            *focus_offset = ring.offset;
             style.focus_ring = Some(FocusRing {
                 color: self.color(&ring.color, environment),
                 width: self.token(&ring.width, environment, |tokens| &tokens.spacing),
@@ -213,6 +259,7 @@ enum Value<T> {
 struct RingRule {
     color: Value<Color>,
     width: Value<f64>,
+    offset: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

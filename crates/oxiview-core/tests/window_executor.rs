@@ -4,12 +4,13 @@
 
 use oxiview_base::{NativeSurfaceHandle, Point, Size};
 use oxiview_core::{
-    Application, Error, FrameTiming, PaintedScene, PointerEventKind, PresentationOutcome,
+    Application, Error, FrameTiming, NodeId, PaintedScene, PointerEventKind, PresentationOutcome,
     Presenter, Scheduler, UiTree, WindowTask, WindowTurn, node, run_window,
 };
 use oxiview_platform::{
-    Capabilities, FramePolicy, KeyCode, PhysicalSize, PointerButton, ResizeToken,
-    SystemPreferences, WindowEndpoint, WindowEvent, WindowId, WindowWake, WindowWaker,
+    Capabilities, DesktopCapabilities, FramePolicy, KeyCode, PhysicalSize, PlatformCommand,
+    PointerButton, PointerCursor, ResizeToken, SystemPreferences, WindowEndpoint, WindowEvent,
+    WindowId, WindowWake, WindowWaker,
 };
 use oxiview_reactive::{ReactiveError, Signal, signal, spawn_local};
 use oxiview_style::{Length, Position, Style};
@@ -36,6 +37,8 @@ struct Observed {
     frames: Vec<i32>,
     drops: Vec<&'static str>,
     wakes: usize,
+    pointer_cursor_supported: bool,
+    pointer_cursor_commands: Vec<PointerCursor>,
 }
 struct Notify(Arc<Mutex<Observed>>);
 impl WindowWake for Notify {
@@ -109,7 +112,10 @@ impl WindowEndpoint for Endpoint {
             frame_policies: vec![FramePolicy::OnDemand],
             native_surface: false,
             system_preferences: vec![],
-            desktop: Default::default(),
+            desktop: DesktopCapabilities {
+                pointer_cursor: self.observed.lock().unwrap().pointer_cursor_supported,
+                ..DesktopCapabilities::default()
+            },
         }
     }
     fn now(&self) -> Duration {
@@ -174,6 +180,22 @@ impl WindowEndpoint for Endpoint {
             .unwrap()
             .events
             .push_back(WindowEvent::Destroyed);
+        Ok(())
+    }
+    fn flush_platform(
+        &mut self,
+        commands: Vec<PlatformCommand>,
+    ) -> Result<(), oxiview_platform::Error> {
+        let mut observed = self.observed.lock().unwrap();
+        for command in commands {
+            let PlatformCommand::SetPointerCursor(cursor) = command else {
+                return Err(oxiview_platform::Error::OperationFailed(format!(
+                    "unexpected platform command {command:?}"
+                )));
+            };
+            assert!(observed.pointer_cursor_supported);
+            observed.pointer_cursor_commands.push(cursor);
+        }
         Ok(())
     }
 }
@@ -244,6 +266,263 @@ fn resize() -> WindowEvent {
         refresh_interval: Duration::from_millis(16),
         token: ResizeToken::new(WindowId::new(1), 1),
     }
+}
+
+#[derive(Clone, Copy)]
+enum CursorMutation {
+    Enable,
+    Disable,
+    Remove,
+}
+
+struct CursorApp {
+    tree: UiTree,
+    disabled_parent: NodeId,
+    enabled_control: NodeId,
+    mutation: Rc<Cell<Option<CursorMutation>>>,
+}
+
+impl Application for CursorApp {
+    fn event(
+        &mut self,
+        event: &WindowEvent,
+        _: &mut Scheduler,
+        _: &WindowWaker,
+    ) -> Result<(), Error> {
+        self.tree
+            .dispatch(event, Size::new(200.0, 100.0), |pointer, _, commands| {
+                if pointer.kind == PointerEventKind::Down && pointer.target == self.enabled_control
+                {
+                    commands.capture(self.enabled_control);
+                }
+                if pointer.kind == PointerEventKind::Move && pointer.buttons != 0 {
+                    assert_eq!(pointer.target, self.enabled_control);
+                }
+            })?;
+        Ok(())
+    }
+
+    fn paint(
+        &mut self,
+        _: FrameTiming,
+        _: PhysicalSize,
+        scale: f64,
+    ) -> Result<PaintedScene, Error> {
+        Ok(self.tree.paint(Size::new(200.0, 100.0), scale)?)
+    }
+
+    fn flush_platform(&mut self, _: &mut Vec<PlatformCommand>) -> Result<(), Error> {
+        match self.mutation.take() {
+            Some(CursorMutation::Enable) => self.tree.set_disabled(self.disabled_parent, false)?,
+            Some(CursorMutation::Disable) => {
+                self.tree
+                    .command_sender()
+                    .set_disabled(self.disabled_parent, true)?;
+                self.tree
+                    .flush_updates(Size::new(200.0, 100.0), |_, _, _| {})?;
+            }
+            Some(CursorMutation::Remove) => self.tree.remove(self.disabled_parent)?,
+            None => {}
+        }
+        Ok(())
+    }
+}
+
+struct CursorWindow {
+    task: WindowTask<'static>,
+    observed: Arc<Mutex<Observed>>,
+    mutation: Rc<Cell<Option<CursorMutation>>>,
+}
+
+impl CursorWindow {
+    fn start(supported: bool) -> Result<Self, Error> {
+        Self::new(supported)?.send(resize())
+    }
+
+    fn new(supported: bool) -> Result<Self, Error> {
+        let observed = Arc::new(Mutex::new(Observed {
+            pointer_cursor_supported: supported,
+            ..Observed::default()
+        }));
+        let mutation = Rc::new(Cell::new(None));
+        let endpoint = Endpoint {
+            script: VecDeque::new(),
+            observed: Arc::clone(&observed),
+        };
+        let task = WindowTask::new(Box::new(endpoint), |_| {
+            let style = |left| {
+                let mut style = Style::default();
+                style.layout.position = Position::Absolute;
+                style.layout.inset.left = Length::Points(left);
+                style.layout.inset.top = Length::Points(0.0);
+                style.layout.width = Length::Points(40.0);
+                style.layout.height = Length::Points(40.0);
+                style
+            };
+            let mut tree = UiTree::new()?;
+            let disabled_parent = tree.append(tree.root(), style(0.0))?;
+            let child = tree.append(disabled_parent, style(0.0))?;
+            tree.set_disabled(disabled_parent, true)?;
+            let enabled_control = tree.append(tree.root(), style(60.0))?;
+            tree.layout(Size::new(200.0, 100.0))?;
+            assert_eq!(tree.hit_test(Point::new(5.0, 5.0))?, Some(child));
+            Ok((
+                Box::new(CursorApp {
+                    tree,
+                    disabled_parent,
+                    enabled_control,
+                    mutation: Rc::clone(&mutation),
+                }),
+                Box::new(Output(Arc::clone(&observed))),
+            ))
+        })?;
+        Ok(Self {
+            task,
+            observed,
+            mutation,
+        })
+    }
+
+    fn send(mut self, event: WindowEvent) -> Result<Self, Error> {
+        self.observed.lock().unwrap().events.push_back(event);
+        loop {
+            match self.task.poll()? {
+                WindowTurn::Progress(task) => self.task = task,
+                WindowTurn::Idle { window, .. } => {
+                    self.task = window;
+                    return Ok(self);
+                }
+                WindowTurn::Finished => {
+                    return Err(Error::Application("cursor test window closed early".into()));
+                }
+            }
+        }
+    }
+
+    fn move_to(self, x: f64) -> Result<Self, Error> {
+        self.send(WindowEvent::PointerMoved {
+            position: Point::new(x, 5.0),
+            timestamp: Duration::ZERO,
+        })
+    }
+
+    fn assert_cursor_commands(&self, expected: &[PointerCursor]) {
+        assert_eq!(
+            self.observed.lock().unwrap().pointer_cursor_commands,
+            expected
+        );
+    }
+}
+
+#[test]
+fn pointer_cursor_follows_geometric_hit_during_capture() -> Result<(), Error> {
+    use PointerCursor::{Default, NotAllowed};
+    let first = CursorWindow::start(true)?
+        .move_to(65.0)?
+        .send(WindowEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed: true,
+            position: Point::new(65.0, 5.0),
+            timestamp: Duration::ZERO,
+        })?;
+    first.assert_cursor_commands(&[]);
+    let first = first.move_to(5.0)?.move_to(8.0)?;
+    first.assert_cursor_commands(&[NotAllowed]);
+    let first = first.send(WindowEvent::PointerLeft {
+        timestamp: Duration::ZERO,
+    })?;
+    first.assert_cursor_commands(&[NotAllowed, Default]);
+    let first = first.move_to(5.0)?.move_to(65.0)?;
+    first.assert_cursor_commands(&[NotAllowed, Default, NotAllowed, Default]);
+    Ok(())
+}
+
+#[test]
+fn pointer_cursor_handles_stationary_mutations_and_window_lifecycle() -> Result<(), Error> {
+    use PointerCursor::{Default, NotAllowed};
+    let window = CursorWindow::start(true)?.move_to(5.0)?;
+    window.assert_cursor_commands(&[NotAllowed]);
+    window.mutation.set(Some(CursorMutation::Enable));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[NotAllowed, Default]);
+    window.mutation.set(Some(CursorMutation::Disable));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[NotAllowed, Default, NotAllowed]);
+
+    let window = window
+        .send(WindowEvent::ActivationChanged {
+            active: false,
+            timestamp: Duration::ZERO,
+        })?
+        .move_to(5.0)?
+        .send(WindowEvent::ActivationChanged {
+            active: true,
+            timestamp: Duration::ZERO,
+        })?;
+    window.assert_cursor_commands(&[NotAllowed, Default, NotAllowed, Default]);
+    let window = window.move_to(5.0)?.send(WindowEvent::VisibilityChanged {
+        visible: false,
+        timestamp: Duration::ZERO,
+    })?;
+    window.assert_cursor_commands(&[
+        NotAllowed, Default, NotAllowed, Default, NotAllowed, Default,
+    ]);
+    let window = window
+        .send(WindowEvent::VisibilityChanged {
+            visible: true,
+            timestamp: Duration::ZERO,
+        })?
+        .move_to(5.0)?;
+    window.mutation.set(Some(CursorMutation::Remove));
+    let window = window.send(WindowEvent::Wake)?;
+    window.assert_cursor_commands(&[
+        NotAllowed, Default, NotAllowed, Default, NotAllowed, Default, NotAllowed, Default,
+    ]);
+    Ok(())
+}
+
+#[test]
+fn pointer_cursor_stays_with_its_window_on_a_shared_thread() -> Result<(), Error> {
+    use PointerCursor::{Default, NotAllowed};
+    let first = CursorWindow::start(true)?.move_to(5.0)?;
+    let peer = CursorWindow::start(true)?.move_to(65.0)?;
+    first.assert_cursor_commands(&[NotAllowed]);
+    peer.assert_cursor_commands(&[]);
+    let peer = peer.move_to(5.0)?;
+    peer.assert_cursor_commands(&[NotAllowed]);
+
+    let observed = Arc::clone(&first.observed);
+    observed
+        .lock()
+        .unwrap()
+        .events
+        .push_back(WindowEvent::CloseRequested);
+    let WindowTurn::Progress(closing) = first.task.poll()? else {
+        return Err(Error::Application(
+            "cursor test did not process close request".into(),
+        ));
+    };
+    assert!(matches!(closing.poll()?, WindowTurn::Finished));
+    assert_eq!(
+        observed.lock().unwrap().pointer_cursor_commands,
+        [NotAllowed, Default]
+    );
+    let peer = peer.send(WindowEvent::Wake)?;
+    peer.assert_cursor_commands(&[NotAllowed]);
+
+    CursorWindow::start(false)?
+        .move_to(5.0)?
+        .assert_cursor_commands(&[]);
+    Ok(())
+}
+
+#[test]
+fn pointer_cursor_requires_a_registered_retained_tree() -> Result<(), Error> {
+    let window = CursorWindow::new(true)?.move_to(5.0)?;
+    window.assert_cursor_commands(&[]);
+    let window = window.send(resize())?;
+    window.assert_cursor_commands(&[PointerCursor::NotAllowed]);
+    Ok(())
 }
 
 #[test]

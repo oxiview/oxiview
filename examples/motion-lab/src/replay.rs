@@ -17,6 +17,8 @@ pub enum Scenario {
     Full,
     #[cfg(test)]
     Midflight,
+    #[cfg(test)]
+    MidflightDark,
 }
 
 pub fn run(scenario: Scenario) -> Result<HeadlessOutput> {
@@ -194,6 +196,25 @@ impl Replay {
         match scenario {
             #[cfg(test)]
             Scenario::Midflight => return Ok(()),
+            #[cfg(test)]
+            Scenario::MidflightDark => {
+                use oxiview_platform::SystemAppearance;
+                self.driver.preferences_changed(
+                    self.port.context.window_id(),
+                    SystemPreferences {
+                        appearance: Some(SystemAppearance::Dark),
+                        reduced_motion: Some(false),
+                        ..SystemPreferences::default()
+                    },
+                )?;
+                let flipped = self.observe()?;
+                require(
+                    flipped.puck.value == mid.puck.value && flipped.target == mid.target,
+                    "Appearance change moved the spring",
+                )?;
+                self.step()?;
+                return Ok(());
+            }
             Scenario::Full => {}
         }
 

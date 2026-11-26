@@ -8,6 +8,7 @@ use crate::{
 use oxiview_base::{Point, Rect};
 use oxiview_core::{Error, UiTree};
 use oxiview_platform::WindowWaker;
+use oxiview_style::linear::LinearPalette;
 use std::{
     io,
     path::PathBuf,
@@ -31,7 +32,7 @@ pub(crate) struct PreviewPane {
     pub(crate) stats: CompileStats,
     document: Option<PreviewDocument>,
     layout: Option<PreviewLayout>,
-    width: f64,
+    layout_key: Option<(f64, LinearPalette)>,
     scroll: f64,
     painted: Option<(u64, Rect, f64, f64)>,
 }
@@ -64,7 +65,7 @@ impl PreviewPane {
             stats: CompileStats::default(),
             document: None,
             layout: None,
-            width: 0.,
+            layout_key: None,
             scroll: 0.,
             painted: None,
         })
@@ -139,16 +140,20 @@ impl PreviewPane {
         }
         let viewport = Rect::from_origin_size(Point::new(0., 0.), size);
         let mut system = ui.text.borrow_mut();
+        let palette = tree.linear_palette();
+        let key = (width, palette);
         if let Some(doc) = self.document.as_ref()
-            && (self.layout.is_none() || self.width != width)
+            && (self.layout.is_none() || self.layout_key != Some(key))
         {
-            let layout = doc.layout(&mut system, width).map_err(error)?;
-            self.scroll = self
-                .scroll
-                .clamp(0., (layout.height() - size.height()).max(0.));
-            self.layout = Some(layout);
-            self.width = width;
+            self.layout = Some(
+                doc.layout_with_palette(&mut system, width, palette)
+                    .map_err(error)?,
+            );
+            self.layout_key = Some(key);
             self.painted = None;
+        }
+        if let Some(layout) = &self.layout {
+            self.scroll = self.scroll.min((layout.height() - size.height()).max(0.));
         }
         let signature = (self.published, bounds, scale, self.scroll);
         if self.painted == Some(signature) {

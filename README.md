@@ -4,6 +4,8 @@
 
 A self-drawn Rust UI framework exclusively for native macOS, Windows, and Linux platforms.
 
+Official controls and application chrome follow Linear Precision, the native light and dark house style. Run `cargo run -p widget-gallery` to try both appearances, validate an input and operate a virtual list by keyboard. [UI design principles](docs/conventions/ui-design.md) · [Widget Gallery](examples/widget-gallery/README.md)
+
 M1 delivers the first native macOS window, a deterministic headless platform,
 on-demand scheduling on a dedicated window thread, and GPU surface presentation
 with an SDF rounded-rectangle path. M2's Layout Lab exercises a retained UI

@@ -1,6 +1,6 @@
 /// Mounts the persistent log-viewer shell. Collection widgets mount their viewport contents.
 pub(crate) view screen(ui: Ui, inputs: Inputs) {
-    <Node style={shell_style()}>
+    <Node theme_type={CANVAS} style_patch={shell_patch()}>
         {toolbar(&ui)}
         {filters(&ui, inputs.mode)}
         {collection(&ui, inputs.header, inputs.vertical, inputs.horizontal)}

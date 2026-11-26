@@ -4,13 +4,12 @@ mod records;
 mod style;
 
 pub(crate) use records::{
-    compact, heading_indicator, heading_label, list_line_typeface, list_message_width, list_row,
-    row_background, severity_text, table_item,
+    apply_record_style, compact, disclosure_indicator, heading_indicator, heading_label,
+    list_line_typeface, list_message_width, list_row, severity_text, table_item,
 };
 
 use style::{
-    ACCENT, INK, LINE, MUTED, SOFT, WHITE, caption, color, fill, label, pad, px, severity_ink,
-    typeface,
+    BASE, CANVAS, ELEVATED, INK, LINE, MUTED, caption, fill, label, pad, px, surface, typeface,
 };
 
 use crate::{
@@ -22,8 +21,9 @@ use oxiview_core::{
 };
 use oxiview_platform::PointerButton;
 use oxiview_style::{
-    Alignment, Display, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length, Overflow,
-    Position, StateVariant, Style, StylePatch,
+    Alignment, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length, Overflow,
+    Position, Style, StylePatch,
+    linear::{LinearMetrics, TypeRole},
 };
 use oxiview_widgets::controls::{
     Button, Scrollbar, ScrollbarAxis, Segmented, TextField, Toggle, ToggleKind,
@@ -33,14 +33,11 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) const LIST_HEIGHT: f64 = 34.;
-pub(crate) const TABLE_HEIGHT: f64 = 29.;
-pub(crate) const HEADER_HEIGHT: f64 = 34.;
+pub(crate) const LIST_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
+pub(crate) const TABLE_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
+pub(crate) const HEADER_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
 pub(crate) const DISCLOSURE_EDGE: f64 = 29.;
-const DETAIL_TEXT_PADDING: f64 = 16.;
-
-const SUBTLE: u32 = 0x647975;
-const PAPER: u32 = 0xf7faf9;
+const DETAIL_TEXT_PADDING: f64 = LinearMetrics::SPACE_4;
 
 #[derive(Clone, Default)]
 pub(crate) struct Slot(Rc<Cell<Option<NodeId>>>);
@@ -127,7 +124,7 @@ impl Ui {
             self.text.clone(),
             "Record presentation",
             ["List", "Table"],
-            typeface(12., 620, INK),
+            typeface(TypeRole::LabelLg),
             move |index| {
                 queue.push(Intent::Mode(if index == 0 {
                     Mode::List
@@ -177,57 +174,54 @@ fn pointer_interaction(kind: PointerEventKind, button: Option<PointerButton>, bu
     }
 }
 
-fn surface(layout: LayoutStyle, background: u32) -> Style {
+fn rule() -> View {
+    surface(
+        Style {
+            layout: LayoutStyle {
+                height: px(LinearMetrics::BORDER_WIDTH),
+                flex_shrink: 0.,
+                ..Default::default()
+            },
+            hit_test: false,
+            ..Default::default()
+        },
+        LINE,
+    )
+}
+
+fn bar(height: f64) -> Style {
     Style {
-        layout,
-        background: color(background),
+        layout: LayoutStyle {
+            height: px(height),
+            flex_shrink: 0.,
+            padding: pad(LinearMetrics::SPACE_4, 0.),
+            column_gap: px(LinearMetrics::SPACE_2),
+            align_items: Alignment::Center,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
 
-fn rule() -> View {
-    node().style(surface(
-        LayoutStyle {
-            height: px(1.),
-            flex_shrink: 0.,
-            ..Default::default()
-        },
-        LINE,
-    ))
-}
-
-fn bar(height: f64, background: u32) -> Style {
-    surface(
-        LayoutStyle {
-            height: px(height),
-            flex_shrink: 0.,
-            padding: pad(16., 0.),
-            column_gap: px(8.),
-            align_items: Alignment::Center,
-            ..Default::default()
-        },
-        background,
-    )
-}
-
-pub(crate) fn shell_style() -> Style {
-    surface(
-        LayoutStyle {
+fn shell_patch() -> StylePatch {
+    StylePatch {
+        layout: LayoutStyle {
             width: Length::Percent(1.),
             height: Length::Percent(1.),
             flex_direction: FlexDirection::Column,
             ..Default::default()
-        },
-        PAPER,
-    )
+        }
+        .into(),
+        ..Default::default()
+    }
 }
 
 fn toolbar(ui: &Ui) -> View {
     let queue = ui.intents.clone();
-    let open = ui.open.view(
+    let open = ui.open.primary_view(
         ui.text.clone(),
         "Open…",
-        typeface(12., 650, ACCENT),
+        typeface(TypeRole::LabelLg),
         move || queue.push(Intent::Open),
     );
     let queue = ui.intents.clone();
@@ -236,39 +230,43 @@ fn toolbar(ui: &Ui) -> View {
         .view(
             ui.text.clone(),
             "Copy",
-            typeface(12., 630, INK),
+            typeface(TypeRole::LabelLg),
             move || queue.push(Intent::Copy),
         )
         .disabled(true);
-    node()
-        .style(bar(56., WHITE))
+    surface(bar(56.), BASE)
         .child(label(
             ui,
             "Log Viewer",
-            typeface(19., 720, INK),
+            typeface(TypeRole::HeadlineLg),
             LayoutStyle {
-                width: px(117.),
+                width: px(128.),
                 flex_shrink: 0.,
                 ..Default::default()
             },
+            INK,
         ))
         .child(open)
         .child(copy)
-        .child(node().style(Style {
-            layout: LayoutStyle {
-                width: px(1.),
-                height: px(20.),
-                margin: pad(4., 0.),
+        .child(surface(
+            Style {
+                layout: LayoutStyle {
+                    width: px(1.),
+                    height: px(20.),
+                    margin: pad(4., 0.),
+                    ..Default::default()
+                },
+                hit_test: false,
                 ..Default::default()
             },
-            background: color(LINE),
-            ..Default::default()
-        }))
+            LINE,
+        ))
         .child(caption(ui, "Search", Length::Auto, MUTED))
-        .child(
-            ui.search
-                .view(ui.text.clone(), "Search records", typeface(13., 430, INK)),
-        )
+        .child(ui.search.view(
+            ui.text.clone(),
+            "Search records",
+            typeface(TypeRole::BodyMd),
+        ))
 }
 
 fn filters(ui: &Ui, mode: View) -> View {
@@ -276,20 +274,19 @@ fn filters(ui: &Ui, mode: View) -> View {
     let follow = ui.follow.view(
         ui.text.clone(),
         "Follow",
-        typeface(12., 650, INK),
+        typeface(TypeRole::LabelLg),
         ToggleKind::Switch,
         false,
         move |checked| queue.push(Intent::Follow(checked)),
     );
-    let mut filter_bar = bar(45., PAPER);
+    let mut filter_bar = bar(44.);
     filter_bar.layout.height = Length::Auto;
-    filter_bar.layout.min_height = px(45.);
+    filter_bar.layout.min_height = px(44.);
     filter_bar.layout.padding = pad(16., 4.);
     filter_bar.layout.flex_wrap = FlexWrap::Wrap;
     filter_bar.layout.row_gap = px(5.);
-    node()
-        .style(filter_bar)
-        .child(caption(ui, "LEVEL", px(40.), MUTED))
+    surface(filter_bar, BASE)
+        .child(caption(ui, "Level", px(40.), MUTED))
         .children(
             Severity::ALL
                 .into_iter()
@@ -299,7 +296,7 @@ fn filters(ui: &Ui, mode: View) -> View {
                     ui.severity[index].view(
                         ui.text.clone(),
                         severity.label(),
-                        typeface(12., 620, severity_ink(severity)),
+                        typeface(TypeRole::LabelLg),
                         ToggleKind::Checkbox,
                         true,
                         move |checked| queue.push(Intent::Severity(severity, checked)),
@@ -317,43 +314,34 @@ fn filters(ui: &Ui, mode: View) -> View {
 
 fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
     let queue = ui.intents.clone();
-    let list = node()
-        .style(Style {
+    let list = surface(
+        Style {
             layout: LayoutStyle {
                 position: Position::Relative,
                 ..fill()
             },
-            background: color(WHITE),
             overflow: Overflow::Clip,
             stationary_hover_updates: true,
             ..Default::default()
-        })
-        .style_variant(
-            StateVariant::Focused,
-            StylePatch {
-                focus_ring: Some(oxiview_style::FocusRing {
-                    color: color(ACCENT),
-                    width: 1.5,
-                }),
-                ..Default::default()
-            },
-        )
-        .focusable(FocusPolicy::Tab)
-        .semantics(NodeSemantics {
-            role: "list".into(),
-            label: "Log records".into(),
-            ..Default::default()
-        })
-        .on_pointer(move |event, _, commands| {
-            if pointer_interaction(event.kind, event.button, event.buttons) {
-                match event.kind {
-                    PointerEventKind::Down => commands.capture(event.current_target),
-                    PointerEventKind::Up => commands.release_capture(event.current_target),
-                    _ => {}
-                }
-                queue.push(Intent::RecordPointer(*event));
+        },
+        "log-records",
+    )
+    .focusable(FocusPolicy::Tab)
+    .semantics(NodeSemantics {
+        role: "list".into(),
+        label: "Log records".into(),
+        ..Default::default()
+    })
+    .on_pointer(move |event, _, commands| {
+        if pointer_interaction(event.kind, event.button, event.buttons) {
+            match event.kind {
+                PointerEventKind::Down => commands.capture(event.current_target),
+                PointerEventKind::Up => commands.release_capture(event.current_target),
+                _ => {}
             }
-        });
+            queue.push(Intent::RecordPointer(*event));
+        }
+    });
     let header_box = Style {
         layout: LayoutStyle {
             position: Position::Relative,
@@ -361,27 +349,28 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
             flex_shrink: 0.,
             ..Default::default()
         },
-        background: color(SOFT),
         overflow: Overflow::Clip,
         ..Default::default()
     };
-    let legend = node()
-        .style(Style {
+    let legend = surface(
+        Style {
             layout: LayoutStyle {
                 padding: pad(13., 0.),
                 align_items: Alignment::Center,
                 ..header_box.layout.clone()
             },
             ..header_box
-        })
-        .child(caption(ui, "RECORD", px(69.), MUTED))
-        .child(caption(ui, "TIME", px(78.), MUTED))
-        .child(caption(ui, "LEVEL", px(47.), MUTED))
-        .child(caption(ui, "MESSAGE", Length::Auto, MUTED));
+        },
+        BASE,
+    )
+    .child(caption(ui, "Record", px(68.), MUTED))
+    .child(caption(ui, "Time", px(80.), MUTED))
+    .child(caption(ui, "Level", px(48.), MUTED))
+    .child(caption(ui, "Message", Length::Auto, MUTED));
     let empty = ui.empty.mount(label(
         ui,
         "No records match the current filters.",
-        typeface(14., 560, MUTED),
+        typeface(TypeRole::LabelLg),
         LayoutStyle {
             position: Position::Absolute,
             inset: Edges {
@@ -392,6 +381,7 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
             },
             ..Default::default()
         },
+        MUTED,
     ));
     node()
         .style(Style {
@@ -409,34 +399,35 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
                     ..Default::default()
                 })
                 .child(
-                    node()
-                        .style(Style {
+                    surface(
+                        Style {
                             layout: LayoutStyle {
                                 flex_direction: FlexDirection::Column,
                                 ..fill()
                             },
                             ..Default::default()
-                        })
-                        .child(ui.legend.mount(legend))
-                        .child(ui.header.mount(header.style(Style {
-                            layout: LayoutStyle {
-                                display: Display::None,
-                                ..header_box.layout
-                            },
-                            ..header_box
-                        })))
-                        .child(
-                            node()
-                                .style(Style {
-                                    layout: LayoutStyle {
-                                        position: Position::Relative,
-                                        ..fill()
-                                    },
-                                    ..Default::default()
-                                })
-                                .child(ui.collection.mount(list))
-                                .child(empty),
-                        ),
+                        },
+                        BASE,
+                    )
+                    .child(ui.legend.mount(legend))
+                    .child(ui.header.mount(header.style(Style {
+                        layout: LayoutStyle {
+                            ..header_box.layout
+                        },
+                        ..header_box
+                    })))
+                    .child(
+                        node()
+                            .style(Style {
+                                layout: LayoutStyle {
+                                    position: Position::Relative,
+                                    ..fill()
+                                },
+                                ..Default::default()
+                            })
+                            .child(ui.collection.mount(list))
+                            .child(empty),
+                    ),
                 )
                 .child(vertical_rail(vertical)),
         )
@@ -445,7 +436,6 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
                 node()
                     .style(Style {
                         layout: LayoutStyle {
-                            display: Display::None,
                             height: px(12.),
                             flex_direction: FlexDirection::Column,
                             margin: Edges {
@@ -473,14 +463,7 @@ fn vertical_rail(track: View) -> View {
             },
             ..Default::default()
         })
-        .child(node().style(surface(
-            LayoutStyle {
-                height: px(HEADER_HEIGHT),
-                flex_shrink: 0.,
-                ..Default::default()
-            },
-            SOFT,
-        )))
+        .child(surface(bar(HEADER_HEIGHT), BASE))
         .child(track.style_patch(StylePatch {
             layout: LayoutPatch {
                 flex_grow: Some(1.),
@@ -501,6 +484,7 @@ fn detail(ui: &Ui) -> View {
             flex_shrink: 0.,
             ..Default::default()
         },
+        INK,
     );
     node()
         .style(Style {
@@ -514,39 +498,35 @@ fn detail(ui: &Ui) -> View {
         })
         .child(rule())
         .child(
-            node()
-                .style(bar(29., SOFT))
-                .child(caption(ui, "RECORD DETAIL", px(104.), MUTED))
-                .child(ui.detail_label.mount(caption(ui, "", Length::Auto, ACCENT))),
+            surface(bar(32.), BASE)
+                .child(caption(ui, "Record detail", px(104.), MUTED))
+                .child(ui.detail_label.mount(caption(ui, "", Length::Auto, MUTED))),
         )
         .child(
             ui.detail.mount(
-                node()
-                    .style(Style {
+                surface(
+                    Style {
                         layout: LayoutStyle {
                             flex_direction: FlexDirection::Column,
                             ..fill()
                         },
                         overflow: Overflow::Clip,
-                        background: color(WHITE),
                         ..Default::default()
-                    })
-                    .semantics(NodeSemantics {
-                        role: "document".into(),
-                        label: "Selected log record".into(),
-                        ..Default::default()
-                    })
-                    .child(ui.detail_body.mount(body)),
+                    },
+                    ELEVATED,
+                )
+                .semantics(NodeSemantics {
+                    role: "document".into(),
+                    label: "Selected log record".into(),
+                    ..Default::default()
+                })
+                .child(ui.detail_body.mount(body)),
             ),
         )
 }
 
 pub(crate) fn detail_typeface() -> TextStyle {
-    typeface(13., 430, INK)
-}
-
-pub(crate) fn detail_content_width(width: f64) -> f64 {
-    (width - 2. * DETAIL_TEXT_PADDING).max(1.)
+    typeface(TypeRole::CodeMd)
 }
 
 fn footer(ui: &Ui) -> View {
@@ -554,7 +534,7 @@ fn footer(ui: &Ui) -> View {
     let resume = ui.resume.view(
         ui.text.clone(),
         "Resume follow",
-        typeface(11., 650, ACCENT),
+        typeface(TypeRole::LabelLg),
         move || queue.push(Intent::Follow(true)),
     );
     node()
@@ -567,20 +547,23 @@ fn footer(ui: &Ui) -> View {
         })
         .child(rule())
         .child(
-            node()
-                .style(bar(36., PAPER))
-                .child(ui.title.mount(caption(ui, "", px(140.), MUTED)))
-                .child(ui.count.mount(caption(ui, "", px(154.), INK)))
+            surface(bar(36.), BASE)
+                .child(ui.title.mount(caption(ui, "", px(116.), MUTED)))
+                .child(ui.count.mount(caption(ui, "", px(128.), INK)))
                 .child(ui.status.mount(label(
                     ui,
                     "",
-                    typeface(11., 490, SUBTLE),
+                    typeface(TypeRole::BodySm),
                     LayoutStyle {
-                        height: px(16.),
+                        height: px(TypeRole::BodySm.metrics().line_height),
                         ..fill()
                     },
+                    MUTED,
                 )))
-                .child(ui.arrivals.mount(caption(ui, "", Length::Auto, ACCENT)))
+                .child(
+                    ui.arrivals
+                        .mount(caption(ui, "", Length::Auto, "log-arrivals")),
+                )
                 .child(resume),
         )
 }

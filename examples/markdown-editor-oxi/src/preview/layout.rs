@@ -2,48 +2,39 @@ mod inline;
 
 use oxiview_base::{Affine, BezierPath, Color, CornerRadii, PathCommand, Point, Rect};
 use oxiview_scene::{Brush, Primitive};
+use oxiview_style::linear::{LinearMetrics as Metrics, LinearPalette, TypeRole};
 use oxiview_text::{
-    Error, GlyphDraw, TextAlign, TextDecorationKind, TextLayout, TextStyle, TextSystem,
+    Error, GlyphDraw, RichText, TextAlign, TextDecorationKind, TextLayout, TextShaping, TextStyle,
+    TextSystem,
 };
 use std::sync::Arc;
 
 use super::{
     Block, BlockKind, CellAlignment, Diagnostic, Graphic, GraphicContent, ListItem,
-    PreviewDocument, Table, ink,
+    PreviewDocument, Table,
 };
 
-const BODY_SIZE: f64 = 16.0;
-const PADDING_TOP: f64 = 24.0;
-const BLOCK_GAP: f64 = 15.0;
+use crate::view::typography;
 
-fn border_color() -> Color {
-    Color::from_rgba8(211, 220, 220, 255)
-}
+const PADDING_TOP: f64 = Metrics::SPACE_6;
+const BLOCK_GAP: f64 = Metrics::SPACE_4;
 
-fn surface_color() -> Color {
-    Color::from_rgba8(245, 248, 247, 255)
-}
-
-fn muted_color() -> Color {
-    Color::from_rgba8(79, 103, 100, 255)
-}
-
-fn error_color() -> Color {
-    Color::from_rgba8(153, 43, 43, 255)
-}
-
-fn body_style() -> TextStyle {
-    TextStyle {
-        font_size: BODY_SIZE,
-        color: ink(),
-        family: Some(crate::view::SANS_FAMILIES.into()),
-        line_height: 1.45,
-        ..TextStyle::default()
+fn shaping(role: TypeRole) -> TextShaping {
+    let metrics = role.metrics();
+    TextShaping {
+        tracking: metrics.tracking,
+        tabular_nums: metrics.tabular_nums,
     }
 }
 
+#[derive(Clone)]
 enum Paint {
     Text(TextLayout),
+    Code {
+        layout: TextLayout,
+        background: Color,
+        horizontal_padding: f64,
+    },
     Graphic(Arc<Graphic>, f64),
     Primitive(Primitive),
 }
@@ -56,31 +47,45 @@ struct Item {
 /// Native preview measurements for one document revision and viewport width.
 pub struct PreviewLayout {
     height: f64,
+    foreground: Color,
     items: Vec<Item>,
 }
 
 impl PreviewDocument {
     /// Measures the document at the viewport's full logical width, including padding.
     pub fn layout(&self, text: &mut TextSystem, width: f64) -> Result<PreviewLayout, Error> {
+        self.layout_with_palette(text, width, LinearPalette::light())
+    }
+
+    /// Measures preview content with the supplied Linear Precision appearance.
+    pub(crate) fn layout_with_palette(
+        &self,
+        text: &mut TextSystem,
+        width: f64,
+        palette: LinearPalette,
+    ) -> Result<PreviewLayout, Error> {
         if !width.is_finite() || width < 0.0 {
             return Err(Error::InvalidInput);
         }
         if width == 0.0 || self.blocks.is_empty() {
             return Ok(PreviewLayout {
                 height: 0.0,
+                foreground: palette.text_primary,
                 items: Vec::new(),
             });
         }
-        let inset = (width * 0.09).min(30.0);
+        let inset = (width * 0.09).min(Metrics::COMFORTABLE_PADDING_MAX);
         let content = (width - 2.0 * inset).clamp(1.0, 760.0);
         let mut measure = Measure {
             items: Vec::new(),
             text,
             diagnostics: &self.diagnostics,
+            palette,
         };
         let bottom = measure.blocks(&self.blocks, (width - content) * 0.5, PADDING_TOP, content)?;
         Ok(PreviewLayout {
             height: bottom + PADDING_TOP,
+            foreground: palette.text_primary,
             items: measure.items,
         })
     }
@@ -145,19 +150,47 @@ impl PreviewLayout {
             let origin = Point::new(x0 + offset.x(), y0 + offset.y());
             match &item.paint {
                 Paint::Text(layout) => paint_text(text, layout, origin, device, &mut primitives)?,
+                Paint::Code {
+                    layout,
+                    background,
+                    horizontal_padding,
+                } => {
+                    primitives.push(Primitive::Fill(
+                        map_rect(item.bounds, offset, 1.0),
+                        CornerRadii::uniform(Metrics::RADIUS_SM),
+                        Brush::Solid(*background),
+                    ));
+                    let text_origin = Point::new(
+                        origin.x() + horizontal_padding,
+                        origin.y() + Metrics::SPACE_1 * 0.5,
+                    );
+                    paint_text(text, layout, text_origin, device, &mut primitives)?;
+                }
                 Paint::Graphic(graphic, scale) => match &graphic.content {
                     GraphicContent::Raster(image) => primitives.push(Primitive::Image(
                         map_rect(item.bounds, offset, 1.0),
                         image.clone(),
                     )),
+                    GraphicContent::Diagram(image) => {
+                        let bounds = map_rect(item.bounds, offset, 1.0);
+                        // Keep transparent parts of a light diagram on the surface
+                        // that its labels and connecting lines were designed for.
+                        primitives.push(Primitive::Fill(
+                            bounds,
+                            CornerRadii::default(),
+                            Brush::Solid(LinearPalette::light().elevated),
+                        ));
+                        primitives.push(Primitive::Image(bounds, image.clone()));
+                    }
                     GraphicContent::Math(math) => {
                         for primitive in math {
-                            primitives.push(map_primitive(primitive, origin, *scale)?);
+                            let color = primitive.inherits_foreground.then_some(self.foreground);
+                            primitives.push(map_primitive(&primitive.draw, origin, *scale, color)?);
                         }
                     }
                 },
                 Paint::Primitive(primitive) => {
-                    primitives.push(map_primitive(primitive, offset, 1.0)?)
+                    primitives.push(map_primitive(primitive, offset, 1.0, None)?)
                 }
             }
         }
@@ -169,6 +202,7 @@ struct Measure<'a> {
     items: Vec<Item>,
     text: &'a mut TextSystem,
     diagnostics: &'a [Diagnostic],
+    palette: LinearPalette,
 }
 
 impl Measure<'_> {
@@ -186,28 +220,23 @@ impl Measure<'_> {
     fn block(&mut self, block: &Block, x: f64, y: f64, width: f64) -> Result<f64, Error> {
         match &block.kind {
             BlockKind::Paragraph(inlines) => {
-                let paragraph =
-                    inline::paragraph(self.text, inlines, self.diagnostics, &body_style(), width)?;
+                let role = TypeRole::BodyMd;
+                let style = typography(role, self.palette.text_primary);
+                let paragraph = self.layout_paragraph(inlines, &style, role, width)?;
                 let height = paragraph.height;
                 self.paragraph(paragraph, x, y);
                 Ok(y + height)
             }
             BlockKind::Heading(level, inlines) => {
-                let style = TextStyle {
-                    font_size: match level {
-                        1 => 34.0,
-                        2 => 26.0,
-                        3 => 22.0,
-                        4 => 19.0,
-                        _ => 17.0,
-                    },
-                    line_height: 1.2,
-                    weight: 700,
-                    ..body_style()
+                let role = match level {
+                    1 => TypeRole::DisplayLg,
+                    2 => TypeRole::HeadlineLg,
+                    3 | 4 => TypeRole::HeadlineMd,
+                    _ => TypeRole::TitleSm,
                 };
-                let top = y + if *level == 1 { 0.0 } else { 5.0 };
-                let paragraph =
-                    inline::paragraph(self.text, inlines, self.diagnostics, &style, width)?;
+                let style = typography(role, self.palette.text_primary);
+                let top = y + if *level == 1 { 0.0 } else { Metrics::SPACE_1 };
+                let paragraph = self.layout_paragraph(inlines, &style, role, width)?;
                 let bottom = top + paragraph.height;
                 self.paragraph(paragraph, x, top);
                 Ok(bottom)
@@ -220,7 +249,7 @@ impl Measure<'_> {
                 self.rectangle(
                     Rect::new(x, y + 4.0, x + width, y + 5.0),
                     0.0,
-                    border_color(),
+                    self.palette.border_subtle,
                 );
                 Ok(y + 9.0)
             }
@@ -238,29 +267,30 @@ impl Measure<'_> {
 
     fn code(&mut self, code: &str, x: f64, y: f64, width: f64) -> Result<f64, Error> {
         let start = self.items.len();
-        let style = TextStyle {
-            font_size: 14.0,
-            family: Some("monospace".into()),
-            line_height: 1.4,
-            ..body_style()
-        };
-        let inset = (width * 0.12).min(14.0);
-        let mut bottom = y + 10.0;
+        let role = TypeRole::CodeMd;
+        let style = typography(role, self.palette.text_primary);
+        let inset = (width * 0.12).min(Metrics::SPACE_3);
+        let mut bottom = y + Metrics::SPACE_3;
         for line in code.split('\n') {
             let line = line.trim_end_matches('\r');
             let height = self.text(
                 line,
                 &style,
+                role,
                 x + inset,
                 bottom,
                 (width - inset * 2.0).max(1.0),
             )?;
             bottom += height.max(style.font_size * style.line_height);
         }
-        bottom += 10.0;
+        bottom += Metrics::SPACE_3;
         self.items.insert(
             start,
-            rectangle(Rect::new(x, y, x + width, bottom), 6.0, surface_color()),
+            rectangle(
+                Rect::new(x, y, x + width, bottom),
+                Metrics::RADIUS_BASE,
+                self.palette.container,
+            ),
         );
         Ok(bottom)
     }
@@ -272,12 +302,16 @@ impl Measure<'_> {
             self.blocks(children, x + inset, y + 8.0, (width - inset * 2.0).max(1.0))? + 8.0;
         self.items.insert(
             start,
-            rectangle(Rect::new(x, y, x + width, bottom), 4.0, surface_color()),
+            rectangle(
+                Rect::new(x, y, x + width, bottom),
+                Metrics::RADIUS_SM,
+                self.palette.base,
+            ),
         );
         self.rectangle(
             Rect::new(x, y, x + 3.0_f64.min(width), bottom),
             1.5,
-            muted_color(),
+            self.palette.text_secondary,
         );
         Ok(bottom)
     }
@@ -290,10 +324,8 @@ impl Measure<'_> {
         y: f64,
         width: f64,
     ) -> Result<f64, Error> {
-        let style = TextStyle {
-            color: muted_color(),
-            ..body_style()
-        };
+        let role = TypeRole::BodyMd;
+        let style = typography(role, self.palette.text_secondary);
         let ordinal = start.map_or(0, |start| start.saturating_add(items.len() as u64));
         let label_width = if start.is_some() {
             self.text
@@ -317,19 +349,18 @@ impl Measure<'_> {
                     || "•".into(),
                     |start| format!("{}.", start.saturating_add(index as u64)),
                 );
-                self.text(&label, &style, x + 1.0, bottom, indent.max(1.0))?;
+                self.text(&label, &style, role, x + 1.0, bottom, indent.max(1.0))?;
             }
             let next = self.blocks(&item.blocks, x + indent, bottom, (width - indent).max(1.0))?;
-            bottom = next.max(bottom + BODY_SIZE * 1.45);
+            bottom = next.max(bottom + role.metrics().line_height);
         }
         Ok(bottom)
     }
 
     fn checkbox(&mut self, x: f64, y: f64, checked: bool) -> Result<(), Error> {
         let bounds = Rect::new(x, y, x + 13.0, y + 13.0);
-        let color = Color::from_rgba8(55, 105, 93, 255);
         if checked {
-            self.rectangle(bounds, 3.0, color);
+            self.rectangle(bounds, Metrics::RADIUS_SM, self.palette.accent);
             let points = [
                 (2.8, 6.5),
                 (4.0, 5.5),
@@ -347,7 +378,7 @@ impl Measure<'_> {
                 paint: Paint::Primitive(Primitive::FillPath(
                     BezierPath::new(commands).map_err(|_| Error::InvalidInput)?,
                     oxiview_scene::FillRule::NonZero,
-                    Brush::Solid(Color::from_rgba8(255, 255, 255, 255)),
+                    Brush::Solid(self.palette.on_accent),
                 )),
             });
         } else {
@@ -355,9 +386,9 @@ impl Measure<'_> {
                 bounds,
                 paint: Paint::Primitive(Primitive::Stroke(
                     bounds,
-                    CornerRadii::uniform(3.0),
-                    1.2,
-                    Brush::Solid(color),
+                    CornerRadii::uniform(Metrics::RADIUS_SM),
+                    Metrics::BORDER_WIDTH,
+                    Brush::Solid(self.palette.border_strong),
                 )),
             });
         }
@@ -375,33 +406,31 @@ impl Measure<'_> {
         for (index, row) in table.rows.iter().enumerate() {
             let mut height = 20.0_f64;
             let mut cells = Vec::new();
+            let role = if index == 0 {
+                TypeRole::LabelSm
+            } else {
+                TypeRole::BodySm
+            };
             for (runs, alignment) in row.iter().zip(&table.alignments) {
                 let style = TextStyle {
-                    font_size: 14.0,
-                    weight: if index == 0 { 700 } else { 400 },
                     align: match alignment {
                         CellAlignment::Start => TextAlign::Start,
                         CellAlignment::Center => TextAlign::Center,
                         CellAlignment::End => TextAlign::End,
                     },
-                    ..body_style()
+                    ..typography(role, self.palette.text_primary)
                 };
-                let cell = inline::paragraph(
-                    self.text,
-                    runs,
-                    self.diagnostics,
-                    &style,
-                    (cell_width - inset * 2.0).max(1.0),
-                )?;
+                let cell =
+                    self.layout_paragraph(runs, &style, role, (cell_width - inset * 2.0).max(1.0))?;
                 height = height.max(cell.height);
                 cells.push(cell);
             }
             let bottom = top + height + 13.0;
             if index == 0 || index % 2 == 0 {
                 let fill = if index == 0 {
-                    Color::from_rgba8(232, 239, 237, 255)
+                    self.palette.container
                 } else {
-                    surface_color()
+                    self.palette.base
                 };
                 self.rectangle(Rect::new(x, top, x + width, bottom), 0.0, fill);
             }
@@ -411,14 +440,22 @@ impl Measure<'_> {
             self.rectangle(
                 Rect::new(x, bottom - 1.0, x + width, bottom),
                 0.0,
-                border_color(),
+                self.palette.border_subtle,
             );
             top = bottom;
         }
-        self.rectangle(Rect::new(x, y, x + width, y + 1.0), 0.0, border_color());
+        self.rectangle(
+            Rect::new(x, y, x + width, y + 1.0),
+            0.0,
+            self.palette.border_subtle,
+        );
         for column in 0..=columns {
             let left = (x + column as f64 * cell_width).min(x + width - 1.0);
-            self.rectangle(Rect::new(left, y, left + 1.0, top), 0.0, border_color());
+            self.rectangle(
+                Rect::new(left, y, left + 1.0, top),
+                0.0,
+                self.palette.border_subtle,
+            );
         }
         Ok(top)
     }
@@ -428,26 +465,55 @@ impl Measure<'_> {
             return Ok(y);
         };
         let start = self.items.len();
-        let style = TextStyle {
-            color: error_color(),
-            font_size: 14.0,
-            ..body_style()
-        };
-        let inset = (width * 0.12).min(12.0);
+        let role = TypeRole::BodySm;
+        let style = typography(role, self.palette.text_primary);
+        let inset = (width * 0.12).min(Metrics::SPACE_3);
         let height = self.text(
-            &diagnostic.to_string(),
+            &format!("Preview error: {diagnostic}"),
             &style,
+            role,
             x + inset,
-            y + 8.0,
+            y + Metrics::SPACE_2,
             (width - inset * 2.0).max(1.0),
         )?;
-        let bottom = y + height + 16.0;
-        let fill = Color::from_rgba8(254, 241, 239, 255);
+        let bottom = y + height + Metrics::SPACE_4;
         self.items.insert(
             start,
-            rectangle(Rect::new(x, y, x + width, bottom), 6.0, fill),
+            rectangle(
+                Rect::new(x, y, x + width, bottom),
+                Metrics::RADIUS_BASE,
+                self.palette.error_bg,
+            ),
+        );
+        self.rectangle(
+            Rect::new(
+                x,
+                y,
+                x + Metrics::SELECTION_INDICATOR_WIDTH.min(width),
+                bottom,
+            ),
+            Metrics::BORDER_WIDTH,
+            self.palette.error,
         );
         Ok(bottom)
+    }
+
+    fn layout_paragraph(
+        &mut self,
+        runs: &[super::Inline],
+        style: &TextStyle,
+        role: TypeRole,
+        width: f64,
+    ) -> Result<inline::Paragraph, Error> {
+        inline::paragraph(
+            self.text,
+            runs,
+            self.diagnostics,
+            style,
+            shaping(role),
+            self.palette,
+            width,
+        )
     }
 
     fn paragraph(&mut self, paragraph: inline::Paragraph, x: f64, mut y: f64) {
@@ -474,11 +540,17 @@ impl Measure<'_> {
         &mut self,
         value: &str,
         style: &TextStyle,
+        role: TypeRole,
         x: f64,
         y: f64,
         width: f64,
     ) -> Result<f64, Error> {
-        let layout = self.text.layout(value, style, Some(width))?;
+        let layout = self.text.layout_rich_with_shaping(
+            &RichText::plain(value),
+            style,
+            shaping(role),
+            Some(width),
+        )?;
         let size = layout.size();
         self.items.push(Item {
             bounds: Rect::from_origin_size(Point::new(x, y), size),
@@ -546,7 +618,12 @@ fn map_rect(rect: Rect, offset: Point, scale: f64) -> Rect {
     )
 }
 
-fn map_primitive(primitive: &Primitive, offset: Point, scale: f64) -> Result<Primitive, Error> {
+fn map_primitive(
+    primitive: &Primitive,
+    offset: Point,
+    scale: f64,
+    foreground: Option<Color>,
+) -> Result<Primitive, Error> {
     let point = |point: Point| {
         Point::new(
             point.x() * scale + offset.x(),
@@ -559,7 +636,7 @@ fn map_primitive(primitive: &Primitive, offset: Point, scale: f64) -> Result<Pri
         CornerRadii::new(tl, tr, br, bl)
     };
     let brush = |brush: &Brush| match brush {
-        Brush::Solid(color) => Brush::Solid(*color),
+        Brush::Solid(color) => Brush::Solid(foreground.unwrap_or(*color)),
         Brush::LinearGradient(start, end, stops) => {
             Brush::LinearGradient(point(*start), point(*end), stops.clone())
         }
@@ -596,6 +673,7 @@ fn map_primitive(primitive: &Primitive, offset: Point, scale: f64) -> Result<Pri
             let mut glyph = glyph.clone();
             glyph.origin = point(glyph.origin);
             glyph.size *= scale as f32;
+            glyph.color = foreground.unwrap_or(glyph.color);
             Primitive::Glyph(glyph)
         }
     })

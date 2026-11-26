@@ -25,6 +25,38 @@ fn image_pixels(painted: &PaintedScene) -> usize {
     pixels
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn linear_family_stacks_shape_mixed_text_and_retained_headings_use_tracking() {
+    use oxiview_core::linear_text_style;
+    use oxiview_style::linear::{LinearPalette, TypeRole};
+
+    let mut fonts = TextSystem::new();
+    let color = LinearPalette::light().text_primary;
+    for role in [TypeRole::BodyMd, TypeRole::CodeSm] {
+        let style = linear_text_style(role, color);
+        let layout = fonts.layout("Code 012345 中文", &style, None).unwrap();
+        assert_eq!(layout.missing_glyph_count(), 0);
+    }
+
+    let source = "Workspace";
+    let style = linear_text_style(TypeRole::HeadlineLg, color);
+    let untracked = fonts.layout(source, &style, None).unwrap().size();
+    let mut tree = UiTree::new().unwrap();
+    let mut heading_style = Style::default();
+    heading_style.layout.align_self = Some(oxiview_style::Alignment::Start);
+    let heading = tree
+        .mount(
+            tree.root(),
+            text(Rc::new(RefCell::new(fonts)), source, style).style(heading_style),
+        )
+        .unwrap();
+    tree.layout(viewport()).unwrap();
+    let tracked = tree.text_size(heading).unwrap();
+    assert!(tracked.width() < untracked.width() - 1.0);
+    assert_eq!(tracked.height(), untracked.height());
+}
+
 #[test]
 fn reactive_text_reuses_node_identity_and_rasterizes_at_actual_scale() {
     let scope = Scope::new().unwrap();

@@ -1,12 +1,11 @@
 use crate::{
     app_error,
     probe::{Observation, Request},
-    view::{self, ANCHORS, LabView, SIZE, SPRING_LIMITS, SPRING_START, Stage},
+    view::{self, ANCHORS, Control, LabView, SIZE, SPRING_LIMITS, SPRING_START, Stage},
 };
 use oxiview_base::{Point, Size};
 use oxiview_core::{
-    Application, Error, FrameSubmission, FrameTiming, NodeId, PaintedScene, ReducedMotionPolicy,
-    Scheduler,
+    Application, Error, FrameSubmission, FrameTiming, PaintedScene, ReducedMotionPolicy, Scheduler,
 };
 use oxiview_platform::{
     KeyCode, KeyModifiers, PhysicalSize, PlatformCommand, PointerButton, SystemPreferences,
@@ -157,7 +156,6 @@ pub struct Lab {
     target: f64,
     displayed: MotionSample,
     drag: Option<Drag>,
-    button: Option<NodeId>,
     playback: Playback,
     demos: DemoSample,
     alternate: bool,
@@ -185,7 +183,6 @@ impl Lab {
             target: SPRING_START,
             displayed,
             drag: None,
-            button: None,
             playback,
             demos,
             alternate: false,
@@ -250,7 +247,6 @@ impl Lab {
     }
 
     fn abandon_drag(&mut self, at: Duration) -> Result<(), Error> {
-        self.button = None;
         if let Some(drag) = self.drag.take() {
             self.target = drag.motion.sample(at).value;
             self.spring = Motion::new(self.target).map_err(app_error)?;
@@ -282,7 +278,7 @@ impl Lab {
             .tree
             .transition_style(
                 self.view.run,
-                view::run_style(self.alternate),
+                view::run_style(self.alternate, self.view.tree.linear_palette()),
                 timed(Duration::from_millis(350), Easing::EaseOut),
             )
             .map_err(app_error)?;
@@ -304,7 +300,7 @@ impl Lab {
             .tree
             .transition_style(
                 self.view.reduce,
-                view::reduce_style(self.explicit),
+                view::reduce_style(self.explicit, self.view.tree.linear_palette()),
                 timed(Duration::from_millis(220), Easing::EaseOut),
             )
             .map_err(app_error)?;
@@ -339,7 +335,7 @@ impl Lab {
         self.view.samples(self.demos.easing, self.demos.clips)
     }
 
-    fn event_input(&mut self, event: &WindowEvent) -> Result<(), Error> {
+    fn event_input(&mut self, event: &WindowEvent) -> Result<bool, Error> {
         if let WindowEvent::Resized {
             physical_size,
             scale_factor,
@@ -356,10 +352,26 @@ impl Lab {
             self.view.place(self.stage)?;
         }
 
-        self.view
+        let prior_palette = matches!(event, WindowEvent::PreferencesChanged { .. })
+            .then(|| self.view.tree.linear_palette());
+        let dispatch = self
+            .view
             .tree
             .dispatch(event, self.viewport, |_, _, _| {})
             .map_err(app_error)?;
+        let mut changed = dispatch.changed;
+        if let Some(control) = self.view.take_action() {
+            let at = match event {
+                WindowEvent::PointerButton { timestamp, .. }
+                | WindowEvent::Key { timestamp, .. } => self.at.max(*timestamp),
+                _ => self.at,
+            };
+            match control {
+                Control::Run => self.run_demos(at)?,
+                Control::Reduce => self.toggle_policy(at)?,
+            }
+            changed = true;
+        }
         match event {
             WindowEvent::Frame {
                 predicted_presentation_timestamp,
@@ -398,21 +410,10 @@ impl Lab {
                     } else if hit == Some(self.view.track) {
                         let [left, right] = SPRING_LIMITS;
                         self.retarget(self.stage.design_x(position.x()).clamp(left, right), at)?;
-                    } else {
-                        self.button =
-                            hit.filter(|id| *id == self.view.run || *id == self.view.reduce);
                     }
                 } else if self.drag.is_some() {
                     self.update_drag(*position, at)?;
                     self.release(at)?;
-                } else if let Some(button) = self.button.take()
-                    && self.view.tree.hit_test(*position).map_err(app_error)? == Some(button)
-                {
-                    if button == self.view.run {
-                        self.run_demos(at)?;
-                    } else {
-                        self.toggle_policy(at)?;
-                    }
                 }
             }
             WindowEvent::PointerMoved {
@@ -439,7 +440,7 @@ impl Lab {
                 repeat: false,
                 timestamp,
                 ..
-            } if *modifiers == KeyModifiers::default() => {
+            } if *modifiers == KeyModifiers::default() && !dispatch.key_handled => {
                 let at = (*timestamp).max(self.at);
                 match code {
                     KeyCode::Space => self.run_demos(at)?,
@@ -453,11 +454,15 @@ impl Lab {
             }
             WindowEvent::PreferencesChanged { preferences } => {
                 self.system_reduced = preferences.reduced_motion == Some(true);
+                if prior_palette != Some(self.view.tree.linear_palette()) {
+                    self.view.repaint_controls(self.alternate, self.explicit)?;
+                }
                 self.sync_policy(self.at)?;
+                changed = true;
             }
             _ => {}
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn publish_demand(&self, scheduler: &mut Scheduler) {
@@ -493,6 +498,7 @@ impl Application for Lab {
             .tree
             .set_system_preferences(preferences)
             .map_err(app_error)?;
+        self.view.repaint_controls(self.alternate, self.explicit)?;
         self.sync_policy(Duration::ZERO)
     }
 
@@ -502,14 +508,17 @@ impl Application for Lab {
         scheduler: &mut Scheduler,
         _: &WindowWaker,
     ) -> Result<(), Error> {
-        self.event_input(event)?;
+        let mut changed = self.event_input(event)?;
         if matches!(event, WindowEvent::Wake) {
             while let Some(request) = self.probe.as_ref().and_then(|probe| probe.try_recv().ok()) {
                 for event in request.events {
-                    self.event_input(&event)?;
+                    changed |= self.event_input(&event)?;
                 }
                 let _ = request.reply.send(self.read_observation());
             }
+        }
+        if changed {
+            scheduler.invalidate();
         }
         self.publish_demand(scheduler);
         Ok(())

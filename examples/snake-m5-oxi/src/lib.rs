@@ -16,9 +16,6 @@ mod board {
 mod screen {
     oxiview_macros::oxi_module!("src/screen.oxi");
 }
-mod styles {
-    oxiview_macros::oxi_module!("src/styles.oxi");
-}
 mod sidebar {
     oxiview_macros::oxi_module!("src/sidebar.oxi");
 }

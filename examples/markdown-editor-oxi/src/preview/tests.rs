@@ -26,6 +26,8 @@ fn text() -> TextSystem {
         include_bytes!("../../../../crates/oxiview-text/tests/fonts/NotoSansArabic.ttf").to_vec(),
     )
     .unwrap();
+    text.register_font(include_bytes!("../../tests/fonts/CodeFixture.ttf").to_vec())
+        .unwrap();
     text
 }
 
@@ -285,7 +287,7 @@ fn graphics_cache_reuses_errors_and_rebuilds_only_changed_source() {
     );
     let first = graphics(&first).collect::<Vec<_>>();
     let second = graphics(&second).collect::<Vec<_>>();
-    let (GraphicContent::Raster(old_flow), GraphicContent::Raster(new_flow)) =
+    let (GraphicContent::Diagram(old_flow), GraphicContent::Diagram(new_flow)) =
         (&first[0].content, &second[0].content)
     else {
         unreachable!()
@@ -379,8 +381,9 @@ fn mixed_text_with_inline_math_wraps_at_a_narrow_viewport() {
         Primitive::Glyph(glyph) if super::math::is_fixture_font(&glyph.font) => Some(glyph),
         _ => None,
     });
+    let body_em = oxiview_style::linear::TypeRole::BodyMd.metrics().size as f32;
     let baselines = math
-        .filter(|glyph| glyph.size == 16.0)
+        .filter(|glyph| glyph.size == body_em)
         .map(|glyph| glyph.origin)
         .collect::<Vec<_>>();
     assert_eq!(baselines.len(), 2);
@@ -410,4 +413,72 @@ fn class_er_and_pie_blocks_use_the_same_native_diagram_path() {
         );
     }
     assert_eq!(compiler.stats().diagram_renders, 3);
+}
+
+#[test]
+fn preview_palette_preserves_raster_art_and_authored_formula_colors() {
+    use oxiview_base::{Color, CornerRadii};
+    use oxiview_scene::Brush;
+    use oxiview_style::linear::{LinearMetrics as Metrics, LinearPalette};
+
+    let source = concat!(
+        "An `inline value` and $x + \\textcolor{red}{y}$.\n\n",
+        "```rust\nlet answer = 42;\n```\n\n",
+        "$$\n\\frac{1}{\n$$\n\n",
+        "![Hill](hill.png)\n\n",
+        "```mermaid\nflowchart LR\n  A[Read] --> B[Write]\n```\n",
+    );
+    let mut compiler = Compiler::default();
+    let document = compiler.compile(source, &fixtures());
+    assert_eq!(document.diagnostics().len(), 1);
+
+    let mut fonts = text();
+    let viewport = Rect::new(0., 0., 520., 680.);
+    let mut original_art = Vec::new();
+    for palette in [LinearPalette::light(), LinearPalette::dark()] {
+        let layout = document
+            .layout_with_palette(&mut fonts, viewport.size().width(), palette)
+            .unwrap();
+        let draws = layout.primitives(&mut fonts, viewport, 0., 1.).unwrap();
+        for (radius, color) in [
+            (Metrics::RADIUS_SM, palette.container),
+            (Metrics::RADIUS_BASE, palette.container),
+            (Metrics::RADIUS_BASE, palette.error_bg),
+            (Metrics::BORDER_WIDTH, palette.error),
+        ] {
+            assert!(draws.iter().any(|draw| matches!(
+                draw,
+                Primitive::Fill(_, radii, Brush::Solid(fill))
+                    if *radii == CornerRadii::uniform(radius) && *fill == color
+            )));
+        }
+        let formula_colors: Vec<_> = draws
+            .iter()
+            .filter_map(|draw| match draw {
+                Primitive::Glyph(glyph) if super::math::is_fixture_font(&glyph.font) => {
+                    Some(glyph.color)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(formula_colors.contains(&palette.text_primary));
+        assert!(formula_colors.contains(&Color::from_rgba8(255, 0, 0, 255)));
+
+        let art: Vec<_> = draws
+            .iter()
+            .filter_map(|draw| match draw {
+                Primitive::Image(_, image) if image.width() > 70 && image.height() > 50 => {
+                    Some(image.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(art.len(), 2);
+        if original_art.is_empty() {
+            original_art = art;
+        } else {
+            assert_eq!(art, original_art);
+        }
+    }
+    assert_eq!(compiler.stats().parses, 1);
 }

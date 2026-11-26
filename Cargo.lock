@@ -3469,6 +3469,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "widget-gallery"
+version = "0.0.0"
+dependencies = [
+ "oxiview-app",
+ "oxiview-base",
+ "oxiview-core",
+ "oxiview-platform",
+ "oxiview-platform-macos",
+ "oxiview-render-cpu",
+ "oxiview-style",
+ "oxiview-widgets",
+ "png",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

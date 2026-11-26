@@ -7,8 +7,8 @@ use crate::{
 use oxiview_base::Point;
 use oxiview_core::{Application, FrameKind, FrameTiming, NodeId, Scheduler, TextSystem};
 use oxiview_platform::{
-    KeyCode, KeyModifiers, LogicalKey, PhysicalSize, PointerButton, WindowEvent, WindowWake,
-    WindowWaker,
+    KeyCode, KeyModifiers, LogicalKey, PhysicalSize, PointerButton, SystemAppearance,
+    SystemPreferences, WindowEvent, WindowWake, WindowWaker,
 };
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
@@ -217,4 +217,106 @@ fn live_log_viewer_at_three_scales() -> Result<()> {
     } else {
         Err(failures.join("\n").into())
     }
+}
+
+#[test]
+fn appearance_changes_repaint_the_retained_log_selection_and_severity() -> Result<()> {
+    use oxiview_style::linear::LinearPalette;
+
+    let mut f = Fixture::new(1.)?;
+    f.app.initialize_preferences(SystemPreferences {
+        appearance: Some(SystemAppearance::Dark),
+        ..Default::default()
+    })?;
+    let key = 6;
+    let row = f
+        .app
+        .list
+        .row_node(key)
+        .ok_or("sample row 6 is not mounted")?;
+    f.click(row)?;
+    assert_eq!(f.app.active_key(), Some(key));
+    assert_eq!(
+        f.app.tree.style(row)?.background,
+        LinearPalette::dark().accent_container
+    );
+    let body = f.app.ui.detail.get()?;
+    assert_eq!(
+        f.app.tree.style(body)?.background,
+        LinearPalette::dark().elevated
+    );
+
+    if let Some(path) = std::env::var_os("OXIVIEW_EXAMPLE_COMPARISONS") {
+        f.image()?
+            .write_png(&Path::new(&path).join("log-viewer-list-dark.png"))?;
+    }
+    f.dispatch(WindowEvent::PreferencesChanged {
+        preferences: SystemPreferences {
+            appearance: Some(SystemAppearance::Light),
+            ..Default::default()
+        },
+    })?;
+    assert_eq!(f.app.active_key(), Some(key));
+    assert_eq!(f.app.list.row_node(key), Some(row));
+    assert_eq!(
+        f.app.tree.style(row)?.background,
+        LinearPalette::light().accent_container
+    );
+
+    f.click(f.app.ui.mode.node(1).ok_or("Table control missing")?)?;
+    let mut level = None;
+    for row in 1..=12 {
+        let cell = CellKey {
+            row,
+            column: Column::Level as u64,
+        };
+        if let Some(node) = f.app.table.cell_node(cell)
+            && let Some(record) = f
+                .app
+                .book
+                .index_of(row)
+                .and_then(|index| f.app.book.record_at(index))
+            && record.severity == crate::model::Severity::Warn
+        {
+            level = Some((cell, node));
+            break;
+        }
+    }
+    let (cell, node) = level.ok_or("no warning cell is mounted")?;
+    f.click(node)?;
+    f.key(KeyCode::ArrowRight, true)?;
+    let selected = f.app.table.selection();
+    let text = *f
+        .app
+        .tree
+        .children(node)?
+        .first()
+        .ok_or("no severity text")?;
+    for (appearance, palette) in [
+        (SystemAppearance::Light, LinearPalette::light()),
+        (SystemAppearance::Dark, LinearPalette::dark()),
+    ] {
+        f.dispatch(WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                appearance: Some(appearance),
+                ..Default::default()
+            },
+        })?;
+        assert_eq!(f.app.table.cell_node(cell), Some(node));
+        assert_eq!(f.app.table.selection(), selected);
+        assert_eq!(f.app.tree.style(node)?.background, palette.accent_container);
+        assert_eq!(f.app.tree.style(body)?.background, palette.elevated);
+        let severity = f.app.tree.rich_text_source(text)?;
+        assert_eq!(severity.spans()[0].style.color, Some(palette.warning_text));
+
+        if let Some(path) = std::env::var_os("OXIVIEW_EXAMPLE_COMPARISONS") {
+            let name = if appearance == SystemAppearance::Dark {
+                "log-viewer-table-dark.png"
+            } else {
+                "log-viewer-table-light.png"
+            };
+            f.image()?.write_png(&Path::new(&path).join(name))?;
+        }
+    }
+    Ok(())
 }

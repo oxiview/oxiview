@@ -1,13 +1,16 @@
 use oxiview_base::{Color, Size};
+use oxiview_style::linear::{LinearMetrics as Metrics, LinearPalette, TypeRole};
 use oxiview_text::{
-    Error, RichText, TextAlign, TextLayout, TextSpan, TextSpanStyle, TextStyle, TextSystem,
+    Error, RichText, TextAlign, TextLayout, TextShaping, TextSpan, TextSpanStyle, TextStyle,
+    TextSystem,
 };
 use std::{ops::Range, sync::Arc};
 use unicode_bidi::{BidiInfo, ParagraphInfo};
 use unicode_linebreak::linebreaks;
 
-use super::{Paint, error_color};
+use super::{Paint, shaping};
 use crate::preview::{Diagnostic, Graphic, Inline, InlineKind, Marks};
+use crate::view::typography;
 
 pub(super) struct Paragraph {
     pub(super) lines: Vec<Line>,
@@ -21,6 +24,7 @@ pub(super) struct Line {
     pub(super) baseline: f64,
 }
 
+#[derive(Clone)]
 pub(super) struct Piece {
     pub(super) paint: Paint,
     pub(super) size: Size,
@@ -33,6 +37,22 @@ impl Piece {
             size: layout.size(),
             baseline: layout.first_baseline().unwrap_or(0.0),
             paint: Paint::Text(layout),
+        }
+    }
+
+    fn code(layout: TextLayout, background: Color, horizontal_padding: f64) -> Self {
+        let size = layout.size();
+        Self {
+            size: Size::new(
+                size.width() + horizontal_padding * 2.0,
+                size.height() + Metrics::SPACE_1,
+            ),
+            baseline: layout.first_baseline().unwrap_or(0.0) + Metrics::SPACE_1 * 0.5,
+            paint: Paint::Code {
+                layout,
+                background,
+                horizontal_padding,
+            },
         }
     }
 
@@ -59,14 +79,21 @@ pub(super) fn paragraph(
     input: &[Inline],
     diagnostics: &[Diagnostic],
     style: &TextStyle,
+    shaping: TextShaping,
+    palette: LinearPalette,
     width: f64,
 ) -> Result<Paragraph, Error> {
-    let flow = Flow::new(input, diagnostics);
+    let mut flow = Flow {
+        shaping,
+        ..Flow::default()
+    };
+    flow.append(text, input, diagnostics, palette, width)?;
     let lines = if flow.objects.is_empty() {
         // Keep native shaping, bidi, wrapping, and decorations together for
         // ordinary paragraphs, including the CommonMark hard-break case.
         let rich = RichText::new(flow.text, flow.styles)?;
-        let piece = Piece::text(text.layout_rich(&rich, style, Some(width))?);
+        let piece =
+            Piece::text(text.layout_rich_with_shaping(&rich, style, shaping, Some(width))?);
         vec![Line {
             offset: 0.0,
             height: piece.size.height(),
@@ -85,36 +112,76 @@ struct Flow {
     text: String,
     styles: Vec<TextSpan>,
     objects: Vec<Object>,
+    shaping: TextShaping,
 }
 
 struct Object {
     range: Range<usize>,
-    graphic: Arc<Graphic>,
-    math: bool,
+    content: ObjectContent,
+}
+
+enum ObjectContent {
+    Graphic { graphic: Arc<Graphic>, math: bool },
+    Code(Piece),
 }
 
 impl Flow {
-    fn new(input: &[Inline], diagnostics: &[Diagnostic]) -> Self {
-        let mut flow = Self::default();
+    fn append(
+        &mut self,
+        system: &mut TextSystem,
+        input: &[Inline],
+        diagnostics: &[Diagnostic],
+        palette: LinearPalette,
+        width: f64,
+    ) -> Result<(), Error> {
         for run in input {
             match &run.kind {
+                InlineKind::Text(text) if run.marks.code && !text.is_empty() => {
+                    let role = TypeRole::CodeSm;
+                    let x_pad = (width * 0.12).min(Metrics::SPACE_1);
+                    let rich = RichText::new(
+                        text.as_str(),
+                        vec![TextSpan {
+                            range: 0..text.len(),
+                            style: style_for_marks(run.marks, palette),
+                        }],
+                    )?;
+                    let style = typography(role, palette.text_primary);
+                    let layout = system.layout_rich_with_shaping(
+                        &rich,
+                        &style,
+                        shaping(role),
+                        Some((width - x_pad * 2.0).max(1.0)),
+                    )?;
+                    self.push_object(ObjectContent::Code(Piece::code(
+                        layout,
+                        palette.container,
+                        x_pad,
+                    )));
+                }
                 InlineKind::Text(text) => {
-                    flow.push_text(text, style_for_marks(run.marks));
+                    self.push_text(text, style_for_marks(run.marks, palette));
                 }
                 InlineKind::Diagnostic { index, .. } => {
                     let style = TextSpanStyle {
-                        color: Some(error_color()),
+                        color: Some(palette.error),
                         ..TextSpanStyle::default()
                     };
                     if let Some(diagnostic) = diagnostics.get(*index) {
-                        flow.push_text(&format!("‹{diagnostic}›"), style);
+                        self.push_text(&format!("‹Preview error: {diagnostic}›"), style);
                     }
                 }
-                InlineKind::Graphic { graphic, math } => flow.push_object(graphic, *math),
-                InlineKind::DisplayMath(graphic) => flow.push_object(graphic, true),
+                InlineKind::Graphic { graphic, math } => self.push_object(ObjectContent::Graphic {
+                    graphic: graphic.clone(),
+                    math: *math,
+                }),
+                InlineKind::DisplayMath(graphic) => self.push_object(ObjectContent::Graphic {
+                    graphic: graphic.clone(),
+                    math: true,
+                }),
             }
         }
-        flow
+        Ok(())
     }
 
     fn push_text(&mut self, text: &str, style: TextSpanStyle) {
@@ -135,13 +202,12 @@ impl Flow {
         }
     }
 
-    fn push_object(&mut self, graphic: &Arc<Graphic>, math: bool) {
+    fn push_object(&mut self, content: ObjectContent) {
         let start = self.text.len();
         self.text.push('\u{fffc}');
         self.objects.push(Object {
             range: start..self.text.len(),
-            graphic: graphic.clone(),
-            math,
+            content,
         });
     }
 
@@ -313,8 +379,14 @@ impl Flow {
                     width,
                 )?);
             }
-            let em = if object.math { style.font_size } else { 1.0 };
-            pieces.push(Piece::graphic(object.graphic.clone(), em, width));
+            let piece = match &object.content {
+                ObjectContent::Graphic { graphic, math } => {
+                    let em = if *math { style.font_size } else { 1.0 };
+                    Piece::graphic(graphic.clone(), em, width)
+                }
+                ObjectContent::Code(piece) => piece.clone(),
+            };
+            pieces.push(piece);
             cursor = object.range.end;
         }
         if cursor < range.end {
@@ -376,7 +448,7 @@ impl Flow {
         append(&mut value, &self.text[cursor..range.end]);
 
         let rich = RichText::new(value, spans)?;
-        let layout = text.layout_rich(&rich, style, None)?;
+        let layout = text.layout_rich_with_shaping(&rich, style, self.shaping, None)?;
         let layout = if direction.is_some() && layout.size().width() > width {
             layout.rewrap(Some(width))?
         } else {
@@ -394,18 +466,10 @@ impl Flow {
     }
 }
 
-fn style_for_marks(marks: Marks) -> TextSpanStyle {
-    let color = if marks.link {
-        Some(Color::from_rgba8(27, 91, 140, 255))
-    } else if marks.code {
-        Some(Color::from_rgba8(127, 57, 60, 255))
-    } else {
-        None
-    };
+fn style_for_marks(marks: Marks, palette: LinearPalette) -> TextSpanStyle {
     TextSpanStyle {
-        family: marks.code.then(|| "monospace".into()),
         weight: marks.strong.then_some(700),
-        color,
+        color: marks.link.then_some(palette.accent_hover),
         italic: marks.italic,
         underline: marks.link,
         strikethrough: marks.strike,

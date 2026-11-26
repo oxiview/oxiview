@@ -133,6 +133,7 @@ struct Placement {
     translation: Point,
     complex: bool,
     hybrid: bool,
+    foreground: Option<Color>,
 }
 
 impl TextSystem {
@@ -161,7 +162,7 @@ impl TextSystem {
         origin: Point,
         local_to_device: Affine,
     ) -> Result<Vec<GlyphDraw>, Error> {
-        self.glyph_draws_for(layout, origin, local_to_device, layout.layout.lines())
+        self.glyph_draws_for(layout, origin, local_to_device, layout.layout.lines(), None)
     }
 
     pub(super) fn glyph_draws_in_lines(
@@ -170,9 +171,10 @@ impl TextSystem {
         origin: Point,
         local_to_device: Affine,
         lines: Range<usize>,
+        foreground: Option<Color>,
     ) -> Result<Vec<GlyphDraw>, Error> {
         let selected = layout.layout.lines().skip(lines.start).take(lines.len());
-        self.glyph_draws_for(layout, origin, local_to_device, selected)
+        self.glyph_draws_for(layout, origin, local_to_device, selected, foreground)
     }
 
     fn glyph_draws_for<'a>(
@@ -181,6 +183,7 @@ impl TextSystem {
         origin: Point,
         local_to_device: Affine,
         lines: impl Iterator<Item = Line<'a, TextBrush>>,
+        foreground: Option<Color>,
     ) -> Result<Vec<GlyphDraw>, Error> {
         let [a, b, c, d, x, y] = local_to_device.coefficients();
         if ![a, b, c, d, x, y].into_iter().all(f64::is_finite) {
@@ -201,6 +204,7 @@ impl TextSystem {
                 },
                 complex,
                 hybrid: true,
+                foreground,
             },
             lines,
         )
@@ -228,6 +232,7 @@ impl TextSystem {
                 translation: Point::default(),
                 complex: false,
                 hybrid: false,
+                foreground: None,
             },
             layout.layout.lines(),
         )?;
@@ -252,6 +257,7 @@ impl TextSystem {
             translation,
             complex,
             hybrid,
+            foreground,
         } = placement;
         if ![
             origin.x(),
@@ -281,7 +287,7 @@ impl TextSystem {
                 if !hybrid && display_size > MAX_RASTER_SIZE {
                     return Err(Error::RasterLimit);
                 }
-                let color = glyph_run.style().brush.0;
+                let color = foreground.unwrap_or(glyph_run.style().brush.0);
                 let srgb = color.to_srgb();
                 let rgba = srgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let variations: Arc<[i16]> = run

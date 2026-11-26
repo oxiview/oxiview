@@ -3,8 +3,8 @@
 use super::*;
 use oxiview_base::Color;
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, TextEditingCommand, WindowEvent};
-use oxiview_scene::{Brush, Clip, NodeKind, Primitive};
-use oxiview_style::{Length, Position, Style};
+use oxiview_scene::{Brush, Clip, EncodedNode, NodeKind, Primitive};
+use oxiview_style::{AppearanceMode, Length, Position, Style, Theme};
 
 fn fixture() -> (Rc<RefCell<TextSystem>>, TextStyle) {
     let mut system = TextSystem::without_system_fonts();
@@ -87,6 +87,91 @@ fn native(state: &EditorWindowState, sequence: u64, edit: TextInputEdit) -> Text
         edit,
         timestamp: Duration::from_millis(sequence),
     }
+}
+
+#[test]
+fn preedit_owns_enter_and_escape_before_window_shortcuts() {
+    use crate::{Action, KeyBinding, KeyChord, Keymap};
+    let (fonts, style) = fixture();
+    let mut tree = UiTree::new().unwrap();
+    let editor = Editable::new("", EditMode::SingleLine);
+    let root = tree.root();
+    let field = tree
+        .mount(root, editable_text(fonts, editor.clone(), style))
+        .unwrap();
+    let invoked = Rc::new(Cell::new(0));
+    let keys = [
+        (KeyCode::Enter, "form.submit"),
+        (KeyCode::Escape, "dialog.close"),
+    ];
+    for (_, action) in keys {
+        let count = invoked.clone();
+        tree.register_action(root, Action::new(action, action), move |_, _, _| {
+            count.set(count.get() + 1)
+        })
+        .unwrap();
+    }
+    tree.set_keymap(
+        root,
+        Keymap::new(keys.map(|(code, action)| {
+            KeyBinding::new(
+                action,
+                [KeyChord::logical(
+                    LogicalKey::Named(code),
+                    KeyModifiers::default(),
+                )],
+            )
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    tree.focus(field).unwrap();
+    let mut sequence = 0;
+    for (code, edit) in [
+        (KeyCode::Escape, TextInputEdit::Cancel),
+        (
+            KeyCode::Enter,
+            TextInputEdit::Commit {
+                range: 0..3,
+                text: "是".into(),
+                kind: TextCommitKind::Composition,
+            },
+        ),
+    ] {
+        let initial = snapshot(&mut tree);
+        sequence += 1;
+        let mark = native(
+            &initial,
+            sequence,
+            TextInputEdit::SetMarked {
+                range: 0..0,
+                text: "shi".into(),
+                selection: 3..3,
+            },
+        );
+        assert!(tree.apply_text_input_event(mark, viewport()).unwrap());
+        let marked = snapshot(&mut tree);
+        assert!(key(&mut tree, code, KeyModifiers::default()));
+        assert_eq!(invoked.get(), 0);
+        let waits_for_candidate = code == KeyCode::Enter;
+        assert_eq!(snapshot(&mut tree).marked.is_some(), waits_for_candidate);
+        sequence += 1;
+        let result = tree.apply_text_input_event(native(&marked, sequence, edit), viewport());
+        if waits_for_candidate {
+            assert!(result.unwrap());
+        } else {
+            assert!(matches!(
+                result,
+                Err(EditorInputError::Edit(EditError::StaleInput))
+            ));
+        }
+        assert!(snapshot(&mut tree).marked.is_none());
+    }
+    assert_eq!(editor.editor().borrow().source(), "是");
+    for (code, _) in keys {
+        assert!(key(&mut tree, code, KeyModifiers::default()));
+    }
+    assert_eq!(invoked.get(), 2);
 }
 
 #[test]
@@ -452,6 +537,92 @@ fn retained_paint_and_window_queries_share_the_clipped_viewport_and_caret() {
     }
     tree.remove(id).unwrap();
     assert_eq!(control.node(), None);
+}
+
+#[test]
+fn linear_editor_recolors_existing_glyphs_selection_and_caret_with_live_preedit() {
+    let (fonts, style) = fixture();
+    let mut tree = UiTree::new().unwrap();
+    tree.set_theme_fallback(
+        Theme::from_linear_toml("version = 1\n[rules.text-field]\ntext_color = '@text_primary'")
+            .unwrap(),
+    )
+    .unwrap();
+    let control = Editable::new("edit me", EditMode::SingleLine);
+    let model = control.editor();
+    model
+        .borrow_mut()
+        .set_selection(Selection::new(0, 4))
+        .unwrap();
+    let id = tree
+        .mount(
+            tree.root(),
+            editable_text(fonts, control, style)
+                .theme_type("text-field")
+                .style(field(24.0, 34.0, 192.0, 36.0)),
+        )
+        .unwrap();
+    tree.focus(id).unwrap();
+    let draws = |tree: &mut UiTree| {
+        let painted = tree.paint(viewport(), 5.0).unwrap();
+        painted.scene.encode(painted.root).unwrap().nodes
+    };
+    let light = LinearPalette::light();
+    let dark = LinearPalette::dark();
+    let has_glyph = |draws: &[EncodedNode], expected| {
+        draws.iter().any(|node| matches!(node,
+        EncodedNode::Draw { primitive: Primitive::Glyph(glyph), .. } if glyph.color == expected
+    ))
+    };
+    let has_selection = |draws: &[EncodedNode], expected| {
+        draws.iter().any(|node| {
+            matches!(node,
+                EncodedNode::Draw { primitive: Primitive::Fill(_, _, Brush::Solid(color)), .. }
+                if *color == expected
+            )
+        })
+    };
+    let selected = draws(&mut tree);
+    assert!(has_glyph(&selected, light.text_primary));
+    assert!(has_selection(&selected, light.accent_container));
+    assert!(tree.set_appearance_mode(AppearanceMode::Dark).unwrap());
+    let selected = draws(&mut tree);
+    assert!(has_glyph(&selected, dark.text_primary));
+    assert!(has_selection(&selected, dark.accent_container));
+
+    let initial = snapshot(&mut tree);
+    let mark = native(
+        &initial,
+        1,
+        TextInputEdit::SetMarked {
+            range: 0..4,
+            text: "shi".into(),
+            selection: 3..3,
+        },
+    );
+    assert!(tree.apply_text_input_event(mark, viewport()).unwrap());
+    let preedit = snapshot(&mut tree);
+    let assert_preedit = |draws: &[EncodedNode], palette: LinearPalette| {
+        assert!(has_glyph(draws, palette.text_primary));
+        assert!(draws.iter().any(|node| matches!(node,
+            EncodedNode::Draw { primitive: Primitive::Fill(rect, _, Brush::Solid(color)), .. }
+            if *rect == preedit.caret && *color == palette.text_primary
+        )));
+        assert!(draws.iter().any(|node| matches!(node,
+            EncodedNode::Draw { primitive: Primitive::Fill(rect, _, Brush::Solid(color)), .. }
+            if rect.size().height() == 2.0 && *color == palette.accent
+        )));
+    };
+    assert_preedit(&draws(&mut tree), dark);
+    let before = tree.diagnostics();
+    assert!(tree.set_appearance_mode(AppearanceMode::Light).unwrap());
+    assert_preedit(&draws(&mut tree), light);
+    let live = snapshot(&mut tree);
+    assert_eq!(live.caret, preedit.caret);
+    assert_eq!(live.marked, Some(0..3));
+    assert_eq!(live.session, initial.session);
+    assert_eq!(tree.diagnostics().layout_passes, before.layout_passes);
+    assert_eq!(tree.diagnostics().scene_builds, before.scene_builds);
 }
 
 fn walk(painted: &crate::PaintedScene) -> Vec<oxiview_scene::NodeId> {

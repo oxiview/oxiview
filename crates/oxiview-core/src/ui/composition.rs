@@ -11,24 +11,40 @@ pub(super) struct Composite {
 pub(super) struct Overrides {
     explicit: Option<Composite>,
     animated: Option<Composite>,
+    repeating: Option<Affine>,
+}
+
+impl Overrides {
+    fn is_empty(&self) -> bool {
+        self.explicit.is_none() && self.animated.is_none() && self.repeating.is_none()
+    }
 }
 
 impl Node {
-    fn composite_override(&self) -> Option<&Composite> {
+    pub(super) fn composite_override(&self) -> Option<&Composite> {
         let overrides = self.composite_overrides.as_deref()?;
         overrides.explicit.as_ref().or(overrides.animated.as_ref())
     }
 
     pub(super) fn composite(&self) -> Composite {
-        self.composite_override().copied().unwrap_or(Composite {
+        let mut composite = self.composite_override().copied().unwrap_or(Composite {
             transform: self.style.transform,
             opacity: self.style.opacity,
-        })
+        });
+        if let Some(rotation) = self.repeating_transform()
+            && rotation != Affine::IDENTITY
+        {
+            let transform = rotation.then(composite.transform);
+            // An extreme finite pivot or base transform can overflow the product.
+            if transform.coefficients().into_iter().all(f64::is_finite) {
+                composite.transform = transform;
+            }
+        }
+        composite
     }
 
-    pub(super) fn composite_transform(&self) -> &Affine {
-        self.composite_override()
-            .map_or(&self.style.transform, |sample| &sample.transform)
+    fn repeating_transform(&self) -> Option<Affine> {
+        self.composite_overrides.as_ref()?.repeating
     }
 
     pub(super) fn is_composited(&self) -> bool {
@@ -37,7 +53,7 @@ impl Node {
             .map_or((&self.style.transform, self.style.opacity), |sample| {
                 (&sample.transform, sample.opacity)
             });
-        opacity < 1.0 || transform != &Affine::IDENTITY
+        opacity < 1.0 || transform != &Affine::IDENTITY || self.repeating_transform().is_some()
     }
 }
 
@@ -90,7 +106,7 @@ impl UiTree {
             *slot(overrides) = Some(Composite { transform, opacity });
         } else if let Some(overrides) = &mut node.composite_overrides {
             *slot(overrides) = None;
-            if overrides.explicit.is_none() && overrides.animated.is_none() {
+            if overrides.is_empty() {
                 node.composite_overrides = None;
             }
         }
@@ -98,6 +114,34 @@ impl UiTree {
             self.dirty_composite(id);
         }
         Ok(())
+    }
+
+    pub(super) fn set_repeating_transform(
+        &mut self,
+        id: NodeId,
+        transform: Option<Affine>,
+    ) -> Result<bool, UiError> {
+        let node = self.node_mut(id)?;
+        if node.repeating_transform() == transform {
+            return Ok(false);
+        }
+        let previous = node.composite();
+        let was_composited = node.is_composited();
+        if let Some(transform) = transform {
+            node.composite_overrides
+                .get_or_insert_with(Default::default)
+                .repeating = Some(transform);
+        } else if let Some(overrides) = &mut node.composite_overrides {
+            overrides.repeating = None;
+            if overrides.is_empty() {
+                node.composite_overrides = None;
+            }
+        }
+        let changed = node.composite() != previous || node.is_composited() != was_composited;
+        if changed {
+            self.dirty_composite(id);
+        }
+        Ok(changed)
     }
 }
 

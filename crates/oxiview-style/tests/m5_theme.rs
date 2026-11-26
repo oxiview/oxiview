@@ -1,7 +1,83 @@
 //! Versioned theme validation and typed rule resolution.
 
 use oxiview_base::{Color, CornerRadii};
+use oxiview_style::linear::LinearPalette;
 use oxiview_style::{Edges, FocusRing, InteractionState, Length, Theme, ThemeEnvironment};
+
+#[test]
+fn linear_seeds_supply_both_palettes_and_allow_application_tokens()
+-> Result<(), oxiview_style::ThemeError> {
+    let source = r##"
+        version = 1
+        [tokens.colors]
+        text_primary = "#18293A"
+        accent = "#112233"
+        custom = "#ABCDEF"
+        [dark.colors]
+        accent = "#445566"
+        [high_contrast.colors]
+        border_subtle = "#778899"
+        [rules.panel]
+        background = "@canvas"
+        border_color = "@border_subtle"
+        text_color = "@text_primary"
+        [rules.panel.focused]
+        focus_ring = { color = "@accent", width = 2, offset = -2 }
+        [rules.label]
+        text_color = "@custom"
+    "##;
+    let theme = Theme::from_linear_toml(source)?;
+    assert_eq!(
+        theme,
+        Theme::from_toml(&source.replacen("version = 1", "version = 1\npalette = 'linear'", 1))?
+    );
+    let state = InteractionState {
+        focused: true,
+        ..InteractionState::default()
+    };
+    for dark in [false, true] {
+        let environment = ThemeEnvironment {
+            dark,
+            ..Default::default()
+        };
+        let palette = LinearPalette::for_dark(dark);
+        let (style, offset) = theme.resolve_with_focus_offset("panel", state, environment);
+        assert_eq!(style.background, Some(palette.canvas));
+        assert_eq!(style.border_color, Some(palette.border_subtle));
+        assert_eq!(
+            style.text_color,
+            Some(Color::from_rgba8(0x18, 0x29, 0x3a, 255))
+        );
+        let [red, green, blue] = if dark {
+            [0x44, 0x55, 0x66]
+        } else {
+            [0x11, 0x22, 0x33]
+        };
+        assert_eq!(
+            style.focus_ring.map(|ring| ring.color),
+            Some(Color::from_rgba8(red, green, blue, 255))
+        );
+        assert_eq!(offset, -2.0);
+        assert_eq!(
+            theme.resolve("label", state, environment).text_color,
+            Some(Color::from_rgba8(0xab, 0xcd, 0xef, 255)),
+        );
+        let contrast = ThemeEnvironment {
+            increased_contrast: true,
+            ..environment
+        };
+        assert_eq!(
+            theme.resolve("panel", state, contrast).border_color,
+            Some(Color::from_rgba8(0x77, 0x88, 0x99, 255))
+        );
+    }
+    let dark = LinearPalette::dark();
+    assert_eq!(dark.canvas, Color::from_rgba8(8, 9, 11, 255));
+    assert_eq!(dark.base, Color::from_rgba8(11, 12, 14, 255));
+    assert_eq!(dark.elevated, Color::from_rgba8(16, 17, 20, 255));
+    assert!(Theme::from_toml(source).is_err());
+    Ok(())
+}
 
 #[test]
 fn resolves_typed_palette_and_state_layers() -> Result<(), oxiview_style::ThemeError> {
@@ -103,6 +179,7 @@ fn validation_reports_the_offending_key_even_in_inactive_rules_and_palettes() {
     for (source, key) in [
         ("version = 2", "version"),
         ("version = 1\nmisspelling = true", "misspelling"),
+        ("version = 1\npalette = 'unknown'", "palette"),
         (
             "version = 1\n[tokens.spacing]\nsize = -1",
             "tokens.spacing.size",
@@ -134,6 +211,10 @@ fn validation_reports_the_offending_key_even_in_inactive_rules_and_palettes() {
         (
             "version = 1\n[rules.button.focused]\nfocus_ring = { color = '#ffffff' }",
             "rules.button.focused.focus_ring.width",
+        ),
+        (
+            "version = 1\n[rules.button.focused]\nfocus_ring = { color = '#ffffff', width = 2, offset = inf }",
+            "rules.button.focused.focus_ring.offset",
         ),
     ] {
         assert_eq!(

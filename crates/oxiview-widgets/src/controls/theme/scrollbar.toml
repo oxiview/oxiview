@@ -1,0 +1,14 @@
+
+[rules.scrollbar]
+background = "@base"
+border_radii = 6
+[rules.scrollbar.hovered]
+background = "@container"
+[rules.scrollbar.focused]
+focus_ring = { color = "@focus_ring", width = 2 }
+[rules.scrollbar.disabled]
+opacity = 0.48
+
+[rules.scrollbar-thumb]
+background = "@border_strong"
+border_radii = 4

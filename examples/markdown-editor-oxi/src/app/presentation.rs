@@ -1,6 +1,8 @@
 //! Window chrome, caret deadlines and the platform's focused input view.
 
 use super::*;
+use crate::commands::EMPTY_QUERY_NOTICE;
+use oxiview_core::NodeSemantics;
 
 #[derive(Default)]
 pub(super) struct Presentation {
@@ -53,6 +55,28 @@ impl EditorApp {
         commands_ran: bool,
     ) -> Result<(), Error> {
         let file_changed = self.poll_files()?;
+        if self.query_error
+            && (!self.find_open || !self.ui.query.editor().borrow().source().is_empty())
+        {
+            self.set_find_error(false)?;
+            if self.notice == EMPTY_QUERY_NOTICE {
+                self.notice = "Ready".into();
+            }
+            scheduler.invalidate();
+        }
+        for field in [&self.ui.query, &self.ui.replacement] {
+            if let Some(id) = field.node() {
+                let model = field.editor();
+                let editor = model.borrow();
+                if let Some(semantics) = self.tree.semantics(id)?
+                    && semantics.value != editor.source()
+                {
+                    let mut semantics = semantics.clone();
+                    semantics.value = editor.source().into();
+                    self.tree.set_semantics(id, Some(semantics))?;
+                }
+            }
+        }
         let labels_changed = self.update_labels(waker, scheduler)?;
         // Dispatch already drained the tree's queues. Only settle again if an
         // application change followed it.
@@ -65,6 +89,27 @@ impl EditorApp {
             scheduler.invalidate();
         }
         self.update_caret(scheduler)
+    }
+
+    pub(super) fn set_find_error(&mut self, invalid: bool) -> Result<(), Error> {
+        if self.query_error == invalid {
+            return Ok(());
+        }
+        let node = self
+            .ui
+            .query
+            .node()
+            .ok_or_else(|| error("Find field did not mount"))?;
+        let role = if invalid {
+            view::INVALID_FIND_FIELD
+        } else {
+            view::FIND_FIELD
+        };
+        self.tree.set_theme_type(node, role)?;
+        self.tree
+            .set_visible(self.ui.slots.find_error.get()?, invalid)?;
+        self.query_error = invalid;
+        Ok(())
     }
 
     fn update_labels(
@@ -118,15 +163,41 @@ impl EditorApp {
             changed = true;
         }
         let issues = self.preview.diagnostics();
-        if self.presentation.notice != self.notice || self.presentation.issues != issues {
-            self.presentation.notice.clone_from(&self.notice);
+        let notice = if self.query_error && self.notice == EMPTY_QUERY_NOTICE {
+            ""
+        } else {
+            self.notice.as_str()
+        };
+        if self.presentation.notice != notice || self.presentation.issues != issues {
+            self.presentation.notice = notice.into();
             self.presentation.issues = issues;
             let message = if issues == 0 {
-                self.notice.clone()
+                notice.into()
             } else {
-                format!("{}   ·   {issues} preview issue(s)", self.notice)
+                let noun = if issues == 1 { "issue" } else { "issues" };
+                let issue = format!("{issues} preview {noun}");
+                if notice.is_empty() {
+                    issue
+                } else {
+                    format!("{notice}   ·   {issue}")
+                }
             };
-            self.tree.set_text(self.ui.slots.status.get()?, message)?;
+            let status = self.ui.slots.status.get()?;
+            self.tree.set_text(status, message.clone())?;
+            self.tree.set_semantics(
+                status,
+                Some(NodeSemantics {
+                    role: "status".into(),
+                    label: message,
+                    ..NodeSemantics::default()
+                }),
+            )?;
+            let role = if issues > 0 || notice == EMPTY_QUERY_NOTICE {
+                "error-label"
+            } else {
+                "secondary-text"
+            };
+            self.tree.set_theme_type(status, role)?;
             changed = true;
         }
         Ok(changed)

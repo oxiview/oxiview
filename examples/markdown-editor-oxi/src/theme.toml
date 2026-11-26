@@ -1,0 +1,115 @@
+version = 1
+palette = "linear"
+
+[rules.canvas]
+background = "@canvas"
+
+[rules.chrome]
+background = "@base"
+
+[rules.divider]
+background = "@border_subtle"
+
+[rules.document-pane]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.primary-text]
+text_color = "@text_primary"
+
+[rules.secondary-text]
+text_color = "@text_secondary"
+
+[rules.on-accent]
+text_color = "@on_accent"
+
+[rules.source-editor]
+text_color = "@text_primary"
+
+[rules.source-editor.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+
+[rules.text-field]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+text_color = "@text_primary"
+
+[rules.text-field.hovered]
+border_color = "@border_strong"
+
+[rules.text-field.focused]
+border_color = "@focus_ring"
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+
+[rules.text-field.disabled]
+opacity = 0.48
+text_color = "@text_muted"
+
+[rules.text-field-error]
+background = "@elevated"
+border_color = "@error"
+border_radii = 6
+text_color = "@text_primary"
+
+[rules.text-field-error.focused]
+focus_ring = { color = "@error", width = 2, offset = 2 }
+
+[rules.text-field-error.disabled]
+opacity = 0.48
+text_color = "@text_muted"
+
+[rules.button]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+
+[rules.button.hovered]
+background = "@container"
+border_color = "@border_strong"
+
+[rules.button.pressed]
+background = "@container_high"
+
+[rules.button.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+
+[rules.primary-button]
+background = "@accent"
+border_color = "@accent"
+border_radii = 6
+
+[rules.primary-button.hovered]
+background = "@accent_readable_hover"
+border_color = "@accent_hover"
+
+[rules.primary-button.pressed]
+border_color = "@text_secondary"
+
+[rules.primary-button.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+
+[rules.danger-button]
+background = "@elevated"
+border_color = "@error"
+border_radii = 6
+
+[rules.danger-button.hovered]
+background = "@error_bg"
+
+[rules.danger-button.pressed]
+background = "@container_high"
+
+[rules.danger-button.focused]
+focus_ring = { color = "@error", width = 2, offset = 2 }
+
+[rules.error-label]
+text_color = "@error"
+
+[rules.warning-bar]
+background = "@warning_bg"
+border_color = "@warning_border"
+
+[rules.warning-label]
+text_color = "@warning_text"

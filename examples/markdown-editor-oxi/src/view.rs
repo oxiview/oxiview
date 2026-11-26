@@ -1,14 +1,15 @@
 //! Persistent application shell, document panes and inline command bars.
 
-use crate::commands::{Command, Commands};
-use oxiview_base::{Color, CornerRadii};
+use crate::commands::{Command, Commands, EMPTY_QUERY_NOTICE};
+use oxiview_base::Color;
 use oxiview_core::{
     Action, Editable, FocusPolicy, NodeId, NodeSemantics, TextStyle, TextSystem, View,
-    editable_text, node, text,
+    editable_text, linear_text_style, node, text,
 };
 use oxiview_style::{
-    Alignment, ContentAlignment, Display, Edges, FlexDirection, FocusRing, LayoutStyle, Length,
-    Overflow, StateVariant, Style, StylePatch,
+    Alignment, ContentAlignment, Edges, FlexDirection, LayoutPatch, LayoutStyle, Length, Overflow,
+    Style, StylePatch,
+    linear::{LinearMetrics as Metrics, LinearPalette, TypeRole},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -36,6 +37,7 @@ pub(crate) struct Slots {
     pub(crate) position: Slot,
     pub(crate) preview: Slot,
     pub(crate) find: Slot,
+    pub(crate) find_error: Slot,
     pub(crate) guard: Slot,
 }
 
@@ -49,27 +51,28 @@ pub(crate) struct Ui {
     pub(crate) commands: Commands,
 }
 
-const INK: u32 = 0x263831;
-const MUTED: u32 = 0x52665b;
-const PAPER: u32 = 0xf9faf5;
-const WHITE: u32 = 0xffffff;
-const LINE: u32 = 0xd8dfd5;
-const ACCENT: u32 = 0x265742;
-const FOCUS: u32 = 0x456db4;
-
-#[cfg(not(test))]
-pub(crate) const SANS_FAMILIES: &str = "Noto Sans, system-ui";
-#[cfg(test)]
-pub(crate) const SANS_FAMILIES: &str =
-    "Noto Sans, Noto Sans Arabic, Oxiview Editing Fixture, system-ui";
-
-fn color(rgb: u32) -> Color {
-    let [_, r, g, b] = rgb.to_be_bytes();
-    Color::from_rgba8(r, g, b, 255)
+/// Keeps headless shaping deterministic while preserving the production type metrics.
+pub(crate) fn typography(role: TypeRole, color: Color) -> TextStyle {
+    let style = linear_text_style(role, color);
+    #[cfg(test)]
+    let style = TextStyle {
+        family: Some(
+            if role.metrics().tabular_nums {
+                "Oxiview Code Fixture, Noto Sans, Noto Sans Arabic, Oxiview Editing Fixture"
+            } else {
+                "Noto Sans, Noto Sans Arabic, Oxiview Editing Fixture"
+            }
+            .into(),
+        ),
+        ..style
+    };
+    style
 }
+
 fn px(n: f64) -> Length {
     Length::Points(n)
 }
+
 fn padding(x: f64, y: f64) -> Edges<Length> {
     Edges {
         left: px(x),
@@ -78,72 +81,51 @@ fn padding(x: f64, y: f64) -> Edges<Length> {
         bottom: px(y),
     }
 }
-fn fill() -> LayoutStyle {
-    LayoutStyle {
-        flex_grow: 1.,
-        flex_basis: px(0.),
-        min_width: px(0.),
-        min_height: px(0.),
-        ..LayoutStyle::default()
+
+fn fill() -> LayoutPatch {
+    LayoutPatch {
+        flex_grow: Some(1.),
+        flex_basis: Some(px(0.)),
+        min_width: Some(px(0.)),
+        min_height: Some(px(0.)),
+        ..LayoutPatch::default()
     }
 }
-fn style(layout: LayoutStyle, bg: u32) -> Style {
-    Style {
-        layout,
-        background: color(bg),
-        border_color: color(LINE),
-        ..Style::default()
-    }
-}
-fn typeface(size: f64, weight: u16, ink: u32) -> TextStyle {
-    TextStyle {
-        font_size: size,
-        weight,
-        family: Some(SANS_FAMILIES.into()),
-        color: color(ink),
-        ..TextStyle::default()
-    }
-}
-fn label(ui: &Ui, value: &str, size: f64, weight: u16, ink: u32) -> View {
-    text(ui.text.clone(), value, typeface(size, weight, ink)).style(Style {
-        hit_test: false,
-        ..Style::default()
+
+fn label(ui: &Ui, value: &str, role: TypeRole, theme: &str) -> View {
+    text(
+        ui.text.clone(),
+        value,
+        typography(role, LinearPalette::light().text_primary),
+    )
+    .theme_type(theme)
+    .style_patch(StylePatch {
+        hit_test: Some(false),
+        ..StylePatch::default()
     })
 }
-fn focus_ring(ink: u32, width: f64) -> StylePatch {
-    StylePatch {
-        focus_ring: Some(FocusRing {
-            color: color(ink),
-            width,
-        }),
-        ..StylePatch::default()
-    }
-}
-fn button(ui: &Ui, cmd: Command, primary: bool) -> View {
+
+fn button(ui: &Ui, cmd: Command) -> View {
     let commands = ui.commands.clone();
-    let face = if primary { ACCENT } else { WHITE };
-    let mut surface = style(
-        LayoutStyle {
-            height: px(30.),
-            padding: padding(10., 0.),
-            border_width: 1.,
-            flex_shrink: 0.,
-            align_items: Alignment::Center,
-            justify_content: ContentAlignment::Center,
-            ..LayoutStyle::default()
-        },
-        face,
-    );
-    surface.border_radii = CornerRadii::uniform(6.);
-    if primary {
-        surface.border_color = color(ACCENT)
-    }
+    let (face, foreground) = match cmd {
+        Command::Save => ("primary-button", "on-accent"),
+        Command::Discard => ("danger-button", "primary-text"),
+        _ => ("button", "primary-text"),
+    };
     node()
-        .style(surface)
-        .style_variant(
-            StateVariant::Focused,
-            focus_ring(if primary { 0xb8d0fc } else { FOCUS }, 1.5),
-        )
+        .theme_type(face)
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                height: Some(px(Metrics::COMFORTABLE_CONTROL_MIN)),
+                padding: Some(padding(Metrics::SPACE_3, 0.)),
+                border_width: Some(Metrics::BORDER_WIDTH),
+                flex_shrink: Some(0.),
+                align_items: Some(Alignment::Center),
+                justify_content: Some(ContentAlignment::Center),
+                ..LayoutPatch::default()
+            },
+            ..StylePatch::default()
+        })
         .focusable(FocusPolicy::Tab)
         .semantics(NodeSemantics {
             label: cmd.label().into(),
@@ -154,138 +136,170 @@ fn button(ui: &Ui, cmd: Command, primary: bool) -> View {
             commands.push(cmd)
         })
         .activate_with(cmd.id())
-        .child(label(
-            ui,
-            cmd.label(),
-            13.,
-            600,
-            if primary { WHITE } else { INK },
-        ))
+        .child(label(ui, cmd.label(), TypeRole::LabelLg, foreground))
 }
 
-pub(super) fn shell_style() -> Style {
-    style(
-        LayoutStyle {
-            width: Length::Percent(1.),
-            height: Length::Percent(1.),
+pub(crate) fn root_style() -> Style {
+    Style {
+        layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
             ..Default::default()
         },
-        PAPER,
-    )
+        ..Default::default()
+    }
 }
-pub(super) fn horizontal() -> Style {
-    style(
-        LayoutStyle {
-            border_width: 1.,
-            column_gap: px(1.),
+
+pub(super) fn shell_patch() -> StylePatch {
+    StylePatch {
+        layout: LayoutPatch {
+            flex_direction: Some(FlexDirection::Column),
             ..fill()
         },
-        LINE,
-    )
+        ..StylePatch::default()
+    }
 }
+
+pub(super) fn workspace_patch() -> StylePatch {
+    StylePatch {
+        layout: LayoutPatch {
+            column_gap: Some(px(Metrics::SPACE_2)),
+            padding: Some(padding(Metrics::SPACE_3, Metrics::SPACE_2)),
+            ..fill()
+        },
+        ..StylePatch::default()
+    }
+}
+
 pub(super) fn toolbar(ui: &Ui) -> View {
-    let title = ui
-        .slots
-        .title
-        .mount(label(ui, "Untitled.md", 21., 720, INK).style(Style {
-            layout: LayoutStyle {
-                height: px(28.),
-                ..LayoutStyle::default()
+    let title = ui.slots.title.mount(
+        label(ui, "Untitled.md", TypeRole::TitleSm, "primary-text").style_patch(StylePatch {
+            layout: LayoutPatch {
+                min_width: Some(px(0.)),
+                height: Some(px(TypeRole::TitleSm.metrics().line_height)),
+                ..LayoutPatch::default()
             },
-            overflow: Overflow::Clip,
-            hit_test: false,
-            ..Style::default()
-        }));
+            ..StylePatch::default()
+        }),
+    );
     let name = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_grow: 1.,
-                min_width: px(0.),
-                align_items: Alignment::Center,
-                ..Default::default()
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                min_width: Some(px(0.)),
+                flex_grow: Some(1.),
+                align_items: Some(Alignment::Center),
+                ..LayoutPatch::default()
             },
-            ..Default::default()
+            overflow: Some(Overflow::Clip),
+            ..StylePatch::default()
         })
         .child(title);
-    node().style(bar(54., WHITE)).child(name).children(
-        [
-            Command::New,
-            Command::Open,
-            Command::Save,
-            Command::SaveAs,
-            Command::Bold,
-            Command::Italic,
-            Command::Find,
-        ]
-        .into_iter()
-        .map(|cmd| button(ui, cmd, cmd == Command::Save)),
-    )
+    bar("chrome", 48.)
+        .child(name)
+        .children(
+            [Command::New, Command::Open, Command::Save, Command::SaveAs]
+                .into_iter()
+                .map(|cmd| button(ui, cmd)),
+        )
+        .child(toolbar_divider())
+        .children(
+            [Command::Bold, Command::Italic]
+                .into_iter()
+                .map(|cmd| button(ui, cmd)),
+        )
+        .child(toolbar_divider())
+        .child(button(ui, Command::Find))
 }
-fn bar(height: f64, bg: u32) -> Style {
-    style(
-        LayoutStyle {
-            height: px(height),
-            flex_shrink: 0.,
-            padding: padding(16., 0.),
-            column_gap: px(6.),
-            align_items: Alignment::Center,
-            ..Default::default()
+
+fn toolbar_divider() -> View {
+    node().theme_type("divider").style_patch(StylePatch {
+        hit_test: Some(false),
+        layout: LayoutPatch {
+            width: Some(px(Metrics::BORDER_WIDTH)),
+            height: Some(px(Metrics::SPACE_4)),
+            flex_shrink: Some(0.),
+            ..LayoutPatch::default()
         },
-        bg,
-    )
+        ..StylePatch::default()
+    })
 }
-pub(crate) fn command_bar(visible: bool, guard: bool) -> Style {
-    let mut result = bar(46., if guard { 0xffefd5 } else { 0xeaf0e8 });
-    if !visible {
-        result.layout.display = Display::None
-    }
-    result
-}
-fn field(ui: &Ui, control: Editable, wide: bool) -> View {
-    let mut surface = style(
-        if wide {
-            fill()
-        } else {
-            LayoutStyle {
-                width: px(158.),
-                height: px(30.),
-                padding: padding(5., 3.),
-                border_width: 1.,
-                ..Default::default()
-            }
+
+fn bar(theme: &str, height: f64) -> View {
+    node().theme_type(theme).style_patch(StylePatch {
+        layout: LayoutPatch {
+            height: Some(px(height)),
+            flex_shrink: Some(0.),
+            padding: Some(padding(Metrics::SPACE_3, 0.)),
+            column_gap: Some(px(Metrics::SPACE_2)),
+            align_items: Some(Alignment::Center),
+            ..LayoutPatch::default()
         },
-        if wide { PAPER } else { WHITE },
-    );
-    surface.overflow = Overflow::Clip;
-    if wide {
-        surface.layout.padding = padding(16., 10.)
-    } else {
-        surface.border_radii = CornerRadii::uniform(4.)
-    }
+        ..StylePatch::default()
+    })
+}
+
+fn editor(ui: &Ui, control: Editable, name: &str, role: TypeRole) -> View {
     editable_text(
         ui.text.clone(),
         control,
-        TextStyle {
-            family: Some(if wide {
-                format!("Menlo, monospace, {SANS_FAMILIES}")
-            } else {
-                SANS_FAMILIES.into()
-            }),
-            ..typeface(if wide { 15. } else { 14. }, 400, INK)
-        },
+        typography(role, LinearPalette::light().text_primary),
     )
-    .style(surface)
-    .style_variant(StateVariant::Focused, focus_ring(FOCUS, 1.))
+    .semantics(NodeSemantics {
+        label: name.into(),
+        role: "textbox".into(),
+        ..Default::default()
+    })
+    .style_patch(StylePatch {
+        overflow: Some(Overflow::Clip),
+        ..StylePatch::default()
+    })
 }
+
+pub(crate) const FIND_FIELD: &str = "text-field";
+pub(crate) const INVALID_FIND_FIELD: &str = "text-field-error";
+
+fn search_field(ui: &Ui, control: Editable, name: &str) -> View {
+    editor(ui, control, name, TypeRole::BodyMd)
+        .theme_type(FIND_FIELD)
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                height: Some(px(Metrics::COMFORTABLE_CONTROL_MAX)),
+                min_width: Some(px(72.)),
+                max_width: Some(px(200.)),
+                padding: Some(padding(Metrics::SPACE_3, Metrics::SPACE_2 - 1.)),
+                border_width: Some(Metrics::BORDER_WIDTH),
+                flex_basis: Some(px(0.)),
+                flex_grow: Some(1.),
+                ..LayoutPatch::default()
+            },
+            ..StylePatch::default()
+        })
+}
+
 pub(super) fn find_bar(ui: &Ui) -> View {
     ui.slots.find.mount(
-        node()
-            .style(command_bar(false, false))
-            .child(label(ui, "Find", 13., 600, INK))
-            .child(field(ui, ui.query.clone(), false))
-            .child(label(ui, "Replace with", 13., 600, INK))
-            .child(field(ui, ui.replacement.clone(), false))
+        bar("chrome", 48.)
+            .child(label(ui, "Find", TypeRole::LabelSm, "secondary-text"))
+            .child(search_field(
+                ui,
+                ui.query.clone(),
+                "Find in Markdown source",
+            ))
+            .child(ui.slots.find_error.mount(
+                label(ui, EMPTY_QUERY_NOTICE, TypeRole::BodySm, "error-label").semantics(
+                    NodeSemantics {
+                        label: EMPTY_QUERY_NOTICE.into(),
+                        role: "alert".into(),
+                        ..NodeSemantics::default()
+                    },
+                ),
+            ))
+            .child(label(
+                ui,
+                "Replace with",
+                TypeRole::LabelSm,
+                "secondary-text",
+            ))
+            .child(search_field(ui, ui.replacement.clone(), "Replacement text"))
             .children(
                 [
                     Command::Previous,
@@ -295,53 +309,123 @@ pub(super) fn find_bar(ui: &Ui) -> View {
                     Command::Dismiss,
                 ]
                 .into_iter()
-                .map(|c| button(ui, c, false)),
+                .map(|cmd| button(ui, cmd)),
             ),
     )
 }
+
 pub(super) fn prompt(ui: &Ui) -> View {
     ui.slots.guard.mount(
-        node()
-            .style(command_bar(false, true))
-            .child(label(ui, "Save changes to this document?", 14., 650, INK))
+        bar("warning-bar", 48.)
+            .style_patch(StylePatch {
+                layout: LayoutPatch {
+                    border_width: Some(Metrics::BORDER_WIDTH),
+                    ..LayoutPatch::default()
+                },
+                ..StylePatch::default()
+            })
+            .child(label(
+                ui,
+                "Save changes to this document?",
+                TypeRole::TitleSm,
+                "warning-label",
+            ))
             .children(
                 [Command::Save, Command::Discard, Command::KeepWriting]
                     .into_iter()
-                    .map(|c| button(ui, c, c == Command::Save)),
+                    .map(|cmd| button(ui, cmd)),
             ),
     )
 }
+
 pub(super) fn pane(ui: &Ui, is_source: bool) -> View {
     let title = if is_source {
         "Markdown source"
     } else {
         "Live preview"
     };
-    let header = node()
-        .style(bar(36., 0xeef2eb))
-        .child(label(ui, title, 13., 650, MUTED));
+    let header = bar("chrome", Metrics::COMFORTABLE_CONTROL_MIN).child(label(
+        ui,
+        title,
+        TypeRole::TitleSm,
+        "secondary-text",
+    ));
     let body = if is_source {
-        field(ui, ui.source.clone(), true)
+        editor(ui, ui.source.clone(), title, TypeRole::CodeMd)
+            .theme_type("source-editor")
+            .style_patch(StylePatch {
+                layout: LayoutPatch {
+                    padding: Some(padding(Metrics::SPACE_4, Metrics::SPACE_3)),
+                    ..fill()
+                },
+                ..StylePatch::default()
+            })
     } else {
-        let mut surface = style(fill(), WHITE);
-        surface.overflow = Overflow::Clip;
-        ui.slots.preview.mount(node().style(surface))
+        ui.slots.preview.mount(
+            node()
+                .semantics(NodeSemantics {
+                    label: title.into(),
+                    role: "document".into(),
+                    ..Default::default()
+                })
+                .style_patch(StylePatch {
+                    layout: fill(),
+                    overflow: Some(Overflow::Clip),
+                    ..StylePatch::default()
+                }),
+        )
     };
-    let surface = style(
-        LayoutStyle {
-            flex_direction: FlexDirection::Column,
-            ..fill()
-        },
-        if is_source { PAPER } else { WHITE },
-    );
-    node().style(surface).child(header).child(body)
+    node()
+        .theme_type("document-pane")
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                flex_direction: Some(FlexDirection::Column),
+                border_width: Some(Metrics::BORDER_WIDTH),
+                ..fill()
+            },
+            overflow: Some(Overflow::Clip),
+            ..StylePatch::default()
+        })
+        .child(header)
+        .child(body)
 }
+
 pub(super) fn footer(ui: &Ui) -> View {
-    let message = ui.slots.status.mount(label(ui, "Ready", 12., 500, MUTED));
-    let position = ui.slots.position.mount(label(ui, "", 12., 500, MUTED));
-    let mut surface = bar(30., 0xeef2eb);
-    surface.layout.justify_content = ContentAlignment::SpaceBetween;
-    node().style(surface).child(message).child(position)
+    let message = ui.slots.status.mount(
+        label(ui, "Ready", TypeRole::BodySm, "secondary-text")
+            .semantics(NodeSemantics {
+                role: "status".into(),
+                label: "Ready".into(),
+                ..NodeSemantics::default()
+            })
+            .style_patch(StylePatch {
+                layout: LayoutPatch {
+                    min_width: Some(px(0.)),
+                    ..LayoutPatch::default()
+                },
+                overflow: Some(Overflow::Clip),
+                ..StylePatch::default()
+            }),
+    );
+    let position = ui.slots.position.mount(
+        label(ui, "", TypeRole::CodeSm, "secondary-text").style_patch(StylePatch {
+            layout: LayoutPatch {
+                flex_shrink: Some(0.),
+                ..LayoutPatch::default()
+            },
+            ..StylePatch::default()
+        }),
+    );
+    bar("chrome", Metrics::COMPACT_ROW_MAX)
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                justify_content: Some(ContentAlignment::SpaceBetween),
+                ..LayoutPatch::default()
+            },
+            ..StylePatch::default()
+        })
+        .child(message)
+        .child(position)
 }
 
 oxiview_macros::oxi_module!("src/screen.oxi");

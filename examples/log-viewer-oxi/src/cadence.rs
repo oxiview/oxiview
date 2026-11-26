@@ -190,17 +190,20 @@ mod tests {
     fn fixture() -> (Window, Vec<Frame>) {
         let w = Window::new(DT, DT).expect("test cadence");
         let frames = (1..=w.end / DT + 4)
-            .map(|n| Frame {
-                drawable: n,
-                paint_sequence: n,
-                target_ns: n * DT,
-                scene_fingerprint: n,
-                refresh_ns: DT,
-                submitted_ns: n * DT - 1_000_000,
-                presented_ns: Some(n * DT),
-                first_key: n * 12 / 34 + 1,
-                offset_y: n as f64 * 12.,
-                row_top_y: -(((n * 12) % 34) as f64),
+            .map(|n| {
+                let offset_y = n as f64 * STRIDE;
+                Frame {
+                    drawable: n,
+                    paint_sequence: n,
+                    target_ns: n * DT,
+                    scene_fingerprint: n,
+                    refresh_ns: DT,
+                    submitted_ns: n * DT - 1_000_000,
+                    presented_ns: Some(n * DT),
+                    first_key: (offset_y / crate::view::LIST_HEIGHT).floor() as u64 + 1,
+                    offset_y,
+                    row_top_y: -(offset_y % crate::view::LIST_HEIGHT),
+                }
             })
             .collect();
         (w, frames)

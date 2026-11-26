@@ -8,8 +8,9 @@ cargo run --release -p window -- --layout-demo --headless
 ```
 
 The native preview exercises Flex, Grid and Block layout in one retained tree.
-Use ADD and REMOVE to change the tree, LAYER to change the stacking order, and
-drag the orange tile across the clip or outside the window to exercise pointer
+Use Add and Remove to change the tree and Layer to change the stacking order.
+Press Tab to move between toolbar buttons and Space or Enter to activate one.
+Drag the orange tile across the clip or outside the window to exercise pointer
 capture. The headless command runs the interaction checks and writes
 `initial.png`, `interacted.png` and `resized.png` under `target/xtask/m2-preview/`.
 The M1 measurement and overlay flags apply to the pointer-following scene below.

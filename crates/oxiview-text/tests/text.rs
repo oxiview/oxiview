@@ -2,7 +2,7 @@
 
 use oxiview_base::{Affine, Color, GlyphKind, PathCommand, Point};
 use oxiview_text::{
-    Error, GlyphDraw, GlyphImage, RichText, TextDecorationKind, TextLayout, TextSpan,
+    Error, GlyphDraw, GlyphImage, RichText, TextDecorationKind, TextLayout, TextShaping, TextSpan,
     TextSpanStyle, TextStyle, TextSystem,
 };
 
@@ -46,6 +46,52 @@ fn unicode_shaping_fallback_and_wrapping_use_registered_fonts() -> Result<(), Er
             .chunks_exact(4)
             .any(|pixel| pixel[3] > 0)
     }));
+    Ok(())
+}
+
+#[test]
+fn paragraph_tracking_changes_advance_and_rebuilds_edit_geometry() -> Result<(), Error> {
+    let mut system = fonts()?;
+    let style = style();
+    let source = "HHHHHH";
+    let rich = RichText::plain(source);
+    let normal = system.layout_rich(&rich, &style, None)?;
+    let shaping = TextShaping {
+        tracking: -0.5,
+        tabular_nums: true,
+    };
+    let tracked = system.layout_rich_with_shaping(&rich, &style, shaping, None)?;
+    assert!(tracked.size().width() < normal.size().width() - 2.0);
+    assert_eq!(tracked.size().height(), normal.size().height());
+
+    let normal = system.layout_editable(source, &style, None)?;
+    let updated =
+        system.layout_editable_with_shaping(Some(&normal), source, &style, shaping, None)?;
+    assert!(updated.bounds().size().width() < normal.bounds().size().width() - 2.0);
+    let reused =
+        system.layout_editable_with_shaping(Some(&updated), source, &style, shaping, None)?;
+    assert_eq!(reused.bounds(), updated.bounds());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn tabular_shaping_equalizes_proportional_system_digits() -> Result<(), Error> {
+    let mut system = TextSystem::new();
+    let style = TextStyle::default();
+    let one = RichText::plain("1");
+    let zero = RichText::plain("0");
+    let proportional_one = system.layout_rich(&one, &style, None)?.size().width();
+    let proportional_zero = system.layout_rich(&zero, &style, None)?.size().width();
+    assert_ne!(proportional_one, proportional_zero);
+
+    let shaping = TextShaping {
+        tabular_nums: true,
+        ..Default::default()
+    };
+    let tabular_one = system.layout_rich_with_shaping(&one, &style, shaping, None)?;
+    let tabular_zero = system.layout_rich_with_shaping(&zero, &style, shaping, None)?;
+    assert_eq!(tabular_one.size().width(), tabular_zero.size().width());
     Ok(())
 }
 

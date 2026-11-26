@@ -39,6 +39,7 @@ impl Session {
         fonts.register_font(
             include_bytes!("../../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
         )?;
+        fonts.register_font(include_bytes!("../../tests/fonts/CodeFixture.ttf").to_vec())?;
         let mut app = EditorApp::with_text(None, source, fonts)?;
         let (files, jobs, replies) = Files::controlled();
         app.files = files;
@@ -963,5 +964,118 @@ fn status_tracks_unicode_source_positions_and_published_diagnostics() -> Result 
     assert_eq!(window.app.preview.submitted, preview_revision + 1);
     assert_eq!(window.app.preview.diagnostics(), 0);
     assert_eq!(window.app.tree.text_source(status)?, "Ready");
+    Ok(())
+}
+
+#[test]
+fn switching_system_appearance_keeps_find_focus_and_marked_text() -> Result {
+    use oxiview_platform::SystemAppearance;
+    use oxiview_scene::{Brush, NodeKind, Primitive};
+    use oxiview_style::linear::{LinearMetrics as Metrics, LinearPalette};
+
+    let mut window = Session::new("Find this text.\n\n```\nA code block.\n```\n")?;
+    window.wait_preview()?;
+    window.shortcut(KeyCode::KeyF, false)?;
+    let query = window.app.ui.query.node().ok_or("Find did not mount")?;
+    assert_eq!(
+        window
+            .app
+            .tree
+            .semantics(query)?
+            .map(|node| node.label.as_str()),
+        Some("Find in Markdown source")
+    );
+    window.stroke(KeyCode::Enter, KeyModifiers::default())?;
+    let status = window.app.ui.slots.status.get()?;
+    let explanation = window.app.ui.slots.find_error.get()?;
+    assert_eq!(
+        window
+            .app
+            .tree
+            .semantics(explanation)?
+            .map(|node| node.label.as_str()),
+        Some("Enter text to find.")
+    );
+    assert!(window.app.tree.bounds(explanation)?.size().width() > 0.);
+    assert_eq!(window.app.tree.text_source(status)?, "");
+    let preview = window.app.ui.slots.preview.get()?;
+    let pane = window.app.tree.parent(preview)?.ok_or("No preview pane")?;
+
+    window.native(TextInputEdit::SetMarked {
+        range: 0..0,
+        text: "te".into(),
+        selection: 1..2,
+    })?;
+    let marked = window.snapshot()?.clone();
+    let preview_revision = window.app.preview.published;
+    for (appearance, palette) in [
+        (SystemAppearance::Dark, LinearPalette::dark()),
+        (SystemAppearance::Light, LinearPalette::light()),
+    ] {
+        window.paint()?;
+        window.dispatch(WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                appearance: Some(appearance),
+                ..SystemPreferences::default()
+            },
+        })?;
+        assert!(window.scheduler.schedule().request_frame);
+        assert_eq!(window.app.tree.focused_node(), Some(query));
+        let input = window.snapshot()?;
+        assert_eq!(input.session, marked.session);
+        assert_eq!(input.marked, marked.marked);
+        assert_eq!(input.selection, marked.selection);
+        assert_eq!(input.text, marked.text);
+        assert_eq!(window.app.preview.submitted, preview_revision);
+        assert_eq!(window.app.tree.style(pane)?.background, palette.elevated);
+        assert_eq!(window.app.tree.style(query)?.border_color, palette.error);
+
+        let frame = window.app.paint(
+            FrameTiming {
+                kind: FrameKind::Vsync,
+                predicted_presentation_timestamp: window.time,
+                refresh_interval: Duration::from_millis(16),
+            },
+            window.app.physical_size,
+            1.0,
+        )?;
+        let mut nodes = vec![frame.root];
+        let mut themed_code = false;
+        let mut error_focus = false;
+        while let Some(id) = nodes.pop() {
+            nodes.extend(frame.scene.children(Some(id))?);
+            match frame.scene.content(id)? {
+                NodeKind::Draw(Primitive::Fill(_, _, Brush::Solid(color))) => {
+                    themed_code |= *color == palette.container;
+                }
+                NodeKind::Draw(Primitive::Stroke(_, _, width, Brush::Solid(color))) => {
+                    error_focus |= *color == palette.error && *width == Metrics::FOCUS_WIDTH;
+                }
+                _ => {}
+            }
+        }
+        assert!(themed_code);
+        assert!(error_focus);
+    }
+    window.native(TextInputEdit::Commit {
+        range: marked.marked.ok_or("Missing preedit range")?,
+        text: "text".into(),
+        kind: TextCommitKind::Typing,
+    })?;
+    assert_eq!(window.app.tree.text_source(status)?, "Ready");
+    assert_eq!(window.app.tree.bounds(explanation)?.size().width(), 0.);
+    assert_eq!(
+        window
+            .app
+            .tree
+            .semantics(query)?
+            .map(|node| node.value.as_str()),
+        Some("text")
+    );
+    assert_ne!(
+        window.app.tree.style(query)?.border_color,
+        LinearPalette::light().error
+    );
+    assert_eq!(window.app.preview.published, preview_revision);
     Ok(())
 }

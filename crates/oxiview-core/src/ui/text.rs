@@ -3,9 +3,10 @@ use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions, LayoutBox};
 use oxiview_reactive::{ReactiveError, effect};
 use oxiview_scene::{Brush, FillRule, Primitive};
+use oxiview_style::linear::{MONO_STACK, SANS_STACK, TypeRole};
 use oxiview_text::{
-    GlyphDraw, RichText, TextDecorationKind, TextLayout, TextSpan, TextSpanStyle, TextStyle,
-    TextSystem,
+    GlyphDraw, RichText, TextDecorationKind, TextLayout, TextShaping, TextSpan, TextSpanStyle,
+    TextStyle, TextSystem,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -42,6 +43,7 @@ pub(super) struct TextNode {
     system: Rc<RefCell<TextSystem>>,
     source: RefCell<RichText>,
     style: TextStyle,
+    shaping: TextShaping,
     appearance: Cell<TextAppearance>,
     cached: RefCell<VecDeque<Cached>>,
     raster: RefCell<Option<RasterCache>>,
@@ -132,7 +134,12 @@ impl TextNode {
             self.system
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?
-                .layout_rich(scaled.as_ref().unwrap_or(&source), &style, width)
+                .layout_rich_with_shaping(
+                    scaled.as_ref().unwrap_or(&source),
+                    &style,
+                    self.shaping,
+                    width,
+                )
         }
         .map_err(|error| UiError::Text(error.to_string()))?;
         if cache.len() == PARAGRAPH_CACHE_CAPACITY {
@@ -302,6 +309,7 @@ pub fn rich_text(system: Rc<RefCell<TextSystem>>, source: RichText, style: TextS
     let text = Rc::new(TextNode {
         system,
         source: RefCell::new(source),
+        shaping: linear_shaping(&style),
         style,
         appearance: Cell::new(appearance),
         cached: RefCell::new(VecDeque::new()),
@@ -313,6 +321,34 @@ pub fn rich_text(system: Rc<RefCell<TextSystem>>, source: RichText, style: TextS
         tree.install_text_style(id)
     }));
     view
+}
+
+pub(super) fn linear_shaping(style: &TextStyle) -> TextShaping {
+    // TextStyle remains valid as a struct literal. Match the original role
+    // before applying theme size overrides or the system text scale.
+    let roles: &[TypeRole] = match style.family.as_deref() {
+        Some(SANS_STACK) => &[
+            TypeRole::DisplayLg,
+            TypeRole::HeadlineLg,
+            TypeRole::HeadlineMd,
+            TypeRole::TitleSm,
+            TypeRole::LabelSm,
+        ],
+        Some(MONO_STACK) => &[TypeRole::CodeMd, TypeRole::CodeSm],
+        _ => &[],
+    };
+    roles
+        .iter()
+        .map(|role| role.metrics())
+        .find(|metrics| {
+            style.font_size == metrics.size
+                && style.weight == metrics.weight
+                && style.line_height == metrics.line_height / metrics.size
+        })
+        .map_or_else(TextShaping::default, |metrics| TextShaping {
+            tracking: metrics.tracking,
+            tabular_nums: metrics.tabular_nums,
+        })
 }
 
 fn scale_font_size(size: f64, scale: f64) -> f64 {

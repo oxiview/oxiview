@@ -602,8 +602,7 @@ fn file_word(count: usize) -> &'static str {
 
 impl Application for Workbench {
     fn initialize_preferences(&mut self, preferences: SystemPreferences) -> Result<(), Error> {
-        self.ui.tree.set_system_preferences(preferences)?;
-        Ok(())
+        self.ui.initialize_preferences(preferences)
     }
 
     fn event(

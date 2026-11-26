@@ -1,6 +1,8 @@
-use oxiview_style::Style;
+use oxiview_style::{Style, linear::LinearPalette};
+use snake::presentation::pressed_background;
 
-pub(crate) style pressed_face(base: Style, pressed: bool) {
-    opacity: if pressed { base.opacity * 0.78 } else { base.opacity },
+pub(crate) style pressed_face(base: Style, pressed: bool, palette: LinearPalette, primary: bool) {
+    background: if base.hit_test && pressed { pressed_background(palette, primary) } else { base.background },
+    opacity: if base.hit_test && pressed && primary { 0.78 } else { base.opacity },
     ..base
 }

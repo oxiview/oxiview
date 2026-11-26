@@ -26,6 +26,7 @@ use oxiview_platform::{
     PlatformCommand, RequestId, SystemPreferences, TextEditingCommand, TextInputEdit,
     TextInputEvent, WindowEvent, WindowWaker,
 };
+use oxiview_style::Theme;
 use oxiview_text::{EditMode, Editor, Selection};
 use std::{
     cell::RefCell,
@@ -78,6 +79,7 @@ pub(crate) struct EditorApp {
     platform: Vec<PlatformCommand>,
     presentation: Presentation,
     find_open: bool,
+    query_error: bool,
     matches: Matches,
     pub(crate) notice: String,
 }
@@ -106,8 +108,12 @@ impl EditorApp {
             commands: Commands::default(),
         };
         let mut tree = UiTree::new()?;
-        tree.set_style(tree.root(), view::shell_style())?;
+        tree.set_theme(Theme::from_toml(include_str!("theme.toml")).map_err(error)?)?;
+        tree.set_style(tree.root(), view::root_style())?;
         tree.mount(tree.root(), view::screen(ui.clone()))?;
+        tree.set_visible(ui.slots.guard.get()?, false)?;
+        tree.set_visible(ui.slots.find.get()?, false)?;
+        tree.set_visible(ui.slots.find_error.get()?, false)?;
         ui.commands
             .register(&mut tree, &ui.source, [&ui.query, &ui.replacement])?;
         let id = ui
@@ -139,6 +145,7 @@ impl EditorApp {
             platform: Vec::new(),
             presentation: Presentation::default(),
             find_open: false,
+            query_error: false,
             matches: Matches::default(),
             notice: "Ready".into(),
         })

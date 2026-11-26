@@ -1,10 +1,13 @@
 use super::{RingRule, Rule, StateVariant, Theme, ThemeError, Tokens, Value, WidgetRules};
-use crate::patch::{valid_font_size, valid_number};
+use crate::{
+    linear::LinearPalette,
+    patch::{valid_font_size, valid_number},
+};
 use oxiview_base::Color;
 use std::collections::BTreeMap;
 use toml::{Table, Value as Toml};
 
-pub(super) fn parse(source: &str) -> Result<Theme, ThemeError> {
+pub(super) fn parse(source: &str, linear: bool) -> Result<Theme, ThemeError> {
     let mut document = source
         .parse::<Table>()
         .map_err(|error| ThemeError::new("theme", error.to_string()))?;
@@ -15,16 +18,43 @@ pub(super) fn parse(source: &str) -> Result<Theme, ThemeError> {
             "expected theme format version 1",
         ));
     }
-    let base = tokens(
+    let linear = match document.remove("palette") {
+        None => linear,
+        Some(value) if value.as_str() == Some("linear") => true,
+        Some(_) => return Err(ThemeError::new("palette", "expected the linear palette")),
+    };
+    let mut base = tokens(
         take_table(&mut document, "tokens", "tokens")?,
         "tokens",
         None,
     )?;
-    let dark = tokens(
+    let mut dark_seed = BTreeMap::new();
+    if linear {
+        let light = LinearPalette::light();
+        let dark = LinearPalette::dark();
+        dark_seed.extend(dark.tokens().into_iter().chain([
+            ("accent_readable_hover", dark.accent),
+            ("system_accent", dark.focus_ring),
+        ]));
+        for (name, color) in light.tokens().into_iter().chain([
+            ("accent_readable_hover", light.accent_hover),
+            ("system_accent", light.focus_ring),
+        ]) {
+            if base.colors.contains_key(name) {
+                dark_seed.remove(name);
+            } else {
+                base.colors.insert(name.to_owned(), color);
+            }
+        }
+    }
+    let mut dark = tokens(
         take_table(&mut document, "dark", "dark")?,
         "dark",
         Some(&base),
     )?;
+    for (name, color) in dark_seed {
+        dark.colors.entry(name.to_owned()).or_insert(color);
+    }
     let high_contrast = tokens(
         take_table(&mut document, "high_contrast", "high_contrast")?,
         "high_contrast",
@@ -42,6 +72,7 @@ pub(super) fn parse(source: &str) -> Result<Theme, ThemeError> {
         .collect::<Result<_, _>>()?;
     no_unknown_keys(document, "")?;
     Ok(Theme {
+        linear,
         dark,
         high_contrast,
         rules,
@@ -185,12 +216,20 @@ fn focus_ring(value: Toml, prefix: &str, tokens: &Tokens) -> Result<RingRule, Th
             "spacing",
             length,
         )?,
+        offset: table.remove("offset").map_or(Ok(0.0), |value| {
+            number(
+                value,
+                &format!("{prefix}.offset"),
+                |offset| valid_number(offset.abs()),
+                "expected a finite signed logical length",
+            )
+        })?,
     };
     no_unknown_keys(table, prefix)?;
     Ok(ring)
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()

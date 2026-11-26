@@ -401,6 +401,7 @@ impl UiTree {
         if self.theme.has_pending_styles() {
             self.settle_interaction_styles(&mut handler, &mut work)?;
         }
+        self.publish_pointer_cursor();
         Ok(())
     }
 
@@ -416,6 +417,7 @@ impl UiTree {
         self.finish_input(&mut observer, &mut work)?;
         let result = action(self)?;
         self.finish_input(&mut observer, &mut work)?;
+        self.publish_pointer_cursor();
         Ok(result)
     }
 
@@ -434,6 +436,7 @@ impl UiTree {
         if self.scroll_input.hover_pending {
             self.finish_input(&mut observer, &mut work)?;
         }
+        self.publish_pointer_cursor();
         work.result.changed = self.paint_dirty;
         Ok(work.result)
     }
@@ -634,6 +637,7 @@ impl UiTree {
             WindowEvent::Destroyed => {
                 self.closing = true;
                 self.frame_clock = Default::default();
+                self.forget_repeating_rotations();
                 self.mailbox.close()?;
                 self.update_window_input(Some(false), Some(false))?;
                 self.interrupt(&mut handler, &mut work)?;
@@ -648,6 +652,7 @@ impl UiTree {
                         drop(slot.take());
                     }
                 }
+                self.disabled_nodes = 0;
                 self.clear_theme_consumers();
                 self.clear_style_transitions();
                 self.identities
@@ -662,6 +667,7 @@ impl UiTree {
         }
         if !self.closed {
             self.finish_input(&mut handler, &mut work)?;
+            self.publish_pointer_cursor();
         }
         work.result.changed = self.paint_dirty && !self.closed;
         Ok(work.result)
@@ -1215,6 +1221,7 @@ impl UiTree {
                     }
                     self.invalidate_focus_order();
                     self.dirty_layout(id, true, false)?;
+                    self.refresh_repeating_rotations()?;
                 }
                 Ok(())
             }

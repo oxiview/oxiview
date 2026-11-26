@@ -1,17 +1,15 @@
 use super::UiTree;
 use crate::{
     FrameDemand, FrameTiming,
-    window_runtime::{WindowFrames, current_paint_frame},
+    window_runtime::{TreeFrame, WindowFrames, current_paint_frame, is_current_window},
 };
-use std::{
-    cell::Cell,
-    rc::{Rc, Weak},
-};
+use oxiview_platform::PointerCursor;
+use std::rc::{Rc, Weak};
 
 #[derive(Default)]
 pub(super) struct FrameClock {
     window: Weak<WindowFrames>,
-    demand: Option<Rc<Cell<FrameDemand>>>,
+    frame: Option<Rc<TreeFrame>>,
 }
 
 impl FrameClock {
@@ -26,10 +24,10 @@ impl FrameClock {
     }
 
     pub(super) fn update(&self, update: impl FnOnce(&mut FrameDemand)) {
-        if let Some(token) = &self.demand {
-            let mut demand = token.get();
+        if let Some(frame) = &self.frame {
+            let mut demand = frame.demand.get();
             update(&mut demand);
-            token.set(demand);
+            frame.demand.set(demand);
         }
     }
 }
@@ -38,9 +36,35 @@ impl UiTree {
     pub(super) fn register_painted_tree(&mut self, window: &Rc<WindowFrames>) {
         let demand = self.frame_demand();
         self.frame_clock.window = Rc::downgrade(window);
-        let token = self.frame_clock.demand.get_or_insert_with(Default::default);
-        token.set(demand);
-        window.register(token);
+        let frame = self.frame_clock.frame.get_or_insert_with(Default::default);
+        frame.demand.set(demand);
+        window.register(frame);
+        self.publish_pointer_cursor();
+    }
+
+    pub(super) fn publish_pointer_cursor(&self) {
+        let (Some(window), Some(frame)) =
+            (self.frame_clock.window.upgrade(), &self.frame_clock.frame)
+        else {
+            return;
+        };
+        if !is_current_window(&window) {
+            return;
+        }
+        let cursor = if self.disabled_nodes != 0
+            && let Some(position) = window.pointer_position()
+            && position.x() >= 0.0
+            && position.y() >= 0.0
+            && position.x() < self.viewport.width()
+            && position.y() < self.viewport.height()
+            && let Ok(Some(target)) = self.hit_test(position)
+            && matches!(self.effectively_disabled(target), Ok(true))
+        {
+            PointerCursor::NotAllowed
+        } else {
+            PointerCursor::Default
+        };
+        frame.cursor.set(cursor);
     }
 
     pub(super) fn set_paint_dirty(&mut self, dirty: bool) {

@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Edit Markdown source on the left and read its live preview on the right. Start with the included field notes or pass a UTF-8 document path on the command line. The welcome document opens as an untitled copy.
+Edit Markdown source on the left and read its live preview on the right. Start with the included field notes or pass a UTF-8 document path on the command line. The welcome document opens as an untitled copy. The editor and preview follow the native light or dark appearance while the window stays open.
 
 ```sh
 cargo run --release -p markdown-editor-oxi

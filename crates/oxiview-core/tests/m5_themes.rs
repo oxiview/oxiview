@@ -1,13 +1,15 @@
 //! Retained theme precedence, sparse invalidation, text, and system preferences.
 
-use oxiview_base::{Color, Point, Size};
+use oxiview_base::{Color, Point, Rect, Size};
 use oxiview_core::{Action, FocusPolicy, TextStyle, TextSystem, UiTree, View, node, text};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, SystemAppearance, SystemPreferences, WindowEvent,
 };
 use oxiview_reactive::{Scope, effect, signal};
+use oxiview_scene::{Brush, EncodedNode, Primitive};
 use oxiview_style::{
-    AppearanceMode, Edges, LayoutPatch, Length, StateVariant, Style, StylePatch, Theme,
+    AppearanceMode, Edges, FocusRing, LayoutPatch, Length, StateVariant, Style, StylePatch, Theme,
+    linear::LinearPalette,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -38,6 +40,124 @@ fn key(code: KeyCode, pressed: bool) -> WindowEvent {
         repeat: false,
         timestamp: Duration::from_millis(1),
     }
+}
+
+#[test]
+fn fallback_fills_each_missing_property_through_live_mode_and_system_updates() -> TestResult {
+    let mut tree = UiTree::new()?;
+    let fallback = Theme::from_linear_toml(
+        "version = 1\n[rules.button]\nbackground = '@elevated'\nborder_color = '@border_subtle'\npadding = 8",
+    )?;
+    let application = Theme::from_toml(
+        "version = 1\n[rules.button]\nborder_color = '#112233'\n[rules.panel]\nbackground = '#445566'",
+    )?;
+    tree.set_theme(application)?;
+    let button = tree.mount(tree.root(), focused_button())?;
+    let panel = tree.mount(tree.root(), node().theme_type("panel"))?;
+    assert!(tree.set_theme_fallback(fallback.clone())?);
+    assert!(!tree.set_theme_fallback(fallback)?);
+    let assert_appearance = |tree: &UiTree, dark| -> TestResult {
+        let palette = LinearPalette::for_dark(dark);
+        assert_eq!(tree.linear_palette(), palette);
+        assert_eq!(tree.style(button)?.background, palette.elevated);
+        assert_eq!(tree.style(button)?.border_color, color([0x11, 0x22, 0x33]));
+        assert_eq!(
+            tree.style(button)?.layout.padding,
+            Edges::all(Length::Points(8.0))
+        );
+        assert_eq!(tree.style(panel)?.background, color([0x44, 0x55, 0x66]));
+        Ok(())
+    };
+    assert_appearance(&tree, false)?;
+    assert!(tree.set_system_preferences(SystemPreferences {
+        appearance: Some(SystemAppearance::Dark),
+        ..Default::default()
+    })?);
+    assert_appearance(&tree, true)?;
+    assert!(tree.set_appearance_mode(AppearanceMode::Light)?);
+    assert_appearance(&tree, false)?;
+    assert!(tree.set_appearance_mode(AppearanceMode::Dark)?);
+    assert_appearance(&tree, true)?;
+    assert!(!tree.set_system_preferences(SystemPreferences {
+        appearance: Some(SystemAppearance::Light),
+        ..Default::default()
+    })?);
+    assert_appearance(&tree, true)?;
+    assert!(tree.set_appearance_mode(AppearanceMode::System)?);
+    assert_appearance(&tree, false)?;
+    assert!(tree.set_theme_fallback(Theme::default())?);
+    assert_eq!(tree.style(button)?.border_color, color([0x11, 0x22, 0x33]));
+    assert_eq!(tree.style(panel)?.background, color([0x44, 0x55, 0x66]));
+    Ok(())
+}
+
+#[test]
+fn signed_focus_ring_updates_paint_without_moving_selection_or_layout() -> TestResult {
+    let mut tree = UiTree::new()?;
+    let palette = LinearPalette::light();
+    let focus = color([0x12, 0x34, 0x56]);
+    let selected = palette.accent_container;
+    let theme_with_offset = |offset| {
+        Theme::from_toml(&format!(
+            "version = 1\n[rules.button.focused]\nfocus_ring = {{ color = '#123456', width = 2{offset} }}"
+        ))
+    };
+    tree.set_theme_fallback(theme_with_offset(", offset = 2")?)?;
+    let decoration = StylePatch {
+        background: Some(selected),
+        layout: LayoutPatch {
+            width: Some(Length::Points(60.0)),
+            height: Some(Length::Points(32.0)),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let button = tree.mount(
+        tree.root(),
+        focused_button().style_patch(decoration.clone()),
+    )?;
+    tree.focus(button)?;
+    tree.layout(VIEWPORT)?;
+    let bounds = tree.bounds(button)?;
+    let [left, top, right, bottom] = bounds.edges();
+    let stroke_center = |inset| Rect::new(left + inset, top + inset, right - inset, bottom - inset);
+    let assert_paint = |tree: &mut UiTree, inset| -> TestResult {
+        let painted = tree.paint(VIEWPORT, 1.0)?;
+        let draws = painted.scene.encode(painted.root)?.nodes;
+        assert!(draws.iter().any(|node| matches!(node,
+            EncodedNode::Draw { primitive: Primitive::Fill(rect, _, Brush::Solid(color)), .. }
+            if *rect == bounds && *color == selected)));
+        assert!(draws.iter().any(|node| matches!(node,
+            EncodedNode::Draw { primitive: Primitive::Stroke(rect, _, 2.0, Brush::Solid(color)), .. }
+            if *rect == stroke_center(inset) && *color == focus)));
+        Ok(())
+    };
+    assert_paint(&mut tree, -3.0)?;
+    let passes = tree.diagnostics().layout_passes;
+    assert!(tree.set_theme(theme_with_offset(", offset = -2")?)?);
+    assert_paint(&mut tree, 3.0)?;
+    assert!(tree.set_theme(theme_with_offset("")?)?);
+    assert_paint(&mut tree, 1.0)?;
+    assert_eq!(tree.bounds(button)?, bounds);
+    assert_eq!(tree.diagnostics().layout_passes, passes);
+
+    let local = tree.mount(
+        tree.root(),
+        focused_button().style_patch(StylePatch {
+            focus_ring: Some(FocusRing {
+                color: focus,
+                width: 0.0,
+            }),
+            ..decoration
+        }),
+    )?;
+    tree.focus(local)?;
+    let painted = tree.paint(VIEWPORT, 1.0)?;
+    assert!(!painted.scene.encode(painted.root)?.nodes.iter().any(|node| matches!(
+        node, EncodedNode::Draw { primitive: Primitive::Stroke(_, _, _, Brush::Solid(color)), .. }
+        if *color == focus
+    )));
+    Ok(())
 }
 
 #[test]

@@ -9,8 +9,14 @@ use oxiview_core::{
 };
 use oxiview_macros::oxi_view;
 use oxiview_platform::KeyCode;
-use oxiview_style::{Alignment, Edges, LayoutPatch, Length, StylePatch};
-use snake::presentation::{INK, MUTED, blank, centered_label, column, label, px, row};
+use oxiview_style::{
+    Alignment, Edges, LayoutPatch, Length, StylePatch,
+    linear::{LinearMetrics as M, TypeRole},
+};
+use snake::{
+    chrome::{centered_label, label},
+    presentation::{blank, column, px, row},
+};
 use std::{cell::Cell, rc::Rc};
 
 fn button(
@@ -25,7 +31,7 @@ fn button(
     let controls = Rc::clone(&ui.settings.controls);
     node()
         .theme_type("button")
-        .style_patch(button_patch(100.0, 34.0))
+        .style_patch(button_patch(100.0, M::COMFORTABLE_CONTROL_MAX))
         .focusable(FocusPolicy::Tab)
         .on_action(Action::new(id, description), move |_, _, _| {
             let _ = sender.send(command);
@@ -36,7 +42,7 @@ fn button(
 }
 
 fn label_button(ui: &Ui, title: &str) -> View {
-    centered_label(ui, title, 13.0, 650, INK).theme_type("button_label")
+    centered_label(ui, title, TypeRole::LabelLg, "button_label")
 }
 
 pub(crate) fn opener(ui: &Ui) -> View {
@@ -77,10 +83,10 @@ fn directional(
 fn field(ui: &Ui, caption: &str, control: View) -> View {
     node()
         .style(blank(oxiview_style::LayoutStyle {
-            row_gap: px(4.0),
+            row_gap: px(M::SPACE_1),
             ..column()
         }))
-        .child(label(ui, caption, 11.0, 650, MUTED).theme_type("muted"))
+        .child(label(ui, caption, TypeRole::LabelSm, "muted"))
         .child(control)
 }
 
@@ -137,7 +143,7 @@ fn panel_content(ui: Ui) -> Result<View, UiError> {
         "snake.binding.record",
         "Record shortcut",
         Command::Record,
-        label_button(&ui, "Rebind").bind_text(move || {
+        centered_label(&ui, "Rebind", TypeRole::CodeSm, "button_label").bind_text(move || {
             Ok(if recording.get()? {
                 "Press a key…".into()
             } else {
@@ -157,15 +163,14 @@ fn panel_content(ui: Ui) -> Result<View, UiError> {
     );
     let status = settings.status;
     let theme_error = settings.theme_error;
-    let status_view = label(&ui, "", 12.0, 450, MUTED)
-        .theme_type("muted")
-        .bind_text(move || match theme_error.get()? {
+    let status_view =
+        label(&ui, "", TypeRole::BodySm, "muted").bind_text(move || match theme_error.get()? {
             Some(message) => Ok(message),
             None => status.get(),
         });
     let group = blank(oxiview_style::LayoutStyle {
         align_items: Alignment::End,
-        column_gap: px(12.0),
+        column_gap: px(M::SPACE_3),
         ..row()
     });
     let patch = StylePatch {
@@ -173,8 +178,9 @@ fn panel_content(ui: Ui) -> Result<View, UiError> {
             flex_direction: Some(oxiview_style::FlexDirection::Column),
             min_width: Some(px(0.0)),
             width: Some(Length::Percent(1.0)),
-            padding: Some(Edges::all(px(12.0))),
-            row_gap: Some(px(5.0)),
+            padding: Some(Edges::all(px(M::SPACE_3))),
+            row_gap: Some(px(M::SPACE_2)),
+            border_width: Some(M::BORDER_WIDTH),
             ..Default::default()
         },
         ..Default::default()
