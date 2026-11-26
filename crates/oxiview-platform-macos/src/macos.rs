@@ -1759,6 +1759,76 @@ impl MacOsControl {
         Ok(state.timing.iter().flat_map(MetalFrames::drain).collect())
     }
 
+    /// Programmatically changes the only diagnostic window's AppKit position and
+    /// content size. This does not enter AppKit's mouse or live-resize tracking.
+    /// Call from a worker. Returns the physical content size after the change.
+    #[cfg(feature = "diagnostics")]
+    pub fn diagnostic_move_and_resize(
+        &self,
+        offset: Point,
+        content_size: oxiview_base::Size,
+        deadline: std::time::Instant,
+    ) -> Result<PhysicalSize, Error> {
+        if MainThreadMarker::new().is_some() {
+            return Err(failure(
+                "diagnostic window geometry requires a worker thread",
+            ));
+        }
+        if !offset.x().is_finite()
+            || !offset.y().is_finite()
+            || !content_size.width().is_finite()
+            || !content_size.height().is_finite()
+            || content_size.width() <= 0.0
+            || content_size.height() <= 0.0
+        {
+            return Err(failure("invalid diagnostic window geometry"));
+        }
+        let dispatcher = self
+            .state
+            .lock()
+            .map_err(|_| failure("control poisoned"))?
+            .dispatcher
+            .clone()
+            .ok_or_else(|| failure("AppKit event loop is inactive"))?;
+        let (send, receive) = std::sync::mpsc::channel();
+        dispatcher.dispatch(move |_| {
+            let run = || {
+                if std::time::Instant::now() >= deadline {
+                    return Err(failure("diagnostic window geometry request expired"));
+                }
+                let windows = natives();
+                let [w] = windows.as_slice() else {
+                    return Err(failure("diagnostics require exactly one window"));
+                };
+                if !w.shared.feedback.diagnostics.load(Ordering::Relaxed) || w.closed.get() {
+                    return Err(failure("missing open diagnostic window"));
+                }
+                let old = w.window.frame();
+                let old_size = physical(w.view.bounds().size, w.window.backingScaleFactor());
+                let mut target = w.window.frameRectForContentRect(NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(content_size.width(), content_size.height()),
+                ));
+                target.origin = NSPoint::new(old.origin.x + offset.x(), old.origin.y + offset.y());
+                w.window.setFrame_display(target, true);
+                let actual = w.window.frame();
+                let size = physical(w.view.bounds().size, w.window.backingScaleFactor());
+                if actual.origin == old.origin || actual.size == old.size || size == old_size {
+                    return Err(failure(
+                        "AppKit did not change window position and content size",
+                    ));
+                }
+                Ok(size)
+            };
+            let _ = send.send(run());
+        })?;
+        receive
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .map_err(|error| {
+                failure(&format!("AppKit geometry change did not complete: {error}"))
+            })?
+    }
+
     /// ID of the last drawable acquired by the single-window diagnostics probe.
     #[cfg(feature = "diagnostics")]
     pub fn diagnostic_acquired_drawable(&self) -> u64 {

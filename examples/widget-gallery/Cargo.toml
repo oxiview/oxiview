@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+native-smoke = ["oxiview-platform-macos/diagnostics"]
+
 [dependencies]
 oxiview-base.workspace = true
 oxiview-core.workspace = true

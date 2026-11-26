@@ -17,6 +17,14 @@ The first command opens the macOS window. The other commands work without a
 display and use the repository's Noto Sans font fixture. The render command
 writes `light.png` and `dark.png` from the same mounted tree.
 
+The macOS window renders on demand through the standard Metal surface. Run
+`cargo run -p widget-gallery --features native-smoke -- --native-smoke` to open
+the window and check its presentation in the debug build. Before and after an
+AppKit move and resize, the probe posts an AppKit pointer event over **Reset
+name** and checks that Metal displays the drawable submitted for that input.
+It also measures process CPU over two idle seconds and checks for zero frame
+events, submissions and drawable callbacks. The window closes within 12 seconds.
+
 Use Tab or Shift–Tab to move between controls. Select Light or Dark with the
 arrow keys when the appearance control has focus. Correct the sample workspace
 name or use **Reset name**. **Apply name** starts an in-memory operation, and

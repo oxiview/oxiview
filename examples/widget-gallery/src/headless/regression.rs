@@ -1,5 +1,6 @@
 use super::*;
 use oxiview_base::Rect;
+use oxiview_core::{FrameDemand, Schedule};
 use oxiview_platform::{PhysicalSize, ResizeToken, TextInputSnapshot, WindowId};
 
 impl Replay {
@@ -34,6 +35,22 @@ impl Replay {
             delta_y,
             timestamp,
         })
+    }
+
+    fn settle_frame(&mut self) -> Result {
+        assert!(self.scheduler.schedule().request_frame);
+        assert!(self.scheduler.frame());
+        // The first prediction starts any pending interaction transitions.
+        self.gallery.tree.advance_style_transitions(self.time)?;
+        self.time += Duration::from_secs(1);
+        self.gallery.tree.advance_style_transitions(self.time)?;
+        let frame = timing(self.time);
+        self.gallery.paint(frame, self.gallery.physical_size, 1.)?;
+        self.scheduler.produced(frame, self.time);
+        self.scheduler
+            .set_ui_frame_demand(self.gallery.tree.frame_demand());
+        assert_eq!(self.scheduler.schedule(), Schedule::default());
+        Ok(())
     }
 
     fn input(&mut self) -> Result<TextInputSnapshot> {
@@ -84,6 +101,58 @@ fn assert_inside(inner: Rect, outer: Rect) {
             && bottom <= y1 + tolerance,
         "{inner:?} is outside {outer:?}"
     );
+}
+
+#[test]
+fn captured_scrollbar_moves_at_limit_leave_scheduler_idle() -> Result {
+    let mut replay = Replay::new()?;
+    replay.gallery.tree.layout(replay.gallery.viewport)?;
+    let list = replay.gallery.nodes.viewport;
+    let scrollbar = &replay.gallery.controls.scrollbar;
+    let track = scrollbar.node().ok_or("Missing scrollbar")?;
+    let thumb = replay.center(scrollbar.thumb_node().ok_or("Missing thumb")?)?;
+    let bottom = replay.gallery.tree.bounds(track)?.edges()[3];
+    replay.send(|timestamp| WindowEvent::PointerButton {
+        position: thumb,
+        button: PointerButton::Primary,
+        pressed: true,
+        timestamp,
+    })?;
+    assert_eq!(replay.gallery.tree.capture_holder(), Some(track));
+    replay.settle_frame()?;
+
+    let before = replay.gallery.tree.scroll_offset(list)?;
+    let end = Point::new(thumb.x(), bottom + 20.);
+    replay.send(|timestamp| WindowEvent::PointerMoved {
+        position: end,
+        timestamp,
+    })?;
+    let offset = replay.gallery.tree.scroll_offset(list)?;
+    assert!(offset.y() > before.y());
+    assert_eq!(offset, replay.gallery.tree.scroll_max_offset(list)?);
+    assert!(replay.gallery.tree.frame_demand().needs_paint);
+    replay.settle_frame()?;
+
+    for step in 1..=3 {
+        let before = replay.gallery.tree.diagnostics();
+        replay.send(|timestamp| WindowEvent::PointerMoved {
+            position: Point::new(end.x(), end.y() + f64::from(step)),
+            timestamp,
+        })?;
+        let tree = &replay.gallery.tree;
+        let after = tree.diagnostics();
+        assert_eq!(tree.capture_holder(), Some(track));
+        assert!(after.dispatched_handlers > before.dispatched_handlers);
+        assert_eq!(tree.scroll_offset(list)?, offset);
+        assert_eq!(after.layout_passes, before.layout_passes);
+        assert_eq!(tree.frame_demand(), FrameDemand::default());
+        assert_eq!(
+            replay.scheduler.schedule(),
+            Schedule::default(),
+            "Captured move {step} at the scroll limit requested work"
+        );
+    }
+    Ok(())
 }
 
 #[test]

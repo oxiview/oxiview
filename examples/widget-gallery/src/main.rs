@@ -1,6 +1,8 @@
 //! Native oxiview controls with a window-free input replay and PNG export.
 
 mod headless;
+#[cfg(all(target_os = "macos", feature = "native-smoke"))]
+mod native_probe;
 mod view;
 
 use oxiview_base::{Point, Size};
@@ -32,11 +34,15 @@ fn main() -> Result {
     match (args.next(), args.next(), args.next()) {
         (None, None, None) => native(),
         (Some(mode), None, None) if mode == "--headless" => headless::exercise(),
+        #[cfg(all(target_os = "macos", feature = "native-smoke"))]
+        (Some(mode), None, None) if mode == "--native-smoke" => native_probe::run(),
         (Some(mode), Some(directory), None) if mode == "--render" => {
             headless::render(Path::new(&directory))
         }
         (Some(mode), None, None) if mode == "--help" || mode == "-h" => {
             println!("{USAGE}");
+            #[cfg(all(target_os = "macos", feature = "native-smoke"))]
+            println!("  --native-smoke  Check the native Gallery and Metal presentation");
             Ok(())
         }
         _ => Err(USAGE.into()),
@@ -45,14 +51,24 @@ fn main() -> Result {
 
 #[cfg(target_os = "macos")]
 fn native() -> Result {
+    run_native(oxiview_platform_macos::MacOsPlatform::default(), || {
+        Gallery::new(false)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn run_native(
+    platform: oxiview_platform_macos::MacOsPlatform,
+    gallery: impl FnOnce() -> AppResult<Gallery> + Send + 'static,
+) -> Result {
     oxiview_app::run_macos(
-        oxiview_platform_macos::MacOsPlatform::default().with_metal_drawables(),
+        platform,
         oxiview_platform::WindowAttributes {
             title: "Widget Gallery".into(),
             logical_size: view::SIZE,
             resize_timeout: Duration::from_millis(250),
         },
-        || Gallery::new(false),
+        gallery,
     )?;
     Ok(())
 }
@@ -113,6 +129,8 @@ struct Gallery {
     physical_size: PhysicalSize,
     now: Duration,
     published_input: Option<TextInputSnapshot>,
+    #[cfg(all(target_os = "macos", feature = "native-smoke"))]
+    native_observer: Option<native_probe::Observer>,
 }
 
 impl Gallery {
@@ -152,6 +170,8 @@ impl Gallery {
             },
             now: Duration::ZERO,
             published_input: None,
+            #[cfg(all(target_os = "macos", feature = "native-smoke"))]
+            native_observer: None,
         };
         gallery.validate()?;
         gallery
@@ -341,7 +361,19 @@ impl Application for Gallery {
         scheduler: &mut Scheduler,
         _: &WindowWaker,
     ) -> AppResult {
-        self.handle(event, scheduler)
+        self.handle(event, scheduler)?;
+        #[cfg(all(target_os = "macos", feature = "native-smoke"))]
+        if let Some(observer) = &self.native_observer {
+            observer.record(self, event)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "native-smoke"))]
+    fn frame_submitted(&mut self, frame: oxiview_core::FrameSubmission) {
+        if let Some(observer) = &self.native_observer {
+            observer.record_submission(frame);
+        }
     }
 
     fn flush_platform(&mut self, commands: &mut Vec<PlatformCommand>) -> AppResult {
@@ -402,7 +434,7 @@ impl Gallery {
             _ => {}
         }
 
-        let routed = self.tree.dispatch(event, self.viewport, |_, _, _| {})?;
+        self.tree.dispatch(event, self.viewport, |_, _, _| {})?;
         if matches!(event, WindowEvent::Destroyed) {
             scheduler.cancel_timed_request();
             return Ok(());
@@ -411,20 +443,17 @@ impl Gallery {
             self.sync_appearance()?;
         }
         self.validate()?;
-        let mut changed = routed.changed;
         while let Some(intent) = self.intents.next() {
             self.perform(intent)?;
-            changed = true;
         }
         self.sync_layout(self.viewport != previous)?;
-        let (blink, deadline) = self.tree.advance_editor_caret(self.now)?;
+        let (_, deadline) = self.tree.advance_editor_caret(self.now)?;
         scheduler.cancel_timed_request();
         if let Some(at) = deadline {
             scheduler.request_at(at);
         }
-        if changed || blink {
-            scheduler.invalidate();
-        }
+        // The retained tree tracks visual changes, including caret blinks.
+        // A scrollbar intent at a clamped offset can leave the tree unchanged.
         scheduler.set_ui_frame_demand(self.tree.frame_demand());
         Ok(())
     }

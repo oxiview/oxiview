@@ -9,6 +9,10 @@ license = "MIT OR Apache-2.0"
 version = "0.0.0"
 publish = false
 
+# Keep the SIMD rasterizer within interactive frame budgets in debug builds.
+[profile.dev.package.vello_common]
+opt-level = 2
+
 [workspace.dependencies]
 oxiview-widgets = { version = "0.0.0", path = "crates/oxiview-widgets" }
 oxiview-syntax = { version = "0.0.0", path = "crates/oxiview-syntax" }
