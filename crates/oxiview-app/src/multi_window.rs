@@ -33,7 +33,6 @@ pub struct AppWindow {
     config: AppConfig,
     factory: Factory,
     shared: bool,
-    #[cfg(target_os = "macos")]
     display_sync: bool,
 }
 
@@ -65,7 +64,6 @@ impl AppWindow {
             config,
             factory: Box::new(move |context| Ok(Box::new(factory(context)?))),
             shared: false,
-            #[cfg(target_os = "macos")]
             display_sync: false,
         }
     }
@@ -81,8 +79,7 @@ impl AppWindow {
         }
     }
 
-    /// Synchronizes ordinary windowed presentation to the display on macOS.
-    #[cfg(target_os = "macos")]
+    /// Synchronizes ordinary windowed presentation to display scanout when supported by the presenter.
     pub fn with_display_sync(mut self) -> Self {
         self.display_sync = true;
         self
@@ -245,7 +242,6 @@ impl AppContext {
             config,
             factory: Box::new(move |context| ticket.take()?(context)),
             shared: true,
-            #[cfg(target_os = "macos")]
             display_sync: false,
         })
     }
@@ -276,6 +272,8 @@ pub fn run_multi_window_with_options(
     {
         let _ = options;
         drop(windows);
+        // Keep the platform-neutral backend live where no native runner exists.
+        let _native = Backend::Native;
         Err(oxiview_platform::Error::OperationFailed(
             "native multi-window runner is unavailable on this platform".into(),
         )
@@ -299,7 +297,7 @@ pub fn run_macos_multi_window_with_options(
     options: AppRunOptions,
     windows: Vec<AppWindow>,
 ) -> Result<(), AppError> {
-    let backend = Backend::MacOs(platform.control());
+    let backend = Backend::Native;
     run(platform, backend, options, windows, |_, _| Ok(()))
 }
 
@@ -333,8 +331,7 @@ pub fn run_headless_multi_window_with_options(
 
 enum Backend {
     Headless,
-    #[cfg(target_os = "macos")]
-    MacOs(oxiview_platform_macos::MacOsControl),
+    Native,
 }
 
 fn run(
@@ -414,12 +411,10 @@ impl Runner {
                 let output = HeadlessOutput::default();
                 (Some(output.clone()), PresenterConfig::Headless(output))
             }
-            #[cfg(target_os = "macos")]
-            Backend::MacOs(control) => (
+            Backend::Native => (
                 None,
-                PresenterConfig::MacOs {
+                PresenterConfig::Native {
                     display_sync: window.display_sync,
-                    metal: control.metal_frames(id)?,
                 },
             ),
         };
@@ -507,11 +502,7 @@ impl Workers {
 
 enum PresenterConfig {
     Headless(HeadlessOutput),
-    #[cfg(target_os = "macos")]
-    MacOs {
-        display_sync: bool,
-        metal: Option<oxiview_platform_macos::MetalFrames>,
-    },
+    Native { display_sync: bool },
 }
 
 impl PresenterConfig {
@@ -525,14 +516,9 @@ impl PresenterConfig {
                 endpoint.native_surface_handle()?;
                 Ok(Box::new(CpuPresenter::new(output)))
             }
-            #[cfg(target_os = "macos")]
-            Self::MacOs {
-                display_sync,
-                metal,
-            } => Ok(Box::new(crate::SurfacePresenter::new(
+            Self::Native { display_sync } => Ok(Box::new(crate::SurfacePresenter::new(
                 endpoint,
                 display_sync,
-                metal,
             )?)),
         }
     }

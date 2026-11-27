@@ -21,6 +21,7 @@ pub use image::{PixelSize, RgbaImage};
 pub use path::{BezierPath, PathCommand};
 pub use services::{Clock, ManualClock, ManualRng, ManualScheduler, Rng, Scheduler};
 pub use surface::{
+    NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeRenderEvent, NativeRenderObserver,
     NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind, NativeSurfaceLease,
 };
 

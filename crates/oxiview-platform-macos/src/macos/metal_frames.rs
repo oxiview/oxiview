@@ -4,10 +4,13 @@ use objc2_metal::MTLDrawable;
 use objc2_quartz_core::{
     CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate, CAMetalDrawable,
 };
+use oxiview_base::{
+    NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeRenderEvent, NativeRenderObserver,
+};
 use std::{any::Any, mem::ManuallyDrop};
 
 /// One pass through the window thread for a drawable supplied by Core Animation.
-pub struct MetalDrawable {
+pub(super) struct MetalDrawable {
     offered: Offered,
     frames: MetalFrames,
     epoch: u64,
@@ -48,7 +51,7 @@ pub struct MetalTiming {
 
 /// Write access for the Metal adapter's schedule and completion handlers.
 #[derive(Clone)]
-pub struct MetalTimingSample(Arc<Mutex<MetalTiming>>);
+pub(super) struct MetalTimingSample(Arc<Mutex<MetalTiming>>);
 
 impl MetalTimingSample {
     /// Samples CPU scene encoding completion.
@@ -100,11 +103,6 @@ impl MetalDrawable {
         })
     }
 
-    /// Returns the optional Metal command-buffer observer for this drawable.
-    pub fn timing_sample(&self) -> Option<MetalTimingSample> {
-        self.offered.sample.clone()
-    }
-
     /// Consumes the drawable, running the final render submission only if
     /// its deadline and layer generation are still current.
     pub fn submit<T>(self, submit: impl FnOnce(&dyn Any) -> T) -> Option<T> {
@@ -135,8 +133,37 @@ impl MetalDrawable {
     }
 }
 
+impl NativeFrameLease for MetalDrawable {
+    fn resource(&self) -> &dyn Any {
+        MetalDrawable::resource(self)
+    }
+
+    fn can_submit(&self) -> bool {
+        MetalDrawable::can_submit(self)
+    }
+
+    fn observer(&self) -> Option<NativeRenderObserver> {
+        self.offered.sample.clone().map(|sample| {
+            Arc::new(move |event| match event {
+                NativeRenderEvent::SceneEncoded => sample.scene_encoded(),
+                NativeRenderEvent::SceneSubmitted => sample.scene_submitted(),
+                NativeRenderEvent::Scheduled => sample.scheduled(),
+                NativeRenderEvent::Completed { start, end, status } => {
+                    sample.completed(start, end, status);
+                }
+                // Later variants have no timing-sample field yet.
+                _ => {}
+            }) as NativeRenderObserver
+        })
+    }
+
+    fn submit(self: Box<Self>, present: &mut dyn FnMut(&dyn Any) -> bool) -> bool {
+        MetalDrawable::submit(*self, present).unwrap_or(false)
+    }
+}
+
 /// The source selected for a particular ordinary frame event.
-pub enum MetalFrame {
+pub(super) enum MetalFrame {
     /// The delegate supplied this exact frame's drawable.
     Drawable(MetalDrawable),
     /// The Metal opportunity expired, was canceled, or was already consumed.
@@ -213,7 +240,7 @@ impl Drop for Offered {
 
 /// Per-window, single-slot handoff from the display-link delegate to the renderer.
 #[derive(Clone, Default)]
-pub struct MetalFrames(Arc<Mutex<Mailbox>>);
+pub(super) struct MetalFrames(Arc<Mutex<Mailbox>>);
 
 impl MetalFrames {
     pub(super) fn new(telemetry: bool) -> Self {
@@ -389,6 +416,16 @@ impl MetalFrames {
             sample,
             feedback: Arc::clone(feedback),
         });
+    }
+}
+
+impl NativeFrameSource for MetalFrames {
+    fn take_frame(&self, predicted_presentation_timestamp: Duration) -> NativeFrameClaim {
+        match self.take(predicted_presentation_timestamp) {
+            MetalFrame::Drawable(drawable) => NativeFrameClaim::Lease(Box::new(drawable)),
+            MetalFrame::Skipped => NativeFrameClaim::Skipped,
+            MetalFrame::Fallback => NativeFrameClaim::Fallback,
+        }
     }
 }
 
@@ -668,6 +705,102 @@ mod tests {
             assert!(!stale.can_submit());
             assert_eq!(stale.submit(id), None);
             assert_eq!(feedback.acquired.load(Ordering::Acquire), first_id as u64);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn frame_source_maps_claims_and_retains_timing_after_submit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use oxiview_base::{NativeFrameClaim, NativeFrameSource, NativeRenderEvent};
+
+        let idle = MetalFrames::default();
+        assert!(matches!(
+            idle.take_frame(Duration::from_secs(1)),
+            NativeFrameClaim::Fallback
+        ));
+        idle.attach();
+        assert!(matches!(
+            idle.take_frame(Duration::from_secs(1)),
+            NativeFrameClaim::Skipped
+        ));
+
+        autoreleasepool(|_| {
+            let device =
+                objc2_metal::MTLCreateSystemDefaultDevice().ok_or("missing Metal device")?;
+            let layer = CAMetalLayer::new();
+            layer.setDevice(Some(&device));
+            layer.setDrawableSize(NSSize::new(16.0, 16.0));
+            let raw = layer.nextDrawable().ok_or("detached layer drawable")?;
+            let drawable_id = raw.drawableID();
+            let frames = MetalFrames::new(true);
+            frames.attach();
+            let slot = Duration::from_secs(3);
+            let future = host_time() + 60.0;
+            let sample = MetalTimingSample(Arc::new(Mutex::new(MetalTiming {
+                drawable_id: drawable_id as u64,
+                callback_time: host_time(),
+                target_timestamp: future,
+                target_presentation_timestamp: 0.0,
+                preferred_frame_latency: 1.0,
+                offered: false,
+                taken_time: None,
+                scene_encoded_time: None,
+                scene_submitted_time: None,
+                commit_time: None,
+                scheduled_time: None,
+                gpu_start_time: None,
+                gpu_end_time: None,
+                command_status: None,
+            })));
+            {
+                let mut state = frames.0.lock().map_err(|error| error.to_string())?;
+                state.offered_at = Some(slot);
+                state.awaiting_take = true;
+                state.pending = Some(Offered {
+                    raw: ManuallyDrop::new(raw),
+                    deadline: future,
+                    slot,
+                    interval: Duration::from_micros(8333),
+                    sample: Some(sample.clone()),
+                    feedback: Arc::new(presentation_probe::Feedback::default()),
+                });
+            }
+            let NativeFrameClaim::Lease(lease) = frames.take_frame(slot) else {
+                return Err("display-link claim did not yield a lease".into());
+            };
+            assert!(matches!(frames.take_frame(slot), NativeFrameClaim::Skipped));
+            assert!(lease.can_submit());
+            let observed = lease
+                .resource()
+                .downcast_ref::<Retained<ProtocolObject<dyn CAMetalDrawable>>>();
+            assert_eq!(
+                observed.map(|drawable| drawable.drawableID()),
+                Some(drawable_id)
+            );
+            let observer = lease.observer().ok_or("missing timing observer")?;
+            observer(NativeRenderEvent::SceneEncoded);
+            observer(NativeRenderEvent::SceneSubmitted);
+            let presented = lease.submit(&mut |resource| {
+                resource
+                    .downcast_ref::<Retained<ProtocolObject<dyn CAMetalDrawable>>>()
+                    .is_some_and(|drawable| drawable.drawableID() == drawable_id)
+            });
+            assert!(presented);
+            observer(NativeRenderEvent::Scheduled);
+            observer(NativeRenderEvent::Completed {
+                start: 1.25,
+                end: 1.5,
+                status: 4,
+            });
+            let timing = sample.0.lock().map_err(|error| error.to_string())?;
+            assert!(timing.scene_encoded_time.is_some());
+            assert!(timing.scene_submitted_time.is_some());
+            assert!(timing.commit_time.is_some());
+            assert!(timing.scheduled_time.is_some());
+            assert_eq!(timing.gpu_start_time, Some(1.25));
+            assert_eq!(timing.gpu_end_time, Some(1.5));
+            assert_eq!(timing.command_status, Some(4));
             Ok(())
         })
     }

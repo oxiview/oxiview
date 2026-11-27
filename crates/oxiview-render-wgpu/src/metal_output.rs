@@ -28,10 +28,10 @@ pub(crate) fn drawable_resource(resource: &dyn Any) -> Option<&Drawable> {
 }
 
 /// Optional progress observation for the display-link diagnostics.
-pub type MetalRenderObserver = Arc<dyn Fn(MetalRenderEvent) + Send + Sync>;
+pub(crate) type MetalRenderObserver = Arc<dyn Fn(MetalRenderEvent) + Send + Sync>;
 
 /// Stages of native rendering observed by the optional timing collector.
-pub enum MetalRenderEvent {
+pub(crate) enum MetalRenderEvent {
     /// The scene was encoded.
     SceneEncoded,
     /// The wgpu commands were submitted.
@@ -254,7 +254,7 @@ impl Target {
 /// While it is live, it serializes submission with the shared render device.
 /// Submit or drop it before calling other rendering APIs.
 #[must_use]
-pub struct MetalPresentation<'a> {
+pub(crate) struct MetalPresentation<'a> {
     process: MutexGuard<'a, crate::device::Process>,
     command: CommandBuffer,
     drawable: Drawable,
@@ -305,7 +305,7 @@ impl<'a> MetalPresentation<'a> {
     /// Commits the final output command using the same resource supplied by the
     /// platform lease's submission callback. Returns false on a stale device or
     /// if the resource is for a different opportunity.
-    pub fn present(self, resource: &dyn Any) -> bool {
+    pub(crate) fn present(self, resource: &dyn Any) -> bool {
         if !drawable_resource(resource)
             .is_some_and(|drawable| ptr::eq(&**drawable, &*self.drawable))
             || self

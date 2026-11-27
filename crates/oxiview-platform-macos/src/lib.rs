@@ -16,7 +16,4 @@ pub use macos::diagnostic_m6_input_probe;
 #[cfg(all(target_os = "macos", feature = "diagnostics"))]
 pub use macos::diagnostic_m9_desktop_probe;
 #[cfg(target_os = "macos")]
-pub use macos::{
-    MacOsControl, MacOsPlatform, MetalDrawable, MetalFrame, MetalFrames, MetalTiming,
-    MetalTimingSample,
-};
+pub use macos::{MacOsControl, MacOsPlatform, MetalTiming};

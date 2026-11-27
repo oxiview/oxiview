@@ -13,7 +13,7 @@ use objc2_foundation::{
     NSSize, NSString, ns_string,
 };
 use objc2_quartz_core::{CADisplayLink, CAMetalLayer, CATransaction};
-use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, Point};
+use oxiview_base::{NativeFrameSource, NativeSurfaceHandle, NativeSurfaceKeepAlive, Point};
 use oxiview_platform::*;
 use std::{
     cell::{Cell, RefCell},
@@ -22,7 +22,7 @@ use std::{
     num::NonZeroUsize,
     rc::Rc,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, Weak,
+        Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -40,7 +40,8 @@ mod input_dispatch;
 mod keyboard;
 mod menu;
 mod metal_frames;
-pub use metal_frames::{MetalDrawable, MetalFrame, MetalFrames, MetalTiming, MetalTimingSample};
+use metal_frames::MetalFrames;
+pub use metal_frames::MetalTiming;
 #[cfg(feature = "diagnostics")]
 mod m5_input_probe;
 #[cfg(feature = "diagnostics")]
@@ -1622,7 +1623,8 @@ pub struct MacOsControl {
 #[derive(Default)]
 struct ControlState {
     dispatcher: Option<EventLoopDispatcher>,
-    windows: Vec<Weak<Shared>>,
+    #[cfg(feature = "diagnostics")]
+    windows: Vec<std::sync::Weak<Shared>>,
     // Opt-in observations may be read after the run ends.
     timing: Vec<MetalFrames>,
     #[cfg(feature = "presentation-diagnostics")]
@@ -1711,6 +1713,7 @@ impl MacOsControl {
 
     fn register(&self, window: &Arc<Shared>, timing: bool) -> Result<(), Error> {
         let mut state = self.state.lock().map_err(|_| failure("control poisoned"))?;
+        #[cfg(feature = "diagnostics")]
         state.windows.push(Arc::downgrade(window));
         if timing && let Some(metal) = &window.metal {
             state.timing.push(metal.clone());
@@ -1719,20 +1722,32 @@ impl MacOsControl {
         if window.feedback.diagnostics.load(Ordering::Relaxed) {
             state.feedback.push((window.id, window.feedback.clone()));
         }
+        #[cfg(not(any(feature = "diagnostics", feature = "presentation-diagnostics")))]
+        if !timing {
+            let _ = &mut state;
+        }
         Ok(())
     }
 
     fn unregister(&self, window: &Arc<Shared>) {
+        #[cfg(feature = "diagnostics")]
         if let Ok(mut state) = self.state.lock() {
             state
                 .windows
                 .retain(|entry| entry.as_ptr() != Arc::as_ptr(window));
         }
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = window;
     }
 
+    #[cfg(feature = "diagnostics")]
     fn live_windows(&self) -> Result<Vec<Arc<Shared>>, Error> {
         let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
-        Ok(state.windows.iter().filter_map(Weak::upgrade).collect())
+        Ok(state
+            .windows
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .collect())
     }
 
     /// Drains the system's display-link updates, including callbacks without a frame request.
@@ -1749,15 +1764,6 @@ impl MacOsControl {
         }
         Ok(updates)
     }
-    /// Gets the drawable source for an explicitly configured window.
-    pub fn metal_frames(&self, id: WindowId) -> Result<Option<MetalFrames>, Error> {
-        Ok(self
-            .live_windows()?
-            .iter()
-            .find(|w| w.id == id)
-            .and_then(|w| w.metal.clone()))
-    }
-
     /// Drains opt-in raw CAMetalDisplayLink timing for this run.
     pub fn metal_timing(&self) -> Result<Vec<MetalTiming>, Error> {
         let state = self.state.lock().map_err(|_| failure("control poisoned"))?;
@@ -2342,6 +2348,12 @@ impl EventLoopContext for Context {
         native.window.makeFirstResponder(Some(&native.view));
         #[cfg(feature = "presentation-diagnostics")]
         native.record_key_exposure();
+        let handle = if let Some(metal) = &shared.metal {
+            let source: Arc<dyn NativeFrameSource> = Arc::new(metal.clone());
+            handle.with_frame_source(source)
+        } else {
+            handle
+        };
         Ok(CreatedWindow {
             main: Box::new(Main {
                 shared: shared.clone(),

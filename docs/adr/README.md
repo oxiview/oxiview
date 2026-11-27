@@ -55,3 +55,4 @@ Language: **English**
 | [0049](0049-route-desktop-services-through-the-window-endpoint.md) | Route desktop service requests and completions through their window endpoint | 2 Platform abstraction / 16 Native integration |
 | [0050](0050-sample-motion-in-the-retained-tree.md) | Sample motion in the retained tree and share presentation geometry with input | 3 Frame scheduling / 11 Rendering / 14 Animation |
 | [0051](0051-adopt-linear-precision.md) | Adopt Linear Precision for official native UI | 5 Components and API / 7 Styling and themes |
+| [0052](0052-encapsulate-native-frame-leases.md) | Encapsulate synchronized native frame leases on the surface handle | 2 Platform abstraction / 3 Frame scheduling / 11 Rendering |

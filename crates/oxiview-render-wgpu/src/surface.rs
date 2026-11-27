@@ -1,11 +1,14 @@
 use crate::{Error, PixelSize, RenderContext, acquisition::Acquisition, device};
-use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKind, NativeSurfaceLease};
+use oxiview_base::{
+    NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeSurfaceHandle, NativeSurfaceKind,
+    NativeSurfaceLease,
+};
 use oxiview_scene::{NodeId, Scene};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::{mem::ManuallyDrop, ops::Deref, task::Poll};
+use std::{mem::ManuallyDrop, ops::Deref, task::Poll, time::Duration};
 
 /// Result of a synchronous window-thread presentation attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,9 +23,9 @@ pub enum FrameOutcome {
 
 /// Result of preparing the encoded native presentation.
 #[cfg(target_os = "macos")]
-pub enum MetalFrameOutcome<'a> {
+pub(crate) enum MetalFrameOutcome<'a> {
     /// The encoded final command for this exact resource.
-    Ready(crate::MetalPresentation<'a>),
+    Ready(crate::metal_output::MetalPresentation<'a>),
     /// A stale opportunity, suspended surface, or incompatible resource.
     Skipped,
     /// The caller must release the old drawable and reconfigure before retrying.
@@ -37,8 +40,10 @@ pub enum MetalFrameOutcome<'a> {
 /// synchronously inside the native resize transaction. The platform manages
 /// presentsWithTransaction and its bounded resize acknowledgement wait.
 pub struct WindowSurface {
-    // Field order joins the worker and releases pending textures and the wgpu
-    // surface before the lease lets another renderer use the layer.
+    // Field order drops an unsubmitted native frame, joins the worker, and
+    // releases pending textures and the wgpu surface before the lease lets
+    // another renderer use the layer.
+    leased_frame: Option<Box<dyn NativeFrameLease>>,
     acquisition: Option<Acquisition<AcquiredTexture>>,
     prepared: Option<AcquiredTexture>,
     surface: Arc<NativeSurface>,
@@ -48,6 +53,7 @@ pub struct WindowSurface {
     display_sync: bool,
     #[cfg(target_os = "macos")]
     metal_drawables: bool,
+    frame_source: Option<Arc<dyn NativeFrameSource>>,
     lease: NativeSurfaceLease,
 }
 
@@ -170,6 +176,7 @@ pub(crate) fn validate_size(size: PixelSize, limit: u32) -> Result<bool, Error> 
 impl WindowSurface {
     pub(crate) fn new(context: RenderContext, handle: NativeSurfaceHandle) -> Result<Self, Error> {
         validate_kind(handle.kind(), cfg!(target_os = "macos"))?;
+        let frame_source = handle.frame_source().cloned();
         let lease = handle
             .try_acquire()
             .ok_or_else(|| Error::Surface("native surface is closed or already in use".into()))?;
@@ -181,18 +188,20 @@ impl WindowSurface {
             create(&process.instance, &lease)?
         };
         Ok(Self {
+            leased_frame: None,
             acquisition: None,
             prepared: None,
-            context,
             surface: Arc::new(surface),
+            configuration: None,
+            context,
             size: PixelSize {
                 width: 0,
                 height: 0,
             },
             display_sync: false,
             #[cfg(target_os = "macos")]
-            metal_drawables: false,
-            configuration: None,
+            metal_drawables: frame_source.is_some(),
+            frame_source,
             lease,
         })
     }
@@ -201,6 +210,7 @@ impl WindowSurface {
     /// Invalid dimensions leave the previous size intact. GPU loss is recoverable
     /// through the shared context; the next use configures the replacement device.
     pub fn configure(&mut self, size: PixelSize, display_sync: bool) -> Result<(), Error> {
+        self.leased_frame = None;
         if size.width == 0 || size.height == 0 || !self.lease.handle().is_valid() {
             self.stop_preparation();
             self.size = size;
@@ -224,7 +234,7 @@ impl WindowSurface {
             .ok_or_else(|| Error::DeviceLost("device unavailable".into()))?;
         let config = configure(&self.surface, &self.lease, gpu, size, display_sync)?;
         #[cfg(target_os = "macos")]
-        if self.metal_drawables {
+        if self.metal_drawables || self.frame_source.is_some() {
             gpu.metal_blitter.warm_up(&gpu.device, config.format)?;
         }
         self.configuration = Some(config);
@@ -233,28 +243,16 @@ impl WindowSurface {
         Ok(())
     }
 
-    /// Prepares the native output pipelines at the next surface configuration.
-    #[cfg(target_os = "macos")]
-    pub fn enable_metal_drawables(&mut self) {
-        self.metal_drawables = true;
-    }
-
-    /// Reconfigures the existing surface after the old drawable has been released.
-    #[cfg(target_os = "macos")]
-    pub fn reconfigure_metal(&mut self) -> Result<(), Error> {
-        self.configure(self.size, self.display_sync)
-    }
-
     /// Encodes the final output command for the exact platform drawable.
     /// The caller presents it only through the platform's submission guard.
     #[cfg(target_os = "macos")]
-    pub fn render_metal(
+    fn render_metal(
         &self,
         scene: &Scene,
         root: NodeId,
         resource: &dyn std::any::Any,
         can_submit: impl Fn() -> bool,
-        observer: Option<&crate::MetalRenderObserver>,
+        observer: Option<&crate::metal_output::MetalRenderObserver>,
     ) -> Result<MetalFrameOutcome<'_>, Error> {
         objc2::rc::autoreleasepool(|_| {
             let checks = crate::metal_output::FrameChecks {
@@ -380,6 +378,34 @@ impl WindowSurface {
         Ok(Poll::Pending)
     }
 
+    /// Prepares one ordinary frame for a specific predicted presentation timestamp.
+    ///
+    /// Returns `Poll::Ready(false)` when a synchronized frame source declines or skips
+    /// the opportunity before painting. Falls back to asynchronous surface acquisition
+    /// when no synchronized source is active.
+    pub fn prepare_frame_for(
+        &mut self,
+        predicted_presentation_timestamp: Duration,
+        notify: impl FnOnce() + Send + 'static,
+    ) -> Result<Poll<bool>, Error> {
+        self.leased_frame = None;
+        if let Some(source) = &self.frame_source {
+            match source.take_frame(predicted_presentation_timestamp) {
+                NativeFrameClaim::Lease(lease) if lease.can_submit() => {
+                    self.leased_frame = Some(lease);
+                    return Ok(Poll::Ready(true));
+                }
+                NativeFrameClaim::Lease(_) | NativeFrameClaim::Skipped => {
+                    return Ok(Poll::Ready(false));
+                }
+                // Resize retries run synchronously. A pending wgpu acquire
+                // must not survive into a subsequent display-link generation.
+                NativeFrameClaim::Fallback => return Ok(Poll::Ready(true)),
+            }
+        }
+        self.prepare_frame(notify).map(|state| state.map(|()| true))
+    }
+
     fn take_preparation(&mut self) -> Result<Option<wgpu::CurrentSurfaceTexture>, Error> {
         if let Some(acquired) = self.prepared.take() {
             return Ok(acquired.take());
@@ -391,6 +417,7 @@ impl WindowSurface {
     }
 
     fn stop_preparation(&mut self) {
+        self.leased_frame = None;
         self.prepared.take();
         if let Some(worker) = &mut self.acquisition {
             worker.stop();
@@ -401,7 +428,85 @@ impl WindowSurface {
     /// Outdated/lost surfaces are reconfigured and acquisition retried once.
     /// Loss also recreates the native surface, as required by wgpu 30.
     pub fn render(&mut self, scene: &Scene, root: NodeId) -> Result<FrameOutcome, Error> {
-        with_surface_pool(|| self.render_frame(scene, root))
+        with_surface_pool(|| {
+            if let Some(lease) = self.leased_frame.take() {
+                self.present_leased_frame(scene, root, lease)
+            } else {
+                self.render_frame(scene, root)
+            }
+        })
+    }
+
+    fn present_leased_frame(
+        &mut self,
+        scene: &Scene,
+        root: NodeId,
+        lease: Box<dyn NativeFrameLease>,
+    ) -> Result<FrameOutcome, Error> {
+        #[cfg(target_os = "macos")]
+        {
+            self.render_leased_metal(scene, root, lease)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (scene, root);
+            drop(lease);
+            Ok(FrameOutcome::Skipped)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn render_leased_metal(
+        &mut self,
+        scene: &Scene,
+        root: NodeId,
+        lease: Box<dyn NativeFrameLease>,
+    ) -> Result<FrameOutcome, Error> {
+        let mut lease = Some(lease);
+        let observer = lease
+            .as_ref()
+            .and_then(|active| active.observer())
+            .map(metal_observer);
+        // Drop the borrowed presentation before any later reconfiguration.
+        let reconfigure = {
+            let outcome = {
+                let Some(active) = lease.as_ref() else {
+                    return Ok(FrameOutcome::Skipped);
+                };
+                self.render_metal(
+                    scene,
+                    root,
+                    active.resource(),
+                    || active.can_submit(),
+                    observer.as_ref(),
+                )?
+            };
+            match outcome {
+                MetalFrameOutcome::Ready(presentation) => {
+                    let Some(lease) = lease.take() else {
+                        return Ok(FrameOutcome::Skipped);
+                    };
+                    let mut presentation = Some(presentation);
+                    let presented = lease.submit(&mut |resource| {
+                        presentation
+                            .take()
+                            .is_some_and(|pending| pending.present(resource))
+                    });
+                    return Ok(if presented {
+                        FrameOutcome::Presented
+                    } else {
+                        FrameOutcome::Skipped
+                    });
+                }
+                MetalFrameOutcome::Skipped => false,
+                MetalFrameOutcome::Reconfigure => true,
+            }
+        };
+        if reconfigure {
+            drop(lease);
+            self.configure(self.size, self.display_sync)?;
+        }
+        Ok(FrameOutcome::Skipped)
     }
 
     fn render_frame(&mut self, scene: &Scene, root: NodeId) -> Result<FrameOutcome, Error> {
@@ -586,6 +691,25 @@ fn configure(
 // device identity on next use, even before wgpu delivers its loss callback.
 fn scoped<T>(gpu: &device::Gpu, operation: impl FnOnce() -> T) -> Result<T, Error> {
     device::scoped(&gpu.device, &gpu.lost, operation)
+}
+
+#[cfg(target_os = "macos")]
+fn metal_observer(
+    observer: oxiview_base::NativeRenderObserver,
+) -> crate::metal_output::MetalRenderObserver {
+    use crate::metal_output::MetalRenderEvent;
+    use oxiview_base::NativeRenderEvent;
+    Arc::new(move |event| {
+        let event = match event {
+            MetalRenderEvent::SceneEncoded => NativeRenderEvent::SceneEncoded,
+            MetalRenderEvent::SceneSubmitted => NativeRenderEvent::SceneSubmitted,
+            MetalRenderEvent::Scheduled => NativeRenderEvent::Scheduled,
+            MetalRenderEvent::Completed { start, end, status } => {
+                NativeRenderEvent::Completed { start, end, status }
+            }
+        };
+        observer(event);
+    })
 }
 
 #[cfg(all(test, target_os = "macos"))]

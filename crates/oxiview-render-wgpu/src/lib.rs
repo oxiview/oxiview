@@ -21,10 +21,6 @@ mod glyph;
 mod metal_output;
 mod surface;
 mod vector;
-#[cfg(target_os = "macos")]
-pub use metal_output::{MetalPresentation, MetalRenderEvent, MetalRenderObserver};
-#[cfg(target_os = "macos")]
-pub use surface::MetalFrameOutcome;
 pub use surface::{FrameOutcome, WindowSurface};
 mod encoding;
 

@@ -267,6 +267,32 @@ fn dedicated_windows_handle_input_and_close_independently() {
 }
 
 #[test]
+fn display_sync_request_runs_on_the_headless_multi_window_runner() {
+    let (log, boots, events) = Log::new();
+    let run = Run::start(vec![
+        AppWindow::new(config(8.0), log.factory(None, None)).with_display_sync(),
+    ]);
+    let boot = boots.recv_timeout(WAIT).unwrap();
+    assert_eq!(boot.context.window_id(), run.windows[0].0);
+    assert!(matches!(
+        events.recv_timeout(WAIT).unwrap(),
+        (
+            _,
+            Activity::Frame(
+                FrameKind::Resize,
+                PhysicalSize {
+                    width: 8,
+                    height: 6
+                },
+                INTERVAL
+            )
+        )
+    ));
+    run.close(boot.context.window_id());
+    run.finish().unwrap();
+}
+
+#[test]
 fn shared_windows_interleave_backlogged_events_and_reach_a_virtual_deadline() {
     let (log, boots, events) = Log::new();
     let (release, gate) = mpsc::channel();

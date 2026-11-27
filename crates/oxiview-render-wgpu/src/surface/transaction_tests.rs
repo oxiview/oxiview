@@ -2,8 +2,18 @@ use super::*;
 use objc2::{AnyThread, DefinedClass, define_class, msg_send, rc::Retained};
 use objc2_foundation::NSSize;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
-use oxiview_base::NativeSurfaceKeepAlive;
-use std::{num::NonZeroUsize, sync::mpsc, time::Duration};
+use oxiview_base::{NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeSurfaceKeepAlive};
+use std::{
+    any::Any,
+    num::NonZeroUsize,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+        mpsc,
+    },
+    task::Poll,
+    time::Duration,
+};
 
 struct TestLayer(Retained<CAMetalLayer>);
 
@@ -186,4 +196,195 @@ fn lost_surface_recreation_keeps_the_same_lease_and_releases_the_old_surface()
         assert!(context.create_surface(handle).is_err());
         Ok(())
     })
+}
+
+#[test]
+fn synchronized_frame_source_prepares_leases_and_render_skips_foreign_targets()
+-> Result<(), Box<dyn std::error::Error>> {
+    let context = RenderContext {
+        process: Arc::new(std::sync::Mutex::new(device::Process::new())),
+    };
+    let mut plain = context.create_surface(owned_handle(detached_layer())?)?;
+    assert!(plain.frame_source.is_none());
+    assert!(!plain.metal_drawables);
+    assert_eq!(
+        plain.prepare_frame_for(Duration::from_millis(1), || {})?,
+        Poll::Ready(true)
+    );
+    drop(plain);
+
+    let raw = owned_handle(detached_layer())?;
+    let submitted = Arc::new(Mutex::new(Vec::new()));
+    let order_held = Arc::new(AtomicBool::new(false));
+    let scripted = Arc::new(ScriptedSource {
+        step: AtomicU8::new(0),
+        timestamps: Mutex::new(Vec::new()),
+        submitted: Arc::clone(&submitted),
+        order_handle: raw.clone(),
+        order_held: Arc::clone(&order_held),
+    });
+    let source: Arc<dyn NativeFrameSource> = scripted.clone();
+    let mut surface = context.create_surface(raw.with_frame_source(source))?;
+    assert!(surface.metal_drawables);
+    assert!(surface.frame_source.is_some());
+
+    assert_eq!(claim(&mut surface, 10)?, Poll::Ready(true));
+    assert!(surface.leased_frame.is_some());
+    surface.stop_preparation();
+    assert!(surface.leased_frame.is_none());
+
+    assert_eq!(claim(&mut surface, 11)?, Poll::Ready(true));
+    surface.configure(
+        PixelSize {
+            width: 0,
+            height: 0,
+        },
+        false,
+    )?;
+    assert!(surface.leased_frame.is_none());
+    assert!(surface.configuration.is_none());
+
+    surface.configure(
+        PixelSize {
+            width: 32,
+            height: 24,
+        },
+        true,
+    )?;
+    assert!(surface.configuration.is_some());
+    assert_eq!(claim(&mut surface, 12)?, Poll::Ready(false));
+    assert!(surface.leased_frame.is_none());
+    assert_eq!(claim(&mut surface, 13)?, Poll::Ready(false));
+    assert_eq!(claim(&mut surface, 14)?, Poll::Ready(true));
+    assert!(surface.leased_frame.is_none());
+    assert!(surface.acquisition.is_none());
+    assert!(surface.prepared.is_none());
+
+    assert_eq!(claim(&mut surface, 15)?, Poll::Ready(true));
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))?;
+    assert_eq!(surface.render(&scene, root)?, FrameOutcome::Skipped);
+    assert!(surface.leased_frame.is_none());
+    assert!(
+        submitted
+            .lock()
+            .map_err(|_| "submission log poisoned")?
+            .is_empty()
+    );
+
+    assert_eq!(claim(&mut surface, 16)?, Poll::Ready(true));
+    assert!(surface.leased_frame.is_some());
+    drop(surface);
+    assert!(order_held.load(Ordering::Acquire));
+    assert_eq!(
+        scripted
+            .timestamps
+            .lock()
+            .map_err(|_| "timestamp log poisoned")?
+            .as_slice(),
+        [
+            Duration::from_millis(10),
+            Duration::from_millis(11),
+            Duration::from_millis(12),
+            Duration::from_millis(13),
+            Duration::from_millis(14),
+            Duration::from_millis(15),
+            Duration::from_millis(16),
+        ]
+    );
+    Ok(())
+}
+
+fn claim(surface: &mut WindowSurface, millis: u64) -> Result<Poll<bool>, Error> {
+    surface.prepare_frame_for(Duration::from_millis(millis), || {})
+}
+
+struct ScriptedSource {
+    step: AtomicU8,
+    timestamps: Mutex<Vec<Duration>>,
+    submitted: Arc<Mutex<Vec<&'static str>>>,
+    order_handle: NativeSurfaceHandle,
+    order_held: Arc<AtomicBool>,
+}
+
+impl NativeFrameSource for ScriptedSource {
+    fn take_frame(&self, timestamp: Duration) -> NativeFrameClaim {
+        if let Ok(mut timestamps) = self.timestamps.lock() {
+            timestamps.push(timestamp);
+        }
+        let step = self.step.fetch_add(1, Ordering::AcqRel);
+        let probe = |name, open| {
+            NativeFrameClaim::Lease(Box::new(ProbeLease {
+                name,
+                open,
+                token: u64::from(step),
+                submitted: Arc::clone(&self.submitted),
+            }))
+        };
+        match step {
+            0 => probe("stop", true),
+            1 => probe("configure", true),
+            2 => probe("expired", false),
+            3 => NativeFrameClaim::Skipped,
+            4 => NativeFrameClaim::Fallback,
+            5 => probe("render", true),
+            _ => NativeFrameClaim::Lease(Box::new(OrderLease {
+                handle: self.order_handle.clone(),
+                held: Arc::clone(&self.order_held),
+                token: 9,
+            })),
+        }
+    }
+}
+
+struct ProbeLease {
+    name: &'static str,
+    open: bool,
+    token: u64,
+    submitted: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl NativeFrameLease for ProbeLease {
+    fn resource(&self) -> &dyn Any {
+        &self.token
+    }
+
+    fn can_submit(&self) -> bool {
+        self.open
+    }
+
+    fn submit(self: Box<Self>, present: &mut dyn FnMut(&dyn Any) -> bool) -> bool {
+        if let Ok(mut submitted) = self.submitted.lock() {
+            submitted.push(self.name);
+        }
+        self.open && present(&self.token)
+    }
+}
+
+struct OrderLease {
+    handle: NativeSurfaceHandle,
+    held: Arc<AtomicBool>,
+    token: u64,
+}
+
+impl NativeFrameLease for OrderLease {
+    fn resource(&self) -> &dyn Any {
+        &self.token
+    }
+
+    fn can_submit(&self) -> bool {
+        true
+    }
+
+    fn submit(self: Box<Self>, present: &mut dyn FnMut(&dyn Any) -> bool) -> bool {
+        present(&self.token)
+    }
+}
+
+impl Drop for OrderLease {
+    fn drop(&mut self) {
+        // The exclusive surface lease is still held while this frame drops.
+        self.held
+            .store(self.handle.try_acquire().is_none(), Ordering::Release);
+    }
 }

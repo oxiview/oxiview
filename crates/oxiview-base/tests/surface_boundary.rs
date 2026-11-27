@@ -1,7 +1,22 @@
 //! Guard the sole non-adapter unsafe declaration and the transferable handle.
 
-use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceLease};
-use std::{fs, path::Path};
+use oxiview_base::{
+    NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeRenderEvent, NativeRenderObserver,
+    NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceLease,
+};
+use std::{
+    any::Any,
+    collections::hash_map::DefaultHasher,
+    fs,
+    hash::{Hash, Hasher},
+    num::NonZeroUsize,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 fn check_source(
     path: &Path,
@@ -70,5 +85,237 @@ fn handle_is_transferable_without_native_access() {
     transferable::<NativeSurfaceHandle>();
     transferable::<NativeSurfaceLease>();
     cloneable::<NativeSurfaceHandle>();
+    fn send_sync<T: Send + Sync>() {}
+    fn send_only<T: Send>() {}
+    fn copyable<T: Copy>() {}
+    send_sync::<std::sync::Arc<dyn NativeFrameSource>>();
+    send_only::<Box<dyn NativeFrameLease>>();
+    send_sync::<NativeRenderObserver>();
+    copyable::<NativeRenderEvent>();
     let _: std::sync::Arc<dyn NativeSurfaceKeepAlive> = std::sync::Arc::new(Owner);
+}
+
+#[test]
+#[allow(unsafe_code)] // Constructs handles through the sole permitted declaration.
+fn frame_source_is_shared_state_and_leases_submit_while_valid() -> Result<(), String> {
+    fn address(value: usize) -> Result<NonZeroUsize, String> {
+        NonZeroUsize::new(value).ok_or_else(|| "address is zero".to_owned())
+    }
+    fn fingerprint(handle: &NativeSurfaceHandle) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        handle.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    struct Owner;
+    impl NativeSurfaceKeepAlive for Owner {}
+
+    // SAFETY: These addresses are stored and compared. This test never
+    // reconstructs or dereferences them, and each owner is an inert marker.
+    let (first, second) = unsafe {
+        (
+            NativeSurfaceHandle::from_macos_metal_layer(address(1)?, Arc::new(Owner)),
+            NativeSurfaceHandle::from_macos_metal_layer(address(2)?, Arc::new(Owner)),
+        )
+    };
+    assert!(first.frame_source().is_none());
+    assert_ne!(first, second);
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recording: Arc<dyn NativeFrameSource> = Arc::new(RecordingSource {
+        events: Arc::clone(&events),
+    });
+    let once_flags = Arc::new(AtomicBool::new(false));
+    let once: Arc<dyn NativeFrameSource> = Arc::new(OnceSource {
+        taken: Arc::clone(&once_flags),
+    });
+    let sourced = first.clone().with_frame_source(Arc::clone(&recording));
+    assert!(first.frame_source().is_none());
+    assert!(Arc::ptr_eq(
+        sourced.frame_source().ok_or("missing frame source")?,
+        &recording
+    ));
+    assert_eq!(sourced, first);
+    assert_eq!(sourced.kind(), first.kind());
+    assert_eq!(sourced.address(), first.address());
+    assert_eq!(fingerprint(&sourced), fingerprint(&first));
+    assert_ne!(fingerprint(&sourced), fingerprint(&second));
+    let cloned = sourced.clone();
+    assert!(Arc::ptr_eq(
+        cloned.frame_source().ok_or("cloned frame source")?,
+        &recording
+    ));
+    let replaced = sourced.with_frame_source(Arc::clone(&once));
+    assert!(Arc::ptr_eq(
+        replaced.frame_source().ok_or("replaced frame source")?,
+        &once
+    ));
+    assert_eq!(replaced, first);
+
+    let acquired = first.try_acquire().ok_or("missing surface lease")?;
+    assert!(first.try_acquire().is_none());
+    drop(acquired);
+    assert!(first.try_acquire().is_some());
+
+    assert!(matches!(
+        recording.take_frame(Duration::ZERO),
+        NativeFrameClaim::Fallback
+    ));
+    let NativeFrameClaim::Lease(open) = recording.take_frame(Duration::from_millis(1)) else {
+        return Err("open timestamp did not yield a lease".to_owned());
+    };
+    assert!(open.can_submit());
+    assert!(open.resource().downcast_ref::<u64>() == Some(&11));
+    let observer = open.observer().ok_or("missing observer")?;
+    let mut presents = 0;
+    let accepted = open.submit(&mut |resource| {
+        presents += 1;
+        resource.downcast_ref::<u64>() == Some(&11)
+    });
+    assert!(accepted);
+    assert_eq!(presents, 1);
+    observer(NativeRenderEvent::Scheduled);
+    observer(NativeRenderEvent::Completed {
+        start: 3.0,
+        end: 4.5,
+        status: 2,
+    });
+    assert_eq!(
+        events.lock().map_err(|_| "event log poisoned")?.as_slice(),
+        [
+            NativeRenderEvent::Scheduled,
+            NativeRenderEvent::Completed {
+                start: 3.0,
+                end: 4.5,
+                status: 2,
+            },
+        ]
+    );
+
+    let NativeFrameClaim::Lease(closed) = recording.take_frame(Duration::from_millis(2)) else {
+        return Err("closed timestamp did not yield a lease".to_owned());
+    };
+    assert!(!closed.can_submit());
+    let mut rejected = 0;
+    assert!(!closed.submit(&mut |_| {
+        rejected += 1;
+        true
+    }));
+    assert_eq!(rejected, 0);
+    assert!(matches!(
+        recording.take_frame(Duration::from_millis(3)),
+        NativeFrameClaim::Skipped
+    ));
+
+    assert!(matches!(
+        once.take_frame(Duration::ZERO),
+        NativeFrameClaim::Fallback
+    ));
+    assert!(!once_flags.load(Ordering::Acquire));
+    let NativeFrameClaim::Lease(silent) = once.take_frame(Duration::from_millis(5)) else {
+        return Err("first live timestamp did not yield a lease".to_owned());
+    };
+    assert!(once_flags.load(Ordering::Acquire));
+    assert!(NativeFrameLease::observer(silent.as_ref()).is_none());
+    assert!(silent.submit(&mut |_| true));
+    assert!(matches!(
+        once.take_frame(Duration::from_millis(5)),
+        NativeFrameClaim::Skipped
+    ));
+
+    let invalidated = first.clone().with_frame_source(recording);
+    invalidated.invalidate();
+    assert!(!first.is_valid());
+    assert!(!invalidated.is_valid());
+    Ok(())
+}
+
+struct RecordingSource {
+    events: Arc<std::sync::Mutex<Vec<NativeRenderEvent>>>,
+}
+
+impl NativeFrameSource for RecordingSource {
+    fn take_frame(&self, timestamp: Duration) -> NativeFrameClaim {
+        match timestamp.as_millis() {
+            0 => NativeFrameClaim::Fallback,
+            1 => NativeFrameClaim::Lease(Box::new(RecordingLease {
+                token: 11,
+                open: true,
+                events: Arc::clone(&self.events),
+            })),
+            2 => NativeFrameClaim::Lease(Box::new(RecordingLease {
+                token: 12,
+                open: false,
+                events: Arc::clone(&self.events),
+            })),
+            _ => NativeFrameClaim::Skipped,
+        }
+    }
+}
+
+struct RecordingLease {
+    token: u64,
+    open: bool,
+    events: Arc<std::sync::Mutex<Vec<NativeRenderEvent>>>,
+}
+
+impl NativeFrameLease for RecordingLease {
+    fn resource(&self) -> &dyn Any {
+        &self.token
+    }
+
+    fn can_submit(&self) -> bool {
+        self.open
+    }
+
+    fn observer(&self) -> Option<NativeRenderObserver> {
+        let events = Arc::clone(&self.events);
+        Some(Arc::new(move |event| {
+            if let Ok(mut events) = events.lock() {
+                events.push(event);
+            }
+        }))
+    }
+
+    fn submit(self: Box<Self>, present: &mut dyn FnMut(&dyn Any) -> bool) -> bool {
+        if !self.open {
+            return false;
+        }
+        present(&self.token)
+    }
+}
+
+struct OnceSource {
+    taken: Arc<AtomicBool>,
+}
+
+impl NativeFrameSource for OnceSource {
+    fn take_frame(&self, timestamp: Duration) -> NativeFrameClaim {
+        if timestamp.is_zero() {
+            return NativeFrameClaim::Fallback;
+        }
+        if self.taken.swap(true, Ordering::AcqRel) {
+            NativeFrameClaim::Skipped
+        } else {
+            NativeFrameClaim::Lease(Box::new(SilentLease { token: 5 }))
+        }
+    }
+}
+
+struct SilentLease {
+    token: u64,
+}
+
+impl NativeFrameLease for SilentLease {
+    fn resource(&self) -> &dyn Any {
+        &self.token
+    }
+
+    fn can_submit(&self) -> bool {
+        true
+    }
+
+    fn submit(self: Box<Self>, present: &mut dyn FnMut(&dyn Any) -> bool) -> bool {
+        present(&self.token)
+    }
 }
