@@ -3,11 +3,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use oxiview_base::{Color, Point, Rect, RgbaImage, Size};
-use oxiview_core::{PaintedScene, UiTree, node, show, text};
+use oxiview_core::{UiTree, node, show, text};
 use oxiview_reactive::{Scope, signal};
 use oxiview_scene::{EncodedNode, NodeKind, Primitive};
 use oxiview_style::{Length, Position, Style};
 use oxiview_text::{TextAlign, TextStyle, TextSystem};
+use oxiview_window::PaintedScene;
 use std::{cell::RefCell, rc::Rc};
 
 fn viewport() -> Size {

@@ -53,6 +53,7 @@ impl UiTree {
             ));
         }
         if self
+            .visual
             .style_motion
             .repeating
             .get(&id)
@@ -62,7 +63,7 @@ impl UiTree {
         }
         let active = self.repeating_rotations_allowed() && !self.suppressed(id)?;
         self.set_repeating_transform(id, active.then_some(Affine::IDENTITY))?;
-        self.style_motion.repeating.insert(
+        self.visual.style_motion.repeating.insert(
             id,
             RepeatingRotation {
                 center,
@@ -79,7 +80,7 @@ impl UiTree {
     pub fn clear_repeating_rotation(&mut self, id: NodeId) -> Result<bool, UiError> {
         self.ensure_motion_open()?;
         self.node(id)?;
-        let registered = self.style_motion.repeating.remove(&id).is_some();
+        let registered = self.visual.style_motion.repeating.remove(&id).is_some();
         if registered {
             self.set_repeating_transform(id, None)?;
             self.publish_style_demand();
@@ -88,22 +89,23 @@ impl UiTree {
     }
 
     pub(super) fn repeating_rotation_active(&self) -> bool {
-        self.style_motion
+        self.visual
+            .style_motion
             .repeating
             .values()
             .any(|rotation| rotation.active)
     }
 
     fn repeating_rotations_allowed(&self) -> bool {
-        !self.closing && self.interaction.visible && !self.reduced_motion()
+        !self.arena.closing && self.interaction.state.visible && !self.reduced_motion()
     }
 
     pub(in crate::ui) fn refresh_repeating_rotations(&mut self) -> Result<bool, UiError> {
-        if self.style_motion.repeating.is_empty() {
+        if self.visual.style_motion.repeating.is_empty() {
             return Ok(false);
         }
         let allowed = self.repeating_rotations_allowed();
-        let mut rotations = std::mem::take(&mut self.style_motion.repeating);
+        let mut rotations = std::mem::take(&mut self.visual.style_motion.repeating);
         let result = rotations
             .iter_mut()
             .try_fold(false, |changed, (&id, rotation)| {
@@ -117,7 +119,7 @@ impl UiTree {
                 rotation.origin = None;
                 Ok(changed || updated)
             });
-        self.style_motion.repeating = rotations;
+        self.visual.style_motion.repeating = rotations;
         self.publish_style_demand();
         result
     }
@@ -126,8 +128,8 @@ impl UiTree {
         if !self.repeating_rotation_active() {
             return Ok(false);
         }
-        let already_sampled = self.style_motion.prediction == Some(at);
-        let mut rotations = std::mem::take(&mut self.style_motion.repeating);
+        let already_sampled = self.visual.style_motion.prediction == Some(at);
+        let mut rotations = std::mem::take(&mut self.visual.style_motion.repeating);
         let result = rotations
             .iter_mut()
             .try_fold(false, |changed, (&id, rotation)| {
@@ -136,18 +138,18 @@ impl UiTree {
                 }
                 Ok(self.set_repeating_transform(id, Some(rotation.sample(at)))? || changed)
             });
-        self.style_motion.repeating = rotations;
+        self.visual.style_motion.repeating = rotations;
         result
     }
 
     pub(in crate::ui) fn forget_repeating_rotation(&mut self, id: NodeId) {
-        if self.style_motion.repeating.remove(&id).is_some() {
+        if self.visual.style_motion.repeating.remove(&id).is_some() {
             self.publish_style_demand();
         }
     }
 
     pub(in crate::ui) fn forget_repeating_rotations(&mut self) {
-        self.style_motion.repeating.clear();
+        self.visual.style_motion.repeating.clear();
         self.publish_style_demand();
     }
 }

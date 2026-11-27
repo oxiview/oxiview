@@ -625,7 +625,7 @@ fn linear_editor_recolors_existing_glyphs_selection_and_caret_with_live_preedit(
     assert_eq!(tree.diagnostics().scene_builds, before.scene_builds);
 }
 
-fn walk(painted: &crate::PaintedScene) -> Vec<oxiview_scene::NodeId> {
+fn walk(painted: &oxiview_window::PaintedScene) -> Vec<oxiview_scene::NodeId> {
     let mut nodes = Vec::new();
     let mut stack = vec![painted.root];
     while let Some(node) = stack.pop() {

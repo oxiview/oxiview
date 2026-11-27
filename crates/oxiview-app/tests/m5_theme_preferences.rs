@@ -2,14 +2,13 @@
 
 use oxiview_app::run_headless;
 use oxiview_base::{Color, Size};
-use oxiview_core::{
-    Application, Error, FrameTiming, NodeId, PaintedScene, Scheduler, UiTree, node,
-};
+use oxiview_core::{NodeId, UiTree, node};
 use oxiview_platform::{
     PhysicalSize, SystemAppearance, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
 };
 use oxiview_platform_headless::HeadlessPlatform;
 use oxiview_style::Theme;
+use oxiview_window::{Application, Error, FrameTiming, PaintedScene, Scheduler};
 use std::{
     sync::mpsc::{self, Sender},
     thread,

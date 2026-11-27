@@ -13,6 +13,7 @@ workspace = true
 clap.workspace = true
 oxiview-base.workspace = true
 oxiview-core.workspace = true
+oxiview-window.workspace = true
 oxiview-platform.workspace = true
 oxiview-scene.workspace = true
 oxiview-style.workspace = true

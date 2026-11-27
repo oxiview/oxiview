@@ -2,12 +2,13 @@
 #![allow(clippy::expect_used)] // Invalid fixtures invalidate their measurements.
 
 use oxiview_base::{Affine, Color, Size};
-use oxiview_core::{NodeId, PaintedScene, UiTree};
+use oxiview_core::{NodeId, UiTree};
 use oxiview_scene::{Brush, EncodedNode, Primitive};
 use oxiview_style::{
     Length, Position, Style,
     motion::{Easing, Motion, MotionSample, MotionSpec, Spring, Timeline, TimelinePhase},
 };
+use oxiview_window::PaintedScene;
 use std::time::Duration;
 
 const VIEWPORT: Size = Size::new(512.0, 512.0);

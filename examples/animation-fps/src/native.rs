@@ -5,11 +5,11 @@ use crate::{
     scene::{MotionClock, MotionView, Readout},
 };
 use oxiview_base::Size;
-use oxiview_core::{
-    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
-};
 use oxiview_platform::{KeyCode, PhysicalSize, WindowAttributes, WindowEvent, WindowWaker};
 use oxiview_platform_macos::{MacOsControl, MacOsPlatform};
+use oxiview_window::{
+    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
+};
 use std::{
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread,

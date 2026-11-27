@@ -1,10 +1,10 @@
 //! Skip/retry and resize acknowledgement with the real deterministic endpoint.
 #![allow(clippy::unwrap_used, clippy::panic)] // Test fixtures and assertions.
 use oxiview_base::{Point, Size};
-use oxiview_core::*;
 use oxiview_platform::*;
 use oxiview_platform_headless::{HeadlessPlatform, ResizeOutcome, WaitKind};
 use oxiview_scene::{NodeKind, Scene};
+use oxiview_window::*;
 use std::{
     sync::{
         Arc,
@@ -24,7 +24,7 @@ impl Application for App {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         _: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if matches!(event, WindowEvent::PointerMoved { .. }) {
             scheduler.invalidate();
             self.1.send(()).unwrap();
@@ -36,7 +36,7 @@ impl Application for App {
         _: FrameTiming,
         _: PhysicalSize,
         _: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
         Ok(PaintedScene { scene, root })
@@ -50,10 +50,10 @@ struct Skipper {
     attempts: mpsc::Sender<PresentationOutcome>,
 }
 impl Presenter for Skipper {
-    fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), oxiview_core::Error> {
+    fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), oxiview_window::Error> {
         Ok(())
     }
-    fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, oxiview_core::Error> {
+    fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, oxiview_window::Error> {
         let outcome = if self.skip.load(Ordering::SeqCst) {
             PresentationOutcome::Skipped
         } else {

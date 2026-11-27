@@ -4,9 +4,7 @@ use super::{Result, check};
 use crate::app::ViewerApp;
 use oxiview_app::{HeadlessOutput, run_headless};
 use oxiview_base::{Point, Rect, RgbaImage, Size};
-use oxiview_core::{
-    Application, Error, FrameSubmission, FrameTiming, NodeId, PaintedScene, Scheduler,
-};
+use oxiview_core::NodeId;
 use oxiview_platform::{
     ClipboardRequest, ClipboardResponse, FilePanelKind, KeyCode, KeyModifiers, PhysicalSize,
     PlatformCommand, PointerButton, ScrollPhase, ShortcutPlatform, SystemPreferences,
@@ -14,6 +12,7 @@ use oxiview_platform::{
     WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyTransition, ResizeOutcome, WaitKind};
+use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::{
     path::PathBuf,
     sync::{

@@ -1,8 +1,8 @@
 //! Optional example-only visualization; never requests frames or starts timers.
 use oxiview_base::{Color, CornerRadii, Rect};
-use oxiview_core::{LatencyRecord, PaintedScene};
 use oxiview_platform::PhysicalSize;
 use oxiview_scene::{Brush, NodeKind, Primitive};
+use oxiview_window::{LatencyRecord, PaintedScene};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},

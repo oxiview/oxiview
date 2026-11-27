@@ -1,13 +1,14 @@
 //! Pinned-font CPU specimen of selection, inline preedit and the rendered document.
 
 use super::app::EditorApp;
-use oxiview_core::{Application, FrameKind, FrameTiming, Scheduler, TextSystem};
+use oxiview_core::TextSystem;
 use oxiview_platform::{
     PhysicalSize, TextInputEdit, TextInputEvent, WindowEvent, WindowWake, WindowWaker,
 };
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
 use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_window::{Application, FrameKind, FrameTiming, Scheduler};
 use std::{
     path::Path,
     sync::Arc,

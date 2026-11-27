@@ -2,7 +2,7 @@
 
 use oxiview_app::{RichText, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text};
 use oxiview_base::{Affine, Color, Point, Rect, Size};
-use oxiview_core::{PaintedScene, UiTree, node};
+use oxiview_core::{UiTree, node};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_render_wgpu::RenderContext;
 use oxiview_scene::{
@@ -10,6 +10,7 @@ use oxiview_scene::{
     Primitive, RgbaImage, Scene,
 };
 use oxiview_style::{Alignment, Length, Style};
+use oxiview_window::PaintedScene;
 use std::{cell::RefCell, error::Error, rc::Rc};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;

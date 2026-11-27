@@ -2,11 +2,12 @@
 #![allow(clippy::unwrap_used)] // Test fixture setup and assertions.
 
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
-use oxiview_core::{NodeId, PaintedScene, UiTree};
+use oxiview_core::{NodeId, UiTree};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, PixelSize, Primitive, RgbaImage};
 use oxiview_style::{Display, Length, Overflow, Position, Style};
 use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_window::PaintedScene;
 use std::path::Path;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

@@ -7,6 +7,7 @@ use oxiview_platform::*;
 use oxiview_platform_headless::{Driver, HeadlessPlatform, ResizeOutcome, WaitKind};
 use oxiview_scene::{NodeKind, Scene};
 use oxiview_style::motion::{Easing, MotionSpec, Timeline};
+use oxiview_window::*;
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -37,7 +38,7 @@ impl Application for App {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         waker: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if matches!(event, WindowEvent::PointerMoved { .. }) && self.invalidate {
             scheduler.invalidate();
         }
@@ -55,7 +56,7 @@ impl Application for App {
         _: FrameTiming,
         _: PhysicalSize,
         _: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
         Ok(PaintedScene { scene, root })
@@ -188,7 +189,7 @@ impl Application for InputPixelApp {
         event: &WindowEvent,
         _: &mut Scheduler,
         waker: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if self.dispatch_frames || !matches!(event, WindowEvent::Frame { .. }) {
             self.tree
                 .dispatch(event, attributes().logical_size, |_, _, _| {})?;
@@ -204,7 +205,7 @@ impl Application for InputPixelApp {
         _: FrameTiming,
         _: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         Ok(self.tree.paint(attributes().logical_size, scale).unwrap())
     }
 
@@ -318,7 +319,7 @@ impl Application for TimelineApp {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         waker: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         let at = match *event {
             WindowEvent::PointerMoved { timestamp, .. } => {
                 self.start = Some(timestamp);
@@ -353,7 +354,7 @@ impl Application for TimelineApp {
         _: FrameTiming,
         _: PhysicalSize,
         _: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
         Ok(PaintedScene { scene, root })
@@ -596,6 +597,6 @@ fn initialization_panic_is_reported_and_endpoint_is_released() {
     );
     assert!(matches!(
         result,
-        Err(oxiview_app::Error::Core(oxiview_core::Error::Panicked))
+        Err(oxiview_app::Error::Core(oxiview_window::Error::Panicked))
     ));
 }

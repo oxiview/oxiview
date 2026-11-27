@@ -1,12 +1,13 @@
 //! Retained native scene and time-based motion used by both render paths.
 use crate::{HEIGHT, Result, WIDTH};
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
-use oxiview_core::{NodeId, PaintedScene, UiError, UiTree, text};
+use oxiview_core::{NodeId, UiError, UiTree, text};
 use oxiview_platform::PhysicalSize;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, PixelSize, Primitive};
 use oxiview_style::{Alignment, Edges, FlexDirection, LayoutStyle, Length, Overflow, Style};
 use oxiview_text::{TextStyle, TextSystem};
+use oxiview_window::PaintedScene;
 use std::{
     cell::RefCell, f64::consts::PI, fs::File, io::BufWriter, path::Path, rc::Rc, time::Duration,
 };

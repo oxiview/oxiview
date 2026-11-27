@@ -6,13 +6,14 @@ use oxiview_app::{
     run_headless_with_options,
 };
 use oxiview_base::{Point, Size};
-use oxiview_core::{Application, Error, FrameTiming, PaintedScene, Scheduler, UiTree};
+use oxiview_core::UiTree;
 use oxiview_platform::{
     EventLoopContext, EventLoopDispatcher, PhysicalSize, WindowAttributes, WindowEvent, WindowId,
     WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform};
 use oxiview_scene::{NodeKind, Scene};
+use oxiview_window::{Application, Error, FrameTiming, PaintedScene, Scheduler};
 use std::{
     rc::Rc,
     sync::mpsc::{self, Receiver, SyncSender},

@@ -1,10 +1,7 @@
 //! Retained transitions through window events and the on-demand scheduler.
 
 use oxiview_base::{Affine, Color, Point, Size};
-use oxiview_core::{
-    FrameDemand, FrameKind, FrameTiming, PaintedScene, ReducedMotionPolicy, Scheduler, UiTree,
-    node, text,
-};
+use oxiview_core::{ReducedMotionPolicy, UiTree, node, text};
 use oxiview_platform::{SystemPreferences, WindowEvent};
 use oxiview_scene::{Brush, EncodedNode, Primitive};
 use oxiview_style::{
@@ -12,6 +9,7 @@ use oxiview_style::{
     motion::{Easing, MotionSpec, Spring},
 };
 use oxiview_text::{TextStyle, TextSystem};
+use oxiview_window::{FrameDemand, FrameKind, FrameTiming, PaintedScene, Scheduler};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const VIEW: Size = Size::new(320.0, 180.0);

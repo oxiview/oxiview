@@ -6,9 +6,10 @@ use crate::{
     view::Ui,
 };
 use oxiview_base::{Point, Rect};
-use oxiview_core::{Error, UiTree};
+use oxiview_core::UiTree;
 use oxiview_platform::WindowWaker;
 use oxiview_style::linear::LinearPalette;
+use oxiview_window::Error;
 use std::{
     io,
     path::PathBuf,

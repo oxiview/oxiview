@@ -6,7 +6,7 @@ oxiview targets only native macOS, Windows, and Linux desktop platforms. This do
 
 ## Contexts and ports
 
-Reactivity, rendering, text, layout, platform, styling, UI core, and widgets each form a bounded context. The shared foundation provides cross-context data types; Scene is the published language between the node tree and rendering backends. Contexts such as platform and rendering express required capabilities through their own ports. Adapters implement ports; ports do not depend on concrete implementations.
+Reactivity, rendering, text, layout, platform, styling, the window runtime, UI core, and widgets each form a bounded context. The shared foundation provides cross-context data types; Scene is the published language between the node tree and rendering backends. Contexts such as platform and rendering express required capabilities through their own ports. Adapters implement ports; ports do not depend on concrete implementations.
 
 The following conceptual dependency graph points from consumers to providers. Shared-foundation edges and test dependencies are omitted; the rules file defines the exact allowlists.
 
@@ -17,20 +17,24 @@ flowchart TD
     facade --> macros[Procedural macros]
     widgets --> core[UI core]
     app --> core
+    app --> window[Window runtime]
+    core --> window
     core --> ports[Reactivity / Scene / Text / Layout / Platform / Styling]
+    window --> runtime_ports[Reactivity / Scene / Platform]
     app --> ports
     app --> render[Rendering adapters]
     app --> platform[Platform adapters]
     render --> scene[Scene port]
     platform --> platform_port[Platform port]
     ports --> base[Shared foundation]
+    runtime_ports --> base
 ```
 
-Adapters use their own ports and permitted lower layers. The composition root selects implementations and wires ports together. UI core depends on ports. The widget library composes retained Views above core. The public facade is planned. The examples currently use the internal crates directly.
+Adapters use their own ports and permitted lower layers. The composition root selects implementations and wires ports together. UI core depends on the retained-tree ports and on the window runtime. The window runtime owns the window turn: `Scheduler`, `FrameTiming`, `Application`, `Presenter`, `WindowRunOptions`, and `WindowTask`. Its direct providers are reactivity, Scene, platform, and the shared foundation. Widgets compose retained Views above core and remain free of any window-runner dependency. Painted trees publish frame demand through `WindowFrameContext` and `WindowFrameSlot`. The public facade is planned. The examples currently use the internal crates directly. [Window runtime and node storage](adr/0054-window-runtime-and-open-node-attachments.md)
 
 ## Implemented UI and presentation path
 
-`oxiview-core` owns each window's retained UI tree. Optional `oxiview-macros`
+`oxiview-core` owns each window's retained UI tree. Internally that tree keeps node identity and the hot `Node` record in an arena, with visual, spatial, interaction, and command state in separate subdomains. Optional `oxiview-macros`
 syntax expands to the same Rust Builders as handwritten views. Signals and
 node-owned scopes in `oxiview-reactive` drive bound properties and structural
 updates. The Taffy adapter reads typed layout inputs from the tree.

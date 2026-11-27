@@ -1,7 +1,7 @@
 //! Uses identical inputs and rendering paths for both authored screens.
 
-use oxiview_core::Scheduler;
 use oxiview_style::{AppearanceMode, linear::LinearPalette};
+use oxiview_window::Scheduler;
 use snake::{
     application::{Action, Config, Counters, SnakeApp, screen},
     game::Difficulty,

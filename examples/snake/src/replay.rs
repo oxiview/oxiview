@@ -5,10 +5,10 @@ use crate::{
     game::{Cell, Difficulty, Direction, Phase, Snapshot},
 };
 use oxiview_base::Point;
-use oxiview_core::Scheduler;
 use oxiview_platform::{KeyCode, PhysicalSize, PointerButton, WindowEvent};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{EncodedNode, Primitive};
+use oxiview_window::Scheduler;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, VecDeque},

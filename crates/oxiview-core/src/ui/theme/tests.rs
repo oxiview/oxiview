@@ -30,15 +30,28 @@ fn legacy_nodes_keep_their_original_style_without_interaction_allocations()
     assert!(tree.set_theme(Theme::from_toml(
         "version = 1\n[rules.button.focused]\nbackground = '#334499'"
     )?)?);
-    assert_eq!(tree.theme.consumers.len(), 1);
+    assert_eq!(tree.visual.theme.consumers.len(), 1);
     for &id in tree.children(legacy)? {
         assert_eq!(tree.interaction_state(id)?, InteractionState::default());
         let node = tree.node(id)?;
         assert_eq!(node.style, style);
-        assert!(node.interaction.is_none() && node.interaction_signal.get().is_none());
-        assert!(node.theme.is_none());
+        assert!(
+            !tree.interaction.node_interactions.contains(id.slot)
+                && !tree
+                    .interaction
+                    .interaction_signals
+                    .borrow()
+                    .contains(id.slot)
+        );
+        assert!(!tree.visual.node_styles.contains(id.slot));
     }
-    assert!(tree.node(themed)?.interaction_signal.get().is_none());
+    assert!(
+        !tree
+            .interaction
+            .interaction_signals
+            .borrow()
+            .contains(themed.slot)
+    );
     Ok(())
 }
 
@@ -56,10 +69,11 @@ fn a_base_focus_ring_only_affects_paint_while_keyboard_focus_is_visible()
         "version = 1\n[rules.button]\nfocus_ring = { color = '#123456', width = 2 }",
     )?;
     let ring = |tree: &UiTree| -> Result<Option<FocusRing>, UiError> {
+        tree.node(id)?;
         Ok(tree
-            .node(id)?
-            .theme
-            .as_ref()
+            .visual
+            .node_styles
+            .get(id.slot)
             .and_then(|style| style.focus_ring.map(|positioned| positioned.ring)))
     };
     assert!(!tree.set_theme(theme)?);
@@ -115,7 +129,7 @@ fn a_preparation_failure_preserves_the_entire_installed_revision()
         Err(UiError::RevisionExhausted)
     );
     assert_eq!(tree.style(panel)?.background, previous);
-    assert_eq!(tree.theme.theme, original);
+    assert_eq!(tree.visual.theme.theme, original);
     tree.node_mut(label)?.content_revision = revision;
     assert!(tree.set_theme(next)?);
     assert_eq!(
@@ -179,8 +193,8 @@ fn changing_theme_type_preserves_local_declarations_and_live_state()
     assert_eq!(tree.style(id)?.opacity, 0.75);
     assert_eq!(tree.style(id)?.layout.width, Length::Points(60.0));
     assert!(!tree.frame_demand().style_animation);
-    assert_eq!(tree.theme.consumers.len(), 2);
-    for (consumer, group) in &tree.theme.consumers {
+    assert_eq!(tree.visual.theme.consumers.len(), 2);
+    for (consumer, group) in &tree.visual.theme.consumers {
         let expected = match consumer.role.widget.as_ref() {
             "button" => peer,
             "button-selected" => id,
@@ -362,11 +376,17 @@ fn changing_theme_type_rolls_back_a_resolution_failure() -> Result<(), Box<dyn s
     );
     assert!(!tree.set_theme_type(id, "label")?);
     assert_eq!(tree.style(id)?.background, LinearPalette::light().base);
-    assert_eq!(tree.theme.consumers.len(), 1);
-    let key = tree.theme.consumers.keys().next().expect("label consumer");
+    assert_eq!(tree.visual.theme.consumers.len(), 1);
+    let key = tree
+        .visual
+        .theme
+        .consumers
+        .keys()
+        .next()
+        .expect("label consumer");
     assert_eq!(key.role.widget.as_ref(), "label");
     assert!(key.role.base.is_none());
-    assert!(tree.theme.consumers[key].nodes.contains(&id));
+    assert!(tree.visual.theme.consumers[key].nodes.contains(&id));
 
     tree.node_mut(id)?.content_revision = revision;
     assert!(tree.set_appearance_mode(AppearanceMode::Dark)?);

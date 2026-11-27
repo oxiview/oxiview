@@ -13,9 +13,9 @@ mod source;
 mod view;
 
 #[cfg(target_os = "macos")]
-fn run_native_viewer<A: oxiview_core::Application>(
+fn run_native_viewer<A: oxiview_window::Application>(
     platform: oxiview_platform_macos::MacOsPlatform,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), oxiview_app::Error> {
     oxiview_app::run_macos_with_display_sync(
         platform.with_metal_drawables(),

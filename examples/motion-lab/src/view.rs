@@ -1,14 +1,15 @@
 use crate::app_error;
 use oxiview_base::{Affine, CornerRadii, Point, Size};
 use oxiview_core::{
-    Action, Error, FocusPolicy, NodeId, NodeSemantics, TextAlign, TextStyle, TextSystem, UiTree,
-    View, linear_text_style, node, text,
+    Action, FocusPolicy, NodeId, NodeSemantics, TextAlign, TextStyle, TextSystem, UiTree, View,
+    linear_text_style, node, text,
 };
 use oxiview_platform::WindowAttributes;
 use oxiview_style::{
     Edges, LayoutStyle, Length, Position, StateVariant, Style, StylePatch, Theme,
     linear::{LinearMetrics, LinearPalette, TypeRole},
 };
+use oxiview_window::Error;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

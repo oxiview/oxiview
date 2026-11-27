@@ -1,11 +1,11 @@
 //! Real Snake scene comparison across CPU and offscreen GPU, without a native window.
 
 use oxiview_base::{Affine, PixelSize, RgbaImage};
-use oxiview_core::{PaintedScene, Scheduler};
 use oxiview_platform::{KeyCode, PhysicalSize, WindowEvent};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_render_wgpu::RenderContext;
 use oxiview_scene::{EncodedNode, NodeKind, Primitive};
+use oxiview_window::{PaintedScene, Scheduler};
 use snake::{
     application::{Config, Counters, SnakeApp},
     game::Phase,

@@ -5,7 +5,7 @@ use crate::{
     shortcuts::{CLOSE, OPEN, shortcut_label},
 };
 use oxiview_base::Point;
-use oxiview_core::{Application, FrameTiming, NodeId, Scheduler};
+use oxiview_core::NodeId;
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, PhysicalSize, PointerButton, SystemAppearance,
     SystemPreferences, WindowEvent,
@@ -13,6 +13,7 @@ use oxiview_platform::{
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
 use oxiview_style::AppearanceMode;
+use oxiview_window::{Application, FrameTiming, Scheduler};
 use serde::Serialize;
 use snake::{
     application::Config,
@@ -184,7 +185,7 @@ impl Driver {
                 )?;
                 self.scheduler.produced(
                     FrameTiming {
-                        kind: oxiview_core::FrameKind::Vsync,
+                        kind: oxiview_window::FrameKind::Vsync,
                         predicted_presentation_timestamp: self.now,
                         refresh_interval,
                     },

@@ -57,3 +57,4 @@ Language: **English**
 | [0051](0051-adopt-linear-precision.md) | Adopt Linear Precision for official native UI | 5 Components and API / 7 Styling and themes |
 | [0052](0052-encapsulate-native-frame-leases.md) | Encapsulate synchronized native frame leases on the surface handle | 2 Platform abstraction / 3 Frame scheduling / 11 Rendering |
 | [0053](0053-multi-harness-conventions-and-prerelease-evolution.md) | Agent conventions: Codex, Claude Code, and Gemini parity and pre-release breaking evolution | Engineering |
+| [0054](0054-window-runtime-and-open-node-attachments.md) | Window runtime, open node attachments, and five retained-tree pipeline subdomains | 3 Frame scheduling / 6 Retained tree / invalidation |

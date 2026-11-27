@@ -1,10 +1,11 @@
 //! Opt-in diagnostics drawn after the game, without participating in hit testing.
 
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
-use oxiview_core::{FrameTiming, PaintedScene, UiDiagnostics};
+use oxiview_core::UiDiagnostics;
 use oxiview_platform::WindowWaker;
 use oxiview_scene::{Brush, Clip, NodeKind, Primitive};
 use oxiview_text::{TextLayout, TextStyle, TextSystem};
+use oxiview_window::{FrameTiming, PaintedScene};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},

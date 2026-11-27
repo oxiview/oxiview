@@ -217,4 +217,4 @@ The command drain validates edits at their FIFO turn and publishes ordered
 reports. Core fixtures check that commands depending on a failed creation
 fail individually while independent edits continue, and that cyclic hover
 edits stop at the work budget with outcomes reported.
-[Command drain](../../crates/oxiview-core/src/ui/input.rs) · [Command tests](../../crates/oxiview-core/src/ui/tests.rs)
+[Command drain](../../crates/oxiview-core/src/ui/commands.rs) · [Command tests](../../crates/oxiview-core/src/ui/tests.rs)

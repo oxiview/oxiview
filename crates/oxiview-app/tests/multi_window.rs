@@ -6,14 +6,14 @@ use oxiview_app::{
     run_headless_multi_window,
 };
 use oxiview_base::{Point, Size};
-use oxiview_core::{
-    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
-};
 use oxiview_platform::{
     DesktopCapabilities, FramePolicy, PhysicalSize, WindowEvent, WindowId, WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform};
 use oxiview_scene::{NodeKind, Scene};
+use oxiview_window::{
+    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
+};
 use std::{
     cell::Cell,
     rc::Rc,

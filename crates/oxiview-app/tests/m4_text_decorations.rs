@@ -2,11 +2,12 @@
 
 use oxiview_app::{RichText, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text};
 use oxiview_base::{Color, Point, Rect, RgbaImage, Size};
-use oxiview_core::{PaintedScene, UiTree};
+use oxiview_core::UiTree;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_render_wgpu::RenderContext;
 use oxiview_scene::{Brush, EncodedNode, PixelSize, Primitive};
 use oxiview_style::{Length, Position, Style};
+use oxiview_window::PaintedScene;
 use std::{cell::RefCell, error::Error, rc::Rc};
 
 const LINE: &str = "سلام مرحبا";

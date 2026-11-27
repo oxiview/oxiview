@@ -6,8 +6,9 @@ use crate::{
     view,
 };
 use oxiview_base::Point;
-use oxiview_core::{Error, PointerEventKind, UiPointerEvent};
+use oxiview_core::{PointerEventKind, UiPointerEvent};
 use oxiview_widgets::collection::CellKey;
+use oxiview_window::Error;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Navigation {

@@ -1,6 +1,6 @@
 use super::{
     Identities, Keymap, NodeId, Reservation, UiError, UiTree,
-    input::{Command, Mutation, UiCommands},
+    commands::{Command, Mutation, UiCommands},
 };
 use oxiview_reactive::Owner;
 use oxiview_scene::Primitive;
@@ -183,6 +183,6 @@ impl Drop for ActiveBatch {
 impl UiTree {
     /// Returns a sender whose work is applied at the next dispatch or flush boundary.
     pub fn command_sender(&self) -> UiCommandSender {
-        self.mailbox.clone()
+        self.commands.mailbox.clone()
     }
 }

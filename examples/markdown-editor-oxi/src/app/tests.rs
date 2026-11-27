@@ -1,10 +1,10 @@
 use super::*;
 use crate::document::{FileReply, FileRequest};
-use oxiview_core::FrameKind;
 use oxiview_platform::{
     KeyCode, KeyModifiers, PointerButton, ShortcutPlatform, TextCommitKind, TextInputSnapshot,
     WindowWake,
 };
+use oxiview_window::FrameKind;
 use std::{
     io,
     ops::Range,

@@ -1,10 +1,10 @@
 use super::*;
-use oxiview_core::FrameKind;
 use oxiview_platform::{
     ClipboardRequest, KeyCode, KeyModifiers, LogicalKey, PointerButton, TextCommitKind,
     TextInputEdit, TextInputEvent, WindowWake,
 };
 use oxiview_widgets::collection::CellKey;
+use oxiview_window::FrameKind;
 use std::sync::Arc;
 
 struct Wake;

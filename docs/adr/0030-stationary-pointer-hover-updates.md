@@ -128,4 +128,4 @@ After a batch, reconciliation checks the old hover and fresh hit paths using
 final styles for surviving nodes and retained opt-in values for deleted nodes.
 A core fixture checks that removing the hovered node triggers enter on the
 replacement only when the removed node opted in.
-[Hover implementation](../../crates/oxiview-core/src/ui/input.rs) · [Stationary hover test](../../crates/oxiview-core/src/ui/tests.rs)
+[Hover implementation](../../crates/oxiview-core/src/ui/pointer.rs) · [Stationary hover test](../../crates/oxiview-core/src/ui/tests.rs)

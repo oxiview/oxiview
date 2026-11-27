@@ -18,9 +18,7 @@ use crate::{
     view::{self, Slots, Ui},
 };
 use oxiview_base::{Point, Rect, Size};
-use oxiview_core::{
-    Application, Editable, Error, FrameTiming, NodeId, PaintedScene, Scheduler, TextSystem, UiTree,
-};
+use oxiview_core::{Editable, NodeId, TextSystem, UiTree};
 use oxiview_platform::{
     ClipboardRequest, ClipboardResponse, FilePanelKind, FilePanelRequest, PhysicalSize,
     PlatformCommand, RequestId, SystemPreferences, TextEditingCommand, TextInputEdit,
@@ -28,6 +26,7 @@ use oxiview_platform::{
 };
 use oxiview_style::Theme;
 use oxiview_text::{EditMode, Editor, Selection};
+use oxiview_window::{Application, Error, FrameTiming, PaintedScene, Scheduler};
 use std::{
     cell::RefCell,
     collections::HashMap,

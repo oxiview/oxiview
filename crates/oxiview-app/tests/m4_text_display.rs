@@ -2,11 +2,12 @@
 
 use oxiview_app::{RichText, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text, text};
 use oxiview_base::{Color, GlyphKind, Size};
-use oxiview_core::{PaintedScene, UiTree, node};
+use oxiview_core::{UiTree, node};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{EncodedNode, PixelSize, Primitive};
 use oxiview_style::{Alignment, Edges, FlexDirection, Length, Style};
 use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_window::PaintedScene;
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 const WIDTH: u32 = 288;

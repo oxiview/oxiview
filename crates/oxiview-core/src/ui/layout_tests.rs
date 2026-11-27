@@ -1,9 +1,12 @@
 // The fixtures use assertions and unwraps to identify the failing contract.
 #![allow(clippy::unwrap_used)]
 
+use super::layout::TreeLayout;
 use super::*;
-use oxiview_base::{Color, CornerRadii};
-use oxiview_layout::{LayoutError, TaffyLayout};
+use oxiview_base::{Color, CornerRadii, Rect};
+use oxiview_layout::{
+    LayoutChange, LayoutEngine, LayoutError, LayoutStats, LayoutTree, TaffyLayout,
+};
 use oxiview_style::{Length, Overflow, Position};
 use std::cell::Cell;
 
@@ -31,10 +34,10 @@ fn assert_fresh(tree: &UiTree) {
             &mut TreeLayout {
                 tree,
                 output: &mut expected,
-                viewport: tree.viewport,
+                viewport: tree.spatial.viewport,
             },
             tree.root(),
-            tree.viewport,
+            tree.spatial.viewport,
         )
         .unwrap();
     assert_eq!(expected.len(), tree.len());
@@ -54,13 +57,13 @@ fn transient_children_do_not_accumulate_removals_between_layout_passes() {
         let temporary = tree.append(root, Style::default()).unwrap();
         tree.remove(temporary).unwrap();
     }
-    assert_eq!(tree.layout_changes.len(), 2);
+    assert_eq!(tree.spatial.layout_changes.len(), 2);
     assert_eq!(
-        tree.layout_changes.get(&retained),
+        tree.spatial.layout_changes.get(&retained),
         Some(&LayoutChange::Remove)
     );
     tree.layout(VIEWPORT).unwrap();
-    assert_eq!(tree.engine.cached_node_count(), 1);
+    assert_eq!(tree.spatial.engine.cached_node_count(), 1);
     assert_fresh(&tree);
 }
 
@@ -91,7 +94,7 @@ fn coalesced_style_edit_skips_the_clean_branches_descendants() {
         style.layout.height = Length::Points(height);
         assert!(tree.set_style(leaf, style).unwrap());
     }
-    assert_eq!(tree.layout_changes.len(), 1);
+    assert_eq!(tree.spatial.layout_changes.len(), 1);
     tree.layout(VIEWPORT).unwrap();
     let after = tree.diagnostics();
     let visits = after.layout_node_visits - before.layout_node_visits;
@@ -173,7 +176,7 @@ fn failed_pass_preserves_geometry_and_retries_the_same_journal() {
     .unwrap();
     tree.layout(VIEWPORT).unwrap();
     let before = tree.diagnostics();
-    let retained = tree.engine.cached_node_count();
+    let retained = tree.spatial.engine.cached_node_count();
     let old_geometry: Vec<_> = [root, from, to, moving, measured]
         .into_iter()
         .map(|id| (id, tree.node(id).unwrap().layout))
@@ -187,14 +190,14 @@ fn failed_pass_preserves_geometry_and_retries_the_same_journal() {
     assert_eq!(replacement.slot, removed.slot);
     assert_ne!(replacement, removed);
     tree.invalidate_measure(measured).unwrap();
-    let pending = tree.layout_changes.clone();
+    let pending = tree.spatial.layout_changes.clone();
     failing.set(true);
     let resized = Size::new(400.0, 520.0);
     assert!(matches!(tree.layout(resized), Err(UiError::Layout(_))));
     assert_eq!(tree.diagnostics(), before);
-    assert_eq!(tree.viewport, VIEWPORT);
-    assert_eq!(tree.layout_changes, pending);
-    assert_eq!(tree.engine.cached_node_count(), retained);
+    assert_eq!(tree.spatial.viewport, VIEWPORT);
+    assert_eq!(tree.spatial.layout_changes, pending);
+    assert_eq!(tree.spatial.engine.cached_node_count(), retained);
     for (id, layout) in old_geometry {
         assert_eq!(tree.node(id).unwrap().layout, layout);
     }
@@ -202,16 +205,16 @@ fn failed_pass_preserves_geometry_and_retries_the_same_journal() {
 
     failing.set(false);
     tree.layout(resized).unwrap();
-    assert!(tree.layout_changes.is_empty());
+    assert!(tree.spatial.layout_changes.is_empty());
     assert_eq!(tree.bounds(root).unwrap().size(), resized);
-    assert_eq!(tree.engine.cached_node_count(), tree.len());
+    assert_eq!(tree.spatial.engine.cached_node_count(), tree.len());
     assert_eq!(tree.bounds(moving).unwrap().size().width(), 45.0);
     assert_eq!(tree.bounds(replacement).unwrap().size().width(), 150.0);
     assert_fresh(&tree);
 
     tree.clear(from).unwrap();
     tree.layout(resized).unwrap();
-    assert_eq!(tree.engine.cached_node_count(), retained - 1);
+    assert_eq!(tree.spatial.engine.cached_node_count(), retained - 1);
     assert_fresh(&tree);
 }
 
@@ -317,9 +320,9 @@ fn only_layout_properties_enter_the_mutation_journal() {
         let mut style = tree.style(id).unwrap().clone();
         edit(&mut style);
         assert_eq!(tree.set_style(id, style.clone()).unwrap(), paints);
-        assert_eq!(tree.layout_changes.contains_key(&id), lays_out);
+        assert_eq!(tree.spatial.layout_changes.contains_key(&id), lays_out);
 
-        let pending = tree.layout_changes.clone();
+        let pending = tree.spatial.layout_changes.clone();
         let mut invalid = style.clone();
         invalid.layout.border_width = f64::NAN;
         assert!(matches!(
@@ -327,7 +330,7 @@ fn only_layout_properties_enter_the_mutation_journal() {
             Err(UiError::Style(_))
         ));
         assert_eq!(tree.style(id).unwrap(), &style);
-        assert_eq!(tree.layout_changes, pending);
+        assert_eq!(tree.spatial.layout_changes, pending);
 
         tree.layout(VIEWPORT).unwrap();
         let after = tree.diagnostics();
@@ -415,7 +418,7 @@ fn queued_visibility_suppresses_the_root_and_restores_current_geometry() {
         .mutate(
             root,
             Box::new(move |tree, handler, work| {
-                tree.apply(input::Command::Visible(root, false), handler, work)
+                tree.apply(commands::Command::Visible(root, false), handler, work)
             }),
         )
         .unwrap();
@@ -430,7 +433,7 @@ fn queued_visibility_suppresses_the_root_and_restores_current_geometry() {
         .mutate(
             root,
             Box::new(move |tree, handler, work| {
-                tree.apply(input::Command::Visible(root, true), handler, work)
+                tree.apply(commands::Command::Visible(root, true), handler, work)
             }),
         )
         .unwrap();

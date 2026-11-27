@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use oxiview_base::Point;
 use oxiview_platform::WindowEvent;
 use proptest::prelude::*;
 use std::{
@@ -228,11 +229,11 @@ fn owners_reuse_and_exhaustion_preserve_identity() {
     assert_eq!(tree.parent(old), Err(UiError::StaleNode));
 
     tree.remove(reused).unwrap();
-    tree.identities.borrow_mut().slots[old.slot].generation = u64::MAX - 1;
+    tree.arena.identities.borrow_mut().slots[old.slot].generation = u64::MAX - 1;
     let penultimate = tree.append(root, Style::default()).unwrap();
     assert_eq!(penultimate.generation, u64::MAX - 1);
     tree.remove(penultimate).unwrap();
-    let reservation = Reservation::new(&tree.identities).unwrap();
+    let reservation = Reservation::new(&tree.arena.identities).unwrap();
     let final_id = reservation.id;
     assert_eq!(final_id.slot, old.slot);
     assert_eq!(final_id.generation, u64::MAX);
@@ -344,7 +345,7 @@ fn queued_resources_transfer_or_drop_once_with_their_reservations() {
         };
         let calls = Rc::clone(&calls);
         sender
-            .post(input::Command::Handler(
+            .post(commands::Command::Handler(
                 node,
                 Box::new(move |_, _, _| {
                     let _release = &release;

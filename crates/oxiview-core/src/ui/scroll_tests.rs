@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::{FrameKind, FrameTiming, Scheduler};
-use oxiview_base::Color;
+use oxiview_base::{Color, Point, Rect};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, PointerButton, ScrollMomentum, ScrollPhase,
     SystemPreferences, WindowEvent,
 };
 use oxiview_scene::{Brush, Clip, NodeKind};
 use oxiview_style::{Length, Position};
+use oxiview_window::{FrameKind, FrameTiming, Scheduler};
 use std::time::Duration;
 
 const SIZE: Size = Size::new(320.0, 220.0);

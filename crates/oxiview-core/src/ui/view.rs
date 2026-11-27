@@ -1,8 +1,9 @@
 use super::{
     NodeId, NodeMeasure, NodeSemantics, UiCommandSender, UiCommands, UiError, UiPointerEvent,
     UiTree,
+    commands::Command,
     focus::FocusScope,
-    input::{Command, NodeHandler},
+    pointer::NodeHandler,
     theme::{ThemeRole, ViewStyles, merge_patch},
 };
 use oxiview_reactive::{Owner, ReactiveError, Scope, Signal, batch, effect, signal};
@@ -128,6 +129,13 @@ impl View {
         self.semantics = Some(semantics);
         self
     }
+    /// Installs a typed attachment when this description is mounted.
+    pub fn attachment<T: 'static>(mut self, value: T) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_attachment(id, value).map(|_| ())
+        }));
+        self
+    }
     /// Receives the real identity after node construction; the callback runs once.
     pub fn on_mount(mut self, callback: impl FnOnce(NodeId) + 'static) -> Self {
         self.mounted.push(Box::new(callback));
@@ -226,7 +234,7 @@ impl UiTree {
 
     fn complete_mounts(&mut self, roots: &[NodeId]) -> Result<(), UiError> {
         let result = self
-            .flush_updates(self.viewport, |_, _, _| {})
+            .flush_updates(self.spatial.viewport, |_, _, _| {})
             .and_then(|applied| {
                 for outcome in applied
                     .reports
@@ -293,13 +301,17 @@ impl UiTree {
                 self.install_node_styles(root, *styles, complete)?;
             }
             if let Some(handler) = view.handler.take() {
-                self.node_mut(root)?.handler = Some(Rc::new(RefCell::new(handler)));
+                self.node(root)?;
+                self.interaction
+                    .handlers
+                    .insert(root.slot, Rc::new(RefCell::new(handler)));
             }
             if let Some(content) = view.content.take() {
                 self.set_content(root, content)?;
             }
             if let Some(measure) = view.measure.take() {
-                self.node_mut(root)?.measure = Some(measure);
+                self.node(root)?;
+                self.arena.measures.insert(root.slot, measure);
             }
             if let Some(semantics) = view.semantics.take() {
                 self.set_semantics(root, Some(semantics))?;
@@ -311,7 +323,7 @@ impl UiTree {
                 setup(self, root, owner)?;
             }
             for binding in view.bindings {
-                binding(root, self.mailbox.scoped(owner))?;
+                binding(root, self.commands.mailbox.scoped(owner))?;
             }
             for mounted in view.mounted {
                 mounted(root);
@@ -338,7 +350,7 @@ pub fn show(
     let factory = Rc::new(factory);
     let mut view = node().style(style);
     view.setup.push(Box::new(move |tree, container, owner| {
-        let sender = tree.mailbox.scoped(owner);
+        let sender = tree.commands.mailbox.scoped(owner);
         let mounted = Rc::new(RefCell::new(None::<NodeId>));
         effect(move || {
             let visible = condition.get()?;
@@ -419,7 +431,7 @@ where
     let render = Rc::new(render);
     view.setup.push(Box::new(move |tree, container, owner| {
         let entries = Rc::new(RefCell::new(HashMap::<K, Entry<T>>::new()));
-        let sender = tree.mailbox.scoped(owner);
+        let sender = tree.commands.mailbox.scoped(owner);
         effect(move || {
             let values = items.get()?;
             let entries = Rc::clone(&entries);

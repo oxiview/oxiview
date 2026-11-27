@@ -3,8 +3,7 @@
 use crate::app::{Action, Actions, Attachment, FileSource, ProjectState, app_error};
 use oxiview_base::{Point, Rect, RgbaImage, Size};
 use oxiview_core::{
-    Error, NodeId, PaintedScene, PointerEventKind, TextStyle, TextSystem, UiTree, View,
-    linear_text_style, node, text,
+    NodeId, PointerEventKind, TextStyle, TextSystem, UiTree, View, linear_text_style, node, text,
 };
 use oxiview_platform::{
     PhysicalSize, PointerButton, SystemPreferences, TitleBarStyle, WindowChrome, WindowEvent,
@@ -16,6 +15,7 @@ use oxiview_style::{
     StylePatch, Theme, linear::TypeRole,
 };
 use oxiview_widgets::controls::{Button, install_theme};
+use oxiview_window::{Error, PaintedScene};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,

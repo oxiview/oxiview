@@ -1,9 +1,9 @@
 //! Native on-demand M1 diagnostics and the interactive M2 layout preview.
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
-use oxiview_core::{Application, FrameTiming, LatencyRecord, PaintedScene, Scheduler};
 use oxiview_platform::{PhysicalSize, WindowAttributes, WindowEvent, WindowWaker};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, NodeKind, Primitive, Scene};
+use oxiview_window::{Application, FrameTiming, LatencyRecord, PaintedScene, Scheduler};
 use std::{
     error::Error,
     fs::File,
@@ -87,7 +87,7 @@ impl Application for Demo {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         _: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if matches!(
             event,
             WindowEvent::PointerMoved { .. }
@@ -112,7 +112,7 @@ impl Application for Demo {
         timing: FrameTiming,
         size: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         #[cfg(target_os = "macos")]
         if let Some((control, _)) = &self.probe {
             self.paint_started = control.diagnostic_now();
@@ -122,11 +122,11 @@ impl Application for Demo {
             overlay.begin(timing.refresh_interval);
         }
         let mut painted = scene(size, scale, self.pointer)
-            .map_err(|e| oxiview_core::Error::Application(e.to_string()))?;
+            .map_err(|e| oxiview_window::Error::Application(e.to_string()))?;
         if let Some(overlay) = &self.overlay {
             overlay
                 .draw(&mut painted, size, scale)
-                .map_err(|e| oxiview_core::Error::Application(e.to_string()))?;
+                .map_err(|e| oxiview_window::Error::Application(e.to_string()))?;
         }
         Ok(painted)
     }

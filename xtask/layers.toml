@@ -9,7 +9,7 @@ dev-only = ["oxiview-testing"]
 [crates.oxiview]
 context = "facade"
 role = "facade"
-allow = ["oxiview-app", "oxiview-widgets", "oxiview-macros"]
+allow = ["oxiview-app", "oxiview-widgets", "oxiview-macros", "oxiview-window"]
 
 [crates.oxiview-base]
 context = "shared-foundation"
@@ -67,10 +67,15 @@ context = "platform"
 role = "adapter"
 allow = ["oxiview-base", "oxiview-platform"]
 
+[crates.oxiview-window]
+context = "window-runtime"
+role = "context"
+allow = ["oxiview-base", "oxiview-platform", "oxiview-reactive", "oxiview-scene"]
+
 [crates.oxiview-core]
 context = "ui-core"
 role = "context"
-allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style"]
+allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-window"]
 
 [crates.oxiview-widgets]
 context = "widgets"
@@ -80,7 +85,7 @@ allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "o
 [crates.oxiview-app]
 context = "application-composition"
 role = "composition-root"
-allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-headless"]
+allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-headless", "oxiview-window"]
 
 [crates.oxiview-macros]
 context = "procedural-macros"

@@ -1,4 +1,4 @@
-use super::{Node, NodeId, UiCommands, UiError, UiTree, View};
+use super::{NodeId, NodeSemantics, UiCommands, UiError, UiTree, View};
 use oxiview_reactive::ReactiveError;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -52,22 +52,6 @@ pub(super) struct RegisteredAction {
     handler: Rc<RefCell<Box<ActionHandler>>>,
 }
 
-impl Node {
-    fn actions(&self) -> &[RegisteredAction] {
-        self.interaction
-            .as_ref()
-            .map_or(&[], |interaction| &interaction.actions)
-    }
-
-    pub(super) fn activation_action(&self) -> Option<&str> {
-        let action = self.interaction.as_ref()?.activation.as_deref()?;
-        self.actions()
-            .iter()
-            .any(|registered| registered.action.id == action)
-            .then_some(action)
-    }
-}
-
 impl View {
     /// Registers a named, node-owned Action and its handler.
     pub fn on_action(
@@ -107,33 +91,49 @@ impl UiTree {
             action,
             handler: Rc::new(RefCell::new(Box::new(handler))),
         };
-        let interaction = self.node_mut(id)?.interaction_mut();
-        let enables_activation =
-            interaction.activation.as_deref() == Some(registration.action.id.as_str());
-        if let Some(old) = interaction
-            .actions
-            .iter_mut()
-            .find(|old| old.action.id == registration.action.id)
-        {
-            *old = registration;
-            self.cancel_activation_for(id)?;
-        } else {
-            interaction.actions.push(registration);
-            if enables_activation && !self.layout_dirty {
-                self.publish_pointer_cursor();
+        let enables_activation = self
+            .interaction
+            .node_interactions
+            .get(id.slot)
+            .and_then(|interaction| interaction.activation.as_deref())
+            == Some(registration.action.id.as_str());
+        let replaced = {
+            let interaction = self.interaction_mut(id)?;
+            if let Some(old) = interaction
+                .actions
+                .iter_mut()
+                .find(|old| old.action.id == registration.action.id)
+            {
+                *old = registration;
+                true
+            } else {
+                interaction.actions.push(registration);
+                false
             }
+        };
+        if replaced {
+            self.cancel_activation_for(id)?;
+        } else if enables_activation && !self.spatial.layout_dirty {
+            self.publish_pointer_cursor();
         }
         self.sync_action_semantics(id)
     }
 
     /// Returns the node's Action descriptions in registration order.
     pub fn actions(&self, id: NodeId) -> Result<Vec<Action>, UiError> {
+        self.node(id)?;
         Ok(self
-            .node(id)?
-            .actions()
-            .iter()
-            .map(|registration| registration.action.clone())
-            .collect())
+            .interaction
+            .node_interactions
+            .get(id.slot)
+            .map(|interaction| {
+                interaction
+                    .actions
+                    .iter()
+                    .map(|registration| registration.action.clone())
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     /// Assigns the Action used for normal control activation.
@@ -142,24 +142,25 @@ impl UiTree {
         id: NodeId,
         action: Option<String>,
     ) -> Result<(), UiError> {
-        let node = self.node_mut(id)?;
+        self.node(id)?;
         if action.as_ref().is_some_and(|name| name.trim().is_empty()) {
             return Err(UiError::InvalidAction);
         }
-        let previous = node
+        let previous = self
             .interaction
-            .as_ref()
-            .and_then(|interaction| interaction.activation.as_ref());
-        if previous == action.as_ref() {
+            .node_interactions
+            .get(id.slot)
+            .and_then(|interaction| interaction.activation.clone());
+        if previous == action {
             return Ok(());
         }
         let had_assignment = previous.is_some();
         let has_assignment = action.is_some();
-        node.interaction_mut().activation = action;
-        self.activation_nodes += usize::from(has_assignment);
-        self.activation_nodes -= usize::from(had_assignment);
+        self.interaction_mut(id)?.activation = action;
+        self.interaction.activation_nodes += usize::from(has_assignment);
+        self.interaction.activation_nodes -= usize::from(had_assignment);
         self.cancel_activation_for(id)?;
-        if !self.layout_dirty {
+        if !self.spatial.layout_dirty {
             self.publish_pointer_cursor();
         }
         Ok(())
@@ -174,21 +175,41 @@ impl UiTree {
     }
 
     pub(super) fn sync_action_semantics(&mut self, id: NodeId) -> Result<(), UiError> {
-        let node = self.node_mut(id)?;
-        if !node.actions().is_empty() {
-            let actions = node
-                .actions()
-                .iter()
-                .map(|registration| registration.action.id.clone())
-                .collect();
-            let semantics = node.semantics.get_or_insert_with(Default::default);
-            semantics.actions = actions;
+        self.node(id)?;
+        let actions: Vec<String> = self
+            .interaction
+            .node_interactions
+            .get(id.slot)
+            .map(|interaction| {
+                interaction
+                    .actions
+                    .iter()
+                    .map(|registration| registration.action.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !actions.is_empty() {
+            self.arena
+                .semantics
+                .get_or_insert_with(id.slot, NodeSemantics::default)?
+                .actions = actions;
         }
         Ok(())
     }
 
     pub(super) fn activation_action(&self, id: NodeId) -> Result<Option<&str>, UiError> {
-        Ok(self.node(id)?.activation_action())
+        self.node(id)?;
+        let Some(interaction) = self.interaction.node_interactions.get(id.slot) else {
+            return Ok(None);
+        };
+        let Some(action) = interaction.activation.as_deref() else {
+            return Ok(None);
+        };
+        Ok(interaction
+            .actions
+            .iter()
+            .any(|registered| registered.action.id == action)
+            .then_some(action))
     }
 
     pub(super) fn perform_focused_action(
@@ -196,18 +217,31 @@ impl UiTree {
         action: &str,
         timestamp: Duration,
     ) -> Result<(), UiError> {
-        let mut current = Some(self.focused_node().unwrap_or(self.root));
+        let mut current = Some(self.focused_node().unwrap_or(self.arena.root));
         while let Some(target) = current {
-            let node = self.node(target)?;
-            if node
-                .actions()
-                .iter()
-                .any(|registration| registration.action.id == action)
-            {
-                self.perform_action(target, action, ActionSource::Keyboard, Some(timestamp))?;
+            let parent = self.node(target)?.parent;
+            let callback = self
+                .interaction
+                .node_interactions
+                .get(target.slot)
+                .and_then(|interaction| {
+                    interaction
+                        .actions
+                        .iter()
+                        .find(|registration| registration.action.id == action)
+                })
+                .map(|registration| Rc::clone(&registration.handler));
+            if let Some(callback) = callback {
+                self.invoke_action_callback(
+                    target,
+                    callback,
+                    action,
+                    ActionSource::Keyboard,
+                    Some(timestamp),
+                )?;
                 break;
             }
-            current = node.parent;
+            current = parent;
         }
         Ok(())
     }
@@ -219,18 +253,35 @@ impl UiTree {
         source: ActionSource,
         timestamp: Option<Duration>,
     ) -> Result<bool, UiError> {
-        let Some(registration) = self
-            .node(target)?
-            .actions()
-            .iter()
-            .find(|registration| registration.action.id == action)
+        self.node(target)?;
+        let Some(callback) = self
+            .interaction
+            .node_interactions
+            .get(target.slot)
+            .and_then(|interaction| {
+                interaction
+                    .actions
+                    .iter()
+                    .find(|registration| registration.action.id == action)
+            })
+            .map(|registration| Rc::clone(&registration.handler))
         else {
             return Ok(false);
         };
+        self.invoke_action_callback(target, callback, action, source, timestamp)
+    }
+
+    fn invoke_action_callback(
+        &mut self,
+        target: NodeId,
+        callback: Rc<RefCell<Box<ActionHandler>>>,
+        action: &str,
+        source: ActionSource,
+        timestamp: Option<Duration>,
+    ) -> Result<bool, UiError> {
         if !self.interaction_available(target)? {
             return Ok(false);
         }
-        let callback = Rc::clone(&registration.handler);
         let mut callback = callback
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?;
@@ -243,7 +294,7 @@ impl UiTree {
         };
         let mut commands = UiCommands::new(self);
         {
-            let _active = self.mailbox.activate(&commands)?;
+            let _active = self.commands.mailbox.activate(&commands)?;
             let _span =
                 tracing::trace_span!("ui_action_handler", ?target, action, ?source).entered();
             match owner.run(|| {

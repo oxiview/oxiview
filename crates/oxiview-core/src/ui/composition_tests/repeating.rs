@@ -1,11 +1,8 @@
 use super::*;
-use crate::{
-    FrameDemand, FrameKind, FrameTiming, ReducedMotionPolicy,
-    window_runtime::{WindowRuntime, with_frame_timing},
-};
-use oxiview_platform::{Error, SystemPreferences, WindowWake, WindowWaker};
+use crate::ReducedMotionPolicy;
+use oxiview_platform::SystemPreferences;
 use oxiview_style::Display;
-use std::sync::Arc;
+use oxiview_window::{FrameDemand, FrameKind, FrameTiming, WindowFrameContext};
 
 fn indicator(tree: &mut UiTree, parent: NodeId) -> NodeId {
     let mut style = absolute(0.0, 0.0, 14.0, 14.0);
@@ -217,91 +214,82 @@ fn nested_suppression_and_reparenting_update_rotation_demand_immediately() {
 
 #[test]
 fn reduced_motion_and_window_visibility_control_the_registered_frame_clock() {
-    struct Waker;
-    impl WindowWake for Waker {
-        fn wake(&self) -> Result<(), Error> {
-            Ok(())
-        }
-    }
+    WindowFrameContext::enter_standalone(|context| -> Result<(), UiError> {
+        let mut tree = UiTree::new()?;
+        tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)?;
+        let root = tree.root();
+        let spin = indicator(&mut tree, root);
+        red_mark(&mut tree, spin);
+        let center = Point::new(7.0, 7.0);
+        let period = Duration::from_millis(400);
+        tree.set_repeating_rotation(spin, center, period)?;
 
-    let runtime = WindowRuntime::new(WindowWaker::new(Arc::new(Waker))).unwrap();
-    runtime
-        .enter(|| {
-            let mut tree = UiTree::new()?;
-            tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)?;
-            let root = tree.root();
-            let spin = indicator(&mut tree, root);
-            red_mark(&mut tree, spin);
-            let center = Point::new(7.0, 7.0);
-            let period = Duration::from_millis(400);
-            tree.set_repeating_rotation(spin, center, period)?;
-
-            let paint = |tree: &mut UiTree, millis| {
-                with_frame_timing(
-                    FrameTiming {
-                        predicted_presentation_timestamp: Duration::from_millis(millis),
-                        refresh_interval: Duration::from_millis(16),
-                        kind: FrameKind::Vsync,
-                    },
-                    || color_draws(&tree.paint(VIEWPORT, 1.0).unwrap())[0].1,
-                )
-            };
-            let visibility = |tree: &mut UiTree, visible, millis| {
-                tree.dispatch(
-                    &WindowEvent::VisibilityChanged {
-                        visible,
-                        timestamp: Duration::from_millis(millis),
-                    },
-                    VIEWPORT,
-                    |_, _, _| {},
-                )
-            };
-            assert_eq!(paint(&mut tree, 0), Affine::IDENTITY);
-            assert_eq!(paint(&mut tree, 100), Affine::IDENTITY);
-            assert_eq!(runtime.frame_demand(), FrameDemand::default());
-            tree.set_reduced_motion_policy(ReducedMotionPolicy::System)?;
-            assert!(runtime.frame_demand().style_animation);
-            assert_eq!(paint(&mut tree, 1_003), Affine::IDENTITY);
-            assert_ne!(paint(&mut tree, 1_103), Affine::IDENTITY);
-
-            visibility(&mut tree, false, 1_104)?;
-            assert!(!runtime.frame_demand().style_animation);
-            assert_eq!(paint(&mut tree, 1_303), Affine::IDENTITY);
-            assert_eq!(runtime.frame_demand(), FrameDemand::default());
-            visibility(&mut tree, true, 1_304)?;
-            assert!(runtime.frame_demand().style_animation);
-            assert_eq!(paint(&mut tree, 1_503), Affine::IDENTITY);
-            assert_ne!(paint(&mut tree, 1_603), Affine::IDENTITY);
-
+        let paint = |tree: &mut UiTree, millis| {
+            WindowFrameContext::with_frame_timing(
+                FrameTiming {
+                    predicted_presentation_timestamp: Duration::from_millis(millis),
+                    refresh_interval: Duration::from_millis(16),
+                    kind: FrameKind::Vsync,
+                },
+                || color_draws(&tree.paint(VIEWPORT, 1.0).unwrap())[0].1,
+            )
+        };
+        let visibility = |tree: &mut UiTree, visible, millis| {
             tree.dispatch(
-                &WindowEvent::PreferencesChanged {
-                    preferences: SystemPreferences {
-                        reduced_motion: Some(true),
-                        ..Default::default()
-                    },
+                &WindowEvent::VisibilityChanged {
+                    visible,
+                    timestamp: Duration::from_millis(millis),
                 },
                 VIEWPORT,
                 |_, _, _| {},
-            )?;
-            assert!(!runtime.frame_demand().style_animation);
-            assert_eq!(paint(&mut tree, 1_703), Affine::IDENTITY);
-            tree.set_system_preferences(SystemPreferences::default())?;
-            assert!(runtime.frame_demand().style_animation);
-            assert_eq!(paint(&mut tree, 1_703), Affine::IDENTITY);
-            assert_ne!(paint(&mut tree, 1_803), Affine::IDENTITY);
-            assert!(tree.clear_repeating_rotation(spin)?);
-            assert!(!runtime.frame_demand().style_animation);
-            assert_eq!(paint(&mut tree, 2_003), Affine::IDENTITY);
-            assert_eq!(runtime.frame_demand(), FrameDemand::default());
-            tree.set_repeating_rotation(spin, center, period)?;
-            assert!(runtime.frame_demand().style_animation);
-            tree.dispatch(&WindowEvent::Destroyed, VIEWPORT, |_, _, _| {})?;
-            assert_eq!(runtime.frame_demand(), FrameDemand::default());
-            assert_eq!(tree.frame_demand(), FrameDemand::default());
-            assert_eq!(tree.clear_repeating_rotation(spin), Err(UiError::Closed));
-            Ok(())
-        })
-        .unwrap();
+            )
+        };
+        assert_eq!(paint(&mut tree, 0), Affine::IDENTITY);
+        assert_eq!(paint(&mut tree, 100), Affine::IDENTITY);
+        assert_eq!(context.demand(), FrameDemand::default());
+        tree.set_reduced_motion_policy(ReducedMotionPolicy::System)?;
+        assert!(context.demand().style_animation);
+        assert_eq!(paint(&mut tree, 1_003), Affine::IDENTITY);
+        assert_ne!(paint(&mut tree, 1_103), Affine::IDENTITY);
+
+        visibility(&mut tree, false, 1_104)?;
+        assert!(!context.demand().style_animation);
+        assert_eq!(paint(&mut tree, 1_303), Affine::IDENTITY);
+        assert_eq!(context.demand(), FrameDemand::default());
+        visibility(&mut tree, true, 1_304)?;
+        assert!(context.demand().style_animation);
+        assert_eq!(paint(&mut tree, 1_503), Affine::IDENTITY);
+        assert_ne!(paint(&mut tree, 1_603), Affine::IDENTITY);
+
+        tree.dispatch(
+            &WindowEvent::PreferencesChanged {
+                preferences: SystemPreferences {
+                    reduced_motion: Some(true),
+                    ..Default::default()
+                },
+            },
+            VIEWPORT,
+            |_, _, _| {},
+        )?;
+        assert!(!context.demand().style_animation);
+        assert_eq!(paint(&mut tree, 1_703), Affine::IDENTITY);
+        tree.set_system_preferences(SystemPreferences::default())?;
+        assert!(context.demand().style_animation);
+        assert_eq!(paint(&mut tree, 1_703), Affine::IDENTITY);
+        assert_ne!(paint(&mut tree, 1_803), Affine::IDENTITY);
+        assert!(tree.clear_repeating_rotation(spin)?);
+        assert!(!context.demand().style_animation);
+        assert_eq!(paint(&mut tree, 2_003), Affine::IDENTITY);
+        assert_eq!(context.demand(), FrameDemand::default());
+        tree.set_repeating_rotation(spin, center, period)?;
+        assert!(context.demand().style_animation);
+        tree.dispatch(&WindowEvent::Destroyed, VIEWPORT, |_, _, _| {})?;
+        assert_eq!(context.demand(), FrameDemand::default());
+        assert_eq!(tree.frame_demand(), FrameDemand::default());
+        assert_eq!(tree.clear_repeating_rotation(spin), Err(UiError::Closed));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

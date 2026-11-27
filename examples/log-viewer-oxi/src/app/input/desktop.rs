@@ -4,11 +4,11 @@ use crate::{
     app::{Mode, ViewerApp, error, presentation::column},
     model::Column,
 };
-use oxiview_core::Error;
 use oxiview_platform::{
     ClipboardRequest, ClipboardResponse, FilePanelKind, FilePanelRequest, PlatformCommand,
     RequestId, WindowWaker,
 };
+use oxiview_window::Error;
 use std::{borrow::Cow, collections::HashMap, ops::Range, path::PathBuf};
 
 #[derive(Default)]

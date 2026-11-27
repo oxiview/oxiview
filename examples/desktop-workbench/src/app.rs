@@ -3,13 +3,13 @@
 use crate::{preview::Preview, replay, view::WorkbenchView};
 use oxiview_app::{AppConfig, AppContext, AppWindow};
 use oxiview_base::{Point, Size};
-use oxiview_core::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use oxiview_platform::{
     ClipboardContents, DesktopCapabilities, DesktopCommand, DesktopEvent, DesktopRequest,
     DesktopResponse, DropAcceptance, DropPayload, Menu, MenuItem, MenuItemId, OpenPanelKind,
     PhysicalSize, PlatformCommand, RequestId, SystemPreferences, TitleBarStyle, WindowChrome,
     WindowEvent, WindowMaterial, WindowWaker,
 };
+use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::{
     collections::{HashMap, VecDeque},
     fmt,

@@ -2,8 +2,8 @@
 mod cadence;
 
 use oxiview_base::Point;
-use oxiview_core::{FrameTiming, LatencyRecord};
 use oxiview_platform_macos::MacOsControl;
+use oxiview_window::{FrameTiming, LatencyRecord};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},

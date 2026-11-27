@@ -17,7 +17,7 @@ use crate::{
     model::Severity,
 };
 use oxiview_core::{
-    Error, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextStyle, TextSystem, View, node,
+    FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextStyle, TextSystem, View, node,
 };
 use oxiview_platform::PointerButton;
 use oxiview_style::{
@@ -28,6 +28,7 @@ use oxiview_style::{
 use oxiview_widgets::controls::{
     Button, Scrollbar, ScrollbarAxis, Segmented, TextField, Toggle, ToggleKind,
 };
+use oxiview_window::Error;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

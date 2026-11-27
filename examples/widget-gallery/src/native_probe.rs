@@ -2,9 +2,9 @@
 
 use super::{AppResult, Gallery, Result, app_error, run_native, view};
 use oxiview_base::{Point, Size};
-use oxiview_core::FrameSubmission;
 use oxiview_platform::{PhysicalSize, WindowEvent};
 use oxiview_platform_macos::{MacOsControl, MacOsPlatform};
+use oxiview_window::FrameSubmission;
 use std::{
     cell::Cell,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},

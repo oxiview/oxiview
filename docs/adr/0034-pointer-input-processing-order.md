@@ -119,4 +119,4 @@ Input traces check that down keeps its target and bubble route after enter
 queues removal, and that the final up releases capture before queued
 self-removal. The command drain delivers each batch report before checking
 stationary hover against the final state.
-[Input contract tests](../../crates/oxiview-core/tests/m2_input_contract.rs) · [Dispatch and command drain](../../crates/oxiview-core/src/ui/input.rs)
+[Input contract tests](../../crates/oxiview-core/tests/m2_input_contract.rs) · [Dispatch](../../crates/oxiview-core/src/ui/pointer.rs) · [Command drain](../../crates/oxiview-core/src/ui/commands.rs)

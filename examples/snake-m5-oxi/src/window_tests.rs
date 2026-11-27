@@ -3,10 +3,7 @@
 use crate::{app::Demo, settings::storage::Preferences, shortcuts::action_id};
 use oxiview_app::{HeadlessOutput, run_headless};
 use oxiview_base::{Color, Size};
-use oxiview_core::{
-    Application, Error, FrameKind, FrameSubmission, FrameTiming, KeyChord, Keymap, PaintedScene,
-    Scheduler,
-};
+use oxiview_core::{KeyChord, Keymap};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, PhysicalSize, SystemAppearance, SystemPreferences,
     WindowAttributes, WindowEvent, WindowId, WindowWaker,
@@ -15,6 +12,9 @@ use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyTransition, ResizeO
 use oxiview_style::{
     AppearanceMode,
     linear::{LinearMetrics as M, LinearPalette},
+};
+use oxiview_window::{
+    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
 };
 use snake::{
     application::{Action, Config},

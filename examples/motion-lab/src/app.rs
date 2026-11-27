@@ -4,9 +4,7 @@ use crate::{
     view::{self, ANCHORS, Control, LabView, SIZE, SPRING_LIMITS, SPRING_START, Stage},
 };
 use oxiview_base::{Point, Size};
-use oxiview_core::{
-    Application, Error, FrameSubmission, FrameTiming, PaintedScene, ReducedMotionPolicy, Scheduler,
-};
+use oxiview_core::ReducedMotionPolicy;
 use oxiview_platform::{
     KeyCode, KeyModifiers, PhysicalSize, PlatformCommand, PointerButton, SystemPreferences,
     WindowEvent, WindowWaker,
@@ -14,6 +12,7 @@ use oxiview_platform::{
 use oxiview_style::motion::{
     DragMotion, Easing, Motion, MotionSample, MotionSpec, Spring, Timeline, TimelinePhase,
 };
+use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::{sync::mpsc::Receiver, time::Duration};
 
 const EASING_DURATION: Duration = Duration::from_millis(1_200);

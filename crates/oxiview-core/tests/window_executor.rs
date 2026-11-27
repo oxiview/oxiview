@@ -4,9 +4,8 @@
 
 use oxiview_base::{NativeSurfaceHandle, Point, Size};
 use oxiview_core::{
-    Action, Application, EditMode, Editable, Error, FrameTiming, NodeId, PaintedScene,
-    PointerEventKind, PresentationOutcome, Presenter, Scheduler, TextStyle, TextSystem, UiTree,
-    WindowTask, WindowTurn, editable_text, node, run_window,
+    Action, EditMode, Editable, NodeId, PointerEventKind, TextStyle, TextSystem, UiTree,
+    editable_text, node,
 };
 use oxiview_platform::{
     Capabilities, DesktopCapabilities, FramePolicy, KeyCode, PhysicalSize, PlatformCommand,
@@ -15,6 +14,10 @@ use oxiview_platform::{
 };
 use oxiview_reactive::{ReactiveError, Signal, signal, spawn_local};
 use oxiview_style::{Edges, Length, Position, Style};
+use oxiview_window::{
+    Application, Error, FrameTiming, PaintedScene, PresentationOutcome, Presenter, Scheduler,
+    WindowTask, WindowTurn, run_window,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -787,8 +790,8 @@ fn run_deferred_drawable(
             self.seen.lock().unwrap().frames.push(self.latest);
             Ok(self.tree.paint(Size::new(200.0, 100.0), scale)?)
         }
-        fn frame_submitted(&mut self, frame: oxiview_core::FrameSubmission) {
-            if frame.timing.kind == oxiview_core::FrameKind::Vsync {
+        fn frame_submitted(&mut self, frame: oxiview_window::FrameSubmission) {
+            if frame.timing.kind == oxiview_window::FrameKind::Vsync {
                 assert_eq!(
                     frame.latency.unwrap().input_capture_timestamp,
                     Duration::from_millis(1)

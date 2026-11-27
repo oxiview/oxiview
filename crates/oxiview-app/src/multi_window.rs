@@ -1,10 +1,10 @@
 use crate::{AppRunOptions, CpuPresenter, Error, HeadlessOutput};
-use oxiview_core::{Application, Presenter, WindowTask, WindowTurn};
 use oxiview_platform::{
     Capabilities, EventLoopContext, EventLoopDispatcher, Platform, WindowAttributes,
     WindowEndpoint, WindowId, WindowWaker,
 };
 use oxiview_platform_headless::HeadlessPlatform;
+use oxiview_window::{Application, Presenter, WindowTask, WindowTurn};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -23,7 +23,7 @@ pub type AppConfig = WindowAttributes;
 /// An application runner failure.
 pub type AppError = Error;
 
-type FactoryResult = Result<Box<dyn Application>, oxiview_core::Error>;
+type FactoryResult = Result<Box<dyn Application>, oxiview_window::Error>;
 type Factory = Box<dyn FnOnce(AppContext) -> FactoryResult + Send>;
 type LocalFactory = Box<dyn FnOnce(AppContext) -> FactoryResult>;
 type EventNotifier = Arc<dyn Fn() + Send + Sync>;
@@ -58,7 +58,7 @@ impl AppWindow {
     /// Creates a dedicated window with a fallible factory.
     pub fn try_new<A: Application + 'static>(
         config: AppConfig,
-        factory: impl FnOnce(AppContext) -> Result<A, oxiview_core::Error> + Send + 'static,
+        factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
     ) -> Self {
         Self {
             config,
@@ -71,7 +71,7 @@ impl AppWindow {
     /// Creates a shared-thread window with a fallible factory.
     pub fn try_shared<A: Application + 'static>(
         config: AppConfig,
-        factory: impl FnOnce(AppContext) -> Result<A, oxiview_core::Error> + Send + 'static,
+        factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
     ) -> Self {
         Self {
             shared: true,
@@ -213,7 +213,7 @@ impl AppContext {
     pub fn try_open_shared_window<A: Application + 'static>(
         &self,
         config: AppConfig,
-        factory: impl FnOnce(AppContext) -> Result<A, oxiview_core::Error> + 'static,
+        factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + 'static,
     ) -> Result<WindowOpen, AppError> {
         let shared = self
             .shared
@@ -374,7 +374,7 @@ fn run(
     Ok(())
 }
 
-type Worker = JoinHandle<Result<(), oxiview_core::Error>>;
+type Worker = JoinHandle<Result<(), oxiview_window::Error>>;
 
 struct Runner {
     backend: Backend,
@@ -446,7 +446,7 @@ impl Runner {
                 .name("oxiview-window".into())
                 .spawn(move || match job.start(None) {
                     Ok(window) => window.run(),
-                    Err(oxiview_core::Error::Platform(
+                    Err(oxiview_window::Error::Platform(
                         oxiview_platform::Error::WindowDestroyed,
                     )) => Ok(()),
                     Err(error) => Err(error),
@@ -509,7 +509,7 @@ impl PresenterConfig {
     fn start(
         self,
         endpoint: &mut dyn WindowEndpoint,
-    ) -> Result<Box<dyn Presenter>, oxiview_core::Error> {
+    ) -> Result<Box<dyn Presenter>, oxiview_window::Error> {
         match self {
             Self::Headless(output) => {
                 // This endpoint query also detects a close before the worker started.
@@ -541,7 +541,7 @@ impl Job {
     fn start(
         mut self,
         shared: Option<(&SharedContext, &EventNotifier)>,
-    ) -> Result<WindowTask<'static>, oxiview_core::Error> {
+    ) -> Result<WindowTask<'static>, oxiview_window::Error> {
         let request = self.request.take();
         let id = self.id;
         let result = self.initialize(shared);
@@ -550,7 +550,7 @@ impl Job {
                 Ok(_) => {
                     request.outcome.resolve(Ok(id));
                 }
-                Err(oxiview_core::Error::Platform(oxiview_platform::Error::WindowDestroyed)) => {
+                Err(oxiview_window::Error::Platform(oxiview_platform::Error::WindowDestroyed)) => {
                     // A destroyed endpoint leaves the request incomplete for its drop guard.
                 }
                 Err(error) => {
@@ -566,7 +566,7 @@ impl Job {
     fn initialize(
         mut self,
         shared: Option<(&SharedContext, &EventNotifier)>,
-    ) -> Result<WindowTask<'static>, oxiview_core::Error> {
+    ) -> Result<WindowTask<'static>, oxiview_window::Error> {
         if let Some((_, notify)) = shared {
             self.endpoint.set_event_notifier(notify.clone())?;
         }
@@ -611,9 +611,9 @@ struct LocalTicket {
 }
 
 impl LocalTicket {
-    fn take(mut self) -> Result<LocalFactory, oxiview_core::Error> {
+    fn take(mut self) -> Result<LocalFactory, oxiview_window::Error> {
         self.key.take().and_then(take_factory).ok_or_else(|| {
-            oxiview_core::Error::Application("shared window factory unavailable".into())
+            oxiview_window::Error::Application("shared window factory unavailable".into())
         })
     }
 }
@@ -714,7 +714,7 @@ fn run_shared(
     receiver: mpsc::Receiver<SharedMessage>,
     wake: Arc<WorkerWake>,
     queue: Weak<SharedQueue>,
-) -> Result<(), oxiview_core::Error> {
+) -> Result<(), oxiview_window::Error> {
     let shared = SharedContext {
         thread: thread::current().id(),
         queue,
@@ -732,7 +732,7 @@ fn run_shared(
                 progressed = true;
                 match job.start(Some((&shared, &notify))) {
                     Ok(window) => active.push_back(window),
-                    Err(oxiview_core::Error::Platform(
+                    Err(oxiview_window::Error::Platform(
                         oxiview_platform::Error::WindowDestroyed,
                     )) => {}
                     Err(error) => {
@@ -743,7 +743,7 @@ fn run_shared(
             Ok(SharedMessage::Discard(key)) => {
                 progressed = true;
                 if catch_unwind(AssertUnwindSafe(|| drop(take_factory(key)))).is_err() {
-                    failure.get_or_insert(oxiview_core::Error::Panicked);
+                    failure.get_or_insert(oxiview_window::Error::Panicked);
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) if active.is_empty() => break,

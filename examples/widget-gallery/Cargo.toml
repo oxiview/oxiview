@@ -15,6 +15,7 @@ native-smoke = ["oxiview-platform-macos/diagnostics"]
 [dependencies]
 oxiview-base.workspace = true
 oxiview-core.workspace = true
+oxiview-window.workspace = true
 oxiview-platform.workspace = true
 oxiview-render-cpu.workspace = true
 oxiview-style.workspace = true

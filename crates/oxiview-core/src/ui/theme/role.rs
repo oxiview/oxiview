@@ -43,11 +43,12 @@ impl UiTree {
         widget: &str,
         base: Option<&str>,
     ) -> Result<bool, UiError> {
-        let node = self.node(id)?;
+        self.node(id)?;
         ThemeRole::validate(widget, base)?;
-        if node
-            .theme
-            .as_ref()
+        if self
+            .visual
+            .node_styles
+            .get(id.slot)
             .and_then(|styles| styles.local.role.as_ref())
             .is_some_and(|role| role.widget.as_ref() == widget && role.base.as_deref() == base)
         {
@@ -58,27 +59,31 @@ impl UiTree {
             widget: Rc::from(widget),
             base: base.map(Rc::from),
         };
-        let previous = if node.theme.is_some() {
-            self.node_mut(id)?.theme.as_mut().map(|styles| {
+        let previous = if self.visual.node_styles.contains(id.slot) {
+            self.visual.node_styles.get_mut(id.slot).map(|styles| {
                 let previous = styles.local.role.replace(role);
                 (previous, std::mem::replace(&mut styles.tracks_state, true))
             })
         } else {
+            let fallback = self.node(id)?.style.clone();
             let complete = self
                 .style_transition_target(id)
-                .unwrap_or(&node.style)
-                .clone();
-            let painted = node.painting.is_some();
-            self.node_mut(id)?.theme = Some(Box::new(NodeStyles {
-                local: ViewStyles {
-                    role: Some(role),
-                    ..ViewStyles::default()
+                .cloned()
+                .unwrap_or(fallback);
+            let painted = self.node(id)?.painting.is_some();
+            self.visual.node_styles.insert(
+                id.slot,
+                NodeStyles {
+                    local: ViewStyles {
+                        role: Some(role),
+                        ..ViewStyles::default()
+                    },
+                    complete: Some(Box::new(complete)),
+                    tracks_state: true,
+                    painted,
+                    ..NodeStyles::default()
                 },
-                complete: Some(Box::new(complete)),
-                tracks_state: true,
-                painted,
-                ..NodeStyles::default()
-            }));
+            );
             None
         };
 
@@ -89,15 +94,16 @@ impl UiTree {
             &mut Work::default(),
         );
         if result.is_err() {
-            let styles = &mut self.node_mut(id)?.theme;
             match previous {
                 Some((role, tracks_state)) => {
-                    if let Some(styles) = styles {
+                    if let Some(styles) = self.visual.node_styles.get_mut(id.slot) {
                         styles.local.role = role;
                         styles.tracks_state = tracks_state;
                     }
                 }
-                None => *styles = None,
+                None => {
+                    self.visual.node_styles.remove(id.slot);
+                }
             }
         }
         result

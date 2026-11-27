@@ -9,9 +9,9 @@ use crate::{
 };
 use oxiview_app::{AppContext, HeadlessOutput, run_headless_multi_window};
 use oxiview_base::{Point, RgbaImage};
-use oxiview_core::{Error, FrameKind, FrameSubmission};
 use oxiview_platform::{EventLoopDispatcher, WindowChrome, WindowId, WindowWaker};
 use oxiview_platform_headless::{Counters, Driver, HeadlessPlatform};
+use oxiview_window::{Error, FrameKind, FrameSubmission};
 use std::{
     fmt,
     path::PathBuf,

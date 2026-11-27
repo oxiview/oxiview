@@ -7,13 +7,13 @@ use crate::{
 };
 use oxiview_app::{HeadlessOutput, run_headless};
 use oxiview_base::{Point, Rect, RgbaImage, Size};
-use oxiview_core::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use oxiview_platform::{
     KeyCode, KeyModifiers, PhysicalSize, PlatformCommand, PointerButton, ShortcutPlatform,
     SystemPreferences, TextInputEdit, TextInputEvent, TextInputSnapshot, WindowAttributes,
     WindowEvent, WindowId, WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyTransition, ResizeOutcome, WaitKind};
+use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::{
     cell::RefCell,
     collections::HashMap,

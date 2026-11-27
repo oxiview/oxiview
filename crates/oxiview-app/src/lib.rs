@@ -14,15 +14,15 @@ pub use multi_window::{
 pub use multi_window::{run_macos_multi_window, run_macos_multi_window_with_options};
 pub use theme_file::{ThemeFile, ThemeReloadError};
 
-use oxiview_core::{Application, PaintedScene, PresentationOutcome, Presenter};
 pub use oxiview_core::{
-    RichText, TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem,
-    WindowRunOptions as AppRunOptions, rich_text, text,
+    RichText, TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text, text,
 };
 use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttributes, WindowId};
 use oxiview_platform_headless::HeadlessPlatform;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{PixelSize, RgbaImage};
+pub use oxiview_window::WindowRunOptions as AppRunOptions;
+use oxiview_window::{Application, PaintedScene, PresentationOutcome, Presenter};
 use std::{
     sync::{Arc, Mutex},
     thread,
@@ -36,7 +36,7 @@ pub enum Error {
     Platform(#[from] oxiview_platform::Error),
     /// Window-thread execution failed.
     #[error("window failed: {0}")]
-    Core(#[from] oxiview_core::Error),
+    Core(#[from] oxiview_window::Error),
     /// Thread creation, joining, or observation failed.
     #[error("application composition failed: {0}")]
     Operation(String),
@@ -84,14 +84,14 @@ impl Presenter for CpuPresenter {
         size: PhysicalSize,
         _scale_factor: f64,
         _display_sync: bool,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.size = size;
         Ok(())
     }
     fn present(
         &mut self,
         scene: &PaintedScene,
-    ) -> Result<PresentationOutcome, oxiview_core::Error> {
+    ) -> Result<PresentationOutcome, oxiview_window::Error> {
         let image = self
             .renderer
             .render(
@@ -102,16 +102,16 @@ impl Presenter for CpuPresenter {
                     height: self.size.height,
                 },
             )
-            .map_err(|error| oxiview_core::Error::Present(error.to_string()))?;
+            .map_err(|error| oxiview_window::Error::Present(error.to_string()))?;
         let mut output = self
             .output
             .0
             .lock()
-            .map_err(|_| oxiview_core::Error::Present("output lock poisoned".into()))?;
+            .map_err(|_| oxiview_window::Error::Present("output lock poisoned".into()))?;
         output.presents = output
             .presents
             .checked_add(1)
-            .ok_or_else(|| oxiview_core::Error::Present("present counter exhausted".into()))?;
+            .ok_or_else(|| oxiview_window::Error::Present("present counter exhausted".into()))?;
         output.image = Some(image);
         Ok(PresentationOutcome::Presented)
     }
@@ -125,7 +125,7 @@ impl Presenter for CpuPresenter {
 pub fn run_headless<A: Application>(
     platform: HeadlessPlatform,
     attributes: WindowAttributes,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
     ready: impl FnOnce(
         &mut dyn EventLoopContext,
         WindowId,
@@ -147,7 +147,7 @@ pub fn run_headless_with_options<A: Application>(
     platform: HeadlessPlatform,
     options: AppRunOptions,
     attributes: WindowAttributes,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
     ready: impl FnOnce(
         &mut dyn EventLoopContext,
         WindowId,
@@ -164,7 +164,7 @@ pub fn run_headless_with_options<A: Application>(
             thread::Builder::new()
                 .name("oxiview-window".into())
                 .spawn(move || {
-                    oxiview_core::run_window_with_options(window.endpoint, options, move |_| {
+                    oxiview_window::run_window_with_options(window.endpoint, options, move |_| {
                         Ok((application()?, CpuPresenter::new(output)))
                     })
                 })
@@ -191,32 +191,32 @@ impl Presenter for SurfacePresenter {
     fn prepare_frame(
         &mut self,
         waker: &oxiview_platform::WindowWaker,
-    ) -> Result<std::task::Poll<()>, oxiview_core::Error> {
+    ) -> Result<std::task::Poll<()>, oxiview_window::Error> {
         let waker = waker.clone();
         self.surface
             .prepare_frame(move || {
                 let _ = waker.presentation_ready();
             })
-            .map_err(|e| oxiview_core::Error::Present(e.to_string()))
+            .map_err(|e| oxiview_window::Error::Present(e.to_string()))
     }
     fn prepare_frame_for(
         &mut self,
         waker: &oxiview_platform::WindowWaker,
-        timing: oxiview_core::FrameTiming,
-    ) -> Result<std::task::Poll<bool>, oxiview_core::Error> {
+        timing: oxiview_window::FrameTiming,
+    ) -> Result<std::task::Poll<bool>, oxiview_window::Error> {
         let waker = waker.clone();
         self.surface
             .prepare_frame_for(timing.predicted_presentation_timestamp, move || {
                 let _ = waker.presentation_ready();
             })
-            .map_err(|e| oxiview_core::Error::Present(e.to_string()))
+            .map_err(|e| oxiview_window::Error::Present(e.to_string()))
     }
     fn configure(
         &mut self,
         size: PhysicalSize,
         _: f64,
         display_sync: bool,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.surface
             .configure(
                 PixelSize {
@@ -225,17 +225,17 @@ impl Presenter for SurfacePresenter {
                 },
                 display_sync || self.sync_windowed,
             )
-            .map_err(|e| oxiview_core::Error::Present(e.to_string()))
+            .map_err(|e| oxiview_window::Error::Present(e.to_string()))
     }
     fn present(
         &mut self,
         scene: &PaintedScene,
-    ) -> Result<PresentationOutcome, oxiview_core::Error> {
+    ) -> Result<PresentationOutcome, oxiview_window::Error> {
         use oxiview_render_wgpu::FrameOutcome;
         match self
             .surface
             .render(&scene.scene, scene.root)
-            .map_err(|e| oxiview_core::Error::Present(e.to_string()))?
+            .map_err(|e| oxiview_window::Error::Present(e.to_string()))?
         {
             FrameOutcome::Presented => Ok(PresentationOutcome::Presented),
             FrameOutcome::Skipped | FrameOutcome::Suspended => Ok(PresentationOutcome::Skipped),
@@ -246,15 +246,15 @@ impl SurfacePresenter {
     pub(crate) fn new(
         endpoint: &mut dyn oxiview_platform::WindowEndpoint,
         sync_windowed: bool,
-    ) -> Result<Self, oxiview_core::Error> {
+    ) -> Result<Self, oxiview_window::Error> {
         let handle = endpoint
             .native_surface_handle()?
-            .ok_or_else(|| oxiview_core::Error::Present("native surface unavailable".into()))?;
+            .ok_or_else(|| oxiview_window::Error::Present("native surface unavailable".into()))?;
         let surface = oxiview_render_wgpu::RenderContext::new()
             .and_then(|ctx| ctx.create_surface(handle.clone()))
             .map_err(|error| {
                 if handle.is_valid() {
-                    oxiview_core::Error::Present(error.to_string())
+                    oxiview_window::Error::Present(error.to_string())
                 } else {
                     oxiview_platform::Error::WindowDestroyed.into()
                 }
@@ -272,7 +272,7 @@ impl SurfacePresenter {
 pub fn run_macos<A: Application>(
     platform: oxiview_platform_macos::MacOsPlatform,
     attributes: WindowAttributes,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), Error> {
     run_macos_with_options(platform, AppRunOptions::default(), attributes, application)
 }
@@ -284,7 +284,7 @@ pub fn run_macos_with_options<A: Application>(
     platform: oxiview_platform_macos::MacOsPlatform,
     options: AppRunOptions,
     attributes: WindowAttributes,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), Error> {
     run_macos_window(platform, options, attributes, false, application)
 }
@@ -296,7 +296,7 @@ pub fn run_macos_with_options<A: Application>(
 pub fn run_macos_with_display_sync<A: Application>(
     platform: oxiview_platform_macos::MacOsPlatform,
     attributes: WindowAttributes,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), Error> {
     run_macos_window(
         platform,
@@ -313,7 +313,7 @@ fn run_macos_window<A: Application>(
     options: AppRunOptions,
     attributes: WindowAttributes,
     sync_windowed: bool,
-    application: impl FnOnce() -> Result<A, oxiview_core::Error> + Send + 'static,
+    application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), Error> {
     let mut worker = None;
     let result = platform.run(|context| {
@@ -322,7 +322,7 @@ fn run_macos_window<A: Application>(
             thread::Builder::new()
                 .name("oxiview-window".into())
                 .spawn(move || {
-                    oxiview_core::run_window_with_options(window.endpoint, options, |endpoint| {
+                    oxiview_window::run_window_with_options(window.endpoint, options, |endpoint| {
                         let presenter = SurfacePresenter::new(endpoint, sync_windowed)?;
                         Ok((application()?, presenter))
                     })

@@ -3,9 +3,8 @@
 
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{
-    Action as UiAction, Application, FocusPolicy, FrameTiming, LatencyRecord, NodeId,
-    NodeSemantics, PaintedScene, PointerEventKind, Scheduler, TextAlign, TextSystem, UiCommands,
-    UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
+    Action as UiAction, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextAlign,
+    TextSystem, UiCommands, UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
 };
 use oxiview_platform::{
     PhysicalSize, PointerButton, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
@@ -17,6 +16,7 @@ use oxiview_style::{
     Overflow, Position, Style, StylePatch, Theme, TrackSize,
     linear::{LinearMetrics as M, TypeRole},
 };
+use oxiview_window::{Application, FrameTiming, LatencyRecord, PaintedScene, Scheduler};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -820,7 +820,7 @@ impl LayoutDemo {
         )?;
         Ok(true)
     }
-    fn input(&mut self, event: &WindowEvent) -> Result<bool, oxiview_core::Error> {
+    fn input(&mut self, event: &WindowEvent) -> Result<bool, oxiview_window::Error> {
         if let WindowEvent::Resized {
             physical_size,
             scale_factor,
@@ -889,7 +889,7 @@ impl LayoutDemo {
         &mut self,
         size: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         self.viewport = Size::new(
             f64::from(size.width) / scale,
             f64::from(size.height) / scale,
@@ -929,14 +929,14 @@ impl LayoutDemo {
         Ok(painted)
     }
 }
-fn application_error(error: impl std::fmt::Display) -> oxiview_core::Error {
-    oxiview_core::Error::Application(error.to_string())
+fn application_error(error: impl std::fmt::Display) -> oxiview_window::Error {
+    oxiview_window::Error::Application(error.to_string())
 }
 impl Application for LayoutDemo {
     fn initialize_preferences(
         &mut self,
         preferences: SystemPreferences,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.tree.set_system_preferences(preferences)?;
         self.refresh_canvas()?;
         Ok(())
@@ -947,7 +947,7 @@ impl Application for LayoutDemo {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         _: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if self.input(event)? {
             scheduler.invalidate();
         }
@@ -959,7 +959,7 @@ impl Application for LayoutDemo {
         _: FrameTiming,
         size: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         self.compose(size, scale)
     }
     fn presented(&mut self, _: Option<LatencyRecord>) {

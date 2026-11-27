@@ -17,16 +17,21 @@ pub(super) struct NodeInteraction {
     pub(super) return_target: Option<NodeId>,
     pub(super) actions: Vec<RegisteredAction>,
     pub(super) activation: Option<String>,
-    pub(super) keymap: Option<Box<Keymap>>,
+    pub(super) keymap: Option<Keymap>,
 }
 
 impl Node {
-    pub(super) fn interaction_mut(&mut self) -> &mut NodeInteraction {
-        self.interaction.get_or_insert_with(Box::default)
-    }
-
     pub(super) fn blocks_interaction(&self) -> bool {
         self.hidden || self.style.layout.display == Display::None || self.disabled
+    }
+}
+
+impl UiTree {
+    pub(super) fn interaction_mut(&mut self, id: NodeId) -> Result<&mut NodeInteraction, UiError> {
+        self.node(id)?;
+        self.interaction
+            .node_interactions
+            .get_or_insert_with(id.slot, NodeInteraction::default)
     }
 }
 
@@ -99,12 +104,12 @@ impl UiTree {
     /// Focused indicates keyboard-visible focus in an active, visible window.
     pub fn interaction_state(&self, id: NodeId) -> Result<InteractionState, UiError> {
         Ok(InteractionState {
-            hovered: self.pointer.hover.contains(&id),
-            pressed: self.interaction.armed.as_ref().is_some_and(|press| {
+            hovered: self.interaction.pointer.hover.contains(&id),
+            pressed: self.interaction.state.armed.as_ref().is_some_and(|press| {
                 press.target == id && !matches!(press.input, ArmedInput::Pointer { inside: false })
             }),
-            focused: self.interaction.focused == Some(id)
-                && self.interaction.keyboard_visible
+            focused: self.interaction.state.focused == Some(id)
+                && self.interaction.state.keyboard_visible
                 && self.accepts_input(),
             disabled: self.effectively_disabled(id)?,
         })
@@ -112,16 +117,25 @@ impl UiTree {
 
     /// Returns a reactive snapshot that is disposed together with this node.
     pub fn interaction_signal(&self, id: NodeId) -> Result<Signal<InteractionState>, UiError> {
-        let state = &self.node(id)?.interaction_signal;
-        if let Some(existing) = state.get() {
-            return Ok(**existing);
+        self.node(id)?;
+        if let Some(existing) = self
+            .interaction
+            .interaction_signals
+            .borrow()
+            .get(id.slot)
+            .copied()
+        {
+            return Ok(existing);
         }
         let initial = self.interaction_state(id)?;
         let created = self
             .lifetime_owner(id)?
             .run(|| signal(initial))
             .map_err(super::reactive_error)?;
-        let _ = state.set(Box::new(created));
+        self.interaction
+            .interaction_signals
+            .borrow_mut()
+            .insert(id.slot, created);
         Ok(created)
     }
 
@@ -161,10 +175,10 @@ impl UiTree {
         self.node_mut(id)?.disabled = disabled;
         self.invalidate_focus_order();
         if disabled {
-            self.disabled_nodes += 1;
+            self.interaction.disabled_nodes += 1;
             self.apply_focus_loss(scope, recovery)?;
         } else {
-            self.disabled_nodes -= 1;
+            self.interaction.disabled_nodes -= 1;
         }
         self.publish_subtree_interaction(id)
     }
@@ -179,22 +193,27 @@ impl UiTree {
     ) -> Result<(), UiError> {
         let mut updates = Vec::new();
         for id in changed {
-            let node = self.node(id)?;
-            let signal = node.interaction_signal.get().map(|signal| **signal);
-            if node.theme.is_some() {
+            self.node(id)?;
+            let signal = self
+                .interaction
+                .interaction_signals
+                .borrow()
+                .get(id.slot)
+                .copied();
+            if self.visual.node_styles.contains(id.slot) {
                 self.mark_interaction_style(id)?;
             }
             if let Some(signal) = signal {
                 updates.push((signal, self.interaction_state(id)?));
             }
         }
-        let focused = self.interaction.focused_signal.get();
+        let focused = self.interaction.state.focused_signal.get();
         if updates.is_empty() && focused.is_none() {
             return Ok(());
         }
         batch(|| {
             if let Some(signal) = focused {
-                signal.set_if_changed(self.interaction.focused)?;
+                signal.set_if_changed(self.interaction.state.focused)?;
             }
             for (signal, state) in updates {
                 signal.set_if_changed(state)?;
@@ -205,7 +224,7 @@ impl UiTree {
     }
 
     pub(super) fn accepts_input(&self) -> bool {
-        self.interaction.active && self.interaction.visible
+        self.interaction.state.active && self.interaction.state.visible
     }
 
     pub(super) fn update_window_input(
@@ -214,10 +233,10 @@ impl UiTree {
         visible: Option<bool>,
     ) -> Result<(), UiError> {
         let was_active = self.accepts_input();
-        let active = active.unwrap_or(self.interaction.active);
-        let visible = visible.unwrap_or(self.interaction.visible);
+        let active = active.unwrap_or(self.interaction.state.active);
+        let visible = visible.unwrap_or(self.interaction.state.visible);
         let accepts_input = active && visible;
-        if was_active != accepts_input && !self.editors.is_empty() {
+        if was_active != accepts_input && !self.interaction.editors.is_empty() {
             let focused = self.focused_node();
             if accepts_input {
                 self.editor_focus_transition(None, focused)?;
@@ -225,9 +244,9 @@ impl UiTree {
                 self.editor_focus_transition(focused, None)?;
             }
         }
-        let visibility_changed = visible != self.interaction.visible;
-        self.interaction.active = active;
-        self.interaction.visible = visible;
+        let visibility_changed = visible != self.interaction.state.visible;
+        self.interaction.state.active = active;
+        self.interaction.state.visible = visible;
         if visibility_changed {
             self.refresh_repeating_rotations()?;
         }
@@ -236,21 +255,27 @@ impl UiTree {
         }
         let mut canceled = None;
         if !accepts_input {
-            canceled = self.interaction.armed.take().map(|press| press.target);
-            self.interaction.keyboard.clear_sequence();
+            canceled = self
+                .interaction
+                .state
+                .armed
+                .take()
+                .map(|press| press.target);
+            self.interaction.state.keyboard.clear_sequence();
         }
-        self.publish_interaction(self.interaction.focused.into_iter().chain(canceled))
+        self.publish_interaction(self.interaction.state.focused.into_iter().chain(canceled))
     }
 
     pub(super) fn set_armed(&mut self, armed: Option<ArmedActivation>) -> Result<(), UiError> {
         let next_target = armed.as_ref().map(|press| press.target);
-        let old = std::mem::replace(&mut self.interaction.armed, armed);
+        let old = std::mem::replace(&mut self.interaction.state.armed, armed);
         self.publish_interaction(old.map(|press| press.target).into_iter().chain(next_target))
     }
 
     pub(super) fn cancel_activation_for(&mut self, id: NodeId) -> Result<(), UiError> {
         if self
             .interaction
+            .state
             .armed
             .as_ref()
             .is_some_and(|press| press.target == id)
@@ -266,11 +291,12 @@ impl UiTree {
     ) -> Result<Option<ArmedActivation>, UiError> {
         if self
             .interaction
+            .state
             .armed
             .as_ref()
             .is_some_and(|press| matches(&press.input))
         {
-            let armed = self.interaction.armed.take();
+            let armed = self.interaction.state.armed.take();
             self.publish_interaction(armed.iter().map(|press| press.target))?;
             Ok(armed)
         } else {
@@ -279,7 +305,7 @@ impl UiTree {
     }
 
     pub(super) fn pointer_press_inside(&mut self, path: &[NodeId]) -> Result<(), UiError> {
-        if let Some(press) = &mut self.interaction.armed
+        if let Some(press) = &mut self.interaction.state.armed
             && let ArmedInput::Pointer { inside } = &mut press.input
             && *inside != path.contains(&press.target)
         {
@@ -289,4 +315,20 @@ impl UiTree {
         }
         Ok(())
     }
+}
+
+/// Pointer, focus, editors, and per-node interaction columns.
+pub(super) struct InteractionSystem {
+    pub(super) pointer: super::pointer::PointerState,
+    pub(super) handlers: super::sparse::SparseColumn<
+        std::rc::Rc<std::cell::RefCell<Box<super::pointer::NodeHandler>>>,
+    >,
+    pub(super) node_interactions: super::sparse::SparseColumn<NodeInteraction>,
+    pub(super) interaction_signals: std::cell::RefCell<
+        super::sparse::SparseColumn<oxiview_reactive::Signal<oxiview_style::InteractionState>>,
+    >,
+    pub(super) editors: super::sparse::SparseColumn<super::editable::EditorNode>,
+    pub(super) state: Interaction,
+    pub(super) disabled_nodes: usize,
+    pub(super) activation_nodes: usize,
 }

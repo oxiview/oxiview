@@ -1,9 +1,9 @@
 //! Canceling a pointer press must reset the bound visual state without clicking.
 
 use oxiview_base::{Color, Point};
-use oxiview_core::Scheduler;
 use oxiview_platform::{PointerButton, WindowEvent};
 use oxiview_style::linear::LinearPalette;
+use oxiview_window::Scheduler;
 use snake::{
     application::{Action, Config, Counters, SnakeApp},
     game::Phase,

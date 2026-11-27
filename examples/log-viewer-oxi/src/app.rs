@@ -11,10 +11,7 @@ use crate::{
     view::{self, Ui},
 };
 use oxiview_base::{Point, Size};
-use oxiview_core::{
-    Application, EditError, EditorInputError, Error, FrameTiming, PaintedScene, Scheduler,
-    UiPointerEvent, UiTree,
-};
+use oxiview_core::{EditError, EditorInputError, UiPointerEvent, UiTree};
 use oxiview_platform::{
     PhysicalSize, PlatformCommand, SystemPreferences, TextInputSnapshot, WindowEvent, WindowWaker,
 };
@@ -23,6 +20,7 @@ use oxiview_widgets::{
     collection::{VirtualList, VirtualTable},
     controls::{ScrollbarAxis, install_theme},
 };
+use oxiview_window::{Application, Error, FrameTiming, PaintedScene, Scheduler};
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, time::Duration};
 
 use input::{Desktop, HeadingDrag, RecordDrag};

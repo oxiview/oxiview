@@ -16,3 +16,6 @@ oxiview-core.workspace = true
 oxiview-macros.workspace = true
 oxiview-reactive.workspace = true
 oxiview-style.workspace = true
+
+[dev-dependencies]
+oxiview-window.workspace = true

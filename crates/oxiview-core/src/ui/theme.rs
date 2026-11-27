@@ -1,8 +1,9 @@
 use super::{
     NodeId, UiError, UiTree,
+    commands::Work,
     editable::EditorDecorations,
-    input::{Handler, Work},
     motion::{StyleChange, StyleTarget, validate_transition_spec},
+    pointer::Handler,
     reactive_error,
     text::TextAppearance,
 };
@@ -379,30 +380,32 @@ enum ThemeRevision {
 impl UiTree {
     /// Returns the independent, window-owned system preference signals.
     pub fn preference_signals(&self) -> PreferenceSignals {
-        self.theme.signals
+        self.visual.theme.signals
     }
 
     /// Returns the window's chosen appearance mode.
     pub fn appearance_mode(&self) -> AppearanceMode {
-        self.theme.mode
+        self.visual.theme.mode
     }
 
     /// Returns the official Linear Precision colors for the effective appearance.
     pub fn linear_palette(&self) -> LinearPalette {
-        LinearPalette::for_dark(environment(self.theme.mode, self.theme.preferences).dark)
+        LinearPalette::for_dark(
+            environment(self.visual.theme.mode, self.visual.theme.preferences).dark,
+        )
     }
 
     /// Selects the palette for the window and returns whether visual work changed.
     pub fn set_appearance_mode(&mut self, mode: AppearanceMode) -> Result<bool, UiError> {
-        self.update_theme(None, mode, self.theme.preferences)
+        self.update_theme(None, mode, self.visual.theme.preferences)
     }
 
     /// Installs a validated theme revision and returns whether visual work changed.
     pub fn set_theme(&mut self, theme: Theme) -> Result<bool, UiError> {
         self.update_theme(
             Some(ThemeRevision::Override(theme)),
-            self.theme.mode,
-            self.theme.preferences,
+            self.visual.theme.mode,
+            self.visual.theme.preferences,
         )
     }
 
@@ -410,8 +413,8 @@ impl UiTree {
     pub fn set_theme_fallback(&mut self, theme: Theme) -> Result<bool, UiError> {
         self.update_theme(
             Some(ThemeRevision::Fallback(theme)),
-            self.theme.mode,
-            self.theme.preferences,
+            self.visual.theme.mode,
+            self.visual.theme.preferences,
         )
     }
 
@@ -427,7 +430,7 @@ impl UiTree {
             let [r, g, b, a] = color.to_srgb();
             [r, g, b, a].into_iter().all(f32::is_finite) && (0.0..=1.0).contains(&a)
         });
-        let changed = self.update_theme(None, self.theme.mode, preferences)?;
+        let changed = self.update_theme(None, self.visual.theme.mode, preferences)?;
         Ok(self.apply_reduced_motion()? || changed)
     }
 
@@ -437,10 +440,10 @@ impl UiTree {
         mode: AppearanceMode,
         preferences: SystemPreferences,
     ) -> Result<bool, UiError> {
-        if self.closed {
+        if self.arena.closed {
             return Err(UiError::Closed);
         }
-        let current = &self.theme;
+        let current = &self.visual.theme;
         let next_environment = environment(mode, preferences);
         let scale = preferences.text_scale.unwrap_or(1.0);
         let (theme, fallback) = match &candidate {
@@ -466,10 +469,11 @@ impl UiTree {
         if scale != current.preferences.text_scale.unwrap_or(1.0) {
             for &id in &current.text_nodes {
                 if let Entry::Vacant(entry) = affected.entry(id) {
+                    self.node(id)?;
                     let values = self
-                        .node(id)?
-                        .theme
-                        .as_ref()
+                        .visual
+                        .node_styles
+                        .get(id.slot)
                         .and_then(|styles| styles.consumer.as_ref())
                         .and_then(|consumer| current.consumers.get(consumer))
                         .map_or_else(ResolvedTheme::default, |group| group.values);
@@ -482,9 +486,9 @@ impl UiTree {
             .into_iter()
             .map(|(id, values)| {
                 let state = self
-                    .node(id)?
-                    .theme
-                    .as_ref()
+                    .visual
+                    .node_styles
+                    .get(id.slot)
                     .map_or(InteractionState::default(), |styles| styles.state);
                 self.resolve_style_target(id, state, values, scale)
                     .map(|target| (id, target))
@@ -497,19 +501,19 @@ impl UiTree {
             changed |= self.change_style_target(id, target, StyleChange::ThemeRevision)?;
         }
         for (consumer, values) in group_updates {
-            if let Some(group) = self.theme.consumers.get_mut(&consumer) {
+            if let Some(group) = self.visual.theme.consumers.get_mut(&consumer) {
                 group.values = values;
             }
         }
         match candidate {
-            Some(ThemeRevision::Override(theme)) => self.theme.theme = theme,
-            Some(ThemeRevision::Fallback(fallback)) => self.theme.fallback = fallback,
+            Some(ThemeRevision::Override(theme)) => self.visual.theme.theme = theme,
+            Some(ThemeRevision::Fallback(fallback)) => self.visual.theme.fallback = fallback,
             None => {}
         }
-        self.theme.mode = mode;
-        if preferences != self.theme.preferences {
-            self.theme.preferences = preferences;
-            self.theme.signals.publish(preferences)?;
+        self.visual.theme.mode = mode;
+        if preferences != self.visual.theme.preferences {
+            self.visual.theme.preferences = preferences;
+            self.visual.theme.signals.publish(preferences)?;
         }
         Ok(changed)
     }
@@ -536,16 +540,20 @@ impl UiTree {
                 .base
                 .as_ref()
                 .is_some_and(|base| base.focus_ring.is_some());
-        self.node_mut(id)?.theme = Some(Box::new(NodeStyles {
-            local,
-            complete: complete.map(Box::new),
-            state: InteractionState::default(),
-            tracks_state,
-            painted: false,
-            pending: false,
-            consumer: None,
-            focus_ring: None,
-        }));
+        self.node(id)?;
+        self.visual.node_styles.insert(
+            id.slot,
+            NodeStyles {
+                local,
+                complete: complete.map(Box::new),
+                state: InteractionState::default(),
+                tracks_state,
+                painted: false,
+                pending: false,
+                consumer: None,
+                focus_ring: None,
+            },
+        );
         self.refresh_resolved_style(
             id,
             StyleChange::Immediate,
@@ -556,7 +564,7 @@ impl UiTree {
     }
 
     pub(super) fn install_text_style(&mut self, id: NodeId) -> Result<(), UiError> {
-        self.theme.text_nodes.insert(id);
+        self.visual.theme.text_nodes.insert(id);
         self.refresh_resolved_style(
             id,
             StyleChange::Immediate,
@@ -567,7 +575,8 @@ impl UiTree {
     }
 
     pub(super) fn install_editor_style(&mut self, id: NodeId) -> Result<(), UiError> {
-        if self.node(id)?.theme.is_some() {
+        self.node(id)?;
+        if self.visual.node_styles.contains(id.slot) {
             self.refresh_resolved_style(
                 id,
                 StyleChange::Immediate,
@@ -609,7 +618,8 @@ impl UiTree {
         work: &mut Work,
     ) -> Result<bool, UiError> {
         self.validate_style(&style)?;
-        let Some(styles) = &mut self.node_mut(id)?.theme else {
+        self.node(id)?;
+        if !self.visual.node_styles.contains(id.slot) {
             self.prepare_display_suppression(id, style.layout.display, handler, work)?;
             if matches!(change, StyleChange::Immediate) {
                 let changed = self.apply_style(id, style)?;
@@ -618,11 +628,15 @@ impl UiTree {
             let mut target = self.current_style_target(id)?;
             target.style = style;
             return self.change_style_target(id, target, change);
-        };
-        let previous = styles.complete.replace(Box::new(style));
+        }
+        let previous = self
+            .visual
+            .node_styles
+            .get_mut(id.slot)
+            .and_then(|styles| styles.complete.replace(Box::new(style)));
         let result = self.refresh_resolved_style(id, change, handler, work);
         if result.is_err()
-            && let Some(styles) = &mut self.node_mut(id)?.theme
+            && let Some(styles) = self.visual.node_styles.get_mut(id.slot)
         {
             styles.complete = previous;
         }
@@ -636,14 +650,14 @@ impl UiTree {
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<bool, UiError> {
-        let node = self.node(id)?;
-        let state = if node.theme.is_some() {
+        self.node(id)?;
+        let state = if self.visual.node_styles.contains(id.slot) {
             self.interaction_state(id)?
         } else {
             InteractionState::default()
         };
         if matches!(change, StyleChange::StateVariant)
-            && let Some(styles) = &node.theme
+            && let Some(styles) = self.visual.node_styles.get(id.slot)
         {
             if styles.state == state {
                 return Ok(false);
@@ -652,39 +666,47 @@ impl UiTree {
                 change = StyleChange::Immediate;
             }
         }
-        let old_consumer = node
-            .theme
-            .as_ref()
+        let old_consumer = self
+            .visual
+            .node_styles
+            .get(id.slot)
             .and_then(|styles| styles.consumer.clone());
-        let consumer = node.theme.as_ref().and_then(|styles| {
-            styles.consumer(state, node.text.is_some(), self.editors.contains_key(&id))
-        });
+        let has_text = self.arena.texts.contains(id.slot);
+        let has_editor = self.interaction.editors.contains(id.slot);
+        let consumer = self
+            .visual
+            .node_styles
+            .get(id.slot)
+            .and_then(|styles| styles.consumer(state, has_text, has_editor));
         if matches!(change, StyleChange::StateVariant)
             && consumer.as_ref().is_some_and(|consumer| {
                 consumer
                     .role
-                    .uses_linear_palette(&self.theme.theme, &self.theme.fallback)
+                    .uses_linear_palette(&self.visual.theme.theme, &self.visual.theme.fallback)
             })
         {
             change = StyleChange::LinearStateVariant;
         }
         let values = consumer
             .as_ref()
-            .map_or_else(ResolvedTheme::default, |key| self.theme.values_for(key));
+            .map_or_else(ResolvedTheme::default, |key| {
+                self.visual.theme.values_for(key)
+            });
         let target = self.resolve_style_target(
             id,
             state,
             values,
-            self.theme.preferences.text_scale.unwrap_or(1.0),
+            self.visual.theme.preferences.text_scale.unwrap_or(1.0),
         )?;
         self.prepare_display_suppression(id, target.style.layout.display, handler, work)?;
         let changed = self.change_style_target(id, target, change)?;
         if consumer != old_consumer {
             if let Some(old) = old_consumer {
-                self.theme.remove_consumer(id, &old);
+                self.visual.theme.remove_consumer(id, &old);
             }
             if let Some(key) = &consumer {
-                self.theme
+                self.visual
+                    .theme
                     .consumers
                     .entry(key.clone())
                     .or_insert_with(|| Consumers {
@@ -695,7 +717,7 @@ impl UiTree {
                     .insert(id);
             }
         }
-        if let Some(styles) = &mut self.node_mut(id)?.theme {
+        if let Some(styles) = self.visual.node_styles.get_mut(id.slot) {
             styles.state = state;
             styles.consumer = consumer;
         }
@@ -703,12 +725,17 @@ impl UiTree {
     }
 
     pub(super) fn mark_interaction_style(&mut self, id: NodeId) -> Result<(), UiError> {
-        if let Some(styles) = &mut self.node_mut(id)?.theme
-            && styles.tracks_state
-            && !styles.pending
-        {
-            styles.pending = true;
-            self.theme.pending.push_back(id);
+        self.node(id)?;
+        let tracks = self
+            .visual
+            .node_styles
+            .get(id.slot)
+            .is_some_and(|styles| styles.tracks_state && !styles.pending);
+        if tracks {
+            if let Some(styles) = self.visual.node_styles.get_mut(id.slot) {
+                styles.pending = true;
+            }
+            self.visual.theme.pending.push_back(id);
         }
         Ok(())
     }
@@ -720,41 +747,42 @@ impl UiTree {
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<bool, UiError> {
-        for _ in 0..self.theme.pending.len() {
-            let Some(id) = self.theme.pending.pop_front() else {
+        for _ in 0..self.visual.theme.pending.len() {
+            let Some(id) = self.visual.theme.pending.pop_front() else {
                 break;
             };
-            if let Ok(node) = self.node_mut(id)
-                && let Some(styles) = &mut node.theme
-            {
-                styles.pending = false;
+            if self.node(id).is_ok() && self.visual.node_styles.contains(id.slot) {
+                if let Some(styles) = self.visual.node_styles.get_mut(id.slot) {
+                    styles.pending = false;
+                }
                 self.refresh_resolved_style(id, StyleChange::StateVariant, handler, work)?;
             }
         }
-        Ok(!self.theme.pending.is_empty())
+        Ok(!self.visual.theme.pending.is_empty())
     }
 
     pub(super) fn untrack_node_styles(&mut self, id: NodeId) -> Result<(), UiError> {
         self.cancel_style_transition(id)?;
-        let node = self.node_mut(id)?;
-        let has_text = node.text.is_some();
-        let consumer = node
-            .theme
-            .as_mut()
+        self.node(id)?;
+        let has_text = self.arena.texts.contains(id.slot);
+        let consumer = self
+            .visual
+            .node_styles
+            .get_mut(id.slot)
             .and_then(|styles| styles.consumer.take());
         if let Some(consumer) = consumer {
-            self.theme.remove_consumer(id, &consumer);
+            self.visual.theme.remove_consumer(id, &consumer);
         }
         if has_text {
-            self.theme.text_nodes.remove(&id);
+            self.visual.theme.text_nodes.remove(&id);
         }
         Ok(())
     }
 
     pub(super) fn clear_theme_consumers(&mut self) {
-        self.theme.consumers.clear();
-        self.theme.text_nodes.clear();
-        self.theme.pending.clear();
+        self.visual.theme.consumers.clear();
+        self.visual.theme.text_nodes.clear();
+        self.visual.theme.pending.clear();
     }
 
     fn resolve_style_target(
@@ -764,22 +792,25 @@ impl UiTree {
         values: ResolvedTheme,
         scale: f64,
     ) -> Result<StyleTarget, UiError> {
-        let node = self.node(id)?;
-        let (style, values) = if let Some(styles) = &node.theme {
+        self.node(id)?;
+        let (style, values) = if let Some(styles) = self.visual.node_styles.get(id.slot) {
             let (style, values) = styles.resolve(state, values);
             self.validate_style(&style)?;
             (style, values)
         } else {
-            (node.style.clone(), values)
+            (self.node(id)?.style.clone(), values)
         };
-        let text = node.text.as_ref().map(|text| {
+        let text = self.arena.texts.get(id.slot).map(|text| {
             text.resolve_appearance(values.style.text_color, values.style.text_size, scale)
         });
         let editor = self
+            .interaction
             .editors
-            .get(&id)
+            .get(id.slot)
             .map(|editor| editor.resolve_appearance(values.style.text_color, values.editor));
-        self.style_target_remeasures(id, text)?;
+        if text.is_some() {
+            self.style_target_remeasures(id, text)?;
+        }
         let ring = values
             .style
             .focus_ring
@@ -797,12 +828,20 @@ impl UiTree {
     }
 
     pub(super) fn current_style_target(&self, id: NodeId) -> Result<StyleTarget, UiError> {
-        let node = self.node(id)?;
+        let style = self.node(id)?.style.clone();
         Ok(StyleTarget {
-            style: node.style.clone(),
-            text: node.text.as_ref().map(|text| text.appearance()),
-            editor: self.editors.get(&id).map(|editor| editor.appearance()),
-            ring: node.theme.as_ref().and_then(|styles| styles.focus_ring),
+            style,
+            text: self.arena.texts.get(id.slot).map(|text| text.appearance()),
+            editor: self
+                .interaction
+                .editors
+                .get(id.slot)
+                .map(|editor| editor.appearance()),
+            ring: self
+                .visual
+                .node_styles
+                .get(id.slot)
+                .and_then(|styles| styles.focus_ring),
         })
     }
 
@@ -811,13 +850,14 @@ impl UiTree {
         id: NodeId,
         appearance: Option<TextAppearance>,
     ) -> Result<bool, UiError> {
-        let node = self.node(id)?;
-        let remeasure = if let (Some(text), Some(appearance)) = (&node.text, appearance) {
-            text.appearance_changes_metrics(appearance)?
-        } else {
-            false
+        let Some(appearance) = appearance else {
+            return Ok(false);
         };
-        if remeasure && node.content_revision == u64::MAX {
+        let remeasure = match self.arena.texts.get(id.slot) {
+            Some(text) => text.appearance_changes_metrics(appearance)?,
+            None => return Ok(false),
+        };
+        if remeasure && self.node(id)?.content_revision == u64::MAX {
             return Err(UiError::RevisionExhausted);
         }
         Ok(remeasure)
@@ -830,14 +870,14 @@ impl UiTree {
     ) -> Result<bool, UiError> {
         let remeasure = self.style_target_remeasures(id, target.text)?;
         let changed = self.apply_style(id, target.style)?;
-        let node = self.node_mut(id)?;
-        let mut previous_ring = None;
-        if let Some(styles) = &mut node.theme {
-            previous_ring = std::mem::replace(&mut styles.focus_ring, target.ring);
-        }
+        let previous_ring = self
+            .visual
+            .node_styles
+            .get_mut(id.slot)
+            .and_then(|styles| std::mem::replace(&mut styles.focus_ring, target.ring));
         let mut repaint_text = false;
         if let Some(appearance) = target.text
-            && let Some(text) = &node.text
+            && let Some(text) = self.arena.texts.get(id.slot).cloned()
         {
             let old = text.appearance();
             repaint_text = remeasure || appearance.color != old.color;
@@ -845,7 +885,7 @@ impl UiTree {
                 text.set_appearance(appearance);
             }
             if repaint_text {
-                node.painting = None;
+                self.node_mut(id)?.painting = None;
             }
         }
         if remeasure {
@@ -855,7 +895,7 @@ impl UiTree {
         }
         let repaint_editor = target
             .editor
-            .zip(self.editors.get(&id))
+            .zip(self.interaction.editors.get(id.slot))
             .is_some_and(|(appearance, editor)| editor.set_appearance(appearance));
         if repaint_editor {
             self.dirty_editor(id);

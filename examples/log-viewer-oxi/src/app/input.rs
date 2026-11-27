@@ -10,9 +10,10 @@ pub(super) use desktop::Desktop;
 use super::{Intent, Intents, Mode, ViewerApp, error, presentation::column};
 use crate::{model::Column, view::Ui};
 use oxiview_base::Point;
-use oxiview_core::{Action, Error, KeyBinding, KeyChord, Keymap, NodeId, UiTree};
+use oxiview_core::{Action, KeyBinding, KeyChord, Keymap, NodeId, UiTree};
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform};
 use oxiview_widgets::{collection::CellKey, controls::ScrollbarAxis};
+use oxiview_window::Error;
 
 pub(super) fn register(tree: &mut UiTree, ui: &Ui, intents: &Intents) -> Result<(), Error> {
     let root = tree.root();

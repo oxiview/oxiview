@@ -14,6 +14,7 @@ snake.workspace = true
 oxiview-app.workspace = true
 oxiview-base.workspace = true
 oxiview-core.workspace = true
+oxiview-window.workspace = true
 oxiview-macros.workspace = true
 oxiview-platform.workspace = true
 oxiview-reactive.workspace = true

@@ -1,6 +1,6 @@
 //! Logical viewport geometry and time-based scroll motion.
 
-use super::{Node, NodeId, UiError, UiTree};
+use super::{NodeId, UiError, UiTree};
 use oxiview_base::{Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_platform::{ScrollMomentum, ScrollPhase};
@@ -29,13 +29,10 @@ impl Viewport {
     }
 }
 
-impl Node {
-    pub(super) fn clips_descendants(&self) -> bool {
-        self.scroll.is_some() || self.style.overflow == Overflow::Clip
-    }
-
-    fn scroll_viewport(&self) -> Result<&Viewport, UiError> {
-        self.scroll.as_deref().ok_or(UiError::ScrollUnavailable)
+impl UiTree {
+    pub(super) fn clips_descendants(&self, id: NodeId) -> Result<bool, UiError> {
+        let clips = self.node(id)?.style.overflow == Overflow::Clip;
+        Ok(clips || self.spatial.viewports.contains(id.slot))
     }
 }
 
@@ -104,25 +101,37 @@ impl UiTree {
         {
             return Err(UiError::InvalidScrollGeometry);
         }
-        let node = self.node_mut(id)?;
-        if let Some(viewport) = &mut node.scroll {
-            if viewport.extent == extent {
-                return Ok(false);
+        let (size, border) = {
+            let node = self.node(id)?;
+            (node.layout.size, node.style.layout.border_width)
+        };
+        if self.spatial.viewports.contains(id.slot) {
+            let mut changed_offset = false;
+            if let Some(viewport) = self.spatial.viewports.get_mut(id.slot) {
+                if viewport.extent == extent {
+                    return Ok(false);
+                }
+                viewport.extent = extent;
+                let max = viewport.max_offset(size, border);
+                let clamped = clamp(viewport.offset, max);
+                if viewport.offset != clamped {
+                    viewport.offset = clamped;
+                    changed_offset = true;
+                }
             }
-            viewport.extent = extent;
-            let max = viewport.max_offset(node.layout.size, node.style.layout.border_width);
-            let clamped = clamp(viewport.offset, max);
-            if viewport.offset != clamped {
-                viewport.offset = clamped;
+            if changed_offset {
                 self.scroll_geometry_changed();
             }
         } else {
-            node.scroll = Some(Box::new(Viewport {
-                extent,
-                offset: Point::default(),
-            }));
-            node.painting = None;
-            self.scroll_input.viewports += 1;
+            self.spatial.viewports.insert(
+                id.slot,
+                Viewport {
+                    extent,
+                    offset: Point::default(),
+                },
+            );
+            self.node_mut(id)?.painting = None;
+            self.spatial.scroll_input.viewports += 1;
             self.scroll_geometry_changed();
         }
         Ok(true)
@@ -130,21 +139,36 @@ impl UiTree {
 
     /// Returns the viewport's current logical offset from its content origin.
     pub fn scroll_offset(&self, id: NodeId) -> Result<Point, UiError> {
-        Ok(self.node(id)?.scroll_viewport()?.offset)
+        self.node(id)?;
+        Ok(self
+            .spatial
+            .viewports
+            .get(id.slot)
+            .ok_or(UiError::ScrollUnavailable)?
+            .offset)
     }
 
     /// Returns the maximum logical offset for each axis at the committed size.
     pub fn scroll_max_offset(&self, id: NodeId) -> Result<Point, UiError> {
-        let node = self.node(id)?;
-        Ok(node
-            .scroll_viewport()?
-            .max_offset(node.layout.size, node.style.layout.border_width))
+        let (size, border) = {
+            let node = self.node(id)?;
+            (node.layout.size, node.style.layout.border_width)
+        };
+        Ok(self
+            .spatial
+            .viewports
+            .get(id.slot)
+            .ok_or(UiError::ScrollUnavailable)?
+            .max_offset(size, border))
     }
 
     /// Returns the viewport's padding box in translated logical window
     /// coordinates, before intersecting it with enclosing clips.
     pub fn scroll_viewport_bounds(&self, id: NodeId) -> Result<Rect, UiError> {
-        self.node(id)?.scroll_viewport()?;
+        self.node(id)?;
+        if !self.spatial.viewports.contains(id.slot) {
+            return Err(UiError::ScrollUnavailable);
+        }
         Ok(self.padding_clip(id)?.0)
     }
 
@@ -170,8 +194,7 @@ impl UiTree {
         let mut visible = None;
         let mut changed = false;
         for ancestor in path.into_iter().rev().skip(1) {
-            let node = self.node(ancestor)?;
-            if !node.clips_descendants() {
+            if !self.clips_descendants(ancestor)? {
                 continue;
             }
             let [mut left, mut top, mut right, mut bottom] = match visible {
@@ -180,8 +203,12 @@ impl UiTree {
             };
             let [clip_left, clip_top, clip_right, clip_bottom] =
                 self.padding_clip(ancestor)?.0.edges();
-            if let Some(viewport) = &node.scroll {
-                let before = viewport.offset;
+            if let Some(before) = self
+                .spatial
+                .viewports
+                .get(ancestor.slot)
+                .map(|viewport| viewport.offset)
+            {
                 let delta = Point::new(
                     reveal_axis(left, right, clip_left, clip_right),
                     reveal_axis(top, bottom, clip_top, clip_bottom),
@@ -217,11 +244,11 @@ impl UiTree {
     /// Whether framework momentum needs another frame opportunity. Native
     /// momentum advances when the platform supplies its next scroll event.
     pub fn scroll_animation_active(&self) -> bool {
-        matches!(self.scroll_input.motion, Motion::Inertia(_))
+        matches!(self.spatial.scroll_input.motion, Motion::Inertia(_))
     }
 
     pub(super) fn scroll_sample_due(&self, timestamp: Duration) -> bool {
-        matches!(&self.scroll_input.motion, Motion::Inertia(motion) if timestamp > motion.timestamp)
+        matches!(&self.spatial.scroll_input.motion, Motion::Inertia(motion) if timestamp > motion.timestamp)
     }
 
     pub(super) fn commit_scroll_layout(
@@ -229,27 +256,33 @@ impl UiTree {
         id: NodeId,
         layout: LayoutBox,
     ) -> Result<(), UiError> {
-        let node = self.node_mut(id)?;
-        node.layout = layout;
-        if let Some(viewport) = &mut node.scroll {
-            let max = viewport.max_offset(layout.size, node.style.layout.border_width);
+        let border = self.node(id)?.style.layout.border_width;
+        self.node_mut(id)?.layout = layout;
+        let changed = if let Some(viewport) = self.spatial.viewports.get_mut(id.slot) {
+            let max = viewport.max_offset(layout.size, border);
             let offset = clamp(viewport.offset, max);
-            if offset != viewport.offset {
+            let changed = offset != viewport.offset;
+            if changed {
                 viewport.offset = offset;
-                self.scroll_geometry_changed();
             }
+            changed
+        } else {
+            false
+        };
+        if changed {
+            self.scroll_geometry_changed();
         }
         Ok(())
     }
 
     pub(super) fn interrupt_scroll(&mut self) {
-        self.scroll_input.motion = Motion::Idle;
+        self.spatial.scroll_input.motion = Motion::Idle;
         self.publish_scroll_demand();
     }
 
     pub(super) fn set_scroll_reduced_motion(&mut self, reduced: bool) {
-        self.scroll_input.reduced_motion = reduced;
-        if reduced && !matches!(self.scroll_input.motion, Motion::Direct(_)) {
+        self.spatial.scroll_input.reduced_motion = reduced;
+        if reduced && !matches!(self.spatial.scroll_input.motion, Motion::Direct(_)) {
             self.interrupt_scroll();
         }
     }
@@ -278,9 +311,9 @@ impl UiTree {
         }
 
         let mut direct_pointer = false;
-        let motion = std::mem::take(&mut self.scroll_input.motion);
+        let motion = std::mem::take(&mut self.spatial.scroll_input.motion);
         self.publish_scroll_demand();
-        self.scroll_input.motion = match (phase, motion) {
+        self.spatial.scroll_input.motion = match (phase, motion) {
             (ScrollPhase::Begin(producer), _) => {
                 let path = self.scroll_path_at(position)?;
                 direct_pointer = !path.is_empty();
@@ -327,7 +360,7 @@ impl UiTree {
     }
 
     fn release_scroll(&self, direct: Direct, timestamp: Duration) -> Result<Motion, UiError> {
-        if self.scroll_input.reduced_motion {
+        if self.spatial.scroll_input.reduced_motion {
             return Ok(Motion::Idle);
         }
         if direct.producer == ScrollMomentum::Native {
@@ -357,7 +390,8 @@ impl UiTree {
         if !self.scroll_sample_due(timestamp) {
             return Ok(());
         }
-        let Motion::Inertia(mut motion) = std::mem::take(&mut self.scroll_input.motion) else {
+        let Motion::Inertia(mut motion) = std::mem::take(&mut self.spatial.scroll_input.motion)
+        else {
             return Ok(());
         };
         self.publish_scroll_demand();
@@ -368,7 +402,7 @@ impl UiTree {
             motion.timestamp = timestamp;
             motion.velocity = self.scrollable_velocity(&motion.path, Point::new(vx, vy))?;
             if motion.velocity != Point::default() {
-                self.scroll_input.motion = Motion::Inertia(motion);
+                self.spatial.scroll_input.motion = Motion::Inertia(motion);
                 self.publish_scroll_demand();
             }
         }
@@ -385,8 +419,8 @@ impl UiTree {
     fn scroll_path_at(&self, position: Point) -> Result<Vec<NodeId>, UiError> {
         if position.x() < 0.0
             || position.y() < 0.0
-            || position.x() >= self.viewport.width()
-            || position.y() >= self.viewport.height()
+            || position.x() >= self.spatial.viewport.width()
+            || position.y() >= self.spatial.viewport.height()
         {
             return Ok(Vec::new());
         }
@@ -400,7 +434,7 @@ impl UiTree {
         let mut path = Vec::new();
         for node in self.ancestors(target) {
             let node = node?;
-            if node.scroll.is_some() {
+            if self.spatial.viewports.contains(node.id.slot) {
                 path.push(node.id);
             }
         }
@@ -453,22 +487,29 @@ impl UiTree {
     }
 
     fn apply_scroll_offset(&mut self, id: NodeId, offset: Point) -> Result<bool, UiError> {
-        let viewport = self
-            .node_mut(id)?
-            .scroll
-            .as_mut()
-            .ok_or(UiError::ScrollUnavailable)?;
-        if viewport.offset == offset {
-            return Ok(false);
+        self.node(id)?;
+        let changed = {
+            let viewport = self
+                .spatial
+                .viewports
+                .get_mut(id.slot)
+                .ok_or(UiError::ScrollUnavailable)?;
+            if viewport.offset == offset {
+                false
+            } else {
+                viewport.offset = offset;
+                true
+            }
+        };
+        if changed {
+            self.scroll_geometry_changed();
         }
-        viewport.offset = offset;
-        self.scroll_geometry_changed();
-        Ok(true)
+        Ok(changed)
     }
 
     fn scroll_geometry_changed(&mut self) {
         self.dirty_paint();
-        self.scroll_input.hover_pending = true;
+        self.spatial.scroll_input.hover_pending = true;
     }
 }
 

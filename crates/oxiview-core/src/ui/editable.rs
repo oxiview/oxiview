@@ -1,6 +1,6 @@
 use super::{
     FocusPolicy, NodeId, PointerEventKind, UiCommands, UiError, UiPointerEvent, UiTree, View,
-    allocate_tree_owner, input::Command, node, text::linear_shaping,
+    allocate_tree_owner, commands::Command, node, text::linear_shaping,
 };
 use oxiview_base::{Color, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions};
@@ -297,9 +297,10 @@ pub fn editable_text(system: Rc<RefCell<TextSystem>>, control: Editable, style: 
     view.setup.push(Box::new(move |tree, id, _| {
         if control.node().is_some()
             || tree
+                .interaction
                 .editors
-                .values()
-                .any(|node| Rc::ptr_eq(&control.0.model, &node.control.0.model))
+                .iter()
+                .any(|(_, node)| Rc::ptr_eq(&control.0.model, &node.control.0.model))
         {
             return Err(UiError::View("editable control is already mounted".into()));
         }
@@ -309,8 +310,9 @@ pub fn editable_text(system: Rc<RefCell<TextSystem>>, control: Editable, style: 
         };
         keys::install(tree, id, mode)?;
         control.0.node.set(Some(id));
-        tree.editors.insert(
-            id,
+        tree.node(id)?;
+        tree.interaction.editors.insert(
+            id.slot,
             EditorNode {
                 control,
                 system,
@@ -394,7 +396,7 @@ impl UiTree {
         if !delta.x().is_finite() || !delta.y().is_finite() {
             return Err(UiError::InvalidViewport);
         }
-        self.layout(self.viewport)?;
+        self.layout(self.spatial.viewport)?;
         if self.suppressed(id)? {
             return Ok(false);
         }
@@ -598,7 +600,7 @@ impl UiTree {
 
     fn active_editor_id(&self) -> Option<NodeId> {
         self.focused_node()
-            .filter(|id| self.accepts_input() && self.editors.contains_key(id))
+            .filter(|id| self.accepts_input() && self.interaction.editors.contains(id.slot))
     }
 
     pub(super) fn handle_preedit_key(&mut self, cancel: bool) -> Result<bool, UiError> {
@@ -623,8 +625,9 @@ impl UiTree {
 
     fn editor(&self, id: NodeId) -> Result<&EditorNode, UiError> {
         self.node(id)?;
-        self.editors
-            .get(&id)
+        self.interaction
+            .editors
+            .get(id.slot)
             .ok_or_else(|| UiError::View("node is not an editable field".into()))
     }
 
@@ -637,7 +640,7 @@ impl UiTree {
             // Acquire both borrows before mutating either session, so a busy
             // incoming model leaves the outgoing editor focused and untouched.
             let borrow = |id: Option<NodeId>| {
-                id.and_then(|id| self.editors.get(&id))
+                id.and_then(|id| self.interaction.editors.get(id.slot))
                     .map(|editor| editor.control.model_mut())
                     .transpose()
             };
@@ -658,7 +661,7 @@ impl UiTree {
         }
         for (target, focused) in [(old, false), (new, true)] {
             let Some(id) = target else { continue };
-            let Some(editor) = self.editors.get(&id) else {
+            let Some(editor) = self.interaction.editors.get(id.slot) else {
                 continue;
             };
             editor.note_edit(true)?;
@@ -732,11 +735,11 @@ impl UiTree {
     fn editor_visible_rect(&self, id: NodeId, viewport: Rect) -> Result<Rect, UiError> {
         let mut clip = intersect(
             viewport,
-            Rect::from_origin_size(Point::default(), self.viewport),
+            Rect::from_origin_size(Point::default(), self.spatial.viewport),
         );
         for node in self.ancestors(id).skip(1) {
             let node = node?;
-            if node.clips_descendants() {
+            if self.clips_descendants(node.id)? {
                 let (bounds, _) = self.padding_clip(node.id)?;
                 clip = intersect(clip, bounds);
             }

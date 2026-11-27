@@ -41,7 +41,13 @@ fn scale(value: f64) -> Affine {
 }
 
 fn group(tree: &UiTree, id: NodeId) -> SceneNodeId {
-    tree.paint_cache.as_ref().unwrap().groups[&id]
+    tree.visual
+        .paint_cache
+        .as_ref()
+        .unwrap()
+        .groups
+        .get(id.slot)
+        .unwrap()
         .placement
         .node
 }
@@ -297,7 +303,7 @@ fn samples_and_overrides_survive_visibility_rebuilds_and_device_scale_changes() 
     let before = tree.diagnostics();
     tree.set_animated_composite(node, Some((shift(8.0, 0.0), 0.5)))
         .unwrap();
-    assert!(!tree.paint_dirty);
+    assert!(!tree.visual.paint_dirty);
     assert_eq!(tree.diagnostics(), before);
     tree.clear_composite(node).unwrap();
     assert_eq!(color_draws(&tree.paint(VIEWPORT, 1.0).unwrap())[0].3, [0.5]);
@@ -305,7 +311,7 @@ fn samples_and_overrides_survive_visibility_rebuilds_and_device_scale_changes() 
     tree.set_visible(node, false).unwrap();
     assert!(color_draws(&tree.paint(VIEWPORT, 2.0).unwrap()).is_empty());
     tree.set_composite(node, shift(35.0, 0.0), 0.2).unwrap();
-    assert!(!tree.paint_dirty);
+    assert!(!tree.visual.paint_dirty);
     assert_ne!(tree.hit_test(Point::new(57.0, 12.0)).unwrap(), Some(node));
     tree.set_visible(node, true).unwrap();
     for factor in [2.0, 1.25, 2.0] {
@@ -337,7 +343,7 @@ fn samples_and_overrides_survive_visibility_rebuilds_and_device_scale_changes() 
         tree.set_composite(node, shift(f64::INFINITY, 0.0), 1.0),
         Err(UiError::Scene(oxiview_scene::Error::InvalidTransform))
     );
-    assert!(!tree.paint_dirty);
+    assert!(!tree.visual.paint_dirty);
     let foreign = UiTree::new().unwrap();
     assert_eq!(
         tree.clear_composite(foreign.root()),
@@ -381,7 +387,7 @@ fn opacity_transition_keeps_the_explicit_transform_until_cleared() {
     tree.advance_style_transitions(Duration::ZERO).unwrap();
     tree.advance_style_transitions(Duration::from_millis(50))
         .unwrap();
-    assert!(!tree.paint_dirty);
+    assert!(!tree.visual.paint_dirty);
     let masked = color_draws(&tree.paint(VIEWPORT, 1.0).unwrap());
     assert_eq!(
         (masked[0].1, masked[0].3.as_slice()),

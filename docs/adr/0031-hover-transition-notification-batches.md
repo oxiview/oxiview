@@ -91,4 +91,4 @@ Reconciliation publishes the new hover path, sends direct leaves inner to
 outer and enters outer to inner for changed membership, then enqueues the
 callbacks' commands together. Capture-release traces check that the leave
 and enter callbacks observe the new hover state.
-[Hover implementation](../../crates/oxiview-core/src/ui/input.rs) · [Capture-release tests](../../crates/oxiview-core/tests/m2_capture_matrix.rs)
+[Hover implementation](../../crates/oxiview-core/src/ui/pointer.rs) · [Capture-release tests](../../crates/oxiview-core/tests/m2_capture_matrix.rs)

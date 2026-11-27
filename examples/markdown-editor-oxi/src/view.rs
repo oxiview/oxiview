@@ -23,9 +23,9 @@ impl Slot {
         let slot = self.0.clone();
         view.on_mount(move |id| slot.set(Some(id)))
     }
-    pub(crate) fn get(&self) -> Result<NodeId, oxiview_core::Error> {
+    pub(crate) fn get(&self) -> Result<NodeId, oxiview_window::Error> {
         self.0.get().ok_or_else(|| {
-            oxiview_core::Error::Application("Expected a mounted editor view".into())
+            oxiview_window::Error::Application("Expected a mounted editor view".into())
         })
     }
 }

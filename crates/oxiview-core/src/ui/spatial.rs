@@ -1,0 +1,16 @@
+//! Viewport geometry, scroll offsets, and incremental layout state.
+
+use super::{NodeId, scroll, sparse};
+use oxiview_base::Size;
+use oxiview_layout::{IncrementalTaffyLayout, LayoutChange};
+use std::collections::HashMap;
+
+/// Layout engine projection and per-node scroll viewports.
+pub(super) struct SpatialState {
+    pub(super) engine: IncrementalTaffyLayout<NodeId>,
+    pub(super) viewport: Size,
+    pub(super) layout_dirty: bool,
+    pub(super) layout_changes: HashMap<NodeId, LayoutChange<NodeId>>,
+    pub(super) viewports: sparse::SparseColumn<scroll::Viewport>,
+    pub(super) scroll_input: scroll::ScrollInput,
+}

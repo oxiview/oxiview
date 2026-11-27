@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
-use oxiview_base::{Color, CornerRadii};
+use oxiview_base::{Color, CornerRadii, Point};
 use oxiview_platform::{PointerButton, WindowEvent};
 use oxiview_style::{Length, Overflow, Position};
 use std::{cell::Cell, time::Duration};
@@ -501,6 +501,6 @@ fn cyclic_hover_mutations_stop_at_the_command_budget_with_reports() {
             .flat_map(|report| &report.outcomes)
             .any(|outcome| outcome.result == Err(UiError::BudgetExceeded))
     );
-    assert!(tree.queue.is_empty());
+    assert!(tree.commands.queue.is_empty());
     assert!(tree.contains(p));
 }

@@ -54,12 +54,3 @@ pub struct TableMountStats {
 
 #[cfg(test)]
 mod tests;
-
-impl From<CollectionError> for oxiview_core::Error {
-    fn from(error: CollectionError) -> Self {
-        match error {
-            CollectionError::Ui(error) => Self::Ui(error),
-            other => Self::Application(other.to_string()),
-        }
-    }
-}

@@ -6,9 +6,7 @@ mod native_probe;
 mod view;
 
 use oxiview_base::{Point, Size};
-use oxiview_core::{
-    Application, EditorInputError, Error, FrameTiming, PaintedScene, Scheduler, UiTree,
-};
+use oxiview_core::{EditorInputError, UiTree};
 use oxiview_platform::{
     PhysicalSize, PlatformCommand, SystemPreferences, TextInputSnapshot, WindowEvent, WindowWaker,
 };
@@ -20,6 +18,7 @@ use oxiview_widgets::{
         ToggleKind,
     },
 };
+use oxiview_window::{Application, Error, FrameTiming, PaintedScene, Scheduler};
 use std::{cell::RefCell, collections::VecDeque, path::Path, rc::Rc, time::Duration};
 use view::{COUNT, ROW_HEIGHT};
 
@@ -370,7 +369,7 @@ impl Application for Gallery {
     }
 
     #[cfg(all(target_os = "macos", feature = "native-smoke"))]
-    fn frame_submitted(&mut self, frame: oxiview_core::FrameSubmission) {
+    fn frame_submitted(&mut self, frame: oxiview_window::FrameSubmission) {
         if let Some(observer) = &self.native_observer {
             observer.record_submission(frame);
         }

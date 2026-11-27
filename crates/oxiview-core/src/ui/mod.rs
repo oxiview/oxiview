@@ -1,47 +1,50 @@
 //! Retained UI ownership, layout projection, painting, and input routing.
 
-use oxiview_base::{Point, Rect, Size};
-use oxiview_layout::{
-    AvailableSpace, Dimensions, IncrementalTaffyLayout, LayoutBox, LayoutChange, LayoutEngine,
-    LayoutInput, LayoutStats, LayoutTree,
-};
+use oxiview_base::Size;
+use oxiview_layout::{AvailableSpace, Dimensions, IncrementalTaffyLayout, LayoutBox};
 use oxiview_scene::Primitive;
 use oxiview_style::{Display, Style};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::RefCell,
     collections::{HashMap, VecDeque},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
 mod action;
+mod arena;
+mod commands;
 mod composition;
 mod diagnostics;
 mod editable;
 mod focus;
 mod frame_clock;
-mod input;
 mod interaction;
 mod keyboard;
 mod keymap;
+mod layout;
 mod mailbox;
 mod motion;
 mod paint;
+mod pointer;
 mod scroll;
+mod sparse;
+mod spatial;
 mod text;
 mod theme;
 mod view;
+mod visual;
 pub use action::{Action, ActionEvent, ActionSource};
+use arena::{Identities, Node, Reservation};
+pub use commands::{UiBatchReport, UiCommandOutcome, UiCommands, UiDispatchResult};
 pub use diagnostics::UiDiagnostics;
 pub use editable::{Editable, EditorInputError, EditorWindowState, editable_text};
 pub use focus::{FocusEvent, FocusEventKind, FocusPolicy};
-pub use input::{
-    PointerEventKind, UiBatchReport, UiCommandOutcome, UiCommands, UiDispatchResult, UiPointerEvent,
-};
 pub use keyboard::KEY_SEQUENCE_TIMEOUT;
 pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
 pub use motion::ReducedMotionPolicy;
+pub use pointer::{PointerEventKind, UiPointerEvent};
 pub use text::{rich_text, text};
 pub use theme::PreferenceSignals;
 pub use view::{View, component, for_each, keyed_for, node, show};
@@ -220,181 +223,29 @@ where
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum IdentityState {
-    Reserved,
-    Live,
-    Free,
-    Retired,
-}
-struct IdentitySlot {
-    generation: u64,
-    state: IdentityState,
-}
-struct Identities {
-    owner: u64,
-    slots: Vec<IdentitySlot>,
-    free: Vec<usize>,
-    closed: bool,
-}
-
-impl Identities {
-    fn reserve(&mut self) -> Result<NodeId, UiError> {
-        if self.closed {
-            return Err(UiError::Closed);
-        }
-        let slot = if let Some(slot) = self.free.pop() {
-            slot
-        } else {
-            let slot = self.slots.len();
-            self.slots.push(IdentitySlot {
-                generation: 1,
-                state: IdentityState::Free,
-            });
-            slot
-        };
-        let entry = self.slots.get_mut(slot).ok_or(UiError::StaleNode)?;
-        entry.state = IdentityState::Reserved;
-        Ok(NodeId {
-            owner: self.owner,
-            slot,
-            generation: entry.generation,
-        })
-    }
-    fn state(&self, id: NodeId) -> Result<IdentityState, UiError> {
-        if id.owner != self.owner {
-            return Err(UiError::ForeignNode);
-        }
-        if self.closed {
-            return Err(UiError::Closed);
-        }
-        let entry = self.slots.get(id.slot).ok_or(UiError::StaleNode)?;
-        if entry.generation != id.generation
-            || matches!(entry.state, IdentityState::Free | IdentityState::Retired)
-        {
-            return Err(UiError::StaleNode);
-        }
-        Ok(entry.state)
-    }
-    fn commit(&mut self, id: NodeId) -> Result<(), UiError> {
-        if self.state(id)? != IdentityState::Reserved {
-            return Err(UiError::StaleNode);
-        }
-        self.slots.get_mut(id.slot).ok_or(UiError::StaleNode)?.state = IdentityState::Live;
-        Ok(())
-    }
-    fn release(&mut self, id: NodeId, reserved_only: bool) {
-        if id.owner != self.owner {
-            return;
-        }
-        let Some(entry) = self.slots.get_mut(id.slot) else {
-            return;
-        };
-        if entry.generation != id.generation
-            || (reserved_only && entry.state != IdentityState::Reserved)
-            || matches!(entry.state, IdentityState::Free | IdentityState::Retired)
-        {
-            return;
-        }
-        if let Some(generation) = entry.generation.checked_add(1) {
-            entry.generation = generation;
-            entry.state = IdentityState::Free;
-            self.free.push(id.slot);
-        } else {
-            entry.state = IdentityState::Retired;
-        }
-    }
-}
-
-struct Reservation {
-    id: NodeId,
-    identities: Rc<RefCell<Identities>>,
-}
-impl Reservation {
-    fn new(identities: &Rc<RefCell<Identities>>) -> Result<Self, UiError> {
-        let id = identities
-            .try_borrow_mut()
-            .map_err(|_| UiError::ReservationBusy)?
-            .reserve()?;
-        Ok(Self {
-            id,
-            identities: Rc::clone(identities),
-        })
-    }
-}
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        match self.identities.try_borrow_mut() {
-            Ok(mut identities) => identities.release(self.id, true),
-            Err(_) => {
-                tracing::error!(?self.id, "reservation cleanup encountered an active identity borrow")
-            }
-        }
-    }
-}
-
-struct Node {
-    id: NodeId,
-    parent: Option<NodeId>,
-    children: Vec<NodeId>,
-    style: Style,
-    layout: LayoutBox,
-    intrinsic: Size,
-    content_revision: u64,
-    measure: Option<Box<dyn NodeMeasure>>,
-    content: Vec<Primitive>,
-    semantics: Option<Box<NodeSemantics>>,
-    handler: Option<Rc<RefCell<Box<input::NodeHandler>>>>,
-    focus_policy: FocusPolicy,
-    disabled: bool,
-    interaction: Option<Box<interaction::NodeInteraction>>,
-    interaction_signal: OnceCell<Box<oxiview_reactive::Signal<oxiview_style::InteractionState>>>,
-    scopes: Vec<oxiview_reactive::Scope>,
-    hidden: bool,
-    text: Option<Rc<text::TextNode>>,
-    theme: Option<Box<theme::NodeStyles>>,
-    painting: Option<Box<paint::NodePainting>>,
-    composite_overrides: Option<Box<composition::Overrides>>,
-    scroll: Option<Box<scroll::Viewport>>,
-}
-
 /// One window's retained UI tree. All methods run on its window thread.
 ///
 /// Direct edits support initial construction. During interaction, use the
 /// command buffer supplied by [`UiTree::dispatch`] so lifecycle notifications
 /// and mutation ordering remain observable by the same callback.
 pub struct UiTree {
-    owner: u64,
-    root: NodeId,
-    identities: Rc<RefCell<Identities>>,
-    nodes: Vec<Option<Node>>,
-    engine: IncrementalTaffyLayout<NodeId>,
-    viewport: Size,
-    layout_dirty: bool,
-    layout_changes: HashMap<NodeId, LayoutChange<NodeId>>,
-    paint_dirty: bool,
-    frame_clock: frame_clock::FrameClock,
-    paint_cache: Option<paint::PaintCache>,
-    diagnostics: UiDiagnostics,
-    theme: theme::ThemeState,
-    style_motion: motion::StyleMotion,
-    editors: HashMap<NodeId, editable::EditorNode>,
-    pointer: input::PointerState,
-    scroll_input: scroll::ScrollInput,
-    interaction: interaction::Interaction,
-    disabled_nodes: usize,
-    activation_nodes: usize,
-    queue: VecDeque<input::Batch>,
-    mailbox: UiCommandSender,
-    report_handler: Option<Rc<RefCell<Box<input::ReportHandler>>>>,
-    next_batch: u64,
-    closing: bool,
-    closed: bool,
+    arena: arena::Arena,
+    visual: visual::VisualState,
+    spatial: spatial::SpatialState,
+    interaction: interaction::InteractionSystem,
+    commands: commands::CommandBus,
 }
 
 impl UiTree {
     /// Creates a tree and its persistent root.
+    /// Interaction-state transitions follow the window options active on this thread.
     pub fn new() -> Result<Self, UiError> {
+        Self::with_options(oxiview_window::WindowRunOptions::active())
+    }
+
+    /// Creates a tree and its persistent root using explicit window options.
+    /// `options.state_transitions_enabled` is applied directly.
+    pub fn with_options(options: oxiview_window::WindowRunOptions) -> Result<Self, UiError> {
         let owner = allocate_tree_owner(&NEXT_TREE)?;
         let identities = Rc::new(RefCell::new(Identities {
             owner,
@@ -421,61 +272,70 @@ impl UiTree {
             layout: LayoutBox::default(),
             intrinsic: Size::default(),
             content_revision: 1,
-            measure: None,
             content: Vec::new(),
-            semantics: None,
-            handler: None,
+            painting: None,
+            scopes: vec![scope],
             focus_policy: FocusPolicy::None,
             disabled: false,
-            interaction: None,
-            interaction_signal: OnceCell::new(),
-            scopes: vec![scope],
             hidden: false,
-            text: None,
-            theme: None,
-            painting: None,
-            composite_overrides: None,
-            scroll: None,
         };
         let mailbox = UiCommandSender::new(Rc::clone(&identities));
         Ok(Self {
-            owner,
-            root,
-            identities,
-            nodes: vec![Some(node)],
-            engine: IncrementalTaffyLayout::default(),
-            viewport: Size::default(),
-            layout_dirty: true,
-            layout_changes: HashMap::new(),
-            paint_dirty: true,
-            frame_clock: frame_clock::FrameClock::default(),
-            paint_cache: None,
-            diagnostics: UiDiagnostics::default(),
-            theme,
-            style_motion: motion::StyleMotion::new(
-                crate::WindowRunOptions::active().state_transitions_enabled,
-            ),
-            editors: HashMap::new(),
-            pointer: input::PointerState::default(),
-            scroll_input: scroll::ScrollInput::default(),
-            interaction: interaction::Interaction::default(),
-            disabled_nodes: 0,
-            activation_nodes: 0,
-            queue: VecDeque::new(),
-            mailbox,
-            report_handler: None,
-            next_batch: 1,
-            closing: false,
-            closed: false,
+            arena: arena::Arena {
+                owner,
+                root,
+                identities,
+                nodes: vec![Some(node)],
+                measures: sparse::SparseColumn::new(),
+                semantics: sparse::SparseColumn::new(),
+                texts: sparse::SparseColumn::new(),
+                attachments: sparse::SparseColumn::new(),
+                closing: false,
+                closed: false,
+            },
+            visual: visual::VisualState {
+                theme,
+                node_styles: sparse::SparseColumn::new(),
+                style_motion: motion::StyleMotion::new(options.state_transitions_enabled),
+                composites: sparse::SparseColumn::new(),
+                paint_cache: None,
+                paint_dirty: true,
+                frame_clock: frame_clock::FrameClock::default(),
+            },
+            spatial: spatial::SpatialState {
+                engine: IncrementalTaffyLayout::default(),
+                viewport: Size::default(),
+                layout_dirty: true,
+                layout_changes: HashMap::new(),
+                viewports: sparse::SparseColumn::new(),
+                scroll_input: scroll::ScrollInput::default(),
+            },
+            interaction: interaction::InteractionSystem {
+                pointer: pointer::PointerState::default(),
+                handlers: sparse::SparseColumn::new(),
+                node_interactions: sparse::SparseColumn::new(),
+                interaction_signals: RefCell::new(sparse::SparseColumn::new()),
+                editors: sparse::SparseColumn::new(),
+                state: interaction::Interaction::default(),
+                disabled_nodes: 0,
+                activation_nodes: 0,
+            },
+            commands: commands::CommandBus {
+                queue: VecDeque::new(),
+                mailbox,
+                report_handler: None,
+                next_batch: 1,
+                diagnostics: UiDiagnostics::default(),
+            },
         })
     }
     /// Returns the stable root identity.
     pub fn root(&self) -> NodeId {
-        self.root
+        self.arena.root
     }
     /// Copies cumulative committed-work counters without causing any work.
     pub fn diagnostics(&self) -> UiDiagnostics {
-        self.diagnostics
+        self.commands.diagnostics
     }
     /// Whether this ID currently identifies a live node in this tree.
     pub fn contains(&self, id: NodeId) -> bool {
@@ -483,7 +343,11 @@ impl UiTree {
     }
     /// Returns the number of live nodes, including the root.
     pub fn len(&self) -> usize {
-        self.nodes.iter().filter(|node| node.is_some()).count()
+        self.arena
+            .nodes
+            .iter()
+            .filter(|node| node.is_some())
+            .count()
     }
     /// Whether the tree has no live nodes, which occurs only after closure.
     pub fn is_empty(&self) -> bool {
@@ -513,115 +377,27 @@ impl UiTree {
         index: usize,
         style: Style,
     ) -> Result<NodeId, UiError> {
-        let reservation = Reservation::new(&self.identities)?;
+        let reservation = Reservation::new(&self.arena.identities)?;
         let id = reservation.id;
         self.insert_reserved(id, parent, index, style)?;
         Ok(id)
     }
-    fn insert_reserved(
-        &mut self,
-        id: NodeId,
-        parent: NodeId,
-        index: usize,
-        style: Style,
-    ) -> Result<(), UiError> {
-        self.validate_insertion(parent, index, &style)?;
-        let scope = self
-            .lifetime_owner(parent)?
-            .run(oxiview_reactive::Scope::new)
-            .map_err(reactive_error)?;
-        self.mount_reserved(id, parent, index, style, scope)
-    }
-    fn validate_insertion(
-        &self,
-        parent: NodeId,
-        index: usize,
-        style: &Style,
-    ) -> Result<(), UiError> {
-        self.validate_style(style)?;
-        let len = self.node(parent)?.children.len();
-        if index > len {
-            return Err(UiError::ChildIndex { index, len });
-        }
-        if self.depth(parent)? >= MAX_DEPTH {
-            return Err(UiError::DepthLimit);
-        }
-        Ok(())
-    }
-    fn append_scoped(
-        &mut self,
-        parent: NodeId,
-        style: Style,
-        scope: oxiview_reactive::Scope,
-    ) -> Result<NodeId, UiError> {
-        let index = self.node(parent)?.children.len();
-        let reservation = Reservation::new(&self.identities)?;
-        let id = reservation.id;
-        self.validate_insertion(parent, index, &style)?;
-        self.mount_reserved(id, parent, index, style, scope)?;
-        Ok(id)
-    }
-    fn mount_reserved(
-        &mut self,
-        id: NodeId,
-        parent: NodeId,
-        index: usize,
-        style: Style,
-        scope: oxiview_reactive::Scope,
-    ) -> Result<(), UiError> {
-        self.identities
-            .try_borrow_mut()
-            .map_err(|_| UiError::ReservationBusy)?
-            .commit(id)?;
-        if id.slot >= self.nodes.len() {
-            self.nodes.resize_with(id.slot + 1, || None);
-        }
-        let slot = self.nodes.get_mut(id.slot).ok_or(UiError::StaleNode)?;
-        *slot = Some(Node {
-            id,
-            parent: Some(parent),
-            children: Vec::new(),
-            style,
-            layout: LayoutBox::default(),
-            intrinsic: Size::default(),
-            content_revision: 1,
-            measure: None,
-            content: Vec::new(),
-            semantics: None,
-            handler: None,
-            focus_policy: FocusPolicy::None,
-            disabled: false,
-            interaction: None,
-            interaction_signal: OnceCell::new(),
-            scopes: vec![scope],
-            hidden: false,
-            text: None,
-            theme: None,
-            painting: None,
-            composite_overrides: None,
-            scroll: None,
-        });
-        self.node_mut(parent)?.children.insert(index, id);
-        self.invalidate_focus_order();
-        self.dirty_layout(id, true, true)?;
-        self.dirty_layout(parent, false, true)?;
-        Ok(())
-    }
     /// Updates a style atomically; returns whether visual work was invalidated.
     pub fn set_style(&mut self, id: NodeId, style: Style) -> Result<bool, UiError> {
         let mut handler = |_: &UiPointerEvent, _: &UiTree, _: &mut UiCommands| {};
-        let mut work = input::Work::default();
+        let mut work = commands::Work::default();
         let changed = self.set_local_style(id, style, &mut handler, &mut work)?;
-        if self.theme.has_pending_styles() {
+        if self.visual.theme.has_pending_styles() {
             self.settle_interaction_styles(&mut handler, &mut work)?;
         }
         self.publish_pointer_cursor();
         Ok(changed)
     }
     fn apply_style(&mut self, id: NodeId, style: Style) -> Result<bool, UiError> {
+        let has_composite_override = self.has_composite_override(id.slot);
         let node = self.node_mut(id)?;
         let old = &node.style;
-        let composite = node.composite_override().is_none()
+        let composite = !has_composite_override
             && (old.opacity != style.opacity || old.transform != style.transform);
         let layout = old.layout != style.layout;
         let box_geometry = old.border_radii != style.border_radii
@@ -676,12 +452,13 @@ impl UiTree {
         measure: impl NodeMeasure + 'static,
     ) -> Result<(), UiError> {
         self.bump_measure_revision(id)?;
-        self.node_mut(id)?.measure = Some(Box::new(measure));
+        self.arena.measures.insert(id.slot, Box::new(measure));
         Ok(())
     }
     /// Invalidates cached geometry after data used by custom measurement changes.
     pub fn invalidate_measure(&mut self, id: NodeId) -> Result<(), UiError> {
-        if let Some(text) = &self.node(id)?.text {
+        self.node(id)?;
+        if let Some(text) = self.arena.texts.get(id.slot).cloned() {
             text.invalidate()?;
             self.node_mut(id)?.painting = None;
         }
@@ -710,24 +487,82 @@ impl UiTree {
         id: NodeId,
         semantics: Option<NodeSemantics>,
     ) -> Result<(), UiError> {
-        self.node_mut(id)?.semantics = semantics.map(Box::new);
+        self.node(id)?;
+        if let Some(semantics) = semantics {
+            self.arena.semantics.insert(id.slot, semantics);
+        } else {
+            self.arena.semantics.remove(id.slot);
+        }
         self.sync_action_semantics(id)
     }
     /// Reads retained semantic data and the node's supported Action names.
     pub fn semantics(&self, id: NodeId) -> Result<Option<&NodeSemantics>, UiError> {
-        Ok(self.node(id)?.semantics.as_deref())
+        self.node(id)?;
+        Ok(self.arena.semantics.get(id.slot))
+    }
+    /// Stores a typed value on a live node, replacing any previous value of that type.
+    ///
+    /// The value moves with the node and is released in child-before-parent order
+    /// when the node is removed or the tree is destroyed.
+    pub fn set_attachment<T: 'static>(
+        &mut self,
+        id: NodeId,
+        value: T,
+    ) -> Result<Option<T>, UiError> {
+        self.node(id)?;
+        Ok(self
+            .arena
+            .attachments
+            .get_or_insert_with(id.slot, sparse::NodeAttachments::default)?
+            .insert(value))
+    }
+    /// Reads one typed attachment from a live node.
+    pub fn attachment<T: 'static>(&self, id: NodeId) -> Result<Option<&T>, UiError> {
+        self.node(id)?;
+        Ok(self
+            .arena
+            .attachments
+            .get(id.slot)
+            .and_then(sparse::NodeAttachments::get))
+    }
+    /// Borrows one typed attachment from a live node for modification.
+    pub fn attachment_mut<T: 'static>(&mut self, id: NodeId) -> Result<Option<&mut T>, UiError> {
+        self.node(id)?;
+        Ok(self
+            .arena
+            .attachments
+            .get_mut(id.slot)
+            .and_then(sparse::NodeAttachments::get_mut))
+    }
+    /// Removes one typed attachment. An emptied attachment map drops its column slot.
+    pub fn remove_attachment<T: 'static>(&mut self, id: NodeId) -> Result<Option<T>, UiError> {
+        self.node(id)?;
+        let removed = self
+            .arena
+            .attachments
+            .get_mut(id.slot)
+            .and_then(sparse::NodeAttachments::remove);
+        if self
+            .arena
+            .attachments
+            .get(id.slot)
+            .is_some_and(sparse::NodeAttachments::is_empty)
+        {
+            self.arena.attachments.remove(id.slot);
+        }
+        Ok(removed)
     }
     /// Removes an ordinary subtree. Interaction-time edits should use UiCommands.
     pub fn remove(&mut self, id: NodeId) -> Result<(), UiError> {
-        self.direct_command(input::Command::Remove(id))
+        self.direct_command(commands::Command::Remove(id))
     }
     /// Removes all descendants of a node, preserving that node's identity and state.
     pub fn clear(&mut self, id: NodeId) -> Result<(), UiError> {
-        self.direct_command(input::Command::Clear(id))
+        self.direct_command(commands::Command::Clear(id))
     }
     /// Moves a complete subtree using destination indices after conceptual removal.
     pub fn reparent(&mut self, id: NodeId, parent: NodeId, index: usize) -> Result<(), UiError> {
-        self.direct_command(input::Command::Reparent(id, parent, index))
+        self.direct_command(commands::Command::Reparent(id, parent, index))
     }
     fn reparent_raw(
         &mut self,
@@ -757,388 +592,21 @@ impl UiTree {
         }
         Ok(())
     }
-    /// Prepares logical geometry without submitting a frame.
-    pub fn layout(&mut self, viewport: Size) -> Result<(), UiError> {
-        if self.layout_is_current(viewport) {
-            return Ok(());
-        }
-        self.layout_for_input(viewport, &mut |_, _, _| {}, &mut input::Work::default())
-    }
-    fn layout_is_current(&self, viewport: Size) -> bool {
-        // The committed viewport was validated when layout ran.
-        !self.closed
-            && !self.layout_dirty
-            && self.viewport == viewport
-            && !self.theme.has_pending_styles()
-    }
-    fn layout_for_input(
-        &mut self,
-        viewport: Size,
-        handler: &mut input::Handler<'_>,
-        work: &mut input::Work,
-    ) -> Result<(), UiError> {
-        validate_viewport(viewport)?;
-        if self.closed {
-            return Err(UiError::Closed);
-        }
-        if self.theme.has_pending_styles() {
-            self.settle_interaction_styles(handler, work)?;
-        }
-        if !self.layout_dirty && self.viewport == viewport {
-            return Ok(());
-        }
-        let mut engine = std::mem::take(&mut self.engine);
-        let mut output = Vec::new();
-        let result = {
-            let mut adapter = TreeLayout {
-                tree: self,
-                output: &mut output,
-                viewport,
-            };
-            engine.compute(&mut adapter, self.root, viewport, &self.layout_changes)
-        };
-        self.engine = engine;
-        let stats = result.map_err(|error| UiError::Layout(error.to_string()))?;
-        if self.scroll_input.viewports != 0 && (!output.is_empty() || self.viewport != viewport) {
-            self.scroll_input.hover_pending = true;
-        }
-        for (id, layout) in output {
-            self.commit_scroll_layout(id, layout)?;
-        }
-        self.viewport = viewport;
-        self.layout_dirty = false;
-        self.layout_changes = HashMap::new();
-        self.invalidate_paint_geometry();
-        self.diagnostics.record_layout(stats);
-        Ok(())
-    }
-    /// Prepares geometry with a caller-selected owned layout implementation.
-    /// The caller-selected engine owns its reuse policy and supplies complete
-    /// geometry. A successful pass supersedes the default engine's cached
-    /// geometry. The next dirty default pass starts from the live tree.
-    pub fn layout_with(
-        &mut self,
-        engine: &mut impl LayoutEngine<NodeId>,
-        viewport: Size,
-    ) -> Result<LayoutStats, UiError> {
-        validate_viewport(viewport)?;
-        if self.closed {
-            return Err(UiError::Closed);
-        }
-        if self.theme.has_pending_styles() {
-            self.settle_interaction_styles(&mut |_, _, _| {}, &mut input::Work::default())?;
-        }
-        let mut output = Vec::new();
-        let mut adapter = TreeLayout {
-            tree: self,
-            output: &mut output,
-            viewport,
-        };
-        let stats = engine
-            .compute(&mut adapter, self.root, viewport)
-            .map_err(|error| UiError::Layout(error.to_string()))?;
-        for &(id, _) in &output {
-            self.node(id)?;
-        }
-        if self.scroll_input.viewports != 0 && (!output.is_empty() || self.viewport != viewport) {
-            self.scroll_input.hover_pending = true;
-        }
-        for (id, layout) in output {
-            self.commit_scroll_layout(id, layout)?;
-        }
-        self.viewport = viewport;
-        self.layout_dirty = false;
-        self.layout_changes = HashMap::new();
-        self.engine.clear_cache();
-        self.invalidate_paint_geometry();
-        self.diagnostics.record_layout(stats);
-        Ok(stats)
-    }
-    /// Returns the committed border box after enclosing scroll offsets, in
-    /// logical window coordinates before composition.
-    pub fn bounds(&self, id: NodeId) -> Result<Rect, UiError> {
-        self.bounds_with_scroll(id, true)
-    }
-    /// Returns the committed border box before scroll offsets and composition.
-    pub fn layout_bounds(&self, id: NodeId) -> Result<Rect, UiError> {
-        self.bounds_with_scroll(id, false)
-    }
-    fn bounds_with_scroll(&self, id: NodeId, translated: bool) -> Result<Rect, UiError> {
-        let path = self.path(id)?;
-        let mut x = 0.0;
-        let mut y = 0.0;
-        for ancestor in path {
-            let node = self.node(ancestor)?;
-            let p = node.layout.location;
-            x += p.x();
-            y += p.y();
-            if translated
-                && ancestor != id
-                && let Some(viewport) = &node.scroll
-            {
-                x -= viewport.offset.x();
-                y -= viewport.offset.y();
-            }
-        }
-        Ok(Rect::from_origin_size(
-            Point::new(x, y),
-            self.node(id)?.layout.size,
-        ))
-    }
     /// Returns the current capture holder.
     pub fn capture_holder(&self) -> Option<NodeId> {
-        self.pointer.capture
+        self.interaction.pointer.capture
     }
     /// Returns the innermost retained hover member, which may differ from geometry.
     pub fn hover_target(&self) -> Option<NodeId> {
-        self.pointer.hover.last().copied()
+        self.interaction.pointer.hover.last().copied()
     }
     /// Returns the retained root-to-target hover path.
     pub fn hover_path(&self) -> &[NodeId] {
-        &self.pointer.hover
-    }
-    fn check_node_owner(&self, id: NodeId) -> Result<(), UiError> {
-        if id.owner != self.owner {
-            return Err(UiError::ForeignNode);
-        }
-        if self.closed {
-            return Err(UiError::Closed);
-        }
-        Ok(())
-    }
-    fn node(&self, id: NodeId) -> Result<&Node, UiError> {
-        self.check_node_owner(id)?;
-        if let Some(Some(node)) = self.nodes.get(id.slot)
-            && node.id == id
-        {
-            return Ok(node);
-        }
-        Err(Self::missing_node(&self.identities, id))
-    }
-    fn node_mut(&mut self, id: NodeId) -> Result<&mut Node, UiError> {
-        self.check_node_owner(id)?;
-        if let Some(Some(node)) = self.nodes.get_mut(id.slot)
-            && node.id == id
-        {
-            return Ok(node);
-        }
-        Err(Self::missing_node(&self.identities, id))
-    }
-    fn missing_node(identities: &RefCell<Identities>, id: NodeId) -> UiError {
-        let Ok(identities) = identities.try_borrow() else {
-            return UiError::ReservationBusy;
-        };
-        match identities.state(id) {
-            Ok(IdentityState::Reserved) => UiError::NotYetCreated,
-            Ok(_) => UiError::StaleNode,
-            Err(error) => error,
-        }
-    }
-    fn lifetime_owner(&self, id: NodeId) -> Result<oxiview_reactive::Owner, UiError> {
-        self.node(id)?
-            .scopes
-            .first()
-            .map(oxiview_reactive::Scope::owner)
-            .ok_or_else(|| UiError::View("node lifetime scope is missing".into()))
-    }
-    fn outer_scope_owner(&self, id: NodeId) -> Result<oxiview_reactive::Owner, UiError> {
-        self.node(id)?
-            .scopes
-            .last()
-            .map(oxiview_reactive::Scope::owner)
-            .ok_or_else(|| UiError::View("node ownership scope is missing".into()))
-    }
-    fn ancestors(&self, id: NodeId) -> impl Iterator<Item = Result<&Node, UiError>> {
-        let mut next = Some(id);
-        let mut depth = 0;
-        std::iter::from_fn(move || {
-            let id = next.take()?;
-            if depth == MAX_DEPTH {
-                return Some(Err(UiError::DepthLimit));
-            }
-            let node = self.node(id);
-            if let Ok(node) = node {
-                next = node.parent;
-                depth += 1;
-            }
-            Some(node)
-        })
-    }
-    fn depth(&self, id: NodeId) -> Result<usize, UiError> {
-        self.ancestors(id)
-            .try_fold(0, |depth, node| node.map(|_| depth + 1))
-    }
-    fn path(&self, id: NodeId) -> Result<Vec<NodeId>, UiError> {
-        let mut path = Vec::new();
-        for node in self.ancestors(id) {
-            path.push(node?.id);
-        }
-        path.reverse();
-        Ok(path)
-    }
-    fn suppressed(&self, id: NodeId) -> Result<bool, UiError> {
-        for node in self.ancestors(id) {
-            let node = node?;
-            if node.hidden || node.style.layout.display == Display::None {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-    fn descendant(&self, id: NodeId, ancestor: NodeId) -> Result<bool, UiError> {
-        for node in self.ancestors(id) {
-            if node?.id == ancestor {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-    fn validate_remove(&self, id: NodeId) -> Result<(), UiError> {
-        self.node(id)?;
-        if id == self.root {
-            return Err(UiError::RootOperation);
-        }
-        Ok(())
-    }
-    fn validate_reparent(
-        &self,
-        id: NodeId,
-        parent: NodeId,
-        index: usize,
-    ) -> Result<(NodeId, usize), UiError> {
-        self.validate_remove(id)?;
-        let node = self.node(id)?;
-        let old_parent = node.parent.ok_or(UiError::RootOperation)?;
-        let len = self
-            .node(parent)?
-            .children
-            .len()
-            .saturating_sub(usize::from(old_parent == parent));
-        if index > len {
-            return Err(UiError::ChildIndex { index, len });
-        }
-        let mut parent_depth = 0;
-        for ancestor in self.ancestors(parent) {
-            if ancestor?.id == id {
-                return Err(UiError::Cycle);
-            }
-            parent_depth += 1;
-        }
-        if old_parent != parent && parent_depth > self.depth(old_parent)? {
-            let mut stack = vec![(id, parent_depth + 1)];
-            while let Some((current, depth)) = stack.pop() {
-                if depth > MAX_DEPTH {
-                    return Err(UiError::DepthLimit);
-                }
-                for child in &self.node(current)?.children {
-                    stack.push((*child, depth + 1));
-                }
-            }
-        }
-        let old_index = self
-            .node(old_parent)?
-            .children
-            .iter()
-            .position(|child| *child == id)
-            .ok_or(UiError::StaleNode)?;
-        if old_parent != parent {
-            self.outer_scope_owner(id)?
-                .can_adopt(self.lifetime_owner(parent)?)
-                .map_err(reactive_error)?;
-        }
-        Ok((old_parent, old_index))
-    }
-    fn postorder(&self, id: NodeId) -> Result<Vec<NodeId>, UiError> {
-        let mut result = Vec::new();
-        let mut stack = vec![(id, false)];
-        while let Some((current, visited)) = stack.pop() {
-            if visited {
-                result.push(current);
-            } else {
-                stack.push((current, true));
-                for child in self.node(current)?.children.iter().rev() {
-                    stack.push((*child, false));
-                }
-            }
-        }
-        Ok(result)
-    }
-    fn remove_raw(&mut self, id: NodeId) -> Result<(), UiError> {
-        self.lose_interaction(focus::FocusScope::Subtree(id))?;
-        let order = self.postorder(id)?;
-        let parent = self.node(id)?.parent.ok_or(UiError::RootOperation)?;
-        self.node_mut(parent)?.children.retain(|child| *child != id);
-        self.invalidate_focus_order();
-        self.dirty_layout(parent, false, true)?;
-        // Release the cache's drawing resources before disposing the nodes.
-        self.paint_cache = None;
-        for current in order {
-            self.pointer.hover.retain(|hovered| *hovered != current);
-            if self.pointer.capture == Some(current) {
-                self.pointer.capture = None;
-            }
-            self.untrack_node_styles(current)?;
-            self.forget_repeating_rotation(current);
-            if !self.editors.is_empty() {
-                self.editors.remove(&current);
-            }
-            let node = self.nodes.get_mut(current.slot).and_then(Option::take);
-            if node.as_ref().is_some_and(|node| node.disabled) {
-                self.disabled_nodes -= 1;
-            }
-            if node
-                .as_ref()
-                .and_then(|node| node.interaction.as_ref())
-                .is_some_and(|interaction| interaction.activation.is_some())
-            {
-                self.activation_nodes -= 1;
-            }
-            if node.as_ref().is_some_and(|node| node.scroll.is_some()) {
-                self.scroll_input.viewports -= 1;
-            }
-            self.identities
-                .try_borrow_mut()
-                .map_err(|_| UiError::ReservationBusy)?
-                .release(current, false);
-            if self.engine.contains_cached_node(current) {
-                self.layout_changes.insert(current, LayoutChange::Remove);
-            } else {
-                // A creation removed before its first layout has no cached state to retire.
-                self.layout_changes.remove(&current);
-            }
-            drop(node);
-        }
-        Ok(())
-    }
-    fn dirty_layout(&mut self, id: NodeId, style: bool, children: bool) -> Result<(), UiError> {
-        let parent = self.node(id)?.parent;
-        let change = self
-            .layout_changes
-            .entry(id)
-            .or_insert(LayoutChange::Update {
-                parent,
-                style: false,
-                children: false,
-            });
-        if let LayoutChange::Update {
-            style: old_style,
-            children: old_children,
-            ..
-        } = *change
-        {
-            *change = LayoutChange::Update {
-                parent,
-                style: style || old_style,
-                children: children || old_children,
-            };
-        }
-        self.layout_dirty = true;
-        self.invalidate_paint_geometry();
-        Ok(())
+        &self.interaction.pointer.hover
     }
     fn dirty_paint(&mut self) {
         self.set_paint_dirty(true);
-        self.paint_cache = None;
+        self.visual.paint_cache = None;
     }
     fn bump_measure_revision(&mut self, id: NodeId) -> Result<(), UiError> {
         let revision = self
@@ -1158,14 +626,15 @@ impl UiTree {
 
 impl Drop for UiTree {
     fn drop(&mut self) {
-        let _ = self.mailbox.close();
-        let _ = self.mailbox.take_pending();
-        self.paint_cache = None;
-        if !self.closed {
-            match self.postorder(self.root) {
+        let _ = self.commands.mailbox.close();
+        let _ = self.commands.mailbox.take_pending();
+        self.visual.paint_cache = None;
+        if !self.arena.closed {
+            match self.postorder(self.arena.root) {
                 Ok(order) => {
                     for id in order {
-                        if let Some(slot) = self.nodes.get_mut(id.slot) {
+                        self.purge_node_columns(id.slot);
+                        if let Some(slot) = self.arena.nodes.get_mut(id.slot) {
                             drop(slot.take());
                         }
                     }
@@ -1173,77 +642,8 @@ impl Drop for UiTree {
                 Err(error) => tracing::error!(%error, "UI teardown encountered invalid structure"),
             }
         }
-        if let Ok(mut identities) = self.identities.try_borrow_mut() {
+        if let Ok(mut identities) = self.arena.identities.try_borrow_mut() {
             identities.closed = true;
-        }
-    }
-}
-
-struct TreeLayout<'a> {
-    tree: &'a UiTree,
-    output: &'a mut Vec<(NodeId, LayoutBox)>,
-    viewport: Size,
-}
-impl LayoutTree for TreeLayout<'_> {
-    type NodeId = NodeId;
-    fn children(&self, id: NodeId) -> &[NodeId] {
-        self.tree
-            .node(id)
-            .map_or(&[], |node| node.children.as_slice())
-    }
-    fn layout_input(&self, id: NodeId) -> LayoutInput {
-        let mut input = self.tree.node(id).map_or_else(
-            |_| LayoutInput::default(),
-            |node| {
-                let mut input = crate::ui_projection::project_style(&node.style.layout);
-                if node.hidden {
-                    input.display = oxiview_layout::Display::None;
-                }
-                input
-            },
-        );
-        if id == self.tree.root {
-            if input.width == oxiview_layout::Length::Auto {
-                input.width = oxiview_layout::Length::Points(self.viewport.width());
-            }
-            if input.height == oxiview_layout::Length::Auto {
-                input.height = oxiview_layout::Length::Points(self.viewport.height());
-            }
-        }
-        input
-    }
-    fn set_layout(&mut self, id: NodeId, layout: LayoutBox) {
-        self.output.push((id, layout));
-    }
-    fn contains_node(&self, id: NodeId) -> bool {
-        self.tree.contains(id)
-    }
-    fn content_revision(&self, id: NodeId) -> u64 {
-        self.tree.node(id).map_or(0, |node| node.content_revision)
-    }
-    fn first_baseline(&mut self, id: NodeId, content_width: f64) -> Option<f64> {
-        self.tree
-            .node(id)
-            .ok()?
-            .measure
-            .as_ref()?
-            .first_baseline(content_width)
-    }
-
-    fn measure(
-        &mut self,
-        id: NodeId,
-        known: Dimensions<Option<f64>>,
-        available: Dimensions<AvailableSpace>,
-    ) -> Dimensions<f64> {
-        let node = self.tree.node(id).ok();
-        if let Some(measure) = node.and_then(|node| node.measure.as_ref()) {
-            return measure.measure(known, available);
-        }
-        let intrinsic = node.map_or(Size::default(), |node| node.intrinsic);
-        Dimensions {
-            width: known.width.unwrap_or(intrinsic.width()),
-            height: known.height.unwrap_or(intrinsic.height()),
         }
     }
 }
@@ -1263,6 +663,8 @@ fn validate_viewport(size: Size) -> Result<(), UiError> {
     Ok(())
 }
 
+#[cfg(test)]
+mod attachment_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

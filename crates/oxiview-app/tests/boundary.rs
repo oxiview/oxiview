@@ -1,10 +1,10 @@
 //! Failure boundaries and resize ordering using the real headless endpoint.
 #![allow(clippy::unwrap_used, clippy::panic)] // Deliberate failure injection in tests.
 use oxiview_base::Size;
-use oxiview_core::*;
 use oxiview_platform::*;
 use oxiview_platform_headless::{HeadlessPlatform, ResizeOutcome};
 use oxiview_scene::{NodeKind, Scene};
+use oxiview_window::*;
 use std::{
     sync::{
         Arc,
@@ -24,7 +24,7 @@ impl Application for App {
         event: &WindowEvent,
         _: &mut Scheduler,
         _: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if let WindowEvent::Resized { token, .. } = event {
             self.token.send(*token).unwrap();
         }
@@ -35,7 +35,7 @@ impl Application for App {
         _: FrameTiming,
         _: PhysicalSize,
         _: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         assert!(!self.panic, "test paint unwind");
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
@@ -49,14 +49,14 @@ struct GatedPresenter {
     fail: bool,
 }
 impl Presenter for GatedPresenter {
-    fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), oxiview_core::Error> {
+    fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), oxiview_window::Error> {
         Ok(())
     }
-    fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, oxiview_core::Error> {
+    fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, oxiview_window::Error> {
         self.entered.send(()).unwrap();
         self.release.recv().unwrap();
         if self.fail {
-            Err(oxiview_core::Error::Present("test failure".into()))
+            Err(oxiview_window::Error::Present("test failure".into()))
         } else {
             Ok(PresentationOutcome::Presented)
         }
@@ -127,9 +127,9 @@ fn exercise(panic: bool, fail: bool) {
         assert!(drop_check.load(Ordering::SeqCst));
         let result = worker.unwrap().join().unwrap();
         if panic {
-            assert!(matches!(result, Err(oxiview_core::Error::Panicked)));
+            assert!(matches!(result, Err(oxiview_window::Error::Panicked)));
         } else if fail {
-            assert!(matches!(result, Err(oxiview_core::Error::Present(_))));
+            assert!(matches!(result, Err(oxiview_window::Error::Present(_))));
         } else {
             assert!(result.is_ok());
         }

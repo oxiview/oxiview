@@ -1,12 +1,13 @@
 use crate::{Gallery, Intent, Result, view};
 use oxiview_base::Point;
-use oxiview_core::{Application, FrameKind, FrameTiming, NodeId, Scheduler};
+use oxiview_core::NodeId;
 use oxiview_platform::{
     KeyCode, KeyModifiers, PointerButton, TextCommitKind, TextInputEdit, TextInputEvent,
     WindowEvent,
 };
 use oxiview_render_cpu::{CpuRenderer, PixelSize, Renderer};
 use oxiview_style::AppearanceMode;
+use oxiview_window::{Application, FrameKind, FrameTiming, Scheduler};
 use std::{
     fs::{self, File},
     io::BufWriter,

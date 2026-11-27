@@ -1,0 +1,14 @@
+//! Theme, motion, composition, and paint retention for one tree.
+
+use super::{composition, frame_clock, motion, paint, sparse, theme};
+
+/// Retained appearance and the paint cache sampled on the window thread.
+pub(super) struct VisualState {
+    pub(super) theme: theme::ThemeState,
+    pub(super) node_styles: sparse::SparseColumn<theme::NodeStyles>,
+    pub(super) style_motion: motion::StyleMotion,
+    pub(super) composites: sparse::SparseColumn<composition::Overrides>,
+    pub(super) paint_cache: Option<paint::PaintCache>,
+    pub(super) paint_dirty: bool,
+    pub(super) frame_clock: frame_clock::FrameClock,
+}

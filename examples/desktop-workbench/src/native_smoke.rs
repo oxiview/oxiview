@@ -5,9 +5,9 @@ use crate::{
     app::{Project, ThreadMode, Workspace, app_error},
 };
 use oxiview_app::{AppContext, run_macos_multi_window};
-use oxiview_core::{Error, FrameKind, FrameSubmission};
 use oxiview_platform::{WindowId, WindowWaker};
 use oxiview_platform_macos::{MacOsControl, MacOsPlatform};
+use oxiview_window::{Error, FrameKind, FrameSubmission};
 use std::{
     collections::BTreeMap,
     fmt,

@@ -10,7 +10,7 @@ mod view;
 #[cfg(test)]
 mod snapshot;
 
-use oxiview_core::Error;
+use oxiview_window::Error;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

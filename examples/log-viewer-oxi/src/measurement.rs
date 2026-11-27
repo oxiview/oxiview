@@ -4,13 +4,13 @@ use crate::{
     app::{PaintedListPosition, ViewerApp},
     cadence::{Display, Frame, Report, STRIDE, Window},
 };
-use oxiview_core::{
-    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
-};
 use oxiview_platform::{
     PhysicalSize, PlatformCommand, SystemPreferences, WindowEvent, WindowWaker,
 };
 use oxiview_platform_macos::{MacOsControl, MacOsPlatform};
+use oxiview_window::{
+    Application, Error, FrameKind, FrameSubmission, FrameTiming, PaintedScene, Scheduler,
+};
 use std::{sync::mpsc, thread, time::Duration};
 
 fn nanos(t: Duration) -> u64 {

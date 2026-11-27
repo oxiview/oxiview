@@ -21,11 +21,13 @@ thread_local! {
 }
 
 impl WindowRunOptions {
-    pub(crate) fn active() -> Self {
+    /// Returns the options active on this thread, or the defaults outside a window scope.
+    pub fn active() -> Self {
         ACTIVE_OPTIONS.get().unwrap_or_default()
     }
 
-    pub(crate) fn scope<T>(self, callback: impl FnOnce() -> T) -> T {
+    /// Runs `callback` with these options active and restores the previous value afterward.
+    pub fn scope<T>(self, callback: impl FnOnce() -> T) -> T {
         let _restore = RestoreOptions(ACTIVE_OPTIONS.replace(Some(self)));
         callback()
     }

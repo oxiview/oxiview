@@ -5,7 +5,7 @@ use crate::{
     model::{Batch, Column, Record},
 };
 use oxiview_base::Point;
-use oxiview_core::{Application, FrameKind, FrameTiming, NodeId, Scheduler, TextSystem};
+use oxiview_core::{NodeId, TextSystem};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, PhysicalSize, PointerButton, SystemAppearance,
     SystemPreferences, WindowEvent, WindowWake, WindowWaker,
@@ -14,6 +14,7 @@ use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
 use oxiview_testing::{CompareConfig, SnapshotHarness};
 use oxiview_widgets::collection::CellKey;
+use oxiview_window::{Application, FrameKind, FrameTiming, Scheduler};
 use std::{path::Path, sync::Arc, time::Duration};
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(16);
@@ -53,7 +54,7 @@ impl Fixture {
         let _ = view.frame(FrameKind::Resize)?;
         Ok(view)
     }
-    fn frame(&mut self, kind: FrameKind) -> Result<oxiview_core::PaintedScene> {
+    fn frame(&mut self, kind: FrameKind) -> Result<oxiview_window::PaintedScene> {
         Ok(self.app.paint(
             FrameTiming {
                 kind,
@@ -99,7 +100,7 @@ impl Fixture {
         }
         Ok(())
     }
-    fn settled_frame(&mut self) -> Result<oxiview_core::PaintedScene> {
+    fn settled_frame(&mut self) -> Result<oxiview_window::PaintedScene> {
         // A standalone paint has no window frame context. Dispatch virtual frame events
         // to sample state transitions before capturing the static specimen.
         let deadline = self.now + Duration::from_secs(1);

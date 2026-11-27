@@ -1,13 +1,12 @@
 use super::{Gallery, Result, TICK, view};
 use crate::{AppResult, app_error};
 use oxiview_base::{Point, Rect};
-use oxiview_core::{
-    Action, NodeId, PaintedScene, PresentationOutcome, Presenter, WindowTask, WindowTurn,
-};
+use oxiview_core::{Action, NodeId};
 use oxiview_platform::{
     PhysicalSize, Platform, PointerCursor, WindowAttributes, WindowEndpoint, WindowId,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform};
+use oxiview_window::{PaintedScene, PresentationOutcome, Presenter, WindowTask, WindowTurn};
 use std::{sync::mpsc, time::Duration};
 
 struct NoOutput;

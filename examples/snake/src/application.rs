@@ -11,10 +11,7 @@ use crate::{
     },
 };
 use oxiview_base::{Rect, Size};
-use oxiview_core::{
-    Application, FrameSubmission, FrameTiming, LatencyRecord, NodeId, PaintedScene, Scheduler,
-    UiBatchReport, UiError, UiTree, View, component, keyed_for, show,
-};
+use oxiview_core::{NodeId, UiBatchReport, UiError, UiTree, View, component, keyed_for, show};
 use oxiview_macros::{Props, view};
 use oxiview_platform::{
     KeyCode, PhysicalSize, SystemAppearance, SystemPreferences, WindowAttributes, WindowEvent,
@@ -27,6 +24,9 @@ use oxiview_style::{
     linear::{LinearPalette, TypeRole},
 };
 use oxiview_text::TextSystem;
+use oxiview_window::{
+    Application, FrameSubmission, FrameTiming, LatencyRecord, PaintedScene, Scheduler,
+};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -43,8 +43,8 @@ pub const WIDTH: u32 = 1120;
 /// Default logical height of the standalone game window.
 pub const HEIGHT: u32 = 820;
 
-fn app_error(error: impl std::fmt::Display) -> oxiview_core::Error {
-    oxiview_core::Error::Application(error.to_string())
+fn app_error(error: impl std::fmt::Display) -> oxiview_window::Error {
+    oxiview_window::Error::Application(error.to_string())
 }
 
 /// Reproducible application configuration.
@@ -521,7 +521,7 @@ pub struct SnakeApp {
 }
 impl SnakeApp {
     /// Creates the complete game UI without opening a native window.
-    pub fn new(config: Config, counters: Arc<Counters>) -> Result<Self, oxiview_core::Error> {
+    pub fn new(config: Config, counters: Arc<Counters>) -> Result<Self, oxiview_window::Error> {
         Self::with_screen(config, counters, screen)
     }
 
@@ -530,7 +530,7 @@ impl SnakeApp {
         config: Config,
         counters: Arc<Counters>,
         screen: Screen,
-    ) -> Result<Self, oxiview_core::Error> {
+    ) -> Result<Self, oxiview_window::Error> {
         Self::mount_game(config, counters, screen, true)
     }
 
@@ -539,7 +539,7 @@ impl SnakeApp {
         config: Config,
         counters: Arc<Counters>,
         screen: impl FnOnce(ScreenProps) -> View + 'static,
-    ) -> Result<Self, oxiview_core::Error> {
+    ) -> Result<Self, oxiview_window::Error> {
         Self::mount_game(config, counters, screen, false)
     }
 
@@ -548,7 +548,7 @@ impl SnakeApp {
         counters: Arc<Counters>,
         screen: impl FnOnce(ScreenProps) -> View + 'static,
         physical_shortcuts: bool,
-    ) -> Result<Self, oxiview_core::Error> {
+    ) -> Result<Self, oxiview_window::Error> {
         let model = Game::new(
             Board::default(),
             Difficulty::Classic,
@@ -674,7 +674,7 @@ impl SnakeApp {
     }
 
     /// Applies screen changes made by an application around the shared game.
-    pub fn flush_screen(&mut self, scheduler: &mut Scheduler) -> Result<(), oxiview_core::Error> {
+    pub fn flush_screen(&mut self, scheduler: &mut Scheduler) -> Result<(), oxiview_window::Error> {
         if self.sync_ui()? {
             scheduler.invalidate();
         }
@@ -687,7 +687,7 @@ impl SnakeApp {
         self.model.snapshot()
     }
     /// Returns the board canvas' committed bounds.
-    pub fn board_bounds(&self) -> Result<Rect, oxiview_core::Error> {
+    pub fn board_bounds(&self) -> Result<Rect, oxiview_window::Error> {
         let id = self
             .ui
             .slots
@@ -697,7 +697,7 @@ impl SnakeApp {
         Ok(self.tree.bounds(id)?)
     }
     /// Locates the currently visible control for a deterministic pointer replay.
-    pub fn control_bounds(&self, action: Action) -> Result<Rect, oxiview_core::Error> {
+    pub fn control_bounds(&self, action: Action) -> Result<Rect, oxiview_window::Error> {
         let overlay = if action == Action::Primary {
             self.ui
                 .slots
@@ -733,7 +733,7 @@ impl SnakeApp {
         &self.ui.counters
     }
     /// Returns preserved identities for visible keyed history rows.
-    pub fn history_ids(&self) -> Result<Vec<NodeId>, oxiview_core::Error> {
+    pub fn history_ids(&self) -> Result<Vec<NodeId>, oxiview_window::Error> {
         let id = self
             .ui
             .slots
@@ -747,7 +747,7 @@ impl SnakeApp {
         &mut self,
         event: &WindowEvent,
         scheduler: &mut Scheduler,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.process_event(event, scheduler, false)
     }
 
@@ -756,7 +756,7 @@ impl SnakeApp {
         &mut self,
         event: &WindowEvent,
         scheduler: &mut Scheduler,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.process_event(event, scheduler, true)
     }
 
@@ -765,7 +765,7 @@ impl SnakeApp {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         captured: bool,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         if self.closed {
             return Ok(());
         }
@@ -941,7 +941,7 @@ impl SnakeApp {
         }
         Ok(())
     }
-    fn apply_action(&mut self, action: Action) -> Result<(), oxiview_core::Error> {
+    fn apply_action(&mut self, action: Action) -> Result<(), oxiview_window::Error> {
         match action {
             Action::Primary => match self.model.phase() {
                 Phase::Ready | Phase::Paused => {
@@ -980,7 +980,7 @@ impl SnakeApp {
         }
         Ok(())
     }
-    fn new_run(&mut self) -> Result<(), oxiview_core::Error> {
+    fn new_run(&mut self) -> Result<(), oxiview_window::Error> {
         let next = self
             .run_id
             .checked_add(1)
@@ -991,14 +991,14 @@ impl SnakeApp {
         self.ui.notice.set(String::new()).map_err(app_error)?;
         Ok(())
     }
-    fn pause_for_interruption(&mut self, message: &str) -> Result<(), oxiview_core::Error> {
+    fn pause_for_interruption(&mut self, message: &str) -> Result<(), oxiview_window::Error> {
         if self.model.pause() {
             self.clock.cancel();
             self.ui.notice.set(message.into()).map_err(app_error)?;
         }
         Ok(())
     }
-    fn publish(&mut self) -> Result<(), oxiview_core::Error> {
+    fn publish(&mut self) -> Result<(), oxiview_window::Error> {
         let snapshot = self.model.snapshot();
         if matches!(snapshot.phase, Phase::Over(_) | Phase::Won)
             && self.recorded_run != Some(self.run_id)
@@ -1060,7 +1060,7 @@ impl SnakeApp {
             }
         }
     }
-    fn sync_ui(&mut self) -> Result<bool, oxiview_core::Error> {
+    fn sync_ui(&mut self) -> Result<bool, oxiview_window::Error> {
         let source = (
             self.tree.appearance_mode(),
             self.tree
@@ -1091,7 +1091,7 @@ impl SnakeApp {
         &mut self,
         size: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(app_error("invalid rendering scale"));
         }
@@ -1130,7 +1130,7 @@ impl Application for SnakeApp {
     fn initialize_preferences(
         &mut self,
         preferences: SystemPreferences,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.tree.set_system_preferences(preferences)?;
         Ok(())
     }
@@ -1140,7 +1140,7 @@ impl Application for SnakeApp {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         waker: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.set_waker(waker);
         self.process(event, scheduler)
     }
@@ -1149,7 +1149,7 @@ impl Application for SnakeApp {
         timing: FrameTiming,
         size: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         if let Some(debug) = &mut self.debug {
             debug.begin_paint(timing);
         }

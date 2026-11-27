@@ -2,14 +2,14 @@
 
 use oxiview_app::{HeadlessOutput, run_headless};
 use oxiview_base::Size;
-use oxiview_core::{
-    Application, FrameSubmission, FrameTiming, LatencyRecord, PaintedScene, Scheduler,
-};
 use oxiview_platform::{
     KeyCode, PhysicalSize, WindowAttributes, WindowEvent, WindowId, WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform, ResizeOutcome, WaitKind};
 use oxiview_scene::{EncodedNode, Primitive};
+use oxiview_window::{
+    Application, FrameSubmission, FrameTiming, LatencyRecord, PaintedScene, Scheduler,
+};
 use snake::{
     application::{Config, Counters, SnakeApp},
     game::{Phase, Snapshot},
@@ -68,7 +68,7 @@ impl Application for ObservedApp {
         event: &WindowEvent,
         scheduler: &mut Scheduler,
         waker: &WindowWaker,
-    ) -> Result<(), oxiview_core::Error> {
+    ) -> Result<(), oxiview_window::Error> {
         self.app.event(event, scheduler, waker)?;
         let _ = self.events.send(EventNotice {
             event: event.clone(),
@@ -82,12 +82,12 @@ impl Application for ObservedApp {
         timing: FrameTiming,
         size: PhysicalSize,
         scale: f64,
-    ) -> Result<PaintedScene, oxiview_core::Error> {
+    ) -> Result<PaintedScene, oxiview_window::Error> {
         let painted = self.app.paint(timing, size, scale)?;
         let encoded = painted
             .scene
             .encode(painted.root)
-            .map_err(|error| oxiview_core::Error::Application(error.to_string()))?;
+            .map_err(|error| oxiview_window::Error::Application(error.to_string()))?;
         self.text_images = encoded
             .nodes
             .iter()

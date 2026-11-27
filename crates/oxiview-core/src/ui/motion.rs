@@ -2,7 +2,6 @@ use super::{
     NodeId, UiError, UiTree, composition::Composite, editable::EditorAppearance,
     text::TextAppearance, theme::PositionedFocusRing,
 };
-use crate::FrameDemand;
 use oxiview_base::{Affine, Color, CornerRadii};
 use oxiview_platform::WindowEvent;
 use oxiview_style::{
@@ -10,6 +9,7 @@ use oxiview_style::{
     linear::LinearMetrics,
     motion::{Easing, Motion, MotionSpec},
 };
+use oxiview_window::FrameDemand;
 use std::{collections::HashMap, time::Duration};
 
 mod repeating;
@@ -199,13 +199,13 @@ impl Transition {
 impl UiTree {
     /// Returns the policy used for framework motion in this tree.
     pub fn reduced_motion_policy(&self) -> ReducedMotionPolicy {
-        self.style_motion.policy
+        self.visual.style_motion.policy
     }
 
     /// Whether framework motion is currently reduced in this window.
     pub fn reduced_motion(&self) -> bool {
         self.reduced_motion_policy() == ReducedMotionPolicy::Always
-            || self.theme.system_reduced_motion()
+            || self.visual.theme.system_reduced_motion()
     }
 
     /// Changes this window's policy. Enabling reduced motion commits active targets immediately.
@@ -214,20 +214,20 @@ impl UiTree {
         policy: ReducedMotionPolicy,
     ) -> Result<bool, UiError> {
         self.ensure_motion_open()?;
-        self.style_motion.policy = policy;
+        self.visual.style_motion.policy = policy;
         self.apply_reduced_motion()
     }
 
     /// Whether automatic interaction-state transitions are enabled for the whole tree.
     pub fn state_transitions_enabled(&self) -> bool {
-        !self.style_motion.state_transitions_disabled
+        !self.visual.style_motion.state_transitions_disabled
     }
 
     /// Enables or disables automatic interaction-state transitions for the whole tree.
     /// Disabling them immediately commits active state-variant targets.
     pub fn set_state_transitions_enabled(&mut self, enabled: bool) -> Result<bool, UiError> {
         self.ensure_motion_open()?;
-        self.style_motion.state_transitions_disabled = !enabled;
+        self.visual.style_motion.state_transitions_disabled = !enabled;
         if enabled {
             Ok(false)
         } else {
@@ -249,7 +249,7 @@ impl UiTree {
     ) -> Result<bool, UiError> {
         self.ensure_motion_open()?;
         let mut handler = |_: &super::UiPointerEvent, _: &Self, _: &mut super::UiCommands| {};
-        let mut work = super::input::Work::default();
+        let mut work = super::commands::Work::default();
         let changed = self.transition_local_style(id, style, spec, &mut handler, &mut work)?;
         self.settle_interaction_styles(&mut handler, &mut work)?;
         Ok(changed)
@@ -257,11 +257,11 @@ impl UiTree {
 
     /// Returns the current paint and frame-clock demand to publish to the scheduler.
     pub fn frame_demand(&self) -> FrameDemand {
-        if self.closed || self.closing {
+        if self.arena.closed || self.arena.closing {
             return FrameDemand::default();
         }
         FrameDemand {
-            needs_paint: self.paint_dirty,
+            needs_paint: self.visual.paint_dirty,
             style_animation: self.style_animation_active(),
             scroll_animation: self.scroll_animation_active(),
         }
@@ -273,22 +273,23 @@ impl UiTree {
     pub fn advance_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
         self.ensure_motion_open()?;
         if self
+            .visual
             .style_motion
             .prediction
             .is_some_and(|previous| at < previous)
         {
             return Ok(false);
         }
-        let transitioned = self.style_motion.prediction != Some(at)
-            && !self.style_motion.transitions.is_empty()
+        let transitioned = self.visual.style_motion.prediction != Some(at)
+            && !self.visual.style_motion.transitions.is_empty()
             && self.sample_style_transitions(at)?;
         let rotated = self.advance_repeating_rotations(at)?;
-        self.style_motion.prediction = Some(at);
+        self.visual.style_motion.prediction = Some(at);
         Ok(transitioned || rotated)
     }
 
     fn sample_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
-        let mut transitions = std::mem::take(&mut self.style_motion.transitions);
+        let mut transitions = std::mem::take(&mut self.visual.style_motion.transitions);
         let mut changed = false;
         let result = (|| {
             for (&id, transition) in &mut transitions {
@@ -302,13 +303,13 @@ impl UiTree {
             Ok(changed)
         })();
         transitions.retain(|_, transition| !transition.channels.is_empty());
-        self.style_motion.transitions = transitions;
+        self.visual.style_motion.transitions = transitions;
         self.publish_style_demand();
         result
     }
 
     pub(super) fn observe_style_event(&mut self, event: &WindowEvent) -> Result<(), UiError> {
-        self.style_motion.event_time = match event {
+        self.visual.style_motion.event_time = match event {
             WindowEvent::PointerMoved { timestamp, .. }
             | WindowEvent::PointerButton { timestamp, .. }
             | WindowEvent::PointerLeft { timestamp }
@@ -340,11 +341,12 @@ impl UiTree {
     }
 
     pub(super) fn clear_style_event(&mut self) {
-        self.style_motion.event_time = None;
+        self.visual.style_motion.event_time = None;
     }
 
     pub(super) fn style_transition_target(&self, id: NodeId) -> Option<&Style> {
-        self.style_motion
+        self.visual
+            .style_motion
             .transitions
             .get(&id)
             .map(|transition| &transition.target.style)
@@ -352,7 +354,7 @@ impl UiTree {
 
     #[inline]
     pub(super) fn cancel_style_transition(&mut self, id: NodeId) -> Result<bool, UiError> {
-        if self.style_motion.transitions.is_empty() {
+        if self.visual.style_motion.transitions.is_empty() {
             return Ok(false);
         }
         self.cancel_active_style_transition(id)
@@ -360,7 +362,7 @@ impl UiTree {
 
     #[inline(never)]
     fn cancel_active_style_transition(&mut self, id: NodeId) -> Result<bool, UiError> {
-        let Some(transition) = self.style_motion.transitions.remove(&id) else {
+        let Some(transition) = self.visual.style_motion.transitions.remove(&id) else {
             return Ok(false);
         };
         self.publish_style_demand();
@@ -371,22 +373,23 @@ impl UiTree {
     }
 
     pub(super) fn clear_style_transitions(&mut self) {
-        self.style_motion.transitions.clear();
+        self.visual.style_motion.transitions.clear();
         self.publish_style_demand();
     }
 
     fn publish_style_demand(&self) {
-        self.frame_clock
+        self.visual
+            .frame_clock
             .update(|demand| demand.style_animation = self.style_animation_active());
     }
 
     fn style_animation_active(&self) -> bool {
-        !self.style_motion.transitions.is_empty() || self.repeating_rotation_active()
+        !self.visual.style_motion.transitions.is_empty() || self.repeating_rotation_active()
     }
 
     pub(super) fn finish_invisible_style_transitions(&mut self) -> Result<bool, UiError> {
         self.finish_style_transitions(|tree, id, _| {
-            Ok(!tree.interaction.visible || tree.suppressed(id)?)
+            Ok(!tree.interaction.state.visible || tree.suppressed(id)?)
         })
     }
 
@@ -404,7 +407,7 @@ impl UiTree {
         target: StyleTarget,
         change: StyleChange,
     ) -> Result<bool, UiError> {
-        let old = self.style_motion.transitions.get(&id);
+        let old = self.visual.style_motion.transitions.get(&id);
         // A Linear state change must settle layout channels even when their targets match.
         if !matches!(change, StyleChange::Immediate)
             && old.is_some_and(|transition| {
@@ -424,7 +427,8 @@ impl UiTree {
             StyleChange::Explicit(spec) => Some(spec),
             _ => None,
         };
-        if let Some(spec) = spec.filter(|_| !self.reduced_motion() && self.interaction.visible)
+        if let Some(spec) =
+            spec.filter(|_| !self.reduced_motion() && self.interaction.state.visible)
             && target.style.layout.display != oxiview_style::Display::None
             && !self.suppressed(id)?
         {
@@ -453,7 +457,7 @@ impl UiTree {
                 self.cancel_style_transition(id)? || changed
             };
             if active {
-                self.style_motion.transitions.insert(id, transition);
+                self.visual.style_motion.transitions.insert(id, transition);
                 self.publish_style_demand();
             }
             return Ok(changed || active);
@@ -470,8 +474,9 @@ impl UiTree {
         previous: Option<&Transition>,
         change: StyleChange,
     ) -> Result<(StyleTarget, Transition), UiError> {
-        let start = self.style_motion.event_time.map(|at| {
-            self.style_motion
+        let start = self.visual.style_motion.event_time.map(|at| {
+            self.visual
+                .style_motion
                 .prediction
                 .map_or(at, |prediction| at.max(prediction))
         });
@@ -488,7 +493,7 @@ impl UiTree {
                 spec,
                 previous.and_then(|transition| transition.channels.get(&key)),
                 start,
-                self.style_motion.prediction,
+                self.visual.style_motion.prediction,
             ) {
                 Ok(Some((value, channel))) => {
                     channels.insert(key, channel);
@@ -534,7 +539,7 @@ impl UiTree {
         finish: impl Fn(&Self, NodeId, &Transition) -> Result<bool, UiError>,
     ) -> Result<bool, UiError> {
         let mut changed = false;
-        let mut transitions = std::mem::take(&mut self.style_motion.transitions);
+        let mut transitions = std::mem::take(&mut self.visual.style_motion.transitions);
         let result = (|| {
             let mut finished = Vec::new();
             for (&id, transition) in &transitions {
@@ -550,7 +555,7 @@ impl UiTree {
             }
             Ok(changed)
         })();
-        self.style_motion.transitions = transitions;
+        self.visual.style_motion.transitions = transitions;
         self.publish_style_demand();
         result
     }
@@ -560,13 +565,20 @@ impl UiTree {
         id: NodeId,
         sample: Option<Composite>,
     ) -> Result<bool, UiError> {
-        let before = self.node(id)?.composite();
+        let before = {
+            let node = self.node(id)?;
+            self.composite(node)
+        };
         self.set_animated_composite(id, sample.map(|sample| (sample.transform, sample.opacity)))?;
-        Ok(before != self.node(id)?.composite())
+        let after = {
+            let node = self.node(id)?;
+            self.composite(node)
+        };
+        Ok(before != after)
     }
 
     fn ensure_motion_open(&self) -> Result<(), UiError> {
-        if self.closed || self.closing {
+        if self.arena.closed || self.arena.closing {
             return Err(UiError::Closed);
         }
         Ok(())

@@ -46,6 +46,7 @@ dependencies = [
  "oxiview-scene",
  "oxiview-style",
  "oxiview-text",
+ "oxiview-window",
  "png",
  "serde",
  "serde_json",
@@ -457,6 +458,7 @@ dependencies = [
  "oxiview-style",
  "oxiview-testing",
  "oxiview-widgets",
+ "oxiview-window",
  "png",
 ]
 
@@ -1315,6 +1317,7 @@ dependencies = [
  "oxiview-testing",
  "oxiview-text",
  "oxiview-widgets",
+ "oxiview-window",
  "png",
  "serde",
  "serde_json",
@@ -1384,6 +1387,7 @@ dependencies = [
  "oxiview-style",
  "oxiview-testing",
  "oxiview-text",
+ "oxiview-window",
  "png",
  "pulldown-cmark",
  "ratex-katex-fonts",
@@ -1457,6 +1461,7 @@ dependencies = [
  "oxiview-platform-macos",
  "oxiview-style",
  "oxiview-testing",
+ "oxiview-window",
 ]
 
 [[package]]
@@ -1710,6 +1715,7 @@ dependencies = [
  "oxiview-style",
  "oxiview-testing",
  "oxiview-text",
+ "oxiview-window",
  "thiserror 2.0.21",
 ]
 
@@ -1736,6 +1742,7 @@ dependencies = [
  "oxiview-scene",
  "oxiview-style",
  "oxiview-text",
+ "oxiview-window",
  "proptest",
  "thiserror 2.0.21",
  "tracing",
@@ -1916,6 +1923,18 @@ dependencies = [
  "oxiview-style",
  "oxiview-text",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxiview-window"
+version = "0.0.0"
+dependencies = [
+ "oxiview-base",
+ "oxiview-platform",
+ "oxiview-reactive",
+ "oxiview-scene",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2652,6 +2671,7 @@ dependencies = [
  "oxiview-scene",
  "oxiview-style",
  "oxiview-text",
+ "oxiview-window",
  "png",
  "proptest",
  "serde",
@@ -2674,6 +2694,7 @@ dependencies = [
  "oxiview-render-cpu",
  "oxiview-scene",
  "oxiview-style",
+ "oxiview-window",
  "png",
  "serde",
  "serde_json",
@@ -2689,6 +2710,7 @@ dependencies = [
  "oxiview-macros",
  "oxiview-reactive",
  "oxiview-style",
+ "oxiview-window",
  "snake",
 ]
 
@@ -3481,6 +3503,7 @@ dependencies = [
  "oxiview-render-cpu",
  "oxiview-style",
  "oxiview-widgets",
+ "oxiview-window",
  "png",
 ]
 
@@ -3505,6 +3528,7 @@ dependencies = [
  "oxiview-render-cpu",
  "oxiview-scene",
  "oxiview-style",
+ "oxiview-window",
  "png",
  "serde",
  "serde_json",

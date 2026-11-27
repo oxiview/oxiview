@@ -1,7 +1,7 @@
 use super::*;
 use oxiview_base::Rect;
-use oxiview_core::{FrameDemand, Schedule};
 use oxiview_platform::{PhysicalSize, ResizeToken, TextInputSnapshot, WindowId};
+use oxiview_window::{FrameDemand, Schedule};
 
 impl Replay {
     fn new() -> Result<Self> {

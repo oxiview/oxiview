@@ -369,7 +369,8 @@ pub fn rich_text(system: Rc<RefCell<TextSystem>>, source: RichText, style: TextS
     });
     let mut view = node().measure(Rc::clone(&text));
     view.setup.push(Box::new(move |tree, id, _| {
-        tree.node_mut(id)?.text = Some(text);
+        tree.node(id)?;
+        tree.arena.texts.insert(id.slot, text);
         tree.install_text_style(id)
     }));
     view
@@ -439,10 +440,11 @@ impl View {
     /// the layout baseline are preserved.
     pub fn center_single_line_ink(mut self) -> Self {
         self.setup.push(Box::new(|tree, id, _| {
+            tree.node(id)?;
             let text = tree
-                .node(id)?
-                .text
-                .as_ref()
+                .arena
+                .texts
+                .get(id.slot)
                 .ok_or_else(|| UiError::Text("node has no text content".into()))?;
             text.center_ink.set(true);
             Ok(())
@@ -484,10 +486,11 @@ impl UiTree {
     /// Replaces the paragraph's content and invalidates affected layout and painting caches.
     /// Foreground and decoration edits reuse the committed geometry.
     pub fn set_rich_text(&mut self, id: NodeId, source: RichText) -> Result<(), UiError> {
+        self.node(id)?;
         let text = self
-            .node(id)?
-            .text
-            .as_ref()
+            .arena
+            .texts
+            .get(id.slot)
             .cloned()
             .ok_or_else(|| UiError::Text("node has no text content".into()))?;
         let mut old = text
@@ -516,10 +519,11 @@ impl UiTree {
 
     /// Reads a text node's current source and validated spans.
     pub fn rich_text_source(&self, id: NodeId) -> Result<RichText, UiError> {
+        self.node(id)?;
         let text = self
-            .node(id)?
-            .text
-            .as_ref()
+            .arena
+            .texts
+            .get(id.slot)
             .ok_or_else(|| UiError::Text("node has no text content".into()))?;
         Ok(text
             .source
@@ -529,7 +533,8 @@ impl UiTree {
     }
     /// Returns the last committed text node border-box size.
     pub fn text_size(&self, id: NodeId) -> Result<Size, UiError> {
-        if self.node(id)?.text.is_none() {
+        self.node(id)?;
+        if self.arena.texts.get(id.slot).is_none() {
             return Err(UiError::Text("node has no text content".into()));
         }
         Ok(self.node(id)?.layout.size)

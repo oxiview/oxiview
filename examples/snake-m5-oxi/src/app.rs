@@ -8,15 +8,13 @@ use crate::{
     },
 };
 use oxiview_app::ThemeFile;
-use oxiview_core::{
-    Action, Application, Error, FrameSubmission, FrameTiming, KeyChord, Keymap, NodeId,
-    PaintedScene, Scheduler, ShortcutKey,
-};
+use oxiview_core::{Action, KeyChord, Keymap, NodeId, ShortcutKey};
 use oxiview_platform::{
     KeyCode, LogicalKey, PhysicalSize, SystemPreferences, WindowEvent, WindowWaker,
 };
 use oxiview_reactive::{Scope, batch};
 use oxiview_style::Theme;
+use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use snake::{
     application::{Action as GameAction, Config, Counters, SnakeApp},
     game::{Difficulty, Phase},

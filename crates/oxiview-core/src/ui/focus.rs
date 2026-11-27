@@ -110,20 +110,20 @@ impl View {
 impl UiTree {
     /// Returns the focused identity, including while the window is inactive.
     pub fn focused_node(&self) -> Option<NodeId> {
-        self.interaction.focused
+        self.interaction.state.focused
     }
 
     /// Returns a window-owned reactive Signal for changes of logical identity.
     pub fn focused_signal(&self) -> Result<Signal<Option<NodeId>>, UiError> {
-        if let Some(existing) = self.interaction.focused_signal.get() {
-            self.node(self.root)?;
+        if let Some(existing) = self.interaction.state.focused_signal.get() {
+            self.node(self.arena.root)?;
             return Ok(existing);
         }
         let created = self
-            .lifetime_owner(self.root)?
-            .run(|| signal(self.interaction.focused))
+            .lifetime_owner(self.arena.root)?
+            .run(|| signal(self.interaction.state.focused))
             .map_err(super::reactive_error)?;
-        self.interaction.focused_signal.set(Some(created));
+        self.interaction.state.focused_signal.set(Some(created));
         Ok(created)
     }
 
@@ -153,7 +153,7 @@ impl UiTree {
         if let Some(target) = target {
             self.node(target)?;
         }
-        self.node_mut(id)?.interaction_mut().return_target = target;
+        self.interaction_mut(id)?.return_target = target;
         Ok(())
     }
 
@@ -163,8 +163,7 @@ impl UiTree {
         id: NodeId,
         handler: impl FnMut(&FocusEvent, &UiTree, &mut UiCommands) + 'static,
     ) -> Result<(), UiError> {
-        self.node_mut(id)?.interaction_mut().focus_handler =
-            Some(Rc::new(RefCell::new(Box::new(handler))));
+        self.interaction_mut(id)?.focus_handler = Some(Rc::new(RefCell::new(Box::new(handler))));
         Ok(())
     }
 
@@ -172,10 +171,10 @@ impl UiTree {
         if !self.focus_eligible(id)? {
             return Err(UiError::FocusUnavailable);
         }
-        if self.scroll_input.viewports != 0 {
+        if self.spatial.scroll_input.viewports != 0 {
             // A focus command can follow a move or resize in the same batch.
             // Reveal the target using the resulting geometry before notifying it.
-            self.layout(self.viewport)?;
+            self.layout(self.spatial.viewport)?;
             self.reveal_node(id)?;
         }
         self.transition_focus(Some(id), None)
@@ -205,7 +204,7 @@ impl UiTree {
     pub(super) fn tab_focus(&mut self, backwards: bool) -> Result<(), UiError> {
         self.refresh_focus_order()?;
         let focused = self.focused_node();
-        let order = &self.interaction.focus_order.entries;
+        let order = &self.interaction.state.focus_order.entries;
         let is_tab = |entry: &&FocusEntry| entry.policy == FocusPolicy::Tab;
         let index = focused.and_then(|id| order.iter().position(|entry| entry.id == id));
         let next = match (backwards, index) {
@@ -227,28 +226,28 @@ impl UiTree {
         if next == focused {
             self.take_arm(|source| matches!(source, ArmedInput::Keyboard(_)))?;
         }
-        if self.scroll_input.viewports != 0
+        if self.spatial.scroll_input.viewports != 0
             && let Some(next) = next
         {
-            self.layout(self.viewport)?;
+            self.layout(self.spatial.viewport)?;
             self.reveal_node(next)?;
         }
         self.transition_focus(next, Some(true))
     }
 
     pub(super) fn invalidate_focus_order(&mut self) {
-        self.interaction.focus_order.valid = false;
+        self.interaction.state.focus_order.valid = false;
     }
 
     fn refresh_focus_order(&mut self) -> Result<(), UiError> {
-        if self.interaction.focus_order.valid {
+        if self.interaction.state.focus_order.valid {
             return Ok(());
         }
-        let mut entries = std::mem::take(&mut self.interaction.focus_order.entries);
+        let mut entries = std::mem::take(&mut self.interaction.state.focus_order.entries);
         entries.clear();
-        let result = self.collect_focus_order(self.root, &mut entries);
-        self.interaction.focus_order.entries = entries;
-        self.interaction.focus_order.valid = result.is_ok();
+        let result = self.collect_focus_order(self.arena.root, &mut entries);
+        self.interaction.state.focus_order.entries = entries;
+        self.interaction.state.focus_order.valid = result.is_ok();
         result
     }
 
@@ -279,17 +278,18 @@ impl UiTree {
         &mut self,
         scope: FocusScope<'_>,
     ) -> Result<Option<FocusRecovery>, UiError> {
-        let Some(old) = self.interaction.focused else {
+        let Some(old) = self.interaction.state.focused else {
             return Ok(None);
         };
         if !scope.includes(self, old)? {
             return Ok(None);
         }
         for id in self.path(old)?.into_iter().rev() {
+            self.node(id)?;
             if let Some(target) = self
-                .node(id)?
                 .interaction
-                .as_ref()
+                .node_interactions
+                .get(id.slot)
                 .and_then(|interaction| interaction.return_target)
                 && scope.includes(self, id)?
                 && self.focus_eligible(target).unwrap_or(false)
@@ -299,7 +299,7 @@ impl UiTree {
             }
         }
         self.refresh_focus_order()?;
-        let order = &self.interaction.focus_order.entries;
+        let order = &self.interaction.state.focus_order.entries;
         if let Some(index) = order.iter().position(|entry| entry.id == old) {
             for entry in order
                 .iter()
@@ -324,24 +324,28 @@ impl UiTree {
         scope: FocusScope<'_>,
         recovery: Option<FocusRecovery>,
     ) -> Result<(), UiError> {
-        if let Some(context) = self.interaction.keyboard.pending_context()
+        if let Some(context) = self.interaction.state.keyboard.pending_context()
             && scope.includes(self, context)?
         {
-            self.interaction.keyboard.clear_sequence();
+            self.interaction.state.keyboard.clear_sequence();
         }
-        let canceled = if let Some(press) = &self.interaction.armed
+        let canceled = if let Some(press) = &self.interaction.state.armed
             && scope.includes(self, press.target)?
         {
-            self.interaction.armed.take().map(|press| press.target)
+            self.interaction
+                .state
+                .armed
+                .take()
+                .map(|press| press.target)
         } else {
             None
         };
-        let old = self.interaction.focused;
+        let old = self.interaction.state.focused;
         if let Some(FocusRecovery(next)) = recovery {
             self.transition_focus(next, None)?;
         }
         if let Some(target) = canceled
-            && (Some(target) != old || self.interaction.focused == old)
+            && (Some(target) != old || self.interaction.state.focused == old)
         {
             self.publish_interaction([target])?;
         }
@@ -353,31 +357,37 @@ impl UiTree {
         next: Option<NodeId>,
         keyboard_visible: Option<bool>,
     ) -> Result<(), UiError> {
-        let old = self.interaction.focused;
-        let visible = keyboard_visible.unwrap_or(self.interaction.keyboard_visible);
-        if old == next && self.interaction.keyboard_visible == visible {
+        let old = self.interaction.state.focused;
+        let visible = keyboard_visible.unwrap_or(self.interaction.state.keyboard_visible);
+        if old == next && self.interaction.state.keyboard_visible == visible {
             return Ok(());
         }
-        if old != next && !self.editors.is_empty() {
+        if old != next && !self.interaction.editors.is_empty() {
             self.editor_focus_transition(old, next.filter(|_| self.accepts_input()))?;
         }
-        self.interaction.keyboard_visible = visible;
-        self.interaction.focused = next;
+        self.interaction.state.keyboard_visible = visible;
+        self.interaction.state.focused = next;
         let mut canceled = None;
         if old != next {
-            self.interaction.keyboard.clear_sequence();
+            self.interaction.state.keyboard.clear_sequence();
             if self
                 .interaction
+                .state
                 .armed
                 .as_ref()
                 .is_some_and(|press| matches!(press.input, ArmedInput::Keyboard(_)))
             {
-                canceled = self.interaction.armed.take().map(|press| press.target);
+                canceled = self
+                    .interaction
+                    .state
+                    .armed
+                    .take()
+                    .map(|press| press.target);
             }
         }
         let mut commands = UiCommands::new(self);
         {
-            let _active = self.mailbox.activate(&commands)?;
+            let _active = self.commands.mailbox.activate(&commands)?;
             self.publish_interaction(old.into_iter().chain(next).chain(canceled))?;
             if old != next {
                 if let Some(target) = old {
@@ -398,10 +408,11 @@ impl UiTree {
         related_target: Option<NodeId>,
         commands: &mut UiCommands,
     ) -> Result<(), UiError> {
+        self.node(target)?;
         let Some(callback) = self
-            .node(target)?
             .interaction
-            .as_ref()
+            .node_interactions
+            .get(target.slot)
             .and_then(|interaction| interaction.focus_handler.as_ref())
             .cloned()
         else {
