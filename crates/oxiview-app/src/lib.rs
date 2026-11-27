@@ -2,9 +2,11 @@
 //! Application and presenter state are initialized on each window thread.
 
 mod file_watch;
+mod host;
 mod multi_window;
 mod theme_file;
 pub use file_watch::FileWatch;
+pub use host::{HostTurn, ManagedWindow, WindowHost, ui_error};
 pub use multi_window::{
     AppConfig, AppContext, AppError, AppWindow, WindowOpen, WindowOpenError,
     run_headless_multi_window, run_headless_multi_window_with_options, run_multi_window,
@@ -17,10 +19,14 @@ pub use theme_file::{ThemeFile, ThemeReloadError};
 pub use oxiview_core::{
     RichText, TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text, text,
 };
+use oxiview_core::{UiTree, View};
 use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttributes, WindowId};
-use oxiview_platform_headless::HeadlessPlatform;
+/// Deterministic controller for a headless event loop.
+pub use oxiview_platform_headless::Driver as HeadlessControl;
+/// Headless platform backend paired with [`HeadlessControl`].
+pub use oxiview_platform_headless::HeadlessPlatform;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
-use oxiview_scene::{PixelSize, RgbaImage};
+pub use oxiview_scene::{PixelSize, RgbaImage};
 pub use oxiview_window::WindowRunOptions as AppRunOptions;
 use oxiview_window::{Application, PaintedScene, PresentationOutcome, Presenter};
 use std::{
@@ -181,6 +187,65 @@ pub fn run_headless_with_options<A: Application>(
     };
     result?;
     joined
+}
+
+/// Opens one declarative view and runs until its window closes.
+pub fn run_view(
+    config: AppConfig,
+    build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, oxiview_window::Error> + Send + 'static,
+) -> Result<(), AppError> {
+    run_view_with_options(AppRunOptions::default(), config, build)
+}
+
+/// Opens one declarative view with options inherited by trees created during the run.
+pub fn run_view_with_options(
+    options: AppRunOptions,
+    config: AppConfig,
+    build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, oxiview_window::Error> + Send + 'static,
+) -> Result<(), AppError> {
+    run_multi_window_with_options(options, vec![AppWindow::try_view(config, build)])
+}
+
+/// Opens one hosted window and runs until it closes.
+pub fn run_hosted<H: WindowHost + 'static>(
+    config: AppConfig,
+    build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, oxiview_window::Error> + Send + 'static,
+) -> Result<(), AppError> {
+    run_hosted_with_options(AppRunOptions::default(), config, build)
+}
+
+/// Opens one hosted window with options inherited by trees created during the run.
+pub fn run_hosted_with_options<H: WindowHost + 'static>(
+    options: AppRunOptions,
+    config: AppConfig,
+    build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, oxiview_window::Error> + Send + 'static,
+) -> Result<(), AppError> {
+    run_multi_window_with_options(options, vec![AppWindow::try_hosted(config, build)])
+}
+
+/// Opens one application window and runs until it closes.
+pub fn run_app<A: Application + 'static>(
+    config: AppConfig,
+    factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
+) -> Result<(), AppError> {
+    run_app_with_options(AppRunOptions::default(), config, factory)
+}
+
+/// Opens one application window with options inherited by trees created during the run.
+pub fn run_app_with_options<A: Application + 'static>(
+    options: AppRunOptions,
+    config: AppConfig,
+    factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
+) -> Result<(), AppError> {
+    run_multi_window_with_options(options, vec![AppWindow::try_new(config, factory)])
+}
+
+/// Rasterizes one painted scene with the CPU renderer.
+pub fn render_headless_scene(scene: &PaintedScene, size: PixelSize) -> Result<RgbaImage, Error> {
+    let mut renderer = CpuRenderer;
+    renderer
+        .render(&scene.scene, scene.root, size)
+        .map_err(|error| Error::Core(oxiview_window::Error::Present(error.to_string())))
 }
 
 pub(crate) struct SurfacePresenter {

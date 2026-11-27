@@ -1,5 +1,6 @@
 //! Scrollbar interaction, thumb geometry, and viewport synchronization.
 
+use super::theme::ensure_theme;
 use super::{Handle, px, semantic, value};
 use oxiview_base::{Point, Size};
 use oxiview_core::{
@@ -222,11 +223,13 @@ impl Scrollbar {
         }
         let keys = Keymap::new(bindings).map_err(|error| UiError::View(error.to_string()))?;
         let rendered = self.rendered.clone();
-        Ok(self.track.mount(
-            track
-                .keymap(keys)
-                .disabled(true)
-                .on_mount(move |_| rendered.set(None)),
+        Ok(ensure_theme(
+            self.track.mount(
+                track
+                    .keymap(keys)
+                    .disabled(true)
+                    .on_mount(move |_| rendered.set(None)),
+            ),
         ))
     }
 

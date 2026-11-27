@@ -143,11 +143,10 @@ impl ViewerApp {
                 .is_some_and(|old| old.focus_visible != focus_visible);
             match self.mode {
                 Mode::List => {
-                    let (ui, book, expanded) = (&self.ui, &self.book, self.expanded);
+                    let (book, expanded) = (&self.book, self.expanded);
                     self.list
                         .reconcile(&mut self.tree, collection, offset.y(), bounds, |row| {
                             view::list_row(
-                                ui,
                                 book,
                                 row,
                                 stamp.selected == Some(row.key),
@@ -404,8 +403,8 @@ impl ViewerApp {
         {
             let style = view::list_line_typeface();
             let text_height = self
-                .ui
-                .text
+                .tree
+                .text_system()
                 .borrow_mut()
                 .layout(
                     &record.message,

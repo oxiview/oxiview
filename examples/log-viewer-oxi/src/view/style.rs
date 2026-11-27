@@ -1,6 +1,5 @@
 //! Palette, typography, and layout shared by the shell and record views.
 
-use super::Ui;
 use oxiview_core::{TextStyle, View, linear_text_style, node, text};
 use oxiview_style::{Edges, LayoutStyle, Length, Overflow, Style, StylePatch, linear::TypeRole};
 
@@ -55,25 +54,21 @@ pub(super) fn typeface(role: TypeRole) -> TextStyle {
 }
 
 pub(super) fn label(
-    ui: &Ui,
     value: impl Into<String>,
     font: TextStyle,
     layout: LayoutStyle,
     role: &str,
 ) -> View {
-    text(ui.text.clone(), value, font)
-        .theme_type(role)
-        .style(Style {
-            layout,
-            hit_test: false,
-            overflow: Overflow::Clip,
-            ..Default::default()
-        })
+    text(value, font).theme_type(role).style(Style {
+        layout,
+        hit_test: false,
+        overflow: Overflow::Clip,
+        ..Default::default()
+    })
 }
 
-pub(super) fn caption(ui: &Ui, value: impl Into<String>, width: Length, role: &str) -> View {
+pub(super) fn caption(value: impl Into<String>, width: Length, role: &str) -> View {
     label(
-        ui,
         value,
         typeface(TypeRole::LabelSm),
         LayoutStyle {

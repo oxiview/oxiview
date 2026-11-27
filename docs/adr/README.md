@@ -58,3 +58,4 @@ Language: **English**
 | [0052](0052-encapsulate-native-frame-leases.md) | Encapsulate synchronized native frame leases on the surface handle | 2 Platform abstraction / 3 Frame scheduling / 11 Rendering |
 | [0053](0053-multi-harness-conventions-and-prerelease-evolution.md) | Agent conventions: Codex, Claude Code, and Gemini parity and pre-release breaking evolution | Engineering |
 | [0054](0054-window-runtime-and-open-node-attachments.md) | Window runtime, open node attachments, and five retained-tree pipeline subdomains | 3 Frame scheduling / 6 Retained tree / invalidation |
+| [0055](0055-public-facade-and-managed-window-host.md) | Public facade, tree-owned text, and the managed window host | 5 Components and API / 3 Frame scheduling |

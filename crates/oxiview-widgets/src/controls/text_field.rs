@@ -1,7 +1,6 @@
+use super::theme::ensure_theme;
 use super::{label, px, semantic, typography, value};
-use oxiview_core::{
-    Editable, NodeId, TextStyle, TextSystem, UiError, UiTree, View, editable_text, node,
-};
+use oxiview_core::{Editable, NodeId, TextStyle, UiError, UiTree, View, editable_text, node};
 use oxiview_style::{
     Edges, FlexDirection, LayoutPatch, Overflow, StylePatch,
     linear::{LinearMetrics, TypeRole},
@@ -22,7 +21,6 @@ pub struct TextField {
 
 struct Validation {
     host: NodeId,
-    system: Rc<RefCell<TextSystem>>,
     style: TextStyle,
     explanation: Option<NodeId>,
 }
@@ -47,80 +45,65 @@ impl TextField {
     }
 
     /// Builds the field. Supply an associated visible label where appropriate.
-    pub fn view(&self, system: Rc<RefCell<TextSystem>>, name: &str, style: TextStyle) -> View {
-        self.field(system, name, style, true)
+    pub fn view(&self, name: &str, style: TextStyle) -> View {
+        ensure_theme(self.field(name, style, true))
     }
 
     /// Builds a field that can show a validation message below the editor.
     ///
     /// Use [Self::node] to address the editor inside this container.
-    pub fn view_with_validation(
-        &self,
-        system: Rc<RefCell<TextSystem>>,
-        name: &str,
-        style: TextStyle,
-    ) -> View {
+    pub fn view_with_validation(&self, name: &str, style: TextStyle) -> View {
         let validation = self.validation.clone();
-        let fonts = system.clone();
         let mut alert_style = typography(TextStyle::default(), TypeRole::BodySm);
         if style.family.is_some() {
             alert_style.family.clone_from(&style.family);
         }
-        node()
+        ensure_theme(
+            node()
+                .style_patch(StylePatch {
+                    layout: LayoutPatch {
+                        min_width: Some(px(MIN_WIDTH)),
+                        flex_grow: Some(1.),
+                        flex_basis: Some(px(0.)),
+                        flex_direction: Some(FlexDirection::Column),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(self.field(name, style, false))
+                .on_mount(move |host| {
+                    *validation.borrow_mut() = Some(Validation {
+                        host,
+                        style: alert_style,
+                        explanation: None,
+                    });
+                }),
+        )
+    }
+
+    fn field(&self, name: &str, style: TextStyle, flex: bool) -> View {
+        let editing = editable_text(self.editable.clone(), typography(style, TypeRole::BodyMd))
+            .theme_type(FIELD)
+            .semantics(semantic("textbox", name, self.editor().borrow().source()))
             .style_patch(StylePatch {
+                overflow: Some(Overflow::Clip),
                 layout: LayoutPatch {
+                    height: Some(px(LinearMetrics::COMFORTABLE_CONTROL_MAX)),
                     min_width: Some(px(MIN_WIDTH)),
-                    flex_grow: Some(1.),
-                    flex_basis: Some(px(0.)),
-                    flex_direction: Some(FlexDirection::Column),
+                    flex_grow: flex.then_some(1.),
+                    flex_basis: flex.then_some(px(0.)),
+                    flex_shrink: (!flex).then_some(0.),
+                    border_width: Some(LinearMetrics::BORDER_WIDTH),
+                    padding: Some(Edges {
+                        left: px(LinearMetrics::SPACE_3),
+                        right: px(LinearMetrics::SPACE_3),
+                        top: px(LinearMetrics::SPACE_2 - LinearMetrics::BORDER_WIDTH),
+                        bottom: px(LinearMetrics::SPACE_2 - LinearMetrics::BORDER_WIDTH),
+                    }),
                     ..Default::default()
                 },
                 ..Default::default()
-            })
-            .child(self.field(system, name, style, false))
-            .on_mount(move |host| {
-                *validation.borrow_mut() = Some(Validation {
-                    host,
-                    system: fonts,
-                    style: alert_style,
-                    explanation: None,
-                });
-            })
-    }
-
-    fn field(
-        &self,
-        system: Rc<RefCell<TextSystem>>,
-        name: &str,
-        style: TextStyle,
-        flex: bool,
-    ) -> View {
-        let editing = editable_text(
-            system,
-            self.editable.clone(),
-            typography(style, TypeRole::BodyMd),
-        )
-        .theme_type(FIELD)
-        .semantics(semantic("textbox", name, self.editor().borrow().source()))
-        .style_patch(StylePatch {
-            overflow: Some(Overflow::Clip),
-            layout: LayoutPatch {
-                height: Some(px(LinearMetrics::COMFORTABLE_CONTROL_MAX)),
-                min_width: Some(px(MIN_WIDTH)),
-                flex_grow: flex.then_some(1.),
-                flex_basis: flex.then_some(px(0.)),
-                flex_shrink: (!flex).then_some(0.),
-                border_width: Some(LinearMetrics::BORDER_WIDTH),
-                padding: Some(Edges {
-                    left: px(LinearMetrics::SPACE_3),
-                    right: px(LinearMetrics::SPACE_3),
-                    top: px(LinearMetrics::SPACE_2 - LinearMetrics::BORDER_WIDTH),
-                    bottom: px(LinearMetrics::SPACE_2 - LinearMetrics::BORDER_WIDTH),
-                }),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+            });
         if flex {
             let validation = self.validation.clone();
             editing.on_mount(move |_| *validation.borrow_mut() = None)
@@ -151,10 +134,8 @@ impl TextField {
         };
         match (validation.explanation, message) {
             (None, Some(message)) => {
-                let explanation = tree.mount(
-                    validation.host,
-                    alert(validation.system.clone(), validation.style.clone(), message),
-                )?;
+                let explanation =
+                    tree.mount(validation.host, alert(validation.style.clone(), message))?;
                 validation.explanation = Some(explanation);
             }
             (Some(explanation), Some(message)) => {
@@ -200,23 +181,17 @@ impl TextField {
     }
 }
 
-fn alert(system: Rc<RefCell<TextSystem>>, style: TextStyle, message: &str) -> View {
-    label(
-        system,
-        message,
-        style,
-        TypeRole::BodySm,
-        "text-field-validation",
-    )
-    .semantics(semantic("alert", message, ""))
-    .style_patch(StylePatch {
-        layout: LayoutPatch {
-            margin: Some(Edges {
-                top: px(LinearMetrics::SPACE_1),
-                ..Edges::all(px(0.))
-            }),
+fn alert(style: TextStyle, message: &str) -> View {
+    label(message, style, TypeRole::BodySm, "text-field-validation")
+        .semantics(semantic("alert", message, ""))
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                margin: Some(Edges {
+                    top: px(LinearMetrics::SPACE_1),
+                    ..Edges::all(px(0.))
+                }),
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    })
+        })
 }

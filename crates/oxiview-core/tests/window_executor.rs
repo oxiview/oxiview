@@ -398,6 +398,7 @@ impl CursorWindow {
                     include_bytes!("../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
                 )
                 .unwrap();
+            tree.set_text_system(Rc::new(RefCell::new(fonts)));
             let editor_parent = tree.append(tree.root(), style(120.0))?;
             let parent_action = "test.editor-parent";
             tree.register_action(
@@ -414,7 +415,6 @@ impl CursorWindow {
             let field = tree.mount(
                 editor_parent,
                 editable_text(
-                    Rc::new(RefCell::new(fonts)),
                     editor.clone(),
                     TextStyle {
                         family: Some("Noto Sans".into()),

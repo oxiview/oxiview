@@ -40,8 +40,6 @@ pub enum Control {
     Reduce,
 }
 
-type Text = Rc<RefCell<TextSystem>>;
-
 pub fn attributes() -> WindowAttributes {
     WindowAttributes {
         title: "Motion Lab".into(),
@@ -111,8 +109,8 @@ impl LabView {
                 include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
             )
             .map_err(app_error)?;
-        let fonts = Rc::new(RefCell::new(fonts));
         let mut tree = UiTree::new().map_err(app_error)?;
+        tree.set_text_system(Rc::new(RefCell::new(fonts)));
         tree.set_theme(Theme::from_toml(include_str!("theme.toml")).map_err(app_error)?)
             .map_err(app_error)?;
         let root = tree.root();
@@ -137,9 +135,8 @@ impl LabView {
             .map_err(app_error)?;
 
         let mut views = vec![
-            label(&fonts, "Motion Lab", 28., 22., TypeRole::DisplayLg, INK),
+            label("Motion Lab", 28., 22., TypeRole::DisplayLg, INK),
             label(
-                &fonts,
                 "Spring physics, easing curves, and coordinated motion.",
                 30.,
                 77.,
@@ -147,9 +144,8 @@ impl LabView {
                 MUTED,
             ),
             panel(28., 116., 844., 188.),
-            label(&fonts, "Spring puck", 50., 134., TypeRole::HeadlineLg, INK),
+            label("Spring puck", 50., 134., TypeRole::HeadlineLg, INK),
             label(
-                &fonts,
                 "Drag and release, or click the track to change the destination.",
                 50.,
                 168.,
@@ -157,9 +153,8 @@ impl LabView {
                 MUTED,
             ),
             panel(28., 324., 404., 274.),
-            label(&fonts, "Easing", 50., 342., TypeRole::HeadlineLg, INK),
+            label("Easing", 50., 342., TypeRole::HeadlineLg, INK),
             label(
-                &fonts,
                 "Four curves over the same 1.2 seconds.",
                 50.,
                 377.,
@@ -167,9 +162,8 @@ impl LabView {
                 MUTED,
             ),
             panel(448., 324., 424., 274.),
-            label(&fonts, "Timeline", 470., 342., TypeRole::HeadlineLg, INK),
+            label("Timeline", 470., 342., TypeRole::HeadlineLg, INK),
             label(
-                &fonts,
                 "Watch when each clip starts.",
                 470.,
                 377.,
@@ -177,7 +171,6 @@ impl LabView {
                 MUTED,
             ),
             label(
-                &fonts,
                 "Space  Run demos     •     Left / Right  Retarget spring     •     R  Change motion setting     •     Esc  Close",
                 30.,
                 610.,
@@ -190,12 +183,12 @@ impl LabView {
             .enumerate()
         {
             let y = easing_y(index);
-            views.push(label(&fonts, name, 50., y - 9., TypeRole::LabelLg, INK));
+            views.push(label(name, 50., y - 9., TypeRole::LabelLg, INK));
             views.push(shape(164., y - 2., 244., 4., 2., LINE));
         }
         for (index, name) in ["Sequence", "Parallel", "Stagger"].into_iter().enumerate() {
             let y = clip_y(index);
-            views.push(label(&fonts, name, 470., y - 10., TypeRole::LabelLg, INK));
+            views.push(label(name, 470., y - 10., TypeRole::LabelLg, INK));
             for column in 0..(if index == 2 { 3 } else { 2 }) {
                 views.push(shape(
                     568. + f64::from(column) * 93.,
@@ -219,7 +212,7 @@ impl LabView {
                     "Run demos",
                     Rc::clone(&action),
                 )
-                .child(control_label(&fonts, "Run demos", 124., ON_ACCENT)),
+                .child(control_label("Run demos", 124., ON_ACCENT)),
             )
             .map_err(app_error)?;
         let reduce = tree
@@ -234,10 +227,7 @@ impl LabView {
             )
             .map_err(app_error)?;
         let policy_label = tree
-            .mount(
-                reduce,
-                control_label(&fonts, "Motion follows system", 172., INK),
-            )
+            .mount(reduce, control_label("Motion follows system", 172., INK))
             .map_err(app_error)?;
         let track = tree
             .mount(
@@ -250,8 +240,8 @@ impl LabView {
             .map_err(app_error)?;
         let mut spring_details = vec![
             shape(80., SPRING_Y - 1., 740., 2., 1., LINE),
-            label(&fonts, "Left anchor", 79., 259., TypeRole::LabelSm, MUTED),
-            label(&fonts, "Right anchor", 748., 259., TypeRole::LabelSm, MUTED),
+            label("Left anchor", 79., 259., TypeRole::LabelSm, MUTED),
+            label("Right anchor", 748., 259., TypeRole::LabelSm, MUTED),
         ];
         for x in ANCHORS {
             spring_details.push(shape(x - 3., SPRING_Y - 3., 6., 6., 3., STRONG));
@@ -482,15 +472,14 @@ fn typeface(role: TypeRole) -> TextStyle {
     style
 }
 
-fn label(font: &Text, value: &str, x: f64, y: f64, typography: TypeRole, role: &str) -> View {
-    text(font.clone(), value, typeface(typography))
+fn label(value: &str, x: f64, y: f64, typography: TypeRole, role: &str) -> View {
+    text(value, typeface(typography))
         .theme_type(role)
         .style(placed(x, y, 0., 0.))
 }
 
-fn control_label(font: &Text, value: &str, width: f64, role: &str) -> View {
+fn control_label(value: &str, width: f64, role: &str) -> View {
     text(
-        font.clone(),
         value,
         TextStyle {
             align: TextAlign::Center,

@@ -1,17 +1,15 @@
+use super::theme::ensure_theme;
 use super::{Handle, activating, face, label, px, semantic, toggle_value, value};
 use oxiview_core::{
-    Action, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, TextStyle, TextSystem, UiError,
-    UiTree, View, node,
+    Action, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, TextStyle, UiError, UiTree, View,
+    node,
 };
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey};
 use oxiview_style::{
     Edges, LayoutPatch, Length, Position, StylePatch,
     linear::{LinearMetrics, TypeRole},
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 const SEGMENT: &str = "segment";
 const SELECTED_SEGMENT: &str = "segment-selected";
@@ -34,7 +32,6 @@ impl Segmented {
     /// Builds a choice whose application updates the selected option.
     pub fn view(
         &self,
-        system: Rc<RefCell<TextSystem>>,
         name: &str,
         options: [&str; 2],
         typography: TextStyle,
@@ -95,7 +92,6 @@ impl Segmented {
                 )
                 .keymap(keymap.clone())
                 .child(label(
-                    system.clone(),
                     option,
                     typography.clone(),
                     TypeRole::LabelLg,
@@ -104,7 +100,7 @@ impl Segmented {
                 .child(self.indicators[index].mount(indicator(selected)));
             group = group.child(self.segments[index].mount(segment));
         }
-        Ok(self.group.mount(group))
+        Ok(ensure_theme(self.group.mount(group)))
     }
 
     /// Updates availability of both options.

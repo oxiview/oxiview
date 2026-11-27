@@ -1,14 +1,12 @@
+use super::theme::ensure_theme;
 use super::{Handle, activating, face, label, px, semantic, toggle_value, value};
 use oxiview_base::Affine;
-use oxiview_core::{FocusPolicy, NodeId, TextStyle, TextSystem, UiError, UiTree, View, node};
+use oxiview_core::{FocusPolicy, NodeId, TextStyle, UiError, UiTree, View, node};
 use oxiview_style::{
     Edges, LayoutPatch, Length, Position, StylePatch,
     linear::{LinearMetrics, TypeRole},
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 const SWITCH_WIDTH: f64 = 28.;
 const SWITCH_HEIGHT: f64 = 16.;
@@ -61,7 +59,6 @@ impl Toggle {
     /// Builds a controlled toggle. The callback receives the proposed new value.
     pub fn view(
         &self,
-        system: Rc<RefCell<TextSystem>>,
         name: &str,
         typography: TextStyle,
         kind: ToggleKind,
@@ -79,44 +76,46 @@ impl Toggle {
             ),
             ToggleKind::Switch => (SWITCH_WIDTH, SWITCH_HEIGHT, knob(checked)),
         };
-        let label = label(system, name, typography, TypeRole::LabelLg, "toggle-label");
+        let label = label(name, typography, TypeRole::LabelLg, "toggle-label");
         let label = match kind {
             ToggleKind::Checkbox => label.center_single_line_ink(),
             ToggleKind::Switch => label,
         };
-        self.face.mount(
-            activating(
-                face(
-                    role,
-                    FocusPolicy::Tab,
-                    LinearMetrics::COMPACT_ROW_MIN,
-                    LinearMetrics::SPACE_2,
-                    0.,
-                ),
-                name,
-                move || callback(!current.get()),
-            )
-            .semantics(semantic(role, name, toggle_value(checked)))
-            .child(
-                self.mark.mount(
-                    node()
-                        .theme_type(kind.mark(checked))
-                        .style_patch(StylePatch {
-                            hit_test: Some(false),
-                            layout: LayoutPatch {
-                                position: Some(Position::Relative),
-                                width: Some(px(width)),
-                                height: Some(px(height)),
-                                border_width: Some(LinearMetrics::BORDER_WIDTH),
-                                flex_shrink: Some(0.),
+        ensure_theme(
+            self.face.mount(
+                activating(
+                    face(
+                        role,
+                        FocusPolicy::Tab,
+                        LinearMetrics::COMPACT_ROW_MIN,
+                        LinearMetrics::SPACE_2,
+                        0.,
+                    ),
+                    name,
+                    move || callback(!current.get()),
+                )
+                .semantics(semantic(role, name, toggle_value(checked)))
+                .child(
+                    self.mark.mount(
+                        node()
+                            .theme_type(kind.mark(checked))
+                            .style_patch(StylePatch {
+                                hit_test: Some(false),
+                                layout: LayoutPatch {
+                                    position: Some(Position::Relative),
+                                    width: Some(px(width)),
+                                    height: Some(px(height)),
+                                    border_width: Some(LinearMetrics::BORDER_WIDTH),
+                                    flex_shrink: Some(0.),
+                                    ..Default::default()
+                                },
                                 ..Default::default()
-                            },
-                            ..Default::default()
-                        })
-                        .child(self.detail.mount(detail)),
-                ),
-            )
-            .child(label),
+                            })
+                            .child(self.detail.mount(detail)),
+                    ),
+                )
+                .child(label),
+            ),
         )
     }
 

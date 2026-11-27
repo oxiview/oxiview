@@ -1,0 +1,10 @@
+pub style card(mark: u32) {
+    background: ::oxiview::Color::from_rgba8(18, 52, 86, 255),
+    opacity: if mark == 0 { 0.5 } else { 1.0 },
+}
+
+pub view badge(mark: u32) {
+    <Node style={card(mark)}>
+        <Node />
+    </Node>
+}

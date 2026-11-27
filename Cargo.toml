@@ -14,6 +14,7 @@ publish = false
 opt-level = 2
 
 [workspace.dependencies]
+oxiview = { version = "0.0.0", path = "crates/oxiview" }
 oxiview-widgets = { version = "0.0.0", path = "crates/oxiview-widgets" }
 oxiview-syntax = { version = "0.0.0", path = "crates/oxiview-syntax" }
 lsp-server = "=0.10.0"

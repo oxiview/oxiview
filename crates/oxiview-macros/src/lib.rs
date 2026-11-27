@@ -39,6 +39,12 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// Ordinary Rust items, named `view` functions and typed `style` functions
 /// can be freely combined. Place this invocation inside `mod name { ... }`
 /// to give the exports a separate namespace.
+///
+/// An optional leading `crate = path;` selects a compatible facade crate,
+/// matching `view!`. `path::View`, `path::node`, and `path::style::Style`
+/// resolve the generated items. Without that prefix, views use
+/// `::oxiview_core` and styles use `::oxiview_style`. An explicit
+/// `crate = ...;` written in the `.oxi` file still overrides the prefix.
 #[proc_macro]
 pub fn oxi_module(input: TokenStream) -> TokenStream {
     oxiview_syntax::include(input, oxiview_syntax::Source::Module)
@@ -47,6 +53,12 @@ pub fn oxi_module(input: TokenStream) -> TokenStream {
 /// Embeds a package-relative `.oxi` view fragment as a Builder expression.
 /// Names resolve at the invocation site, including function-local bindings.
 /// Uses the same tag and Rust-expression grammar and expansion as `view!`.
+///
+/// An optional leading `crate = path;` selects a compatible facade crate,
+/// matching `view!`. `path::View`, `path::node`, and `path::style::Style`
+/// resolve the generated items. Without that prefix, the fragment uses
+/// `::oxiview_core`. An explicit `crate = ...;` written in the `.oxi` file
+/// still overrides the prefix.
 #[proc_macro]
 pub fn oxi_view(input: TokenStream) -> TokenStream {
     oxiview_syntax::include(input, oxiview_syntax::Source::Fragment)

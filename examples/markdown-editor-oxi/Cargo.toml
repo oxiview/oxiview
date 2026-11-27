@@ -37,8 +37,5 @@ skrifa.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-oxiview-platform-macos.workspace = true
-
 [dev-dependencies]
 oxiview-testing.workspace = true

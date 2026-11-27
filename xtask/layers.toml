@@ -9,7 +9,20 @@ dev-only = ["oxiview-testing"]
 [crates.oxiview]
 context = "facade"
 role = "facade"
-allow = ["oxiview-app", "oxiview-widgets", "oxiview-macros", "oxiview-window"]
+allow = [
+    "oxiview-base",
+    "oxiview-reactive",
+    "oxiview-scene",
+    "oxiview-text",
+    "oxiview-layout",
+    "oxiview-platform",
+    "oxiview-style",
+    "oxiview-window",
+    "oxiview-core",
+    "oxiview-widgets",
+    "oxiview-app",
+    "oxiview-macros",
+]
 
 [crates.oxiview-base]
 context = "shared-foundation"

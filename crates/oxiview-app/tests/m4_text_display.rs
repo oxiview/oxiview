@@ -34,7 +34,7 @@ fn specimen(scale: f64) -> TestResult<(PaintedScene, PixelSize)> {
         fonts.register_font(bytes.to_vec())?;
     }
     let system = Rc::new(RefCell::new(fonts));
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system)?;
     let root = tree.root();
     let mut page = Style {
         background: Color::from_rgba8(247, 246, 241, 255),
@@ -51,13 +51,9 @@ fn specimen(scale: f64) -> TestResult<(PaintedScene, PixelSize)> {
         root,
         node()
             .style(row)
-            .child(text(Rc::clone(&system), "42", style(68.0, "Noto Sans")))
-            .child(text(Rc::clone(&system), "points", style(16.0, "Noto Sans")))
-            .child(text(
-                Rc::clone(&system),
-                "MS",
-                style(32.0, "Oxiview Color Fixture"),
-            )),
+            .child(text("42", style(68.0, "Noto Sans")))
+            .child(text("points", style(16.0, "Noto Sans")))
+            .child(text("MS", style(32.0, "Oxiview Color Fixture"))),
     )?;
     let source = RichText::new(
         BODY,
@@ -80,7 +76,7 @@ fn specimen(scale: f64) -> TestResult<(PaintedScene, PixelSize)> {
     )?;
     tree.mount(
         root,
-        rich_text(system, source, style(18.0, "Noto Sans, Noto Sans Arabic")),
+        rich_text(source, style(18.0, "Noto Sans, Noto Sans Arabic")),
     )?;
     let paint = tree.paint(Size::new(f64::from(WIDTH), f64::from(HEIGHT)), scale)?;
     let encoded = paint.scene.encode(paint.root)?;

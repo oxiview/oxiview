@@ -1,12 +1,12 @@
-use super::{Gallery, Result, TICK, view};
-use crate::{AppResult, app_error};
-use oxiview_base::{Point, Rect};
-use oxiview_core::{Action, NodeId};
-use oxiview_platform::{
+use super::{Result, TICK, view};
+use crate::{AppResult, app_error, open};
+use oxiview::desktop::{
     PhysicalSize, Platform, PointerCursor, WindowAttributes, WindowEndpoint, WindowId,
 };
-use oxiview_platform_headless::{Driver, HeadlessPlatform};
-use oxiview_window::{PaintedScene, PresentationOutcome, Presenter, WindowTask, WindowTurn};
+use oxiview::headless::{HeadlessControl, HeadlessPlatform};
+use oxiview::input::Action;
+use oxiview::window::{PaintedScene, PresentationOutcome, Presenter, WindowTask, WindowTurn};
+use oxiview::{NodeId, Point, Rect};
 use std::{sync::mpsc, time::Duration};
 
 struct NoOutput;
@@ -40,66 +40,82 @@ fn center(rect: Rect) -> Point {
     Point::new((left + right) / 2., (top + bottom) / 2.)
 }
 
-fn check_gallery(driver: Driver, id: WindowId, endpoint: Box<dyn WindowEndpoint>) -> Result {
+fn check_gallery(
+    driver: HeadlessControl,
+    id: WindowId,
+    endpoint: Box<dyn WindowEndpoint>,
+) -> Result {
     use PointerCursor::{Default, Hand, NotAllowed, Text};
 
     let mut fixture = None;
     let task = WindowTask::new(endpoint, |endpoint| {
-        let mut gallery = Gallery::new(true)?;
-        let tree = &mut gallery.tree;
-        let controls = &gallery.controls;
-        let light = mounted(controls.appearance.node(0), "Light option")?;
-        let dark = mounted(controls.appearance.node(1), "Dark option")?;
-        let checkbox = mounted(controls.numbers.node(), "Row numbers checkbox")?;
-        let [mark, label] = tree.children(checkbox)? else {
+        let mut window = open(true)?;
+        let light = mounted(window.host().controls.appearance.node(0), "Light option")?;
+        let dark = mounted(window.host().controls.appearance.node(1), "Dark option")?;
+        let checkbox = mounted(
+            window.host().controls.numbers.node(),
+            "Row numbers checkbox",
+        )?;
+        let [mark, label] = window.tree().children(checkbox)? else {
             return Err(app_error("Expected the checkbox mark and label"));
         };
-        let label = center(tree.bounds(*label)?);
-        let mark = center(tree.bounds(*mark)?);
-        let [left, top, right, bottom] = tree.bounds(checkbox)?.edges();
+        let label = center(window.tree().bounds(*label)?);
+        let mark = center(window.tree().bounds(*mark)?);
+        let [left, top, right, bottom] = window.tree().bounds(checkbox)?.edges();
         let middle = (top + bottom) / 2.;
         let leading_padding = Point::new(left + 2., middle);
         let trailing_padding = Point::new(right - 2., middle);
         for position in [mark, label, leading_padding, trailing_padding] {
-            assert_eq!(tree.hit_test(position)?, Some(checkbox));
+            assert_eq!(window.tree().hit_test(position)?, Some(checkbox));
         }
 
-        let reset = mounted(controls.reset.node(), "Reset button")?;
-        let finish = mounted(controls.finish.node(), "Finish button")?;
-        let record = mounted(gallery.records.row_node(1), "First record")?;
-        let editor = mounted(controls.name.node(), "Workspace name editor")?;
-        let editor_host = mounted(tree.parent(editor)?, "Editor container")?;
-        tree.register_action(
+        let reset = mounted(window.host().controls.reset.node(), "Reset button")?;
+        let finish = mounted(window.host().controls.finish.node(), "Finish button")?;
+        let record = mounted(window.host().records.row_node(1), "First record")?;
+        let editor = mounted(window.host().controls.name.node(), "Workspace name editor")?;
+        let editor_host = mounted(window.tree().parent(editor)?, "Editor container")?;
+        window.tree_mut().register_action(
             editor_host,
             Action::new("test.activate", "Activate"),
             |_, _, _| {},
         )?;
-        tree.set_activation_action(editor_host, Some("test.activate".into()))?;
-        assert_eq!(tree.hit_test(center(tree.bounds(editor)?))?, Some(editor));
+        window
+            .tree_mut()
+            .set_activation_action(editor_host, Some("test.activate".into()))?;
+        assert_eq!(
+            window
+                .tree()
+                .hit_test(center(window.tree().bounds(editor)?))?,
+            Some(editor)
+        );
 
         let targets = [
-            ("Light option", center(tree.bounds(light)?), Hand),
-            ("Dark option", center(tree.bounds(dark)?), Hand),
+            ("Light option", center(window.tree().bounds(light)?), Hand),
+            ("Dark option", center(window.tree().bounds(dark)?), Hand),
             ("Checkbox mark", mark, Hand),
             ("Checkbox label", label, Hand),
             ("Checkbox leading padding", leading_padding, Hand),
             ("Checkbox trailing padding", trailing_padding, Hand),
             (
                 "Disabled Finish button",
-                center(tree.bounds(finish)?),
+                center(window.tree().bounds(finish)?),
                 NotAllowed,
             ),
-            ("Sample record", center(tree.bounds(record)?), Default),
-            ("Reset button", center(tree.bounds(reset)?), Hand),
+            (
+                "Sample record",
+                center(window.tree().bounds(record)?),
+                Default,
+            ),
+            ("Reset button", center(window.tree().bounds(reset)?), Hand),
         ];
         fixture = Some((
             targets,
-            center(tree.bounds(editor)?),
+            center(window.tree().bounds(editor)?),
             editor_host,
-            tree.command_sender(),
+            window.tree().command_sender(),
             endpoint.waker(),
         ));
-        Ok((Box::new(gallery), Box::new(NoOutput)))
+        Ok((Box::new(window), Box::new(NoOutput)))
     })?;
     let (targets, editor, editor_host, commands, waker) =
         fixture.ok_or("Missing cursor fixture")?;

@@ -447,18 +447,10 @@ dependencies = [
 name = "desktop-workbench"
 version = "0.0.0"
 dependencies = [
+ "oxiview",
  "oxiview-app",
- "oxiview-base",
- "oxiview-core",
- "oxiview-platform",
- "oxiview-platform-headless",
  "oxiview-platform-macos",
- "oxiview-render-cpu",
- "oxiview-scene",
- "oxiview-style",
  "oxiview-testing",
- "oxiview-widgets",
- "oxiview-window",
  "png",
 ]
 
@@ -1380,7 +1372,6 @@ dependencies = [
  "oxiview-macros",
  "oxiview-platform",
  "oxiview-platform-headless",
- "oxiview-platform-macos",
  "oxiview-reactive",
  "oxiview-render-cpu",
  "oxiview-scene",
@@ -1697,6 +1688,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "oxiview"
+version = "0.0.0"
+dependencies = [
+ "oxiview-app",
+ "oxiview-base",
+ "oxiview-core",
+ "oxiview-layout",
+ "oxiview-macros",
+ "oxiview-platform",
+ "oxiview-reactive",
+ "oxiview-scene",
+ "oxiview-style",
+ "oxiview-text",
+ "oxiview-widgets",
+ "oxiview-window",
 ]
 
 [[package]]
@@ -3494,16 +3503,8 @@ dependencies = [
 name = "widget-gallery"
 version = "0.0.0"
 dependencies = [
- "oxiview-app",
- "oxiview-base",
- "oxiview-core",
- "oxiview-platform",
- "oxiview-platform-headless",
+ "oxiview",
  "oxiview-platform-macos",
- "oxiview-render-cpu",
- "oxiview-style",
- "oxiview-widgets",
- "oxiview-window",
  "png",
 ]
 

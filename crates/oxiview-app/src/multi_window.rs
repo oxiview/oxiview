@@ -1,10 +1,12 @@
+use crate::host::{self, WindowHost};
 use crate::{AppRunOptions, CpuPresenter, Error, HeadlessOutput};
+use oxiview_core::{UiTree, View};
 use oxiview_platform::{
     Capabilities, EventLoopContext, EventLoopDispatcher, Platform, WindowAttributes,
     WindowEndpoint, WindowId, WindowWaker,
 };
 use oxiview_platform_headless::HeadlessPlatform;
-use oxiview_window::{Application, Presenter, WindowTask, WindowTurn};
+use oxiview_window::{Application, Error as WindowError, Presenter, WindowTask, WindowTurn};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -83,6 +85,74 @@ impl AppWindow {
     pub fn with_display_sync(mut self) -> Self {
         self.display_sync = true;
         self
+    }
+    /// Mounts a declarative view on a dedicated window thread.
+    pub fn view(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> View + Send + 'static,
+    ) -> Self {
+        Self::try_view(config, move |context, tree| Ok(build(context, tree)))
+    }
+    /// Mounts a fallible declarative view on a dedicated window thread.
+    pub fn try_view(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, WindowError> + Send + 'static,
+    ) -> Self {
+        let logical_size = config.logical_size;
+        Self::try_new(config, move |context| {
+            host::mount_view(logical_size, |tree| build(context, tree))
+        })
+    }
+    /// Mounts a declarative view on the shared window thread.
+    pub fn shared_view(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> View + Send + 'static,
+    ) -> Self {
+        Self::try_shared_view(config, move |context, tree| Ok(build(context, tree)))
+    }
+    /// Mounts a fallible declarative view on the shared window thread.
+    pub fn try_shared_view(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, WindowError> + Send + 'static,
+    ) -> Self {
+        let logical_size = config.logical_size;
+        Self::try_shared(config, move |context| {
+            host::mount_view(logical_size, |tree| build(context, tree))
+        })
+    }
+    /// Builds a [`WindowHost`] on a dedicated window thread.
+    pub fn hosted<H: WindowHost + 'static>(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> H + Send + 'static,
+    ) -> Self {
+        Self::try_hosted(config, move |context, tree| Ok(build(context, tree)))
+    }
+    /// Builds a fallible [`WindowHost`] on a dedicated window thread.
+    pub fn try_hosted<H: WindowHost + 'static>(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, WindowError> + Send + 'static,
+    ) -> Self {
+        let logical_size = config.logical_size;
+        Self::try_new(config, move |context| {
+            host::mount_host(logical_size, |tree| build(context, tree))
+        })
+    }
+    /// Builds a [`WindowHost`] on the shared window thread.
+    pub fn shared_hosted<H: WindowHost + 'static>(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> H + Send + 'static,
+    ) -> Self {
+        Self::try_shared_hosted(config, move |context, tree| Ok(build(context, tree)))
+    }
+    /// Builds a fallible [`WindowHost`] on the shared window thread.
+    pub fn try_shared_hosted<H: WindowHost + 'static>(
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, WindowError> + Send + 'static,
+    ) -> Self {
+        let logical_size = config.logical_size;
+        Self::try_shared(config, move |context| {
+            host::mount_host(logical_size, |tree| build(context, tree))
+        })
     }
 }
 
@@ -243,6 +313,45 @@ impl AppContext {
             factory: Box::new(move |context| ticket.take()?(context)),
             shared: true,
             display_sync: false,
+        })
+    }
+
+    /// Queues a declarative peer on this shared window thread.
+    pub fn open_shared_view(
+        &self,
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> View + 'static,
+    ) -> Result<WindowOpen, AppError> {
+        self.try_open_shared_view(config, move |context, tree| Ok(build(context, tree)))
+    }
+    /// Queues a fallible declarative peer on this shared window thread.
+    pub fn try_open_shared_view(
+        &self,
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, WindowError> + 'static,
+    ) -> Result<WindowOpen, AppError> {
+        let logical_size = config.logical_size;
+        self.try_open_shared_window(config, move |context| {
+            host::mount_view(logical_size, |tree| build(context, tree))
+        })
+    }
+    /// Queues a hosted peer on this shared window thread.
+    pub fn open_shared_hosted<H: WindowHost + 'static>(
+        &self,
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> H + 'static,
+    ) -> Result<WindowOpen, AppError> {
+        self.try_open_shared_hosted(config, move |context, tree| Ok(build(context, tree)))
+    }
+    /// Queues a fallible hosted peer on this shared window thread.
+    pub fn try_open_shared_hosted<H: WindowHost + 'static>(
+        &self,
+        config: AppConfig,
+        build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, WindowError> + 'static,
+    ) -> Result<WindowOpen, AppError> {
+        let logical_size = config.logical_size;
+        self.try_open_shared_window(config, move |context| {
+            host::mount_host(logical_size, |tree| build(context, tree))
         })
     }
 }

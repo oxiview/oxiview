@@ -301,6 +301,8 @@ impl UiTree {
                 paint_cache: None,
                 paint_dirty: true,
                 frame_clock: frame_clock::FrameClock::default(),
+                text_system: std::cell::OnceCell::new(),
+                mounting_text_system: None,
             },
             spatial: spatial::SpatialState {
                 engine: IncrementalTaffyLayout::default(),

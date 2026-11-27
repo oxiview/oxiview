@@ -93,11 +93,11 @@ fn native(state: &EditorWindowState, sequence: u64, edit: TextInputEdit) -> Text
 fn preedit_owns_enter_and_escape_before_window_shortcuts() {
     use crate::{Action, KeyBinding, KeyChord, Keymap};
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     let editor = Editable::new("", EditMode::SingleLine);
     let root = tree.root();
     let field = tree
-        .mount(root, editable_text(fonts, editor.clone(), style))
+        .mount(root, editable_text(editor.clone(), style))
         .unwrap();
     let invoked = Rc::new(Cell::new(0));
     let keys = [
@@ -177,20 +177,19 @@ fn preedit_owns_enter_and_escape_before_window_shortcuts() {
 #[test]
 fn retained_pointer_focus_cancels_outgoing_preedit_after_ordered_commits() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     let source = Editable::new("old heading العربية", EditMode::MultiLine);
     let find = Editable::new("", EditMode::SingleLine);
     let source_id = tree
         .mount(
             tree.root(),
-            editable_text(fonts.clone(), source.clone(), style.clone())
-                .style(field(24.0, 40.0, 132.0, 80.0)),
+            editable_text(source.clone(), style.clone()).style(field(24.0, 40.0, 132.0, 80.0)),
         )
         .unwrap();
     let find_id = tree
         .mount(
             tree.root(),
-            editable_text(fonts, find.clone(), style).style(field(24.0, 138.0, 220.0, 32.0)),
+            editable_text(find.clone(), style).style(field(24.0, 138.0, 220.0, 32.0)),
         )
         .unwrap();
 
@@ -273,20 +272,19 @@ fn retained_pointer_focus_cancels_outgoing_preedit_after_ordered_commits() {
 #[test]
 fn a_busy_incoming_model_preserves_the_outgoing_session_and_mark() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     let source = Editable::new("write here", EditMode::MultiLine);
     let search = Editable::new("", EditMode::SingleLine);
     let source_id = tree
         .mount(
             tree.root(),
-            editable_text(fonts.clone(), source, style.clone())
-                .style(field(12.0, 12.0, 132.0, 80.0)),
+            editable_text(source, style.clone()).style(field(12.0, 12.0, 132.0, 80.0)),
         )
         .unwrap();
     let search_id = tree
         .mount(
             tree.root(),
-            editable_text(fonts, search.clone(), style).style(field(12.0, 102.0, 132.0, 28.0)),
+            editable_text(search.clone(), style).style(field(12.0, 102.0, 132.0, 28.0)),
         )
         .unwrap();
     tree.focus(source_id).unwrap();
@@ -319,7 +317,7 @@ fn a_busy_incoming_model_preserves_the_outgoing_session_and_mark() {
 #[test]
 fn primary_drag_crosses_wrapped_lines_and_shift_extends_the_same_anchor() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     let control = Editable::new(
         "first line mixed العربية here, then another line follows",
         EditMode::MultiLine,
@@ -327,7 +325,7 @@ fn primary_drag_crosses_wrapped_lines_and_shift_extends_the_same_anchor() {
     let id = tree
         .mount(
             tree.root(),
-            editable_text(fonts, control.clone(), style).style(field(28.0, 40.0, 126.0, 100.0)),
+            editable_text(control.clone(), style).style(field(28.0, 40.0, 126.0, 100.0)),
         )
         .unwrap();
     let from = Point::new(35.0, 50.0);
@@ -389,7 +387,7 @@ fn primary_drag_crosses_wrapped_lines_and_shift_extends_the_same_anchor() {
 #[test]
 fn vertical_actions_preserve_the_column_and_multiline_enter_preserves_the_line_ending() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     let control = Editable::new(
         "remember the column\r\nx\r\nremember the column",
         EditMode::MultiLine,
@@ -397,7 +395,7 @@ fn vertical_actions_preserve_the_column_and_multiline_enter_preserves_the_line_e
     let id = tree
         .mount(
             tree.root(),
-            editable_text(fonts, control.clone(), style).style(field(24.0, 36.0, 268.0, 104.0)),
+            editable_text(control.clone(), style).style(field(24.0, 36.0, 268.0, 104.0)),
         )
         .unwrap();
     let model = control.editor();
@@ -429,14 +427,13 @@ fn vertical_actions_preserve_the_column_and_multiline_enter_preserves_the_line_e
 #[test]
 fn retained_paint_and_window_queries_share_the_clipped_viewport_and_caret() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(Rc::clone(&fonts)).unwrap();
     let source = std::iter::repeat_n("more text for the source pane\n", 12).collect::<String>();
     let control = Editable::new(&source, EditMode::MultiLine);
     let id = tree
         .mount(
             tree.root(),
-            editable_text(fonts.clone(), control.clone(), style.clone())
-                .style(field(24.0, 34.0, 192.0, 70.0)),
+            editable_text(control.clone(), style.clone()).style(field(24.0, 34.0, 192.0, 70.0)),
         )
         .unwrap();
     tree.focus(id).unwrap();
@@ -542,7 +539,7 @@ fn retained_paint_and_window_queries_share_the_clipped_viewport_and_caret() {
 #[test]
 fn linear_editor_recolors_existing_glyphs_selection_and_caret_with_live_preedit() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     tree.set_theme_fallback(
         Theme::from_linear_toml("version = 1\n[rules.text-field]\ntext_color = '@text_primary'")
             .unwrap(),
@@ -557,7 +554,7 @@ fn linear_editor_recolors_existing_glyphs_selection_and_caret_with_live_preedit(
     let id = tree
         .mount(
             tree.root(),
-            editable_text(fonts, control, style)
+            editable_text(control, style)
                 .theme_type("text-field")
                 .style(field(24.0, 34.0, 192.0, 36.0)),
         )
@@ -638,7 +635,7 @@ fn walk(painted: &oxiview_window::PaintedScene) -> Vec<oxiview_scene::NodeId> {
 #[test]
 fn focused_editor_queries_and_pointer_selection_follow_nested_scroll_translations() {
     let (fonts, style) = fixture();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fonts).unwrap();
     let outer = tree
         .append(tree.root(), field(10.0, 10.0, 180.0, 85.0))
         .unwrap();
@@ -647,7 +644,7 @@ fn focused_editor_queries_and_pointer_selection_follow_nested_scroll_translation
     let editor = tree
         .mount(
             inner,
-            editable_text(fonts, control.clone(), style).style(field(10.0, 16.0, 155.0, 40.0)),
+            editable_text(control.clone(), style).style(field(10.0, 16.0, 155.0, 40.0)),
         )
         .unwrap();
     tree.set_scroll_content_extent(outer, Size::new(240.0, 180.0))
@@ -716,4 +713,17 @@ fn focused_editor_queries_and_pointer_selection_follow_nested_scroll_translation
     let index = committed.character_index_at_point(point);
     click(&mut tree, point);
     assert_eq!(control.editor().borrow().selection().active.offset, index);
+}
+
+#[test]
+fn with_text_system_supplies_the_mounted_editor_font_system() {
+    let (fonts, style) = fixture();
+    let mut tree = UiTree::with_text_system(Rc::clone(&fonts)).unwrap();
+    let control = Editable::new("stored", EditMode::SingleLine);
+    let id = tree
+        .mount(tree.root(), editable_text(control, style))
+        .unwrap();
+    let editor = tree.interaction.editors.get(id.slot).unwrap();
+    assert!(Rc::ptr_eq(&editor.system, &fonts));
+    assert!(Rc::ptr_eq(&tree.text_system(), &fonts));
 }

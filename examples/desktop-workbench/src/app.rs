@@ -1,15 +1,16 @@
 //! Each project owns its state, UI tree and desktop request identities.
 
 use crate::{preview::Preview, replay, view::WorkbenchView};
-use oxiview_app::{AppConfig, AppContext, AppWindow};
-use oxiview_base::{Point, Size};
-use oxiview_platform::{
-    ClipboardContents, DesktopCapabilities, DesktopCommand, DesktopEvent, DesktopRequest,
-    DesktopResponse, DropAcceptance, DropPayload, Menu, MenuItem, MenuItemId, OpenPanelKind,
-    PhysicalSize, PlatformCommand, RequestId, SystemPreferences, TitleBarStyle, WindowChrome,
-    WindowEvent, WindowMaterial, WindowWaker,
+use oxiview::{
+    AppConfig, AppContext, AppWindow, HostTurn, Point, Size, UiTree, WindowHost,
+    desktop::{
+        ClipboardContents, DesktopCapabilities, DesktopCommand, DesktopEvent, DesktopRequest,
+        DesktopResponse, DropAcceptance, DropPayload, Menu, MenuItem, MenuItemId, OpenPanelKind,
+        PlatformCommand, RequestId, SystemPreferences, TitleBarStyle, WindowChrome, WindowEvent,
+        WindowMaterial,
+    },
+    window::{Error, FrameSubmission},
 };
-use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::{
     collections::{HashMap, VecDeque},
     fmt,
@@ -76,17 +77,29 @@ impl Workspace {
             .collect()
     }
 
-    fn window(&self, project: Project) -> AppWindow {
-        let config = AppConfig {
+    fn config(&self, project: Project) -> AppConfig {
+        AppConfig {
             title: format!("{} — Desktop Workbench", project.name()),
             logical_size: project.window_size(),
             resize_timeout: Duration::from_millis(250),
-        };
-        let workspace = self.clone();
-        let factory = move |context| Workbench::new(context, workspace, project);
+        }
+    }
+
+    fn window(&self, project: Project) -> AppWindow {
+        let config = self.config(project);
         match self.mode {
-            ThreadMode::Dedicated => AppWindow::try_new(config, factory),
-            ThreadMode::Shared => AppWindow::try_shared(config, factory),
+            ThreadMode::Dedicated => {
+                let workspace = self.clone();
+                AppWindow::try_hosted(config, move |context, tree| {
+                    Workbench::new(context, tree, workspace, project)
+                })
+            }
+            ThreadMode::Shared => {
+                let workspace = self.clone();
+                AppWindow::try_shared_hosted(config, move |context, tree| {
+                    Workbench::new(context, tree, workspace, project)
+                })
+            }
         }
     }
 
@@ -97,7 +110,18 @@ impl Workspace {
                 number.checked_add(1)
             })
             .map_err(|_| "Project numbers exhausted")?;
-        context.open_window(self.window(Project(number)))?;
+        let project = Project(number);
+        match self.mode {
+            ThreadMode::Dedicated => {
+                context.open_window(self.window(project))?;
+            }
+            ThreadMode::Shared => {
+                let workspace = self.clone();
+                context.try_open_shared_hosted(self.config(project), move |context, tree| {
+                    Workbench::new(context, tree, workspace, project)
+                })?;
+            }
+        }
         Ok(())
     }
 }
@@ -299,11 +323,16 @@ struct Workbench {
 }
 
 impl Workbench {
-    fn new(context: AppContext, workspace: Workspace, project: Project) -> Result<Self, Error> {
+    fn new(
+        context: AppContext,
+        tree: &mut UiTree,
+        workspace: Workspace,
+        project: Project,
+    ) -> Result<Self, Error> {
         let desktop = context.capabilities().desktop;
         let state = ProjectState::new(project)?;
         let actions = Actions::default();
-        let ui = WorkbenchView::new(&state, &actions)?;
+        let ui = WorkbenchView::mount(tree, &state, &actions)?;
         let replay = workspace
             .replay
             .as_ref()
@@ -600,40 +629,36 @@ fn file_word(count: usize) -> &'static str {
     if count == 1 { "file" } else { "files" }
 }
 
-impl Application for Workbench {
-    fn initialize_preferences(&mut self, preferences: SystemPreferences) -> Result<(), Error> {
-        self.ui.initialize_preferences(preferences)
+impl WindowHost for Workbench {
+    fn preferences_changed(
+        &mut self,
+        tree: &mut UiTree,
+        _viewport: Size,
+        _preferences: SystemPreferences,
+    ) -> Result<(), Error> {
+        self.ui.apply_chrome(tree)?;
+        Ok(())
     }
 
     fn event(
         &mut self,
         event: &WindowEvent,
-        scheduler: &mut Scheduler,
-        _waker: &WindowWaker,
+        tree: &mut UiTree,
+        turn: &mut HostTurn<'_>,
     ) -> Result<(), Error> {
-        if matches!(event, WindowEvent::Destroyed) {
-            let canceled = self.pending.len();
-            self.pending.clear();
-            self.commands.clear();
-            self.ui.dispatch(event)?;
-            if let Some(replay) = &self.replay {
-                replay.destroyed(canceled);
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(smoke) = &self.native_smoke {
-                smoke.destroyed();
-            }
-            return Ok(());
-        }
-        let mut changed = self.ui.dispatch(event)?;
+        let mut changed = turn.dispatch.changed;
         let mut update = false;
         if let WindowEvent::PointerMoved { timestamp, .. } = *event
             && let Some(file) = self.ui.take_dragged_file()
         {
             // The native drag owns the rest of the stroke and may consume mouse-up.
-            changed |= self
-                .ui
-                .dispatch(&WindowEvent::PointerInterrupted { timestamp })?;
+            changed |= tree
+                .dispatch(
+                    &WindowEvent::PointerInterrupted { timestamp },
+                    turn.viewport,
+                    |_, _, _| {},
+                )?
+                .changed;
             update |= self.begin_file_drag(file)?;
         }
         #[cfg(target_os = "macos")]
@@ -658,42 +683,50 @@ impl Application for Workbench {
             update |= self.perform(action)?;
         }
         if update {
-            self.ui.sync(&self.state)?;
+            self.ui.sync(tree, &self.state)?;
             changed = true;
         }
         if changed {
-            scheduler.invalidate();
+            turn.scheduler.invalidate();
         }
-        scheduler.set_ui_frame_demand(self.ui.tree.frame_demand());
         if matches!(event, WindowEvent::Wake)
             && let Some(replay) = &self.replay
         {
-            replay.snapshot(&self.state, self.pending.len(), &self.ui)?;
+            replay.snapshot(&self.state, self.pending.len(), &self.ui, tree)?;
         }
         Ok(())
     }
 
-    fn flush_platform(&mut self, commands: &mut Vec<PlatformCommand>) -> Result<(), Error> {
+    fn flush_platform(
+        &mut self,
+        _tree: &mut UiTree,
+        _viewport: Size,
+        commands: &mut Vec<PlatformCommand>,
+    ) -> Result<(), Error> {
         commands.append(&mut self.commands);
         Ok(())
     }
 
-    fn paint(
-        &mut self,
-        _timing: FrameTiming,
-        size: PhysicalSize,
-        scale_factor: f64,
-    ) -> Result<PaintedScene, Error> {
-        self.ui.paint(size, scale_factor)
-    }
-
-    fn frame_submitted(&mut self, frame: FrameSubmission) {
+    fn frame_submitted(&mut self, _tree: &UiTree, frame: FrameSubmission) {
         if let Some(replay) = &mut self.replay {
             replay.frame_submitted(frame);
         }
         #[cfg(target_os = "macos")]
         if let Some(smoke) = &mut self.native_smoke {
             smoke.frame_submitted(frame);
+        }
+    }
+
+    fn destroyed(&mut self, _tree: &mut UiTree) {
+        let canceled = self.pending.len();
+        self.pending.clear();
+        self.commands.clear();
+        if let Some(replay) = &self.replay {
+            replay.destroyed(canceled);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(smoke) = &self.native_smoke {
+            smoke.destroyed();
         }
     }
 }

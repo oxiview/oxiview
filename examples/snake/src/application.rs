@@ -23,12 +23,10 @@ use oxiview_style::{
     Style, Theme,
     linear::{LinearPalette, TypeRole},
 };
-use oxiview_text::TextSystem;
 use oxiview_window::{
     Application, FrameSubmission, FrameTiming, LatencyRecord, PaintedScene, Scheduler,
 };
 use std::{
-    cell::RefCell,
     rc::Rc,
     sync::{
         Arc,
@@ -595,7 +593,6 @@ impl SnakeApp {
             .run(|| signal(LinearPalette::light()))
             .map_err(app_error)?;
         let ui = Ui {
-            text: Rc::new(RefCell::new(TextSystem::new())),
             state,
             phase,
             difficulty,

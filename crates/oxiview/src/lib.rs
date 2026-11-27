@@ -1,0 +1,129 @@
+//! Public facade for native desktop applications built with `oxiview`.
+//!
+//! Top-level exports cover managed window runners, retained UI views, reactive
+//! signals, geometry primitives, and declarative view macros. Domain submodules
+//! organize styling, typography, input, widgets, desktop integration, low-level
+//! window turns, and deterministic headless testing without exposing concrete
+//! platform or GPU rendering adapters.
+
+pub use oxiview_app::{
+    AppConfig, AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
+    WindowOpen, WindowOpenError, run_app, run_app_with_options, run_hosted,
+    run_hosted_with_options, run_multi_window, run_multi_window_with_options, run_view,
+    run_view as run, run_view_with_options, run_view_with_options as run_with_options, ui_error,
+};
+pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
+pub use oxiview_core::{
+    NodeId, UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for, node,
+    rich_text, show, text,
+};
+pub use oxiview_macros::Props;
+pub use oxiview_platform::WindowAttributes;
+pub use oxiview_reactive::{
+    Memo, Owner, ReactiveError, Scope, Signal, batch, effect, memo, signal, spawn_local,
+};
+
+#[doc(hidden)]
+pub mod __macros {
+    pub use oxiview_macros::{oxi_module, oxi_view, view};
+}
+
+/// Lowers nested XML-like tags to ordinary `oxiview` view Builders.
+#[macro_export]
+macro_rules! view {
+    (crate = $($rest:tt)*) => {
+        $crate::__macros::view!(crate = $($rest)*)
+    };
+    ($($tt:tt)*) => {
+        $crate::__macros::view!(crate = $crate; $($tt)*)
+    };
+}
+
+/// Embeds a package-relative `.oxi` view fragment resolved against `oxiview`.
+#[macro_export]
+macro_rules! oxi_view {
+    (crate = $($rest:tt)*) => {
+        $crate::__macros::oxi_view!(crate = $($rest)*)
+    };
+    ($($tt:tt)*) => {
+        $crate::__macros::oxi_view!(crate = $crate; $($tt)*)
+    };
+}
+
+/// Precompiles a package-relative `.oxi` module resolved against `oxiview`.
+#[macro_export]
+macro_rules! oxi_module {
+    (crate = $($rest:tt)*) => {
+        $crate::__macros::oxi_module! { crate = $($rest)* }
+    };
+    ($($tt:tt)*) => {
+        $crate::__macros::oxi_module! { crate = $crate; $($tt)* }
+    };
+}
+
+/// Safe geometry and color primitives.
+pub mod base {
+    pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
+}
+
+/// Fine-grained reactive signals, memos, effects, scopes, and local tasks.
+pub mod reactive {
+    pub use oxiview_reactive::*;
+}
+
+/// Typed layout styles, Linear Precision palettes, themes, and motion curves.
+pub mod style {
+    pub use oxiview_style::*;
+}
+
+/// Paragraph styling, rich text spans, editing models, and font management.
+pub mod text {
+    pub use oxiview_core::linear_text_style;
+    pub use oxiview_text::*;
+}
+
+/// Layout constraints, custom intrinsic measurement, and virtual extent indices.
+pub mod layout {
+    pub use oxiview_core::NodeMeasure;
+    pub use oxiview_layout::*;
+}
+
+/// Focus, keyboard shortcuts, Actions, text editing bridges, and UI diagnostics.
+pub mod input {
+    pub use oxiview_core::{
+        Action, ActionEvent, ActionSource, Editable, EditorInputError, EditorWindowState,
+        FocusEvent, FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord,
+        Keymap, KeymapError, NodeSemantics, PointerEventKind, PreferenceSignals,
+        ReducedMotionPolicy, ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender,
+        UiDiagnostics, UiDispatchResult, UiPointerEvent,
+    };
+}
+
+/// Official Linear Precision controls and virtual collections.
+pub mod widgets {
+    pub use oxiview_widgets::*;
+}
+
+/// Platform-neutral window events, menus, file panels, clipboard, and theme watching.
+pub mod desktop {
+    pub use oxiview_app::{FileWatch, ThemeFile, ThemeReloadError};
+    pub use oxiview_platform::*;
+}
+
+/// Low-level window scheduling, turn execution, and retained Scene primitives.
+pub mod window {
+    pub use oxiview_scene::{
+        Brush, Clip, EncodedNode, EncodedScene, FillRule, NodeId as SceneNodeId, NodeKind,
+        PixelSize, Primitive, RgbaImage, Scene,
+    };
+    pub use oxiview_window::*;
+}
+
+/// Deterministic headless event loop and CPU scene rasterization for tests.
+pub mod headless {
+    pub use oxiview_app::{
+        HeadlessControl, HeadlessOutput, HeadlessPlatform, Output, PixelSize, RgbaImage,
+        render_headless_scene, run_headless, run_headless_multi_window,
+        run_headless_multi_window_with_options, run_headless_with_options,
+    };
+}

@@ -43,14 +43,11 @@ fn linear_family_stacks_shape_mixed_text_and_retained_headings_use_tracking() {
     let source = "Workspace";
     let style = linear_text_style(TypeRole::HeadlineLg, color);
     let untracked = fonts.layout(source, &style, None).unwrap().size();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).unwrap();
     let mut heading_style = Style::default();
     heading_style.layout.align_self = Some(oxiview_style::Alignment::Start);
     let heading = tree
-        .mount(
-            tree.root(),
-            text(Rc::new(RefCell::new(fonts)), source, style).style(heading_style),
-        )
+        .mount(tree.root(), text(source, style).style(heading_style))
         .unwrap();
     tree.layout(viewport()).unwrap();
     let tracked = tree.text_size(heading).unwrap();
@@ -75,13 +72,11 @@ fn reactive_text_reuses_node_identity_and_rasterizes_at_actual_scale() {
         family: Some("Noto Sans".into()),
         ..TextStyle::default()
     };
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(Rc::clone(&system)).unwrap();
     let id = tree
         .mount(
             tree.root(),
-            text(Rc::clone(&system), "", font)
-                .style(style)
-                .bind_text(move || source.get()),
+            text("", font).style(style).bind_text(move || source.get()),
         )
         .unwrap();
     let first = tree.paint(viewport(), 1.0).unwrap();
@@ -118,6 +113,7 @@ fn reactive_text_reuses_node_identity_and_rasterizes_at_actual_scale() {
     assert_eq!(after.resolved_styles, before.resolved_styles);
     assert!(image_pixels(&tree.paint(viewport(), 1.5).unwrap()) > 0);
     tree.remove(id).unwrap();
+    tree.set_text_system(Rc::new(RefCell::new(TextSystem::without_system_fonts())));
     source.set("Detached".into()).unwrap();
     assert!(
         tree.flush_updates(viewport(), |_, _, _| {})
@@ -135,11 +131,8 @@ fn reactive_text_reuses_node_identity_and_rasterizes_at_actual_scale() {
 fn unavailable_font_fails_mount_without_leaving_a_partial_subtree() {
     let mut tree = UiTree::new().unwrap();
     let existing = tree.mount(tree.root(), node()).unwrap();
-    let fonts = Rc::new(RefCell::new(TextSystem::without_system_fonts()));
-    let result = tree.mount(
-        tree.root(),
-        text(fonts, "No installed font", TextStyle::default()),
-    );
+    tree.set_text_system(Rc::new(RefCell::new(TextSystem::without_system_fonts())));
+    let result = tree.mount(tree.root(), text("No installed font", TextStyle::default()));
     assert!(result.is_err());
     assert_eq!(tree.children(tree.root()).unwrap(), &[existing]);
     tree.paint(viewport(), 1.0).unwrap();
@@ -155,14 +148,13 @@ fn hiding_and_updating_text_in_one_batch_cancels_disposed_bindings() {
         .register_font(include_bytes!("../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec())
         .unwrap();
     let system = Rc::new(RefCell::new(fonts));
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(system).unwrap();
     let before = oxiview_reactive::runtime_stats().unwrap();
     let container = tree
         .mount(
             tree.root(),
             show(visible, move || {
                 Ok(text(
-                    Rc::clone(&system),
                     "",
                     TextStyle {
                         family: Some("Noto Sans".into()),
@@ -272,12 +264,12 @@ fn fractional_world_origins_select_glyph_phase_without_double_translation() {
             label_style.layout.padding.left = Length::Points(1.125);
             label_style.layout.padding.right = Length::Points(1.75);
             label_style.layout.padding.top = Length::Points(2.375);
-            let mut tree = UiTree::new().unwrap();
+            let mut tree = UiTree::with_text_system(Rc::clone(&system)).unwrap();
             let parent = tree.append(tree.root(), parent_style.clone()).unwrap();
             let label = tree
                 .mount(
                     parent,
-                    text(Rc::clone(&system), "Phase", font.clone()).style(label_style.clone()),
+                    text("Phase", font.clone()).style(label_style.clone()),
                 )
                 .unwrap();
             let first = device_glyphs(&tree.paint(viewport(), scale).unwrap());
@@ -352,17 +344,16 @@ fn tree_switches_glyphs_at_final_display_size_without_moving_the_baseline() {
         )
         .unwrap();
     let system = Rc::new(RefCell::new(fonts));
+    let mut tree = UiTree::with_text_system(system).unwrap();
     let mut style = Style::default();
     style.layout.position = Position::Absolute;
     style.layout.inset.left = Length::Points(11.5);
     style.layout.inset.top = Length::Points(9.25);
     style.layout.padding.left = Length::Points(3.0);
-    let mut tree = UiTree::new().unwrap();
     let id = tree
         .mount(
             tree.root(),
             text(
-                Rc::clone(&system),
                 "O",
                 TextStyle {
                     font_size: 20.0,
@@ -448,20 +439,17 @@ fn rich_reactive_updates_invalidate_baseline_and_paint_and_skip_equal_values() {
     let plain = RichText::plain("Café");
     let source = scope.run(|| signal(plain.clone())).unwrap();
     let system = fixture_system();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(Rc::clone(&system)).unwrap();
     let mut root = tree.style(tree.root()).unwrap().clone();
     root.layout.align_items = Alignment::Baseline;
     tree.set_style(tree.root(), root).unwrap();
     let rich = tree
         .mount(
             tree.root(),
-            rich_text(Rc::clone(&system), plain.clone(), font(16.0))
-                .bind_rich_text(move || source.get()),
+            rich_text(plain.clone(), font(16.0)).bind_rich_text(move || source.get()),
         )
         .unwrap();
-    let other = tree
-        .mount(tree.root(), text(Rc::clone(&system), "Label", font(16.0)))
-        .unwrap();
+    let other = tree.mount(tree.root(), text("Label", font(16.0))).unwrap();
     tree.paint(viewport(), 1.0).unwrap();
     let initial_bounds = tree.bounds(rich).unwrap();
     let initial_peer_y = tree.bounds(other).unwrap().origin().y();
@@ -536,13 +524,13 @@ fn rich_reactive_updates_invalidate_baseline_and_paint_and_skip_equal_values() {
 fn rich_spacing_and_line_height_updates_invalidate_measurement_on_the_same_node() {
     use oxiview_core::{RichText, TextSpan, TextSpanStyle, rich_text};
 
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(fixture_system()).unwrap();
     let mut box_style = Style::default();
     box_style.layout.position = Position::Absolute;
     let id = tree
         .mount(
             tree.root(),
-            rich_text(fixture_system(), RichText::plain("A A A"), font(20.0)).style(box_style),
+            rich_text(RichText::plain("A A A"), font(20.0)).style(box_style),
         )
         .unwrap();
     tree.layout(viewport()).unwrap();
@@ -604,7 +592,7 @@ fn flex_and_grid_align_first_line_baselines_with_per_item_overrides() {
     .unwrap();
     for display in [Display::Flex, Display::Grid] {
         for per_item in [false, true] {
-            let mut tree = UiTree::new().unwrap();
+            let mut tree = UiTree::with_text_system(Rc::clone(&system)).unwrap();
             let root = tree.root();
             let mut container = tree.style(root).unwrap().clone();
             container.layout.display = display;
@@ -634,23 +622,17 @@ fn flex_and_grid_align_first_line_baselines_with_per_item_overrides() {
             let mut start_box = Style::default();
             start_box.layout.align_self = Some(Alignment::Start);
             let small = tree
-                .mount(
-                    root,
-                    text(Rc::clone(&system), "sm", font(12.0)).style(small_box),
-                )
+                .mount(root, text("sm", font(12.0)).style(small_box))
                 .unwrap();
             let rich = tree
                 .mount(
                     root,
-                    rich_text(Rc::clone(&system), multiline.clone(), font(14.0)).style(rich_box),
+                    rich_text(multiline.clone(), font(14.0)).style(rich_box),
                 )
                 .unwrap();
             let empty = tree.mount(root, node().style(empty_box)).unwrap();
             let start = tree
-                .mount(
-                    root,
-                    text(Rc::clone(&system), "start", font(13.0)).style(start_box),
-                )
+                .mount(root, text("start", font(13.0)).style(start_box))
                 .unwrap();
 
             let small_top = if display == Display::Grid {
@@ -708,6 +690,7 @@ fn grid_uses_resolved_track_width_for_rich_first_line_and_propagates_nested_base
     use oxiview_style::{Alignment, Display, TrackSize};
 
     let system = fixture_system();
+    let mut tree = UiTree::with_text_system(Rc::clone(&system)).unwrap();
     let content = RichText::new(
         "a WIDE\nline three",
         vec![TextSpan {
@@ -719,7 +702,6 @@ fn grid_uses_resolved_track_width_for_rich_first_line_and_propagates_nested_base
         }],
     )
     .unwrap();
-    let mut tree = UiTree::new().unwrap();
     let root = tree.root();
     let mut host = tree.style(root).unwrap().clone();
     host.layout.align_items = Alignment::Start;
@@ -735,14 +717,9 @@ fn grid_uses_resolved_track_width_for_rich_first_line_and_propagates_nested_base
     nested_box.layout.padding.top = Length::Points(3.0);
     let nested = tree.mount(grid_id, node().style(nested_box)).unwrap();
     let rich = tree
-        .mount(
-            nested,
-            rich_text(Rc::clone(&system), content.clone(), font(14.0)),
-        )
+        .mount(nested, rich_text(content.clone(), font(14.0)))
         .unwrap();
-    let small = tree
-        .mount(grid_id, text(Rc::clone(&system), "peer", font(22.0)))
-        .unwrap();
+    let small = tree.mount(grid_id, text("peer", font(22.0))).unwrap();
 
     let mut baselines = Vec::new();
     for track in [155.0, 90.0, 155.0] {

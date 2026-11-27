@@ -16,9 +16,7 @@ use crate::{
     app::{Intent, Intents, Mode},
     model::Severity,
 };
-use oxiview_core::{
-    FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextStyle, TextSystem, View, node,
-};
+use oxiview_core::{FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextStyle, View, node};
 use oxiview_platform::PointerButton;
 use oxiview_style::{
     Alignment, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length, Overflow,
@@ -29,10 +27,7 @@ use oxiview_widgets::controls::{
     Button, Scrollbar, ScrollbarAxis, Segmented, TextField, Toggle, ToggleKind,
 };
 use oxiview_window::Error;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) const LIST_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
 pub(crate) const TABLE_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
@@ -58,7 +53,6 @@ impl Slot {
 
 #[derive(Clone)]
 pub(crate) struct Ui {
-    pub(crate) text: Rc<RefCell<TextSystem>>,
     pub(crate) open: Button,
     pub(crate) copy: Button,
     pub(crate) severity: [Toggle; 5],
@@ -91,9 +85,8 @@ pub(crate) struct Inputs {
 }
 
 impl Ui {
-    pub(crate) fn new(text: TextSystem, intents: Intents) -> Self {
+    pub(crate) fn new(intents: Intents) -> Self {
         Self {
-            text: Rc::new(RefCell::new(text)),
             open: Button::default(),
             copy: Button::default(),
             severity: Default::default(),
@@ -122,7 +115,6 @@ impl Ui {
     pub(crate) fn inputs(&self) -> Result<Inputs, Error> {
         let queue = self.intents.clone();
         let mode = self.mode.view(
-            self.text.clone(),
             "Record presentation",
             ["List", "Table"],
             typeface(TypeRole::LabelLg),
@@ -219,25 +211,20 @@ fn shell_patch() -> StylePatch {
 
 fn toolbar(ui: &Ui) -> View {
     let queue = ui.intents.clone();
-    let open = ui.open.primary_view(
-        ui.text.clone(),
-        "Open…",
-        typeface(TypeRole::LabelLg),
-        move || queue.push(Intent::Open),
-    );
+    let open = ui
+        .open
+        .primary_view("Open…", typeface(TypeRole::LabelLg), move || {
+            queue.push(Intent::Open)
+        });
     let queue = ui.intents.clone();
     let copy = ui
         .copy
-        .view(
-            ui.text.clone(),
-            "Copy",
-            typeface(TypeRole::LabelLg),
-            move || queue.push(Intent::Copy),
-        )
+        .view("Copy", typeface(TypeRole::LabelLg), move || {
+            queue.push(Intent::Copy)
+        })
         .disabled(true);
     surface(bar(56.), BASE)
         .child(label(
-            ui,
             "Log Viewer",
             typeface(TypeRole::HeadlineLg),
             LayoutStyle {
@@ -262,18 +249,13 @@ fn toolbar(ui: &Ui) -> View {
             },
             LINE,
         ))
-        .child(caption(ui, "Search", Length::Auto, MUTED))
-        .child(ui.search.view(
-            ui.text.clone(),
-            "Search records",
-            typeface(TypeRole::BodyMd),
-        ))
+        .child(caption("Search", Length::Auto, MUTED))
+        .child(ui.search.view("Search records", typeface(TypeRole::BodyMd)))
 }
 
 fn filters(ui: &Ui, mode: View) -> View {
     let queue = ui.intents.clone();
     let follow = ui.follow.view(
-        ui.text.clone(),
         "Follow",
         typeface(TypeRole::LabelLg),
         ToggleKind::Switch,
@@ -287,7 +269,7 @@ fn filters(ui: &Ui, mode: View) -> View {
     filter_bar.layout.flex_wrap = FlexWrap::Wrap;
     filter_bar.layout.row_gap = px(5.);
     surface(filter_bar, BASE)
-        .child(caption(ui, "Level", px(40.), MUTED))
+        .child(caption("Level", px(40.), MUTED))
         .children(
             Severity::ALL
                 .into_iter()
@@ -295,7 +277,6 @@ fn filters(ui: &Ui, mode: View) -> View {
                 .map(|(index, severity)| {
                     let queue = ui.intents.clone();
                     ui.severity[index].view(
-                        ui.text.clone(),
                         severity.label(),
                         typeface(TypeRole::LabelLg),
                         ToggleKind::Checkbox,
@@ -364,12 +345,11 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
         },
         BASE,
     )
-    .child(caption(ui, "Record", px(68.), MUTED))
-    .child(caption(ui, "Time", px(80.), MUTED))
-    .child(caption(ui, "Level", px(48.), MUTED))
-    .child(caption(ui, "Message", Length::Auto, MUTED));
+    .child(caption("Record", px(68.), MUTED))
+    .child(caption("Time", px(80.), MUTED))
+    .child(caption("Level", px(48.), MUTED))
+    .child(caption("Message", Length::Auto, MUTED));
     let empty = ui.empty.mount(label(
-        ui,
         "No records match the current filters.",
         typeface(TypeRole::LabelLg),
         LayoutStyle {
@@ -476,7 +456,6 @@ fn vertical_rail(track: View) -> View {
 
 fn detail(ui: &Ui) -> View {
     let body = label(
-        ui,
         "Select a record to inspect its complete contents.",
         detail_typeface(),
         LayoutStyle {
@@ -500,8 +479,8 @@ fn detail(ui: &Ui) -> View {
         .child(rule())
         .child(
             surface(bar(32.), BASE)
-                .child(caption(ui, "Record detail", px(104.), MUTED))
-                .child(ui.detail_label.mount(caption(ui, "", Length::Auto, MUTED))),
+                .child(caption("Record detail", px(104.), MUTED))
+                .child(ui.detail_label.mount(caption("", Length::Auto, MUTED))),
         )
         .child(
             ui.detail.mount(
@@ -532,12 +511,11 @@ pub(crate) fn detail_typeface() -> TextStyle {
 
 fn footer(ui: &Ui) -> View {
     let queue = ui.intents.clone();
-    let resume = ui.resume.view(
-        ui.text.clone(),
-        "Resume follow",
-        typeface(TypeRole::LabelLg),
-        move || queue.push(Intent::Follow(true)),
-    );
+    let resume = ui
+        .resume
+        .view("Resume follow", typeface(TypeRole::LabelLg), move || {
+            queue.push(Intent::Follow(true))
+        });
     node()
         .style(Style {
             layout: LayoutStyle {
@@ -549,10 +527,9 @@ fn footer(ui: &Ui) -> View {
         .child(rule())
         .child(
             surface(bar(36.), BASE)
-                .child(ui.title.mount(caption(ui, "", px(116.), MUTED)))
-                .child(ui.count.mount(caption(ui, "", px(128.), INK)))
+                .child(ui.title.mount(caption("", px(116.), MUTED)))
+                .child(ui.count.mount(caption("", px(128.), INK)))
                 .child(ui.status.mount(label(
-                    ui,
                     "",
                     typeface(TypeRole::BodySm),
                     LayoutStyle {
@@ -561,10 +538,7 @@ fn footer(ui: &Ui) -> View {
                     },
                     MUTED,
                 )))
-                .child(
-                    ui.arrivals
-                        .mount(caption(ui, "", Length::Auto, "log-arrivals")),
-                )
+                .child(ui.arrivals.mount(caption("", Length::Auto, "log-arrivals")))
                 .child(resume),
         )
 }

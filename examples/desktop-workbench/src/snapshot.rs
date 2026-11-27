@@ -6,16 +6,20 @@ use crate::{
     preview::Preview,
     view::WorkbenchView,
 };
-use oxiview_core::TextSystem;
-use oxiview_platform::{
-    PhysicalSize, SystemAppearance, SystemPreferences, TitleBarStyle, WindowChrome, WindowEvent,
-    WindowMaterial,
+use oxiview::{
+    Size, UiTree,
+    desktop::{
+        PhysicalSize, SystemAppearance, SystemPreferences, TitleBarStyle, WindowChrome,
+        WindowEvent, WindowMaterial,
+    },
+    headless::{PixelSize, render_headless_scene},
+    style::linear::LinearPalette,
+    text::TextSystem,
 };
-use oxiview_render_cpu::{CpuRenderer, PixelSize, Renderer};
 use oxiview_testing::{CompareConfig, RgbaImage, SnapshotHarness};
-use std::path::Path;
+use std::{cell::RefCell, path::Path, rc::Rc};
 
-fn populated_view() -> Result<(WorkbenchView, PhysicalSize, ProjectState)> {
+fn populated_view() -> Result<(UiTree, WorkbenchView, PhysicalSize, ProjectState)> {
     let project = Project(1);
     let mut state = ProjectState {
         project,
@@ -37,27 +41,27 @@ fn populated_view() -> Result<(WorkbenchView, PhysicalSize, ProjectState)> {
         chrome: WindowChrome::default(),
         status: "Received dropped text".into(),
     };
-    let fonts = TextSystem::without_system_fonts();
-    let mut view = WorkbenchView::with_text(&state, &Actions::default(), fonts)?;
+    let mut tree =
+        UiTree::with_text_system(Rc::new(RefCell::new(TextSystem::without_system_fonts())))?;
+    let mut view = WorkbenchView::mount(&mut tree, &state, &Actions::default())?;
     state.chrome = WindowChrome {
         title_bar: TitleBarStyle::Extended,
         material: WindowMaterial::Sidebar,
     };
-    view.sync(&state)?;
+    view.sync(&mut tree, &state)?;
 
     let logical_size = project.window_size();
     let size = PhysicalSize {
         width: logical_size.width() as u32,
         height: logical_size.height() as u32,
     };
-    Ok((view, size, state))
+    Ok((tree, view, size, state))
 }
 
-fn capture(view: &mut WorkbenchView, size: PhysicalSize) -> Result<RgbaImage> {
-    let frame = view.paint(size, 1.)?;
-    let image = CpuRenderer.render(
-        &frame.scene,
-        frame.root,
+fn capture(tree: &mut UiTree, size: PhysicalSize) -> Result<RgbaImage> {
+    let frame = tree.paint(Size::new(f64::from(size.width), f64::from(size.height)), 1.)?;
+    let image = render_headless_scene(
+        &frame,
         PixelSize {
             width: size.width,
             height: size.height,
@@ -72,8 +76,8 @@ fn capture(view: &mut WorkbenchView, size: PhysicalSize) -> Result<RgbaImage> {
 
 #[test]
 fn populated_workbench_with_extended_sidebar() -> Result<()> {
-    let (mut view, size, _) = populated_view()?;
-    let actual = capture(&mut view, size)?;
+    let (mut tree, _view, size, _) = populated_view()?;
+    let actual = capture(&mut tree, size)?;
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let harness = SnapshotHarness::new(
         &crate_root.join("../..").canonicalize()?,
@@ -109,15 +113,16 @@ fn assert_sidebar_clear(image: &RgbaImage, size: PhysicalSize) {
 
 #[test]
 fn workbench_updates_sidebar_content_and_opaque_fallback_on_appearance_change() -> Result<()> {
-    use oxiview_style::linear::LinearPalette;
-
-    let (mut view, size, mut state) = populated_view()?;
-    let light = capture(&mut view, size)?;
-    view.initialize_preferences(SystemPreferences {
-        appearance: Some(SystemAppearance::Dark),
-        ..Default::default()
-    })?;
-    let dark = capture(&mut view, size)?;
+    let (mut tree, mut view, size, mut state) = populated_view()?;
+    let light = capture(&mut tree, size)?;
+    view.initialize_preferences(
+        &mut tree,
+        SystemPreferences {
+            appearance: Some(SystemAppearance::Dark),
+            ..Default::default()
+        },
+    )?;
+    let dark = capture(&mut tree, size)?;
     assert_sidebar_clear(&dark, size);
     assert_ne!(light, dark);
     if let Some(path) = std::env::var_os("OXIVIEW_EXAMPLE_COMPARISONS") {
@@ -126,30 +131,35 @@ fn workbench_updates_sidebar_content_and_opaque_fallback_on_appearance_change() 
     }
 
     state.chrome.material = WindowMaterial::Opaque;
-    view.sync(&state)?;
+    view.sync(&mut tree, &state)?;
     assert_eq!(
-        &capture(&mut view, size)?.pixels()[..4],
+        &capture(&mut tree, size)?.pixels()[..4],
         &LinearPalette::dark()
             .canvas
             .to_srgb()
             .map(|channel| (channel * 255.).round() as u8)
     );
 
-    view.dispatch(&WindowEvent::PreferencesChanged {
-        preferences: SystemPreferences {
-            appearance: Some(SystemAppearance::Light),
-            ..Default::default()
+    let viewport = Size::new(f64::from(size.width), f64::from(size.height));
+    view.dispatch(
+        &mut tree,
+        &WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                appearance: Some(SystemAppearance::Light),
+                ..Default::default()
+            },
         },
-    })?;
+        viewport,
+    )?;
     assert_eq!(
-        &capture(&mut view, size)?.pixels()[..4],
+        &capture(&mut tree, size)?.pixels()[..4],
         &LinearPalette::light()
             .canvas
             .to_srgb()
             .map(|channel| (channel * 255.).round() as u8)
     );
     state.chrome.material = WindowMaterial::Sidebar;
-    view.sync(&state)?;
-    assert_eq!(capture(&mut view, size)?, light);
+    view.sync(&mut tree, &state)?;
+    assert_eq!(capture(&mut tree, size)?, light);
     Ok(())
 }

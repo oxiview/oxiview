@@ -1,6 +1,6 @@
 //! PNG bytes for the system clipboard and decoded pixels for Scene painting.
 
-use oxiview_base::{PixelSize, RgbaImage};
+use oxiview::window::{PixelSize, RgbaImage};
 use std::io::Cursor;
 
 #[derive(Clone)]

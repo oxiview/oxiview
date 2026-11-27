@@ -418,6 +418,11 @@ impl UiTree {
         )
     }
 
+    /// Returns whether a non-default theme fallback is installed.
+    pub fn has_theme_fallback(&self) -> bool {
+        self.visual.theme.fallback != Theme::default()
+    }
+
     /// Publishes an owned preference snapshot and resolves affected visual properties.
     pub fn set_system_preferences(
         &mut self,

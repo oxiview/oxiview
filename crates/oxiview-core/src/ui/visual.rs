@@ -1,6 +1,11 @@
 //! Theme, motion, composition, and paint retention for one tree.
 
 use super::{composition, frame_clock, motion, paint, sparse, theme};
+use oxiview_text::TextSystem;
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 /// Retained appearance and the paint cache sampled on the window thread.
 pub(super) struct VisualState {
@@ -11,4 +16,6 @@ pub(super) struct VisualState {
     pub(super) paint_cache: Option<paint::PaintCache>,
     pub(super) paint_dirty: bool,
     pub(super) frame_clock: frame_clock::FrameClock,
+    pub(super) text_system: OnceCell<Rc<RefCell<TextSystem>>>,
+    pub(super) mounting_text_system: Option<Rc<RefCell<TextSystem>>>,
 }

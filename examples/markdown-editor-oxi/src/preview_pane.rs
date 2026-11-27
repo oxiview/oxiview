@@ -140,7 +140,8 @@ impl PreviewPane {
             return Ok(());
         }
         let viewport = Rect::from_origin_size(Point::new(0., 0.), size);
-        let mut system = ui.text.borrow_mut();
+        let system = tree.text_system();
+        let mut system = system.borrow_mut();
         let palette = tree.linear_palette();
         let key = (width, palette);
         if let Some(doc) = self.document.as_ref()

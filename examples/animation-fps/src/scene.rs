@@ -6,11 +6,9 @@ use oxiview_platform::PhysicalSize;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, PixelSize, Primitive};
 use oxiview_style::{Alignment, Edges, FlexDirection, LayoutStyle, Length, Overflow, Style};
-use oxiview_text::{TextStyle, TextSystem};
+use oxiview_text::TextStyle;
 use oxiview_window::PaintedScene;
-use std::{
-    cell::RefCell, f64::consts::PI, fs::File, io::BufWriter, path::Path, rc::Rc, time::Duration,
-};
+use std::{f64::consts::PI, fs::File, io::BufWriter, path::Path, time::Duration};
 
 type Rgb = [u8; 3];
 const INK: Rgb = [26, 46, 44];
@@ -88,7 +86,6 @@ pub(super) struct MotionView {
 fn label(
     tree: &mut UiTree,
     parent: NodeId,
-    fonts: &Rc<RefCell<TextSystem>>,
     value: &str,
     font_size: f64,
     weight: u16,
@@ -101,19 +98,10 @@ fn label(
         line_height: 1.18,
         ..Default::default()
     };
-    Ok(tree.mount(
-        parent,
-        text(Rc::clone(fonts), value, font).style(style(column())),
-    )?)
+    Ok(tree.mount(parent, text(value, font).style(style(column())))?)
 }
 
-fn metric(
-    tree: &mut UiTree,
-    header: NodeId,
-    fonts: &Rc<RefCell<TextSystem>>,
-    caption: &str,
-    ink: Rgb,
-) -> Result<NodeId> {
+fn metric(tree: &mut UiTree, header: NodeId, caption: &str, ink: Rgb) -> Result<NodeId> {
     let group = tree.append(
         header,
         style(LayoutStyle {
@@ -122,13 +110,12 @@ fn metric(
             ..column()
         }),
     )?;
-    label(tree, group, fonts, caption, 13.0, 550, MUTED)?;
-    label(tree, group, fonts, "—", 29.0, 700, ink)
+    label(tree, group, caption, 13.0, 550, MUTED)?;
+    label(tree, group, "—", 29.0, 700, ink)
 }
 
 impl MotionView {
     pub fn new() -> Result<Self> {
-        let fonts = Rc::new(RefCell::new(TextSystem::new()));
         let mut tree = UiTree::new()?;
         let root = tree.root();
         let mut root_style = style(LayoutStyle {
@@ -160,19 +147,11 @@ impl MotionView {
                 ..column()
             }),
         )?;
-        label(
-            &mut tree,
-            title,
-            &fonts,
-            "Continuous motion",
-            28.0,
-            720,
-            INK,
-        )?;
-        let status = label(&mut tree, title, &fonts, "Sampling", 14.0, 450, MUTED)?;
-        let displayed = metric(&mut tree, header, &fonts, "Displayed FPS", [17, 108, 89])?;
-        let submitted = metric(&mut tree, header, &fonts, "Submitted FPS", INK)?;
-        let refresh = metric(&mut tree, header, &fonts, "Refresh Hz", INK)?;
+        label(&mut tree, title, "Continuous motion", 28.0, 720, INK)?;
+        let status = label(&mut tree, title, "Sampling", 14.0, 450, MUTED)?;
+        let displayed = metric(&mut tree, header, "Displayed FPS", [17, 108, 89])?;
+        let submitted = metric(&mut tree, header, "Submitted FPS", INK)?;
+        let refresh = metric(&mut tree, header, "Refresh Hz", INK)?;
         let mut field = style(LayoutStyle {
             flex_grow: 1.0,
             min_height: px(0.0),
@@ -203,21 +182,12 @@ impl MotionView {
         label(
             &mut tree,
             keys,
-            &fonts,
             "Space  Pause / resume      ↑ ↓  Object count",
             14.0,
             500,
             MUTED,
         )?;
-        let gap = label(
-            &mut tree,
-            footer,
-            &fonts,
-            "P95 display gap   —",
-            14.0,
-            600,
-            INK,
-        )?;
+        let gap = label(&mut tree, footer, "P95 display gap   —", 14.0, 600, INK)?;
         Ok(Self {
             tree,
             canvas,

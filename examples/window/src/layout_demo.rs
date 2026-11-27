@@ -4,7 +4,7 @@
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{
     Action as UiAction, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextAlign,
-    TextSystem, UiCommands, UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
+    UiCommands, UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
 };
 use oxiview_platform::{
     PhysicalSize, PointerButton, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
@@ -739,7 +739,6 @@ impl LayoutDemo {
             errors: Vec::new(),
             label_dirty: false,
         }));
-        let text_system = Rc::new(RefCell::new(TextSystem::new()));
         let palette = tree.linear_palette();
         for (action, id, caption, width) in [
             (Action::Add, "layout.add", "+ Add", 104.0),
@@ -757,7 +756,7 @@ impl LayoutDemo {
             };
             let mut text_style = linear_text_style(TypeRole::LabelLg, ink);
             text_style.align = TextAlign::Center;
-            let label = text(Rc::clone(&text_system), caption, text_style)
+            let label = text(caption, text_style)
                 .style(layout_only(LayoutStyle {
                     width: Length::Percent(1.0),
                     ..Default::default()

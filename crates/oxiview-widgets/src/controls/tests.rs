@@ -35,16 +35,11 @@ use std::time::Duration;
 
 const VIEWPORT: Size = Size::new(320., 160.);
 
-#[cfg(any(
-    feature = "button",
-    feature = "segmented",
-    feature = "text-field",
-    feature = "toggle"
-))]
-fn system() -> Result<Rc<RefCell<TextSystem>>, Box<dyn std::error::Error>> {
-    let mut text = TextSystem::without_system_fonts();
+fn system()
+-> Result<std::rc::Rc<std::cell::RefCell<oxiview_core::TextSystem>>, Box<dyn std::error::Error>> {
+    let mut text = oxiview_core::TextSystem::without_system_fonts();
     text.register_font(include_bytes!("../../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec())?;
-    Ok(Rc::new(RefCell::new(text)))
+    Ok(std::rc::Rc::new(std::cell::RefCell::new(text)))
 }
 
 #[cfg(any(
@@ -156,14 +151,14 @@ fn assert_contained(container: Rect, rect: Rect, transform: oxiview_base::Affine
 #[cfg(feature = "button")]
 #[test]
 fn button_uses_retained_activation_and_theme_state() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     tree.set_theme(Theme::from_toml(CONTROL_THEME)?)?;
     let invoked = Rc::new(Cell::new(0));
     let counter = invoked.clone();
     let button = Button::default();
     let id = tree.mount(
         tree.root(),
-        button.view(system()?, "Open", typography(), move || {
+        button.view("Open", typography(), move || {
             counter.set(counter.get() + 1);
         }),
     )?;
@@ -218,18 +213,16 @@ fn button_uses_retained_activation_and_theme_state() -> Result<(), Box<dyn std::
 #[cfg(feature = "toggle")]
 #[test]
 fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     tree.set_theme(Theme::from_toml(CONTROL_THEME)?)?;
     tree.set_state_transitions_enabled(false)?;
     let parent = offset_parent(&mut tree)?;
-    let system = system()?;
     let switches = Toggle::default();
     let next = Rc::new(Cell::new(false));
     let changed = next.clone();
     let toggle = tree.mount(
         parent,
         switches.view(
-            system.clone(),
             "Follow",
             typography(),
             ToggleKind::Switch,
@@ -278,7 +271,6 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
     let id = tree.mount(
         parent,
         checkbox.view(
-            system,
             "Match case",
             typography(),
             ToggleKind::Checkbox,
@@ -317,7 +309,7 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
 fn selected_segments_keep_app_base_state_rules() -> Result<(), Box<dyn std::error::Error>> {
     use oxiview_base::Color;
 
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     tree.set_theme(Theme::from_toml(
@@ -338,7 +330,7 @@ fn selected_segments_keep_app_base_state_rules() -> Result<(), Box<dyn std::erro
     let choice = Segmented::default();
     tree.mount(
         parent,
-        choice.view(system()?, "Layout", ["List", "Table"], typography(), |_| {})?,
+        choice.view("Layout", ["List", "Table"], typography(), |_| {})?,
     )?;
     let list = choice.node(0).ok_or("missing List segment")?;
     let table = choice.node(1).ok_or("missing Table segment")?;
@@ -395,18 +387,16 @@ fn selected_segments_keep_app_base_state_rules() -> Result<(), Box<dyn std::erro
 #[cfg(feature = "segmented")]
 #[test]
 fn segment_selection_combines_with_focus() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     let parent = offset_parent(&mut tree)?;
-    let system = system()?;
     let choice = Segmented::default();
     let selection = Rc::new(Cell::new(0));
     let selected = selection.clone();
     tree.mount(
         parent,
         choice.view(
-            system,
             "Presentation",
             ["List", "Table"],
             typography(),
@@ -484,11 +474,10 @@ fn segment_selection_combines_with_focus() -> Result<(), Box<dyn std::error::Err
 #[cfg(feature = "text-field")]
 #[test]
 fn field_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
-    let system = system()?;
     let search = TextField::new("before");
-    let id = tree.mount(tree.root(), search.view(system, "Search", typography()))?;
+    let id = tree.mount(tree.root(), search.view("Search", typography()))?;
     search
         .editor()
         .borrow_mut()
@@ -507,7 +496,7 @@ fn field_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn thumb_capture_maps_fractional_travel_to_viewport_offset()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     tree.set_theme(Theme::from_toml(CONTROL_THEME)?)?;
     let scrollbar = Scrollbar::default();
     let last = Rc::new(Cell::new(0.));
@@ -568,7 +557,7 @@ fn thumb_capture_maps_fractional_travel_to_viewport_offset()
 #[cfg(feature = "scrollbar")]
 #[test]
 fn remounted_scrollbar_uses_unchanged_viewport_metrics() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     let scrollbar = Scrollbar::default();
     let axis = ScrollbarAxis::Vertical;
     let metrics = ScrollbarMetrics {
@@ -651,16 +640,13 @@ fn mounting_and_installing_defaults_preserve_application_theme()
 -> Result<(), Box<dyn std::error::Error>> {
     use oxiview_base::Color;
 
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     let custom = Color::from_rgba8(0x12, 0x34, 0x56, 255);
     tree.set_theme(Theme::from_toml(
         "version = 1\n[rules.button]\nbackground = '#123456'",
     )?)?;
     let button = Button::default();
-    let id = tree.mount(
-        tree.root(),
-        button.view(system()?, "Continue", typography(), || {}),
-    )?;
+    let id = tree.mount(tree.root(), button.view("Continue", typography(), || {}))?;
     assert_eq!(tree.style(id)?.background, custom);
     install_theme(&mut tree)?;
     assert_eq!(tree.style(id)?.background, custom);
@@ -696,11 +682,75 @@ fn mounting_and_installing_defaults_preserve_application_theme()
 
 #[cfg(feature = "button")]
 #[test]
+fn controls_apply_default_theme_automatically_on_mount() -> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_base::Color;
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    assert!(!tree.has_theme_fallback());
+    let button = Button::default();
+    let id = tree.mount(tree.root(), button.view("Continue", typography(), || {}))?;
+    assert!(tree.has_theme_fallback());
+    assert!(!install_theme(&mut tree)?);
+    assert_eq!(tree.style(id)?.background, LinearPalette::light().elevated);
+    assert_eq!(
+        tree.style(id)?.border_color,
+        LinearPalette::light().border_subtle
+    );
+    tree.layout(VIEWPORT)?;
+    tree.focus(id)?;
+    let bounds = tree.bounds(id)?;
+    let (stroke, width) =
+        ring(&mut tree, LinearPalette::light().focus_ring)?.ok_or("missing ring")?;
+    assert_eq!(width, LinearMetrics::FOCUS_WIDTH);
+    let [left, top, right, bottom] = bounds.edges();
+    let center_offset = LinearMetrics::FOCUS_OUTSET + width / 2.;
+    assert_eq!(
+        stroke.edges(),
+        [
+            left - center_offset,
+            top - center_offset,
+            right + center_offset,
+            bottom + center_offset
+        ]
+    );
+
+    let custom = Color::from_rgba8(0x12, 0x34, 0x56, 255);
+    tree.set_theme(Theme::from_toml(
+        "version = 1\n[rules.button]\nbackground = '#123456'",
+    )?)?;
+    assert_eq!(tree.style(id)?.background, custom);
+    assert_eq!(
+        tree.style(id)?.border_color,
+        LinearPalette::light().border_subtle
+    );
+    let (stroke, _) = ring(&mut tree, LinearPalette::light().focus_ring)?.ok_or("missing ring")?;
+    assert_eq!(stroke.edges()[0], left - center_offset);
+
+    let mut preset = UiTree::with_text_system(system()?)?;
+    preset.set_theme(Theme::from_toml(
+        "version = 1\n[rules.button]\nbackground = '#123456'",
+    )?)?;
+    let preset_button = Button::default();
+    let preset_id = preset.mount(
+        preset.root(),
+        preset_button.view("Continue", typography(), || {}),
+    )?;
+    assert!(preset.has_theme_fallback());
+    assert_eq!(preset.style(preset_id)?.background, custom);
+    assert_eq!(
+        preset.style(preset_id)?.border_color,
+        LinearPalette::light().border_subtle
+    );
+    Ok(())
+}
+
+#[cfg(feature = "button")]
+#[test]
 fn loading_buttons_inherit_app_disabled_rules_and_honor_variant_overrides()
 -> Result<(), Box<dyn std::error::Error>> {
     use oxiview_base::Color;
 
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     tree.set_theme(Theme::from_toml(
@@ -722,14 +772,10 @@ fn loading_buttons_inherit_app_disabled_rules_and_honor_variant_overrides()
     )?)?;
     let standard = Button::default();
     let primary = Button::default();
-    let fonts = system()?;
-    let standard_id = tree.mount(
-        tree.root(),
-        standard.view(fonts.clone(), "Save", typography(), || {}),
-    )?;
+    let standard_id = tree.mount(tree.root(), standard.view("Save", typography(), || {}))?;
     let primary_id = tree.mount(
         tree.root(),
-        primary.primary_view(fonts, "Publish", typography(), || {}),
+        primary.primary_view("Publish", typography(), || {}),
     )?;
     let custom_border = Color::from_rgba8(0x44, 0x55, 0x66, 255);
     let disabled_fill = Color::from_rgba8(0x22, 0x33, 0x44, 255);
@@ -771,9 +817,8 @@ fn loading_buttons_inherit_app_disabled_rules_and_honor_variant_overrides()
 #[test]
 fn loading_buttons_stay_opaque_in_the_legacy_and_fallback_installations()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = system()?;
     for legacy in [true, false] {
-        let mut tree = UiTree::new()?;
+        let mut tree = UiTree::with_text_system(system()?)?;
         if legacy {
             tree.set_theme(Theme::from_toml(CONTROL_THEME)?)?;
         } else {
@@ -781,13 +826,10 @@ fn loading_buttons_stay_opaque_in_the_legacy_and_fallback_installations()
         }
         let standard = Button::default();
         let primary = Button::default();
-        let standard_id = tree.mount(
-            tree.root(),
-            standard.view(fonts.clone(), "Save", typography(), || {}),
-        )?;
+        let standard_id = tree.mount(tree.root(), standard.view("Save", typography(), || {}))?;
         let primary_id = tree.mount(
             tree.root(),
-            primary.primary_view(fonts.clone(), "Publish", typography(), || {}),
+            primary.primary_view("Publish", typography(), || {}),
         )?;
         for (button, id) in [(standard, standard_id), (primary, primary_id)] {
             button.set_loading(&mut tree, true)?;
@@ -801,7 +843,7 @@ fn loading_buttons_stay_opaque_in_the_legacy_and_fallback_installations()
 #[test]
 fn primary_button_uses_readable_hover_and_preserves_loading_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     let parent = offset_parent(&mut tree)?;
@@ -810,7 +852,7 @@ fn primary_button_uses_readable_hover_and_preserves_loading_geometry()
     let record = presses.clone();
     let id = tree.mount(
         parent,
-        button.primary_view(system()?, "Publish report", typography(), move || {
+        button.primary_view("Publish report", typography(), move || {
             record.set(record.get() + 1)
         }),
     )?;
@@ -896,14 +938,11 @@ fn loading_rotation_respects_reduce_motion_and_releases_frame_demand()
 -> Result<(), Box<dyn std::error::Error>> {
     use oxiview_core::ReducedMotionPolicy;
 
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     let button = Button::default();
-    tree.mount(
-        tree.root(),
-        button.view(system()?, "Save", typography(), || {}),
-    )?;
+    tree.mount(tree.root(), button.view("Save", typography(), || {}))?;
 
     button.set_loading(&mut tree, true)?;
     assert!(tree.frame_demand().style_animation);
@@ -944,7 +983,7 @@ fn validation_field_inherits_app_base_styles_and_preserves_local_geometry()
 -> Result<(), Box<dyn std::error::Error>> {
     use oxiview_base::Color;
 
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     tree.set_theme(Theme::from_toml(
@@ -964,7 +1003,7 @@ fn validation_field_inherits_app_base_styles_and_preserves_local_geometry()
     let field = TextField::new("Invalid");
     let host = tree.mount(
         tree.root(),
-        field.view_with_validation(system()?, "Name", typography()),
+        field.view_with_validation("Name", typography()),
     )?;
     let id = field.node().ok_or("missing editor")?;
     tree.focus(id)?;
@@ -1015,13 +1054,13 @@ fn validation_field_inherits_app_base_styles_and_preserves_local_geometry()
 #[cfg(feature = "text-field")]
 #[test]
 fn field_error_and_palette_updates_preserve_preedit() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system()?)?;
     install_theme(&mut tree)?;
     tree.set_state_transitions_enabled(false)?;
     let search = TextField::new("Search");
     let container = tree.mount(
         tree.root(),
-        search.view_with_validation(system()?, "Query", typography()),
+        search.view_with_validation("Query", typography()),
     )?;
     let id = search.node().ok_or("missing editor")?;
     tree.focus(id)?;

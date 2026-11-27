@@ -167,7 +167,7 @@ fn paragraph(
     span: TextSpanStyle,
     dpi: f64,
 ) -> TestResult<PaintedScene> {
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(Rc::clone(system))?;
     let mut style = Style::default();
     style.layout.align_items = Alignment::Start;
     style.layout.padding.left = Length::Points(5.125);
@@ -182,7 +182,6 @@ fn paragraph(
     tree.mount(
         tree.root(),
         node().style(style).child(rich_text(
-            Rc::clone(system),
             paragraph,
             TextStyle {
                 family: Some(family.into()),

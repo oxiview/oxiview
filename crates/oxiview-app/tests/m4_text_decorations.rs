@@ -117,10 +117,10 @@ fn wrapped_rtl_decorations_paint_at_fractional_dpi_and_update_without_relayout()
     box_style.layout.padding.left = Length::Points(3.5);
     box_style.layout.padding.top = Length::Points(4.25);
     box_style.layout.width = Length::Points(width + 3.5);
-    let mut tree = UiTree::new()?;
+    let mut tree = UiTree::with_text_system(system)?;
     let id = tree.mount(
         tree.root(),
-        rich_text(system, content(RED, false)?, paragraph).style(box_style),
+        rich_text(content(RED, false)?, paragraph).style(box_style),
     )?;
     let viewport = Size::new(260.0, 132.0);
     for dpi in [1.0, 1.75] {

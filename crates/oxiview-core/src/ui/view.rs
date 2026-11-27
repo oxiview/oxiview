@@ -9,6 +9,7 @@ use super::{
 use oxiview_reactive::{Owner, ReactiveError, Scope, Signal, batch, effect, signal};
 use oxiview_scene::Primitive;
 use oxiview_style::{Display, StateVariant, Style, StylePatch};
+use oxiview_text::TextSystem;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -31,6 +32,7 @@ pub struct View {
     content: Option<Vec<Primitive>>,
     measure: Option<Box<dyn NodeMeasure>>,
     semantics: Option<NodeSemantics>,
+    pub(super) text_system: Option<Rc<RefCell<TextSystem>>>,
     pub(super) bindings: Vec<Binding>,
     pub(super) setup: Vec<Setup>,
     mounted: Vec<Box<dyn FnOnce(NodeId)>>,
@@ -46,6 +48,7 @@ pub fn node() -> View {
         content: None,
         measure: None,
         semantics: None,
+        text_system: None,
         bindings: Vec::new(),
         setup: Vec::new(),
         mounted: Vec::new(),
@@ -129,11 +132,28 @@ impl View {
         self.semantics = Some(semantics);
         self
     }
+    /// Overrides the `TextSystem` used by this view and its descendants during mount.
+    pub fn text_system(mut self, system: Rc<RefCell<TextSystem>>) -> Self {
+        self.text_system = Some(system);
+        self
+    }
     /// Installs a typed attachment when this description is mounted.
     pub fn attachment<T: 'static>(mut self, value: T) -> Self {
         self.setup.push(Box::new(move |tree, id, _| {
             tree.set_attachment(id, value).map(|_| ())
         }));
+        self
+    }
+    /// Runs once after this node and its children exist, before mount returns.
+    ///
+    /// Use this to update the tree from the mounted description. A failure removes
+    /// the new subtree and is returned from [`UiTree::mount`].
+    pub fn on_setup(
+        mut self,
+        callback: impl FnOnce(&mut UiTree, NodeId) -> Result<(), UiError> + 'static,
+    ) -> Self {
+        self.setup
+            .push(Box::new(move |tree, id, _| callback(tree, id)));
         self
     }
     /// Receives the real identity after node construction; the callback runs once.
@@ -186,6 +206,9 @@ impl View {
         }
         if outer.semantics.is_some() {
             inner.semantics = outer.semantics.take();
+        }
+        if outer.text_system.is_some() {
+            inner.text_system = outer.text_system.take();
         }
         inner.children.append(&mut outer.children);
         inner.bindings.append(&mut outer.bindings);
@@ -296,6 +319,10 @@ impl UiTree {
             None
         };
         let root = self.append_scoped(parent, view.style.take().unwrap_or_default(), scope)?;
+        let previous_text_system = view
+            .text_system
+            .take()
+            .map(|system| self.visual.mounting_text_system.replace(system));
         let result = in_owner(owner, || {
             if let Some(styles) = view.theme.take() {
                 self.install_node_styles(root, *styles, complete)?;
@@ -330,6 +357,9 @@ impl UiTree {
             }
             Ok(())
         });
+        if let Some(previous) = previous_text_system {
+            self.visual.mounting_text_system = previous;
+        }
         if let Err(error) = result {
             self.remove_raw(root)?;
             return Err(error);

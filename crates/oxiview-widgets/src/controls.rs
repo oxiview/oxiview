@@ -1,5 +1,6 @@
 //! Retained controls built from the same Actions, focus, and pointer routing as a View.
-//! Install the adaptive control defaults with [install_theme].
+//! Mounting a visual control ensures the Linear Precision fallback theme when the tree
+//! has none. [install_theme] remains available for eager installation.
 
 #[cfg(feature = "button")]
 mod button;
@@ -44,7 +45,7 @@ use oxiview_core::{Action, FocusPolicy, node};
     feature = "text-field",
     feature = "toggle"
 ))]
-use oxiview_core::{TextStyle, TextSystem, linear_text_style, text};
+use oxiview_core::{TextStyle, linear_text_style, text};
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, LayoutPatch, Position, linear::LinearMetrics,
@@ -59,13 +60,6 @@ use oxiview_style::{
     StylePatch,
     linear::{LinearPalette, TypeRole},
 };
-#[cfg(any(
-    feature = "button",
-    feature = "segmented",
-    feature = "text-field",
-    feature = "toggle"
-))]
-use std::cell::RefCell;
 
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
 const ACTIVATE: &str = "oxiview.control.activate";
@@ -94,14 +88,8 @@ fn typography(style: TextStyle, role: TypeRole) -> TextStyle {
     feature = "text-field",
     feature = "toggle"
 ))]
-fn label(
-    system: Rc<RefCell<TextSystem>>,
-    value: &str,
-    style: TextStyle,
-    role: TypeRole,
-    widget: &str,
-) -> View {
-    text(system, value, typography(style, role))
+fn label(value: &str, style: TextStyle, role: TypeRole, widget: &str) -> View {
+    text(value, typography(style, role))
         .theme_type(widget)
         .style_patch(StylePatch {
             hit_test: Some(false),

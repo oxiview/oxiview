@@ -1,21 +1,16 @@
 use crate::{AppResult, Controls, Intent, Intents, app_error};
-use oxiview_base::Size;
-use oxiview_core::{
-    NodeId, NodeSemantics, TextStyle, TextSystem, UiTree, View, linear_text_style, node, text,
-};
-use oxiview_style::{
+use oxiview::style::{
     Alignment, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length,
     Position, Style, StylePatch,
     linear::{LinearPalette, TypeRole},
 };
-use oxiview_widgets::{
+use oxiview::text::{TextStyle, linear_text_style};
+use oxiview::widgets::{
     collection::ListRow,
     controls::{ScrollbarAxis, ToggleKind},
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use oxiview::{NodeId, Size, UiTree, View, input::NodeSemantics, node, text};
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) const WIDTH: u32 = 728;
 pub(crate) const HEIGHT: u32 = 484;
@@ -63,29 +58,12 @@ const TWO_COLUMN_WIDTH: f64 =
     2. * (PAGE_MARGIN + PANEL_PADDING + PANEL_BORDER) + FORM_WIDTH + PANEL_GAP + LIST_WIDTH;
 
 pub(crate) struct Labels {
-    system: Rc<RefCell<TextSystem>>,
     deterministic: bool,
 }
 
 impl Labels {
-    pub(crate) fn new(deterministic: bool) -> AppResult<Self> {
-        let mut system = if deterministic {
-            TextSystem::without_system_fonts()
-        } else {
-            TextSystem::new()
-        };
-        if deterministic {
-            system
-                .register_font(
-                    include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf")
-                        .to_vec(),
-                )
-                .map_err(app_error)?;
-        }
-        Ok(Self {
-            system: Rc::new(RefCell::new(system)),
-            deterministic,
-        })
+    pub(crate) fn new(deterministic: bool) -> Self {
+        Self { deterministic }
     }
 
     fn style(&self, role: TypeRole, secondary: bool) -> TextStyle {
@@ -111,7 +89,7 @@ impl Labels {
     }
 
     fn label(&self, value: &str, role: TypeRole, secondary: bool) -> View {
-        text(self.system.clone(), value, self.style(role, secondary))
+        text(value, self.style(role, secondary))
             .theme_type(if secondary {
                 "gallery-secondary"
             } else {
@@ -207,11 +185,9 @@ pub(crate) fn mount(
     let viewport = Rc::new(Cell::new(None));
     let range = Rc::new(Cell::new(None));
     let status = Rc::new(Cell::new(None));
-    let system = &labels.system;
     let button = labels.control(TypeRole::LabelLg);
     let emit = intents.clone();
     let appearance = controls.appearance.view(
-        system.clone(),
         "Appearance",
         ["Light", "Dark"],
         button.clone(),
@@ -221,7 +197,6 @@ pub(crate) fn mount(
     let numbers = controls
         .numbers
         .view(
-            system.clone(),
             "Show row numbers",
             button.clone(),
             ToggleKind::Checkbox,
@@ -237,24 +212,19 @@ pub(crate) fn mount(
             ..Default::default()
         });
     let emit = intents.clone();
-    let reset = controls
-        .reset
-        .view(system.clone(), "Reset name", button.clone(), move || {
-            emit.push(Intent::Reset)
-        });
+    let reset = controls.reset.view("Reset name", button.clone(), move || {
+        emit.push(Intent::Reset)
+    });
     let emit = intents.clone();
-    let apply =
-        controls
-            .apply
-            .primary_view(system.clone(), "Apply name", button.clone(), move || {
-                emit.push(Intent::Apply)
-            });
+    let apply = controls
+        .apply
+        .primary_view("Apply name", button.clone(), move || {
+            emit.push(Intent::Apply)
+        });
     let emit = intents.clone();
     let finish = controls
         .finish
-        .view(system.clone(), "Finish", button, move || {
-            emit.push(Intent::Finish)
-        });
+        .view("Finish", button, move || emit.push(Intent::Finish));
     let emit = intents.clone();
     let scrollbar =
         controls
@@ -291,11 +261,9 @@ pub(crate) fn mount(
         .children([caption("Appearance"), appearance]),
     ]);
 
-    let field = controls.name.view_with_validation(
-        system.clone(),
-        "Workspace name",
-        labels.control(TypeRole::BodyMd),
-    );
+    let field = controls
+        .name
+        .view_with_validation("Workspace name", labels.control(TypeRole::BodyMd));
     let input = layout(column(8.)).children([
         heading("Input"),
         layout(column(4.)).children([

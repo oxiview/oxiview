@@ -1,5 +1,6 @@
-use oxiview_core::{UiError, UiTree};
+use oxiview_core::{UiError, UiTree, View};
 use oxiview_style::Theme;
+use std::cell::OnceCell;
 
 macro_rules! fragment {
     ($name:ident, $feature:literal, $path:literal) => {
@@ -28,7 +29,8 @@ fragment!(scrollbar, "scrollbar", "theme/scrollbar.toml");
 /// Adaptive Linear Precision rules for the controls enabled in this build.
 ///
 /// Parse this document to use it as a theme, or append application rule tables
-/// to it before parsing. To keep an existing theme, use [install_theme].
+/// to it before parsing. Mounting a visual control installs this document as the
+/// fallback when the tree has none. [install_theme] does the same eagerly.
 pub const CONTROL_THEME: &str = concat!(
     include_str!("theme.toml"),
     button!(),
@@ -38,10 +40,31 @@ pub const CONTROL_THEME: &str = concat!(
     scrollbar!(),
 );
 
+thread_local! {
+    static PARSED_THEME: OnceCell<Result<Theme, String>> = const { OnceCell::new() };
+}
+
 /// Installs Linear Precision control defaults below the application's theme.
-/// Returns whether resolving the fallback changed the mounted tree.
+///
+/// Returns whether resolving the fallback changed the mounted tree. A tree that
+/// already has a fallback returns `Ok(false)` without reading the cached theme.
+/// The control theme is parsed at most once per thread.
 pub fn install_theme(tree: &mut UiTree) -> Result<bool, UiError> {
-    let theme =
-        Theme::from_toml(CONTROL_THEME).map_err(|error| UiError::Style(error.to_string()))?;
-    tree.set_theme_fallback(theme)
+    if tree.has_theme_fallback() {
+        return Ok(false);
+    }
+    tree.set_theme_fallback(parsed_theme()?)
+}
+
+/// Installs the control fallback when this description is mounted, if needed.
+pub(super) fn ensure_theme(view: View) -> View {
+    view.on_setup(|tree, _| install_theme(tree).map(|_| ()))
+}
+
+fn parsed_theme() -> Result<Theme, UiError> {
+    PARSED_THEME.with(|slot| {
+        slot.get_or_init(|| Theme::from_toml(CONTROL_THEME).map_err(|error| error.to_string()))
+            .clone()
+            .map_err(UiError::Style)
+    })
 }

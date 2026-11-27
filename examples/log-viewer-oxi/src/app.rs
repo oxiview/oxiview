@@ -119,8 +119,8 @@ impl ViewerApp {
         text: oxiview_core::TextSystem,
     ) -> Result<Self, Error> {
         let intents = Intents::default();
-        let ui = Ui::new(text, intents.clone());
-        let mut tree = UiTree::new()?;
+        let ui = Ui::new(intents.clone());
+        let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(text)))?;
         tree.set_theme(Theme::from_toml(include_str!("view/theme.toml")).map_err(error)?)?;
         install_theme(&mut tree)?;
         tree.mount(tree.root(), view::screen(ui.clone(), ui.inputs()?))?;

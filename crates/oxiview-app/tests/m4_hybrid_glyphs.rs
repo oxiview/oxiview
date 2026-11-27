@@ -31,7 +31,7 @@ fn real_tree_paints_colr_gradients_transforms_and_multiply_at_both_scales() {
     let mut system = TextSystem::without_system_fonts();
     system.register_font(FIXTURE.to_vec()).unwrap();
     let system = Rc::new(RefCell::new(system));
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(system).unwrap();
     let mut placement = Style::default();
     placement.layout.position = Position::Absolute;
     placement.layout.inset.left = Length::Points(12.25);
@@ -44,11 +44,8 @@ fn real_tree_paints_colr_gradients_transforms_and_multiply_at_both_scales() {
         color: Color::from_rgba8(120, 35, 210, 128),
         ..TextStyle::default()
     };
-    tree.mount(
-        tree.root(),
-        text(system, "LMSRFV", text_style).style(placement),
-    )
-    .unwrap();
+    tree.mount(tree.root(), text("LMSRFV", text_style).style(placement))
+        .unwrap();
     for dpi in [1.0, 2.0] {
         let scene = tree.paint(Size::new(360.0, 100.0), dpi).unwrap();
         let encoded = scene.scene.encode(scene.root).unwrap();
@@ -114,11 +111,10 @@ fn real_tree_preserves_the_embedded_color_bitmap_above_the_vector_threshold() {
         .with_vector_threshold(0.0)
         .unwrap();
     system.register_font(FIXTURE.to_vec()).unwrap();
-    let mut tree = UiTree::new().unwrap();
+    let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(system))).unwrap();
     tree.mount(
         tree.root(),
         text(
-            Rc::new(RefCell::new(system)),
             "B",
             TextStyle {
                 family: Some("Oxiview Color Fixture".into()),

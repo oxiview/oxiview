@@ -3,9 +3,9 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use std::{env, fs, path::PathBuf};
 use syn::{
-    Attribute, ExprStruct, FnArg, Generics, Ident, Item, LitStr, Result, Stmt, Token, Visibility,
-    braced, parenthesized,
-    parse::{ParseStream, Parser, discouraged::Speculative},
+    Attribute, ExprStruct, FnArg, Generics, Ident, Item, LitStr, Path, Result, Stmt, Token,
+    Visibility, braced, parenthesized,
+    parse::{Parse, ParseStream, Parser, discouraged::Speculative},
     punctuated::Punctuated,
 };
 
@@ -23,15 +23,44 @@ pub enum Source {
     Fragment,
 }
 
-/// Expands a file literal at a procedural macro invocation.
+/// Expands a package-relative `.oxi` file at a procedural macro invocation.
+///
+/// Accepts `"relative/file.oxi"` or `crate = path; "relative/file.oxi"`.
+/// The plain form uses `::oxiview_core` and `::oxiview_style`. The facade form
+/// uses `path` for views and `path::style` for styles. An explicit
+/// `crate = ...;` inside the file overrides that default for the views it covers.
 pub fn include(input: proc_macro::TokenStream, kind: Source) -> proc_macro::TokenStream {
-    syn::parse::<LitStr>(input)
-        .and_then(|name| expand_file(&name, kind))
+    syn::parse(input)
+        .and_then(|request: IncludeInput| expand_file(&request, kind))
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
 
-fn expand_file(name: &LitStr, kind: Source) -> Result<TokenStream> {
+struct IncludeInput {
+    name: LitStr,
+    core: Path,
+    style: Path,
+}
+
+impl Parse for IncludeInput {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let (core, style) = if input.peek(Token![crate]) {
+            let path = parse_crate_directive(input)?;
+            let style = style_of(&path)?;
+            (path, style)
+        } else {
+            (default_core()?, default_style()?)
+        };
+        let name: LitStr = input.parse()?;
+        if !input.is_empty() {
+            return Err(input.error("unexpected tokens after the .oxi file path"));
+        }
+        Ok(Self { name, core, style })
+    }
+}
+
+fn expand_file(request: &IncludeInput, kind: Source) -> Result<TokenStream> {
+    let name = &request.name;
     let relative = name.value();
     let dir = env::var_os("CARGO_MANIFEST_DIR")
         .ok_or_else(|| syn::Error::new(name.span(), "expected a Cargo package directory"))?;
@@ -42,8 +71,21 @@ fn expand_file(name: &LitStr, kind: Source) -> Result<TokenStream> {
     let source = fs::read_to_string(&path)
         .map_err(|error| syn::Error::new(name.span(), format!("{relative}: {error}")))?;
     let generated = match kind {
-        Source::Module => module.parse_str(&source),
-        Source::Fragment => syn::parse_str::<ViewInput>(&source).and_then(view::expand),
+        Source::Module if uses_builtin_paths(&request.core, &request.style)? => {
+            module.parse_str(&source)
+        }
+        Source::Module => {
+            let core = &request.core;
+            let style = &request.style;
+            (|input: ParseStream<'_>| module_with_paths(input, core, style, &mut |_| {}))
+                .parse_str(&source)
+        }
+        Source::Fragment => {
+            let core = &request.core;
+            (|input: ParseStream<'_>| ViewInput::parse_with_default_core(input, core))
+                .parse_str(&source)
+                .and_then(view::expand)
+        }
     }
     .map_err(|error| syn::Error::new(name.span(), format!("{relative}: {error}")))?;
     let path = path
@@ -70,6 +112,23 @@ pub(crate) fn module_with_views(
     input: ParseStream<'_>,
     observe: &mut impl FnMut(&ViewInput),
 ) -> Result<TokenStream> {
+    module_with_paths(input, &default_core()?, &default_style()?, observe)
+}
+
+pub(crate) fn module_with_paths(
+    input: ParseStream<'_>,
+    core: &Path,
+    style: &Path,
+    observe: &mut impl FnMut(&ViewInput),
+) -> Result<TokenStream> {
+    // A `crate = path;` written in the file wins over the caller's default.
+    let (core, style) = if input.peek(Token![crate]) && input.peek2(Token![=]) {
+        let path = parse_crate_directive(input)?;
+        let style = style_of(&path)?;
+        (path, style)
+    } else {
+        (core.clone(), style.clone())
+    };
     let mut items = TokenStream::new();
     while !input.is_empty() {
         let ahead = input.fork();
@@ -92,9 +151,10 @@ pub(crate) fn module_with_views(
         let body;
         let braces = braced!(body in input);
         let (ty, expression) = if is_view {
-            (quote!(::oxiview_core::View), view_body(&body, observe)?)
+            let (view_core, expression) = view_body(&body, &core, observe)?;
+            (quote!(#view_core::View), expression)
         } else {
-            (quote!(::oxiview_style::Style), style_body(&body)?)
+            (quote!(#style::Style), style_body(&body, &style)?)
         };
         let mut block = TokenStream::new();
         braces.surround(&mut block, |tokens| tokens.extend(expression));
@@ -105,19 +165,25 @@ pub(crate) fn module_with_views(
     Ok(items)
 }
 
-fn view_body(body: ParseStream<'_>, observe: &mut impl FnMut(&ViewInput)) -> Result<TokenStream> {
+fn view_body(
+    body: ParseStream<'_>,
+    default_core: &Path,
+    observe: &mut impl FnMut(&ViewInput),
+) -> Result<(Path, TokenStream)> {
     let mut setup = TokenStream::new();
     while !body.is_empty() {
         // A block statement or a qualified Rust call can start like a view root.
         let ahead = body.fork();
         let statement = ahead.parse::<Stmt>();
-        if (body.peek(Token![<]) || body.peek(syn::token::Brace))
-            && (statement.is_err() || ahead.is_empty())
-        {
-            let input = body.parse::<ViewInput>()?;
+        let starts_view = body.peek(Token![<])
+            || body.peek(syn::token::Brace)
+            || (body.peek(Token![crate]) && body.peek2(Token![=]));
+        if starts_view && (statement.is_err() || ahead.is_empty()) {
+            let input = ViewInput::parse_with_default_core(body, default_core)?;
+            let core = input.core.clone();
             observe(&input);
             let root = view::expand(input)?;
-            return Ok(quote!(#setup #root));
+            return Ok((core, quote!(#setup #root)));
         }
         statement?.to_tokens(&mut setup);
         body.advance_to(&ahead);
@@ -125,20 +191,54 @@ fn view_body(body: ParseStream<'_>, observe: &mut impl FnMut(&ViewInput)) -> Res
     Err(body.error("expected a root view after the setup statements"))
 }
 
-fn style_body(body: ParseStream<'_>) -> Result<TokenStream> {
+fn style_body(body: ParseStream<'_>, style: &Path) -> Result<TokenStream> {
     let fields: TokenStream = body.parse()?;
-    let mut style: ExprStruct = syn::parse2(quote!(::oxiview_style::Style { #fields }))?;
-    if style.rest.is_none() {
-        if style.dot2_token.is_some() {
+    let mut literal: ExprStruct = syn::parse2(quote!(#style::Style { #fields }))?;
+    if literal.rest.is_none() {
+        if literal.dot2_token.is_some() {
             return Err(body.error("expected a base style after `..`"));
         }
-        if !style.fields.is_empty() && !style.fields.trailing_punct() {
-            style.fields.push_punct(Default::default());
+        if !literal.fields.is_empty() && !literal.fields.trailing_punct() {
+            literal.fields.push_punct(Default::default());
         }
-        style.dot2_token = Some(Default::default());
-        style.rest = Some(syn::parse2(quote!(::core::default::Default::default()))?);
+        literal.dot2_token = Some(Default::default());
+        literal.rest = Some(syn::parse2(quote!(::core::default::Default::default()))?);
     }
-    Ok(style.into_token_stream())
+    Ok(literal.into_token_stream())
+}
+
+fn uses_builtin_paths(core: &Path, style: &Path) -> Result<bool> {
+    Ok(same_path(core, &default_core()?) && same_path(style, &default_style()?))
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left.to_token_stream().to_string() == right.to_token_stream().to_string()
+}
+
+fn default_core() -> Result<Path> {
+    syn::parse2(quote!(::oxiview_core))
+}
+
+fn default_style() -> Result<Path> {
+    syn::parse2(quote!(::oxiview_style))
+}
+
+fn style_of(core: &Path) -> Result<Path> {
+    syn::parse2(quote!(#core::style))
+}
+
+fn parse_crate_directive(input: ParseStream<'_>) -> Result<Path> {
+    let crate_token = input.parse::<Token![crate]>()?;
+    if !input.peek(Token![=]) {
+        return Err(syn::Error::new(
+            crate_token.span,
+            "expected `crate = path;` before the .oxi file",
+        ));
+    }
+    input.parse::<Token![=]>()?;
+    let path = Path::parse_mod_style(input)?;
+    input.parse::<Token![;]>()?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -205,6 +305,99 @@ mod tests {
             }
         };
         assert_eq!(view.to_string(), expected.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn facade_paths_rewrite_view_and_style_items() -> Result<()> {
+        let source = "
+            pub view sample(value: u32) { <Node style={value}/> }
+            pub style label() {
+                layout: LayoutStyle {
+                    align_items: Alignment::Baseline,
+                    ..Default::default()
+                }
+            }
+        ";
+        let core: Path = syn::parse_str("::oxiview")?;
+        let style: Path = syn::parse_str("::oxiview::style")?;
+        let from_paths =
+            (|input: ParseStream<'_>| module_with_paths(input, &core, &style, &mut |_| {}))
+                .parse_str(source)?;
+        let from_directive = module.parse_str(&format!("crate = ::oxiview; {source}"))?;
+        let expected = quote! {
+            pub fn sample(value: u32) -> ::oxiview::View {
+                ::oxiview::node().style(value)
+            }
+            pub fn label() -> ::oxiview::style::Style {
+                ::oxiview::style::Style {
+                    layout: LayoutStyle {
+                        align_items: Alignment::Baseline,
+                        ..Default::default()
+                    },
+                    ..::core::default::Default::default()
+                }
+            }
+        };
+        assert_eq!(from_paths.to_string(), expected.to_string());
+        assert_eq!(from_directive.to_string(), expected.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_inner_crate_overrides_the_facade_default() -> Result<()> {
+        let core: Path = syn::parse_str("::oxiview")?;
+        let style: Path = syn::parse_str("::oxiview::style")?;
+        let named = (|input: ParseStream<'_>| module_with_paths(input, &core, &style, &mut |_| {}))
+            .parse_str("pub view sample() { crate = ::custom; <Node/> }")?;
+        let expected = quote!(
+            pub fn sample() -> ::custom::View {
+                ::custom::node()
+            }
+        );
+        assert_eq!(named.to_string(), expected.to_string());
+
+        let fragment = (|input: ParseStream<'_>| ViewInput::parse_with_default_core(input, &core))
+            .parse_str("crate = ::custom; <Node/>")
+            .and_then(view::expand)?;
+        assert_eq!(fragment.to_string(), quote!(::custom::node()).to_string());
+
+        let inherited = (|input: ParseStream<'_>| ViewInput::parse_with_default_core(input, &core))
+            .parse_str("<Node/>")
+            .and_then(view::expand)?;
+        assert_eq!(inherited.to_string(), quote!(::oxiview::node()).to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn include_accepts_a_file_literal_or_a_facade_prefix() -> Result<()> {
+        let plain: IncludeInput = syn::parse_str(r#""sample.oxi""#)?;
+        assert_eq!(plain.name.value(), "sample.oxi");
+        assert_eq!(
+            plain.core.to_token_stream().to_string(),
+            quote!(::oxiview_core).to_string()
+        );
+        assert_eq!(
+            plain.style.to_token_stream().to_string(),
+            quote!(::oxiview_style).to_string()
+        );
+
+        let facade: IncludeInput = syn::parse_str(r#"crate = ::oxiview; "sample.oxi""#)?;
+        assert_eq!(facade.name.value(), "sample.oxi");
+        assert_eq!(
+            facade.core.to_token_stream().to_string(),
+            quote!(::oxiview).to_string()
+        );
+        assert_eq!(
+            facade.style.to_token_stream().to_string(),
+            quote!(::oxiview::style).to_string()
+        );
+
+        let missing_eq = syn::parse_str::<IncludeInput>(r#"crate ::oxiview; "sample.oxi""#);
+        assert!(matches!(missing_eq, Err(error) if error.to_string().contains("crate = path")));
+        assert!(syn::parse_str::<IncludeInput>(r#"crate = ::oxiview "sample.oxi""#).is_err());
+        assert!(syn::parse_str::<IncludeInput>("crate = ::oxiview;").is_err());
+        assert!(syn::parse_str::<IncludeInput>(r#""sample.oxi" extra"#).is_err());
         Ok(())
     }
 }

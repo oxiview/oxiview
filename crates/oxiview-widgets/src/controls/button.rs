@@ -1,15 +1,12 @@
+use super::theme::ensure_theme;
 use super::{Handle, activating, face, label, px, semantic, value};
 use oxiview_base::{Affine, Point};
-use oxiview_core::{FocusPolicy, NodeId, TextStyle, TextSystem, UiError, UiTree, View, node};
+use oxiview_core::{FocusPolicy, NodeId, TextStyle, UiError, UiTree, View, node};
 use oxiview_style::{
     Edges, LayoutPatch, Length, Position, StylePatch,
     linear::{LinearMetrics, TypeRole},
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 const LOADING_PERIOD: Duration = Duration::from_millis(900);
 
@@ -85,60 +82,56 @@ impl Button {
     /// Pass [TextStyle::default] for the Linear Precision label typography.
     pub fn view(
         &self,
-        system: Rc<RefCell<TextSystem>>,
         name: &str,
         typography: TextStyle,
         callback: impl FnMut() + 'static,
     ) -> View {
-        self.view_of_kind(Kind::Standard, system, name, typography, callback)
+        self.view_of_kind(Kind::Standard, name, typography, callback)
     }
 
     /// Builds a filled button for the primary action with the same activation as [Self::view].
     pub fn primary_view(
         &self,
-        system: Rc<RefCell<TextSystem>>,
         name: &str,
         typography: TextStyle,
         callback: impl FnMut() + 'static,
     ) -> View {
-        self.view_of_kind(Kind::Primary, system, name, typography, callback)
+        self.view_of_kind(Kind::Primary, name, typography, callback)
     }
 
     fn view_of_kind(
         &self,
         kind: Kind,
-        system: Rc<RefCell<TextSystem>>,
         name: &str,
         typography: TextStyle,
         callback: impl FnMut() + 'static,
     ) -> View {
         let state = self.state.clone();
-        self.face.mount(
-            activating(
-                face(
-                    kind.face(),
-                    FocusPolicy::Tab,
-                    LinearMetrics::COMFORTABLE_CONTROL_MIN,
-                    LinearMetrics::SPACE_3,
-                    LinearMetrics::BORDER_WIDTH,
-                ),
-                name,
-                callback,
-            )
-            .semantics(semantic("button", name, ""))
-            .child(self.label.mount(label(
-                system,
-                name,
-                typography,
-                TypeRole::LabelLg,
-                kind.label(),
-            )))
-            .on_mount(move |_| {
-                state.set(State {
-                    kind,
-                    ..State::default()
-                });
-            }),
+        ensure_theme(
+            self.face.mount(
+                activating(
+                    face(
+                        kind.face(),
+                        FocusPolicy::Tab,
+                        LinearMetrics::COMFORTABLE_CONTROL_MIN,
+                        LinearMetrics::SPACE_3,
+                        LinearMetrics::BORDER_WIDTH,
+                    ),
+                    name,
+                    callback,
+                )
+                .semantics(semantic("button", name, ""))
+                .child(
+                    self.label
+                        .mount(label(name, typography, TypeRole::LabelLg, kind.label())),
+                )
+                .on_mount(move |_| {
+                    state.set(State {
+                        kind,
+                        ..State::default()
+                    });
+                }),
+            ),
         )
     }
 

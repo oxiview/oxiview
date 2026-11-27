@@ -129,7 +129,6 @@ fn record_surface(layout: LayoutStyle, role: &str) -> View {
 }
 
 pub(crate) fn list_row(
-    ui: &Ui,
     book: &LogBook,
     row: ListRow,
     selected: bool,
@@ -157,18 +156,16 @@ pub(crate) fn list_row(
         .content(record_indicator(row.frame.size(), selected, false, palette))
         .child(disclosure(expanded, palette.accent))
         .child(record_label(
-            ui,
             format!("#{}", record.line),
             TypeRole::CodeSm,
             52.,
         ))
         .child(record_label(
-            ui,
             book.cell(row.index, Column::Time).into_owned(),
             TypeRole::CodeSm,
             80.,
         ))
-        .child(level_label(ui, record.severity, 48., palette))
+        .child(level_label(record.severity, 48., palette))
         .child(if expanded {
             node()
                 .style(Style {
@@ -181,7 +178,6 @@ pub(crate) fn list_row(
                     ..Default::default()
                 })
                 .child(label(
-                    ui,
                     record.message.as_str(),
                     list_line_typeface(),
                     LayoutStyle {
@@ -193,7 +189,6 @@ pub(crate) fn list_row(
                 ))
         } else {
             label(
-                ui,
                 compact(&record.message),
                 list_line_typeface(),
                 LayoutStyle {
@@ -235,9 +230,8 @@ fn triangle(points: [(f64, f64); 3], ink: Color) -> Vec<Primitive> {
     .collect()
 }
 
-fn record_label(ui: &Ui, value: String, typography: TypeRole, width: f64) -> View {
+fn record_label(value: String, typography: TypeRole, width: f64) -> View {
     label(
-        ui,
         value,
         typeface(typography),
         LayoutStyle {
@@ -250,9 +244,9 @@ fn record_label(ui: &Ui, value: String, typography: TypeRole, width: f64) -> Vie
     )
 }
 
-fn level_label(ui: &Ui, level: Severity, width: f64, palette: LinearPalette) -> View {
+fn level_label(level: Severity, width: f64, palette: LinearPalette) -> View {
     let value = severity_text(level, palette).unwrap_or_else(|_| RichText::plain(level.label()));
-    oxiview_core::rich_text(ui.text.clone(), value, typeface(TypeRole::LabelSm)).style(Style {
+    oxiview_core::rich_text(value, typeface(TypeRole::LabelSm)).style(Style {
         layout: LayoutStyle {
             width: px(width),
             height: px(16.),
@@ -333,9 +327,9 @@ pub(crate) fn table_item(
             };
             let text =
                 if let Some(record) = book.record_at(index).filter(|_| column == Column::Level) {
-                    level_label(ui, record.severity, 48., palette)
+                    level_label(record.severity, 48., palette)
                 } else {
-                    cell_label(ui, &value, typography, ink)
+                    cell_label(&value, typography, ink)
                 };
             (
                 value,
@@ -349,7 +343,7 @@ pub(crate) fn table_item(
             (
                 value,
                 "columnheader",
-                cell_label(ui, column.label(), TypeRole::LabelSm, MUTED),
+                cell_label(column.label(), TypeRole::LabelSm, MUTED),
                 "log-column-heading",
             )
         }
@@ -406,9 +400,8 @@ pub(crate) fn table_item(
     }
 }
 
-fn cell_label(ui: &Ui, value: &str, typography: TypeRole, ink: &str) -> View {
+fn cell_label(value: &str, typography: TypeRole, ink: &str) -> View {
     label(
-        ui,
         value,
         typeface(typography),
         LayoutStyle {
@@ -423,7 +416,6 @@ fn cell_label(ui: &Ui, value: &str, typography: TypeRole, ink: &str) -> View {
 mod tests {
     use super::*;
     use crate::{
-        app::Intents,
         model::{Batch, Record},
         view::LIST_HEIGHT,
     };
@@ -451,8 +443,7 @@ mod tests {
         text.register_font(
             include_bytes!("../../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
         )?;
-        let ui = Ui::new(text, Intents::default());
-        let mut tree = UiTree::new()?;
+        let mut tree = UiTree::with_text_system(std::rc::Rc::new(std::cell::RefCell::new(text)))?;
         let row = ListRow {
             key: record.id,
             index: 0,
@@ -460,7 +451,7 @@ mod tests {
         };
         let node = tree.mount(
             tree.root(),
-            list_row(&ui, &book, row, false, false, LinearPalette::light()),
+            list_row(&book, row, false, false, LinearPalette::light()),
         )?;
         assert_eq!(
             tree.semantics(node)?.ok_or("missing row semantics")?.label,

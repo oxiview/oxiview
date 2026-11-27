@@ -1,7 +1,8 @@
 use super::*;
-use oxiview_base::{Color, Rect};
-use oxiview_platform::PhysicalSize;
-use oxiview_style::linear::{LinearMetrics, TypeRole};
+use oxiview::desktop::PhysicalSize;
+use oxiview::headless::{PixelSize, render_headless_scene};
+use oxiview::style::linear::{LinearMetrics, TypeRole};
+use oxiview::{Color, Rect};
 
 fn center_y(rect: Rect) -> f64 {
     rect.origin().y() + rect.size().height() / 2.
@@ -19,9 +20,14 @@ fn checkbox_indicator_aligns_with_native_label_ink() -> Result {
 }
 
 fn checkbox_indicator_alignment(deterministic: bool) -> Result {
-    let mut gallery = Gallery::new(deterministic)?;
-    let face = gallery.controls.numbers.node().ok_or("Missing checkbox")?;
-    let &[mark, label] = gallery.tree.children(face)? else {
+    let mut window = crate::open(deterministic)?;
+    let face = window
+        .host()
+        .controls
+        .numbers
+        .node()
+        .ok_or("Missing checkbox")?;
+    let &[mark, label] = window.tree().children(face)? else {
         return Err("Missing checkbox indicator and label".into());
     };
     let labels = [
@@ -30,19 +36,24 @@ fn checkbox_indicator_alignment(deterministic: bool) -> Result {
         "Apply glyph grouping",
     ];
     for appearance in 0..2 {
-        gallery.perform(Intent::Appearance(appearance))?;
+        crate::select_appearance(&mut window, appearance)?;
         for (scale, source) in [1, 2]
             .into_iter()
             .flat_map(|scale| labels.map(|s| (scale, s)))
         {
-            gallery.tree.set_text(label, source)?;
+            window.tree_mut().set_text(label, source)?;
             let size = PhysicalSize {
                 width: view::WIDTH * scale,
                 height: view::HEIGHT * scale,
             };
             let scale = f64::from(scale);
-            let frame = gallery.paint(timing(Duration::ZERO), size, scale)?;
-            let tree = &gallery.tree;
+            let frame = oxiview::window::Application::paint(
+                &mut window,
+                timing(Duration::ZERO),
+                size,
+                scale,
+            )?;
+            let tree = window.tree();
             let face_box = tree.bounds(face)?;
             let mark = tree.bounds(mark)?;
             let label_box = tree.bounds(label)?;
@@ -65,9 +76,8 @@ fn checkbox_indicator_alignment(deterministic: bool) -> Result {
                 LinearMetrics::SPACE_1
             );
 
-            let pixels = CpuRenderer.render(
-                &frame.scene,
-                frame.root,
+            let pixels = render_headless_scene(
+                &frame,
                 PixelSize {
                     width: size.width,
                     height: size.height,
@@ -142,27 +152,27 @@ fn checkbox_indicator_alignment(deterministic: bool) -> Result {
 
 #[test]
 fn checkbox_face_activates_from_indicator_label_gap_and_padding() -> Result {
-    let mut replay = Replay {
-        gallery: Gallery::new(true)?,
-        scheduler: Scheduler::default(),
-        time: Duration::ZERO,
-    };
-    let tree = &replay.gallery.tree;
+    let mut replay = Replay::new()?;
     let face = replay
-        .gallery
+        .window
+        .host()
         .controls
         .numbers
         .node()
         .ok_or("Missing checkbox")?;
-    let &[mark, label] = tree.children(face)? else {
+    let &[mark, label] = replay.window.tree().children(face)? else {
         return Err("Missing checkbox indicator and label".into());
     };
-    let row = tree.parent(face)?.ok_or("Missing Choice row")?;
-    let [left, top, right, bottom] = tree.bounds(face)?.edges();
-    let [row_left, _, row_right, _] = tree.bounds(row)?.edges();
+    let row = replay
+        .window
+        .tree()
+        .parent(face)?
+        .ok_or("Missing Choice row")?;
+    let [left, top, right, bottom] = replay.window.tree().bounds(face)?.edges();
+    let [row_left, _, row_right, _] = replay.window.tree().bounds(row)?.edges();
     assert!((left - row_left).abs() < 0.01 && (right - row_right).abs() < 0.01);
-    let mark_right = tree.bounds(mark)?.edges()[2];
-    let [label_left, _, label_right, _] = tree.bounds(label)?.edges();
+    let mark_right = replay.window.tree().bounds(mark)?.edges()[2];
+    let [label_left, _, label_right, _] = replay.window.tree().bounds(label)?.edges();
     let mid_y = (top + bottom) / 2.;
     let mid_x = (left + right) / 2.;
     let far_right = Point::new(right - 1., mid_y);
@@ -180,11 +190,11 @@ fn checkbox_face_activates_from_indicator_label_gap_and_padding() -> Result {
     ] {
         let inside = position != outside;
         assert_eq!(
-            replay.gallery.tree.hit_test(position)? == Some(face),
+            replay.window.tree().hit_test(position)? == Some(face),
             inside,
             "{position:?}"
         );
-        let next = replay.gallery.numbered ^ inside;
+        let next = replay.window.host().numbered ^ inside;
         for pressed in [true, false] {
             replay.send(|timestamp| WindowEvent::PointerButton {
                 position,
@@ -193,15 +203,16 @@ fn checkbox_face_activates_from_indicator_label_gap_and_padding() -> Result {
                 timestamp,
             })?;
         }
-        assert_eq!(replay.gallery.numbered, next);
+        assert_eq!(replay.window.host().numbered, next);
         assert_eq!(replay.value(face)?, if next { "true" } else { "false" });
         let row = replay
-            .gallery
+            .window
+            .host()
             .records
             .row_node(1)
             .ok_or("Missing first record")?;
         assert_eq!(
-            replay.gallery.tree.children(row)?.len(),
+            replay.window.tree().children(row)?.len(),
             1 + usize::from(next)
         );
     }

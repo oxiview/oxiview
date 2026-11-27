@@ -99,7 +99,6 @@ impl EditorApp {
         system: TextSystem,
     ) -> Result<Self, Error> {
         let ui = Ui {
-            text: Rc::new(RefCell::new(system)),
             source: Editable::new(initial, EditMode::MultiLine),
             query: Editable::new("", EditMode::SingleLine),
             replacement: Editable::new("", EditMode::SingleLine),
@@ -107,6 +106,7 @@ impl EditorApp {
             commands: Commands::default(),
         };
         let mut tree = UiTree::new()?;
+        tree.set_text_system(Rc::new(RefCell::new(system)));
         tree.set_theme(Theme::from_toml(include_str!("theme.toml")).map_err(error)?)?;
         tree.set_style(tree.root(), view::root_style())?;
         tree.mount(tree.root(), view::screen(ui.clone()))?;

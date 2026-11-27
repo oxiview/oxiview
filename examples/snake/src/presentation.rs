@@ -14,9 +14,9 @@ use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Style,
     linear::{LinearMetrics as M, LinearPalette},
 };
-use oxiview_text::{TextAlign, TextStyle, TextSystem};
+use oxiview_text::{TextAlign, TextStyle};
 use std::{
-    cell::{Cell as LocalCell, RefCell},
+    cell::Cell as LocalCell,
     rc::Rc,
     sync::{Arc, mpsc::Sender},
 };
@@ -121,7 +121,6 @@ impl Slots {
 /// Signals, mount points and services available to either Snake screen.
 #[derive(Clone)]
 pub struct Ui {
-    pub(crate) text: Rc<RefCell<TextSystem>>,
     /// Current game snapshot.
     pub state: Signal<Snapshot>,
     /// Current game phase.
@@ -152,9 +151,8 @@ pub struct Ui {
 }
 
 /// Creates a left-aligned game label.
-pub fn label(ui: &Ui, source: impl Into<String>, size: f64, weight: u16, ink: [u8; 3]) -> View {
+pub fn label(source: impl Into<String>, size: f64, weight: u16, ink: [u8; 3]) -> View {
     text(
-        Rc::clone(&ui.text),
         source,
         TextStyle {
             font_size: size,
@@ -171,15 +169,8 @@ pub fn label(ui: &Ui, source: impl Into<String>, size: f64, weight: u16, ink: [u
     }))
 }
 /// Creates a centered, full-width game label.
-pub fn centered_label(
-    ui: &Ui,
-    source: impl Into<String>,
-    size: f64,
-    weight: u16,
-    ink: [u8; 3],
-) -> View {
+pub fn centered_label(source: impl Into<String>, size: f64, weight: u16, ink: [u8; 3]) -> View {
     text(
-        Rc::clone(&ui.text),
         source,
         TextStyle {
             font_size: size,

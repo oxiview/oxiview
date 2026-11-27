@@ -1,10 +1,10 @@
 //! Opt-in macOS smoke for the Gallery's normal window and presenter.
 
-use super::{AppResult, Gallery, Result, app_error, run_native, view};
-use oxiview_base::{Point, Size};
-use oxiview_platform::{PhysicalSize, WindowEvent};
+use super::{AppResult, Gallery, Result, app_error, view};
+use oxiview::desktop::{PhysicalSize, WindowEvent};
+use oxiview::window::FrameSubmission;
+use oxiview::{Point, Size, UiTree, WindowAttributes};
 use oxiview_platform_macos::{MacOsControl, MacOsPlatform};
-use oxiview_window::FrameSubmission;
 use std::{
     cell::Cell,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -38,7 +38,12 @@ pub(super) struct Observer {
 }
 
 impl Observer {
-    pub(super) fn record(&self, gallery: &Gallery, event: &WindowEvent) -> AppResult {
+    pub(super) fn record(
+        &self,
+        gallery: &Gallery,
+        tree: &UiTree,
+        event: &WindowEvent,
+    ) -> AppResult {
         let observation = match event {
             WindowEvent::Resized { physical_size, .. } => Observation::Resized(*physical_size),
             WindowEvent::PointerMoved {
@@ -50,8 +55,8 @@ impl Observer {
                     .reset
                     .node()
                     .ok_or_else(|| app_error("Reset button is missing"))?;
-                let [x0, y0, x1, y1] = gallery.tree.bounds(reset)?.edges();
-                let hovered = gallery.tree.interaction_state(reset)?.hovered;
+                let [x0, y0, x1, y1] = tree.bounds(reset)?.edges();
+                let hovered = tree.interaction_state(reset)?.hovered;
                 self.hover_input.set(hovered.then_some(*timestamp));
                 Observation::Pointer {
                     time: *timestamp,
@@ -105,11 +110,18 @@ pub(super) fn run() -> Result {
         Ok(())
     })?;
 
-    let application = run_native(platform, move || {
-        let mut gallery = Gallery::new(false)?;
-        gallery.native_observer = Some(observer);
-        Ok(gallery)
-    });
+    let application = oxiview::run_hosted(
+        WindowAttributes {
+            title: "Widget Gallery".into(),
+            logical_size: view::SIZE,
+            resize_timeout: std::time::Duration::from_millis(250),
+        },
+        move |_, tree| {
+            let mut gallery = Gallery::mount(tree, false)?;
+            gallery.native_observer = Some(observer);
+            Ok(gallery)
+        },
+    );
     let observed = driver.join().map_err(|_| "Gallery smoke driver panicked");
     application?;
     observed??;

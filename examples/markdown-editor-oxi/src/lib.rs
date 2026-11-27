@@ -1,4 +1,4 @@
-//! Native two-pane Markdown editor for the M6 editing milestone.
+//! Two-pane Markdown editor for the M6 editing milestone.
 
 mod app;
 mod commands;
@@ -10,7 +10,7 @@ pub mod replay;
 mod snapshots;
 mod view;
 
-/// Launches the macOS editor or runs the same application on the headless backend.
+/// Launches the editor, or runs the same application on the headless backend.
 pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use std::path::{Path, PathBuf};
     let mut args = std::env::args_os().skip(1);
@@ -62,22 +62,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if output.is_some() || json {
         return Err("--output and --json require --headless".into());
     }
-    #[cfg(target_os = "macos")]
-    {
-        oxiview_app::run_macos(
-            oxiview_platform_macos::MacOsPlatform::default(),
-            oxiview_platform::WindowAttributes {
-                title: "Oxiview Markdown".into(),
-                logical_size: oxiview_base::Size::new(1120., 720.),
-                resize_timeout: std::time::Duration::from_millis(250),
-            },
-            move || app::EditorApp::new(path),
-        )?;
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
-        Err("Use --headless on this platform. The native editor currently runs on macOS.".into())
-    }
+    oxiview_app::run_app(
+        oxiview_platform::WindowAttributes {
+            title: "Oxiview Markdown".into(),
+            logical_size: oxiview_base::Size::new(1120., 720.),
+            resize_timeout: std::time::Duration::from_millis(250),
+        },
+        move |_| app::EditorApp::new(path),
+    )?;
+    Ok(())
 }

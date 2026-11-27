@@ -42,7 +42,7 @@ fn main() -> Result<()> {
 }
 
 fn native(mode: ThreadMode) -> Result<()> {
-    oxiview_app::run_multi_window(Workspace::new(mode, None).windows())?;
+    oxiview::run_multi_window(Workspace::new(mode, None).windows())?;
     Ok(())
 }
 

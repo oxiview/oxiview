@@ -11,8 +11,15 @@ pub(crate) mod ast;
 pub(crate) use ast::ViewInput;
 use ast::{Attribute, Node, builtin};
 
-impl Parse for ViewInput {
-    fn parse(input: ParseStream<'_>) -> Result<Self> {
+impl ViewInput {
+    /// Parses one view root.
+    ///
+    /// An explicit leading `crate = path;` selects that path. Otherwise the
+    /// caller-supplied `default_core` is used (`::oxiview_core` for `view!`).
+    pub(crate) fn parse_with_default_core(
+        input: ParseStream<'_>,
+        default_core: &Path,
+    ) -> Result<Self> {
         let core = if input.peek(Token![crate]) {
             input.parse::<Token![crate]>()?;
             input.parse::<Token![=]>()?;
@@ -20,13 +27,20 @@ impl Parse for ViewInput {
             input.parse::<Token![;]>()?;
             path
         } else {
-            syn::parse2(quote!(::oxiview_core))?
+            default_core.clone()
         };
         let root = parse_node(input, 0)?;
         if !input.is_empty() {
             return Err(input.error("view! expects one root; wrap siblings in a Node"));
         }
         Ok(Self { core, root })
+    }
+}
+
+impl Parse for ViewInput {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let default_core = syn::parse2(quote!(::oxiview_core))?;
+        Self::parse_with_default_core(input, &default_core)
     }
 }
 fn expression(input: ParseStream<'_>) -> Result<Expr> {

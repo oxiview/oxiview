@@ -3,7 +3,7 @@ use crate::{
     app::{Action, FileSource},
     preview::Preview,
 };
-use oxiview_platform::{
+use oxiview::desktop::{
     DesktopCommand, DesktopError, DesktopRequest, DropAcceptance, DropPayload, MenuItemId,
     OpenPanelKind, PointerButton, RequestId, TitleBarStyle, WindowMaterial,
 };
@@ -40,10 +40,9 @@ pub(super) fn exercise(
         idle_opportunities: 0,
     };
     require(
-        matches!(
-            driver.menu_activate(a.id, MenuItemId(u64::MAX)),
-            Err(oxiview_platform_headless::DriverError::Invalid(_))
-        ),
+        driver
+            .menu_activate(a.id, MenuItemId(u64::MAX))
+            .is_err_and(invalid_driver),
         "Unknown menu item was accepted",
     )?;
     driver.drop_payload(b.id, Point::new(50., 60.), DropPayload::default())?;
@@ -59,12 +58,9 @@ pub(super) fn exercise(
     let a_marks = a.marks(driver)?;
     a.close(driver, 1)?;
     require(
-        matches!(
-            driver.desktop_panel_reply(a.id, pending, Ok(None)),
-            Err(oxiview_platform_headless::DriverError::Platform(
-                oxiview_platform::Error::WindowDestroyed
-            ))
-        ),
+        driver
+            .desktop_panel_reply(a.id, pending, Ok(None))
+            .is_err_and(destroyed_driver),
         "Destroyed window accepted its late picker reply",
     )?;
     report.totals.add(a_marks);
@@ -117,7 +113,7 @@ pub(super) fn exercise(
     idle(driver, &[&b], &mut report)?;
     report.totals.add(b.marks(driver)?);
     require(
-        driver.counters(a.id)? == a_marks.counters
+        observed_counters(driver, a.id)? == a_marks.counters
             && a.output.snapshot()?.presents == a_marks.presents,
         "Closed window produced more frames",
     )?;
@@ -139,10 +135,9 @@ fn panels(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Result<()> {
     ]);
     let a_request = menu_panel(driver, a, Action::ChooseFolder, OpenPanelKind::Folder)?;
     require(
-        matches!(
-            driver.desktop_panel_reply(b.id, a_request, Ok(None)),
-            Err(oxiview_platform_headless::DriverError::Invalid(_))
-        ),
+        driver
+            .desktop_panel_reply(b.id, a_request, Ok(None))
+            .is_err_and(invalid_driver),
         "An idle window accepted another window's panel reply",
     )?;
     menu(driver, a, Action::AttachFiles)?;
@@ -171,10 +166,9 @@ fn panels(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Result<()> {
         "The replay must exercise equal IDs belonging to different windows",
     )?;
     require(
-        matches!(
-            driver.desktop_panel_reply(a.id, a_request, Ok(Some(files.clone()))),
-            Err(oxiview_platform_headless::DriverError::Invalid(_))
-        ),
+        driver
+            .desktop_panel_reply(a.id, a_request, Ok(Some(files.clone())))
+            .is_err_and(invalid_driver),
         "A folder picker accepted a multi-file selection",
     )?;
     settle_frames(driver, &[(a, true), (b, true)])?;
@@ -207,10 +201,9 @@ fn panels(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Result<()> {
         "Folder result did not reach its project",
     )?;
     require(
-        matches!(
-            driver.desktop_panel_reply(a.id, a_request, Ok(None)),
-            Err(oxiview_platform_headless::DriverError::Invalid(_))
-        ),
+        driver
+            .desktop_panel_reply(a.id, a_request, Ok(None))
+            .is_err_and(invalid_driver),
         "Completed picker accepted a duplicate reply",
     )?;
     settle_frames(driver, &[(a, true), (b, false)])?;
@@ -397,10 +390,9 @@ fn outbound_drag(driver: &Driver, source: &WindowReady, target: &WindowReady) ->
     let request = start()?;
     for (window, id) in [(source.id, RequestId(u64::MAX)), (target.id, request)] {
         require(
-            matches!(
-                driver.finish_drag(window, id, None),
-                Err(oxiview_platform_headless::DriverError::Invalid(_))
-            ),
+            driver
+                .finish_drag(window, id, None)
+                .is_err_and(invalid_driver),
             "Wrong drag request ID or source window accepted completion",
         )?;
     }
@@ -423,10 +415,9 @@ fn outbound_drag(driver: &Driver, source: &WindowReady, target: &WindowReady) ->
         "Successful drag did not report completion and route the file to its target",
     )?;
     require(
-        matches!(
-            driver.finish_drag(source.id, request, None),
-            Err(oxiview_platform_headless::DriverError::Invalid(_))
-        ),
+        driver
+            .finish_drag(source.id, request, None)
+            .is_err_and(invalid_driver),
         "Completed drag accepted a duplicate completion",
     )?;
     settle_frames(driver, &[(source, true), (target, true)])?;

@@ -14,16 +14,19 @@ use oxiview_style::{
     Alignment, ContentAlignment, Edges, LayoutStyle, Length, Position, Style, StylePatch,
     linear::{LinearMetrics as M, LinearPalette, TypeRole},
 };
-use std::rc::Rc;
 
 /// Creates a start-aligned native chrome label with a theme-owned foreground.
-pub fn label(ui: &Ui, source: impl Into<String>, role: TypeRole, theme: &str) -> View {
-    chrome_text(ui, source, role, theme, TextAlign::Start)
+///
+/// `ui` remains so existing screens can pass their handle. Shaping uses the tree-owned text system.
+pub fn label(_ui: &Ui, source: impl Into<String>, role: TypeRole, theme: &str) -> View {
+    chrome_text(source, role, theme, TextAlign::Start)
 }
 
 /// Creates a centered, full-width native chrome label.
-pub fn centered_label(ui: &Ui, source: impl Into<String>, role: TypeRole, theme: &str) -> View {
-    chrome_text(ui, source, role, theme, TextAlign::Center)
+///
+/// `ui` remains so existing screens can pass their handle. Shaping uses the tree-owned text system.
+pub fn centered_label(_ui: &Ui, source: impl Into<String>, role: TypeRole, theme: &str) -> View {
+    chrome_text(source, role, theme, TextAlign::Center)
 }
 
 /// Builds the face caption for either of the pointer-driven M4 screen sources.
@@ -74,16 +77,10 @@ pub fn button_label(ui: &Ui, action: Action, caption: &'static str, primary: boo
     }
 }
 
-fn chrome_text(
-    ui: &Ui,
-    source: impl Into<String>,
-    role: TypeRole,
-    theme: &str,
-    align: TextAlign,
-) -> View {
+fn chrome_text(source: impl Into<String>, role: TypeRole, theme: &str, align: TextAlign) -> View {
     let mut style = linear_text_style(role, Color::from_srgb([0.0; 4]));
     style.align = align;
-    text(Rc::clone(&ui.text), source, style)
+    text(source, style)
         .style(blank(LayoutStyle {
             width: if align == TextAlign::Center {
                 Length::Percent(1.0)

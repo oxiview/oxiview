@@ -319,13 +319,12 @@ fn themed_text_remeasures_for_logical_sizes_and_observes_atomic_preferences() ->
     tree.set_theme(Theme::from_toml(&theme_source(16, "#121212"))?)?;
     let mut fonts = TextSystem::without_system_fonts();
     fonts.register_font(include_bytes!("../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec())?;
-    let fonts = Rc::new(RefCell::new(fonts));
+    tree.set_text_system(Rc::new(RefCell::new(fonts)));
     let root = tree.root();
     let panel = tree.mount(root, node().theme_type("panel"))?;
     let label = tree.mount(
         panel,
         text(
-            fonts,
             "Restart",
             TextStyle {
                 family: Some("Noto Sans".into()),

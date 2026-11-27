@@ -1,4 +1,4 @@
-//! Drives the native workbench Application through the headless composition root.
+//! Drives the hosted workbench through the headless composition root.
 
 mod scenario;
 
@@ -7,11 +7,14 @@ use crate::{
     app::{Attachment, Project, ProjectState, ThreadMode, Workspace, app_error},
     view::WorkbenchView,
 };
-use oxiview_app::{AppContext, HeadlessOutput, run_headless_multi_window};
-use oxiview_base::{Point, RgbaImage};
-use oxiview_platform::{EventLoopDispatcher, WindowChrome, WindowId, WindowWaker};
-use oxiview_platform_headless::{Counters, Driver, HeadlessPlatform};
-use oxiview_window::{Error, FrameKind, FrameSubmission};
+use oxiview::{
+    AppContext, Point, UiTree,
+    desktop::{Error as PlatformError, EventLoopDispatcher, WindowChrome, WindowId, WindowWaker},
+    headless::{
+        HeadlessControl as Driver, HeadlessOutput, HeadlessPlatform, run_headless_multi_window,
+    },
+    window::{Error, FrameKind, FrameSubmission, RgbaImage},
+};
 use std::{
     fmt,
     path::PathBuf,
@@ -100,6 +103,7 @@ impl Observer {
         state: &ProjectState,
         pending: usize,
         view: &WorkbenchView,
+        tree: &UiTree,
     ) -> std::result::Result<(), Error> {
         let snapshot = Snapshot {
             folder: state.folder.clone(),
@@ -111,15 +115,15 @@ impl Observer {
                 .as_ref()
                 .map(|preview| preview.image.clone()),
             chrome: state.chrome,
-            first_file: view.first_file_center()?,
-            captured: view.tree.capture_holder().is_some(),
+            first_file: view.first_file_center(tree)?,
+            captured: tree.capture_holder().is_some(),
             pending,
             status: state.status.clone(),
             submissions: self.submissions,
         };
         let _ = self.observations.send(Observation::Snapshot(
             Box::new(snapshot),
-            view.attach_button_center()?,
+            view.attach_button_center(tree)?,
         ));
         Ok(())
     }
@@ -245,7 +249,7 @@ fn compose(mode: ThreadMode, windows: Sender<WindowReady>, ready: Sender<Ready>)
                 .into_iter()
                 .all(|supported| supported)
             {
-                return Err(oxiview_platform::Error::OperationFailed(
+                return Err(PlatformError::OperationFailed(
                     "Unexpected headless desktop capabilities".into(),
                 ));
             }
@@ -255,7 +259,7 @@ fn compose(mode: ThreadMode, windows: Sender<WindowReady>, ready: Sender<Ready>)
                     dispatcher: context.dispatcher()?,
                     initial: outputs.iter().map(|(id, _)| *id).collect(),
                 })
-                .map_err(|err| oxiview_platform::Error::OperationFailed(err.to_string()))
+                .map_err(|err| PlatformError::OperationFailed(err.to_string()))
         },
     )?;
     Ok(())
@@ -334,11 +338,35 @@ impl WindowReady {
     fn marks(&self, driver: &Driver) -> Result<Marks> {
         let (snapshot, _) = self.fence()?;
         Ok(Marks {
-            counters: driver.counters(self.id)?,
+            counters: observed_counters(driver, self.id)?,
             submissions: snapshot.submissions,
             presents: self.output.snapshot()?.presents,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Counters {
+    frames: u64,
+    resize_acknowledgements: u64,
+    resize_timeouts: u64,
+}
+
+fn observed_counters(driver: &Driver, id: WindowId) -> Result<Counters> {
+    let counters = driver.counters(id)?;
+    Ok(Counters {
+        frames: counters.frames,
+        resize_acknowledgements: counters.resize_acknowledgements,
+        resize_timeouts: counters.resize_timeouts,
+    })
+}
+
+fn invalid_driver(error: impl fmt::Display) -> bool {
+    error.to_string().starts_with("invalid headless operation")
+}
+
+fn destroyed_driver(error: impl fmt::Display) -> bool {
+    error.to_string() == "window has been destroyed"
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

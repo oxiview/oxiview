@@ -315,6 +315,7 @@ fn transform_and_opacity_samples_reuse_the_compositing_path() -> TestResult {
     let mut tree = UiTree::new()?;
     let mut fonts = TextSystem::without_system_fonts();
     fonts.register_font(include_bytes!("../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec())?;
+    tree.set_text_system(Rc::new(RefCell::new(fonts)));
     let mut initial_style = base();
     initial_style.layout.height = Length::Auto;
     let text_style = TextStyle {
@@ -323,7 +324,7 @@ fn transform_and_opacity_samples_reuse_the_compositing_path() -> TestResult {
     };
     let id = tree.mount(
         tree.root(),
-        text(Rc::new(RefCell::new(fonts)), "Motion", text_style).style(initial_style.clone()),
+        text("Motion", text_style).style(initial_style.clone()),
     )?;
     let initial = tree.paint(VIEW, 1.0)?;
     let content = tree

@@ -264,18 +264,16 @@ impl PreparedGeometry {
 /// through [UiTree::apply_text_input_event].
 ///
 /// ```
-/// use oxiview_core::{EditMode, Editable, Selection, TextStyle, TextSystem, UiTree, editable_text};
-/// use std::{cell::RefCell, rc::Rc};
+/// use oxiview_core::{EditMode, Editable, Selection, TextStyle, UiTree, editable_text};
 ///
 /// let editor = Editable::new("# Notes", EditMode::MultiLine);
 /// editor.editor().borrow_mut().set_selection(Selection::caret(7))?;
-/// let fonts = Rc::new(RefCell::new(TextSystem::new()));
 /// let mut tree = UiTree::new()?;
-/// let field = tree.mount(tree.root(), editable_text(fonts, editor, TextStyle::default()))?;
+/// let field = tree.mount(tree.root(), editable_text(editor, TextStyle::default()))?;
 /// tree.focus(field)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn editable_text(system: Rc<RefCell<TextSystem>>, control: Editable, style: TextStyle) -> View {
+pub fn editable_text(control: Editable, style: TextStyle) -> View {
     let line_height = style.font_size * style.line_height;
     let preferred_width = style.font_size * 10.0;
     let mut view = node()
@@ -311,6 +309,7 @@ pub fn editable_text(system: Rc<RefCell<TextSystem>>, control: Editable, style: 
         keys::install(tree, id, mode)?;
         control.0.node.set(Some(id));
         tree.node(id)?;
+        let system = tree.effective_text_system();
         tree.interaction.editors.insert(
             id.slot,
             EditorNode {

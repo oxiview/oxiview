@@ -3,18 +3,15 @@
 use crate::commands::{Command, Commands, EMPTY_QUERY_NOTICE};
 use oxiview_base::Color;
 use oxiview_core::{
-    Action, Editable, FocusPolicy, NodeId, NodeSemantics, TextStyle, TextSystem, View,
-    editable_text, linear_text_style, node, text,
+    Action, Editable, FocusPolicy, NodeId, NodeSemantics, TextStyle, View, editable_text,
+    linear_text_style, node, text,
 };
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutPatch, LayoutStyle, Length, Overflow,
     Style, StylePatch,
     linear::{LinearMetrics as Metrics, LinearPalette, TypeRole},
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Default)]
 pub(crate) struct Slot(Rc<Cell<Option<NodeId>>>);
@@ -43,7 +40,6 @@ pub(crate) struct Slots {
 
 #[derive(Clone)]
 pub(crate) struct Ui {
-    pub(crate) text: Rc<RefCell<TextSystem>>,
     pub(crate) source: Editable,
     pub(crate) query: Editable,
     pub(crate) replacement: Editable,
@@ -92,17 +88,13 @@ fn fill() -> LayoutPatch {
     }
 }
 
-fn label(ui: &Ui, value: &str, role: TypeRole, theme: &str) -> View {
-    text(
-        ui.text.clone(),
-        value,
-        typography(role, LinearPalette::light().text_primary),
-    )
-    .theme_type(theme)
-    .style_patch(StylePatch {
-        hit_test: Some(false),
-        ..StylePatch::default()
-    })
+fn label(value: &str, role: TypeRole, theme: &str) -> View {
+    text(value, typography(role, LinearPalette::light().text_primary))
+        .theme_type(theme)
+        .style_patch(StylePatch {
+            hit_test: Some(false),
+            ..StylePatch::default()
+        })
 }
 
 fn button(ui: &Ui, cmd: Command) -> View {
@@ -136,7 +128,7 @@ fn button(ui: &Ui, cmd: Command) -> View {
             commands.push(cmd)
         })
         .activate_with(cmd.id())
-        .child(label(ui, cmd.label(), TypeRole::LabelLg, foreground))
+        .child(label(cmd.label(), TypeRole::LabelLg, foreground))
 }
 
 pub(crate) fn root_style() -> Style {
@@ -172,7 +164,7 @@ pub(super) fn workspace_patch() -> StylePatch {
 
 pub(super) fn toolbar(ui: &Ui) -> View {
     let title = ui.slots.title.mount(
-        label(ui, "Untitled.md", TypeRole::TitleSm, "primary-text").style_patch(StylePatch {
+        label("Untitled.md", TypeRole::TitleSm, "primary-text").style_patch(StylePatch {
             layout: LayoutPatch {
                 min_width: Some(px(0.)),
                 height: Some(px(TypeRole::TitleSm.metrics().line_height)),
@@ -237,9 +229,8 @@ fn bar(theme: &str, height: f64) -> View {
     })
 }
 
-fn editor(ui: &Ui, control: Editable, name: &str, role: TypeRole) -> View {
+fn editor(control: Editable, name: &str, role: TypeRole) -> View {
     editable_text(
-        ui.text.clone(),
         control,
         typography(role, LinearPalette::light().text_primary),
     )
@@ -257,8 +248,8 @@ fn editor(ui: &Ui, control: Editable, name: &str, role: TypeRole) -> View {
 pub(crate) const FIND_FIELD: &str = "text-field";
 pub(crate) const INVALID_FIND_FIELD: &str = "text-field-error";
 
-fn search_field(ui: &Ui, control: Editable, name: &str) -> View {
-    editor(ui, control, name, TypeRole::BodyMd)
+fn search_field(control: Editable, name: &str) -> View {
+    editor(control, name, TypeRole::BodyMd)
         .theme_type(FIND_FIELD)
         .style_patch(StylePatch {
             layout: LayoutPatch {
@@ -278,14 +269,10 @@ fn search_field(ui: &Ui, control: Editable, name: &str) -> View {
 pub(super) fn find_bar(ui: &Ui) -> View {
     ui.slots.find.mount(
         bar("chrome", 48.)
-            .child(label(ui, "Find", TypeRole::LabelSm, "secondary-text"))
-            .child(search_field(
-                ui,
-                ui.query.clone(),
-                "Find in Markdown source",
-            ))
+            .child(label("Find", TypeRole::LabelSm, "secondary-text"))
+            .child(search_field(ui.query.clone(), "Find in Markdown source"))
             .child(ui.slots.find_error.mount(
-                label(ui, EMPTY_QUERY_NOTICE, TypeRole::BodySm, "error-label").semantics(
+                label(EMPTY_QUERY_NOTICE, TypeRole::BodySm, "error-label").semantics(
                     NodeSemantics {
                         label: EMPTY_QUERY_NOTICE.into(),
                         role: "alert".into(),
@@ -293,13 +280,8 @@ pub(super) fn find_bar(ui: &Ui) -> View {
                     },
                 ),
             ))
-            .child(label(
-                ui,
-                "Replace with",
-                TypeRole::LabelSm,
-                "secondary-text",
-            ))
-            .child(search_field(ui, ui.replacement.clone(), "Replacement text"))
+            .child(label("Replace with", TypeRole::LabelSm, "secondary-text"))
+            .child(search_field(ui.replacement.clone(), "Replacement text"))
             .children(
                 [
                     Command::Previous,
@@ -325,7 +307,6 @@ pub(super) fn prompt(ui: &Ui) -> View {
                 ..StylePatch::default()
             })
             .child(label(
-                ui,
                 "Save changes to this document?",
                 TypeRole::TitleSm,
                 "warning-label",
@@ -345,13 +326,12 @@ pub(super) fn pane(ui: &Ui, is_source: bool) -> View {
         "Live preview"
     };
     let header = bar("chrome", Metrics::COMFORTABLE_CONTROL_MIN).child(label(
-        ui,
         title,
         TypeRole::TitleSm,
         "secondary-text",
     ));
     let body = if is_source {
-        editor(ui, ui.source.clone(), title, TypeRole::CodeMd)
+        editor(ui.source.clone(), title, TypeRole::CodeMd)
             .theme_type("source-editor")
             .style_patch(StylePatch {
                 layout: LayoutPatch {
@@ -392,7 +372,7 @@ pub(super) fn pane(ui: &Ui, is_source: bool) -> View {
 
 pub(super) fn footer(ui: &Ui) -> View {
     let message = ui.slots.status.mount(
-        label(ui, "Ready", TypeRole::BodySm, "secondary-text")
+        label("Ready", TypeRole::BodySm, "secondary-text")
             .semantics(NodeSemantics {
                 role: "status".into(),
                 label: "Ready".into(),
@@ -407,15 +387,18 @@ pub(super) fn footer(ui: &Ui) -> View {
                 ..StylePatch::default()
             }),
     );
-    let position = ui.slots.position.mount(
-        label(ui, "", TypeRole::CodeSm, "secondary-text").style_patch(StylePatch {
-            layout: LayoutPatch {
-                flex_shrink: Some(0.),
-                ..LayoutPatch::default()
-            },
-            ..StylePatch::default()
-        }),
-    );
+    let position =
+        ui.slots
+            .position
+            .mount(
+                label("", TypeRole::CodeSm, "secondary-text").style_patch(StylePatch {
+                    layout: LayoutPatch {
+                        flex_shrink: Some(0.),
+                        ..LayoutPatch::default()
+                    },
+                    ..StylePatch::default()
+                }),
+            );
     bar("chrome", Metrics::COMPACT_ROW_MAX)
         .style_patch(StylePatch {
             layout: LayoutPatch {

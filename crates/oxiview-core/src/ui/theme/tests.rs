@@ -101,12 +101,11 @@ fn a_preparation_failure_preserves_the_entire_installed_revision()
     fonts.register_font(
         include_bytes!("../../../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
     )?;
-    let fonts = Rc::new(RefCell::new(fonts));
+    tree.set_text_system(Rc::new(RefCell::new(fonts)));
     let panel = tree.mount(tree.root(), node().theme_type("panel"))?;
     let label = tree.mount(
         panel,
         text(
-            fonts,
             "Theme",
             TextStyle {
                 family: Some("Noto Sans".into()),
@@ -353,10 +352,10 @@ fn changing_theme_type_rolls_back_a_resolution_failure() -> Result<(), Box<dyn s
     fonts.register_font(
         include_bytes!("../../../../oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
     )?;
+    tree.set_text_system(Rc::new(RefCell::new(fonts)));
     let id = tree.mount(
         tree.root(),
         text(
-            Rc::new(RefCell::new(fonts)),
             "Theme",
             TextStyle {
                 family: Some("Noto Sans".into()),
@@ -533,6 +532,18 @@ fn control_size() -> LayoutPatch {
         height: Some(Length::Points(40.0)),
         ..LayoutPatch::default()
     }
+}
+
+#[test]
+fn theme_fallback_presence_follows_a_non_default_fallback() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut tree = UiTree::new()?;
+    assert!(!tree.has_theme_fallback());
+    tree.set_theme_fallback(Theme::from_toml(
+        "version = 1\n[rules.panel]\nbackground = '#23344a'\n",
+    )?)?;
+    assert!(tree.has_theme_fallback());
+    Ok(())
 }
 
 fn hover_at(tree: &mut UiTree, millis: u64) -> Result<(), UiError> {

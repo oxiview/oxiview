@@ -9,7 +9,7 @@ use oxiview_text::{
     TextStyle, TextSystem,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
     rc::Rc,
 };
@@ -333,43 +333,44 @@ impl NodeMeasure for Rc<TextNode> {
 
 /// Creates a real shaped-text node. Measurement uses logical available width;
 /// glyph drawing uses the actual scale supplied when the tree is painted.
-pub fn text(system: Rc<RefCell<TextSystem>>, source: impl Into<String>, style: TextStyle) -> View {
-    rich_text(system, RichText::plain(source.into()), style)
+/// The mounted node uses the active mounting or tree-owned text system.
+pub fn text(source: impl Into<String>, style: TextStyle) -> View {
+    rich_text(RichText::plain(source.into()), style)
 }
 
 /// Creates a shaped-text node from validated rich content and a paragraph style.
+/// The text system is resolved when the view is mounted.
 ///
 /// ```
-/// use oxiview_core::{RichText, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text};
-/// use std::{cell::RefCell, rc::Rc};
+/// use oxiview_core::{RichText, TextSpan, TextSpanStyle, TextStyle, rich_text};
 ///
 /// let content = RichText::new("Hello world", vec![TextSpan {
 ///     range: 6..11,
 ///     style: TextSpanStyle { weight: Some(700), italic: true, ..Default::default() },
 /// }])?;
-/// let system = Rc::new(RefCell::new(TextSystem::new()));
-/// let view = rich_text(system, content, TextStyle::default());
+/// let view = rich_text(content, TextStyle::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn rich_text(system: Rc<RefCell<TextSystem>>, source: RichText, style: TextStyle) -> View {
-    let appearance = TextAppearance {
-        font_size: style.font_size,
-        color: style.color,
-        scale: 1.0,
-    };
-    let text = Rc::new(TextNode {
-        system,
-        source: RefCell::new(source),
-        shaping: linear_shaping(&style),
-        style,
-        center_ink: Cell::new(false),
-        appearance: Cell::new(appearance),
-        cached: RefCell::new(VecDeque::new()),
-        raster: RefCell::new(None),
-    });
-    let mut view = node().measure(Rc::clone(&text));
+pub fn rich_text(source: RichText, style: TextStyle) -> View {
+    let mut view = node();
     view.setup.push(Box::new(move |tree, id, _| {
-        tree.node(id)?;
+        let system = tree.effective_text_system();
+        let appearance = TextAppearance {
+            font_size: style.font_size,
+            color: style.color,
+            scale: 1.0,
+        };
+        let text = Rc::new(TextNode {
+            system,
+            source: RefCell::new(source),
+            shaping: linear_shaping(&style),
+            style,
+            center_ink: Cell::new(false),
+            appearance: Cell::new(appearance),
+            cached: RefCell::new(VecDeque::new()),
+            raster: RefCell::new(None),
+        });
+        tree.set_measure(id, Rc::clone(&text))?;
         tree.arena.texts.insert(id.slot, text);
         tree.install_text_style(id)
     }));
@@ -478,6 +479,46 @@ impl View {
     }
 }
 impl UiTree {
+    /// Creates a tree that owns `system` before any text node is mounted.
+    pub fn with_text_system(system: Rc<RefCell<TextSystem>>) -> Result<Self, UiError> {
+        let mut tree = Self::new()?;
+        tree.set_text_system(system);
+        Ok(tree)
+    }
+
+    /// Creates a tree with explicit window options and an owned text system.
+    pub fn with_options_and_text_system(
+        options: oxiview_window::WindowRunOptions,
+        system: Rc<RefCell<TextSystem>>,
+    ) -> Result<Self, UiError> {
+        let mut tree = Self::with_options(options)?;
+        tree.set_text_system(system);
+        Ok(tree)
+    }
+
+    /// Returns the tree-owned text system, creating it on first use.
+    pub fn text_system(&self) -> Rc<RefCell<TextSystem>> {
+        Rc::clone(
+            self.visual
+                .text_system
+                .get_or_init(|| Rc::new(RefCell::new(TextSystem::new()))),
+        )
+    }
+
+    /// Replaces the tree-owned text system.
+    pub fn set_text_system(&mut self, system: Rc<RefCell<TextSystem>>) {
+        self.visual.text_system = OnceCell::from(system);
+    }
+
+    /// Returns the text system active for the view currently being mounted.
+    pub(super) fn effective_text_system(&self) -> Rc<RefCell<TextSystem>> {
+        self.visual
+            .mounting_text_system
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|| self.text_system())
+    }
+
     /// Replaces the text source with plain content and clears any span overrides.
     pub fn set_text(&mut self, id: NodeId, source: impl Into<String>) -> Result<(), UiError> {
         self.set_rich_text(id, RichText::plain(source.into()))
@@ -583,3 +624,6 @@ struct SpanMetrics<'a> {
     word_spacing: Option<f64>,
     line_height: Option<f64>,
 }
+
+#[cfg(test)]
+mod tests;
