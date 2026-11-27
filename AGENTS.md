@@ -15,13 +15,14 @@ The [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-r
 - Restrict unsafe to platform and rendering adapters, except the single native surface handle constructor declaration in `oxiview-base` ([ADR-0048](docs/adr/0048-reclaimable-native-surface-handles.md)). Every unsafe block needs `// SAFETY:` and every unsafe function needs `# Safety`; see [safety boundaries](docs/conventions/unsafe-panic-errors.md).
 - Follow [xtask/layers.toml](xtask/layers.toml) for dependency direction. Convert third-party types through an anti-corruption layer instead of exposing them in public APIs.
 - Internal crates use `oxiview-*`, version `0.0.0`, and `publish = false`; the existing `xtask` engineering tool and public `oxiview` facade follow the ADR naming decisions.
+- While packages carry pre-release versions (`0.x.y`, including `0.0.0`, or any `-alpha`, `-beta`, or `-rc` prerelease tag before `1.0.0`), make breaking changes directly whenever they yield a cleaner design: delete superseded APIs and update workspace callers in the same change without deprecation periods, compatibility shims, or migration guides ([API stability](docs/conventions/api-stability.md), [ADR-0053](docs/adr/0053-multi-harness-conventions-and-prerelease-evolution.md)).
 - Define dependency versions in the root `[workspace.dependencies]`; crates inherit them with `xxx.workspace = true`. Follow the [dependency conventions](docs/conventions/dependencies.md) when adding dependencies.
 - Snapshot `--accept` and performance baseline `--record` require prior human confirmation. Never update baselines to hide failures.
-- Create canonical skills only in `.agents/skills/`, never directly in `.claude/skills/` ([ADR-0023](docs/adr/0023-agent-conventions-dual-harness.md)).
+- Create canonical skills only in `.agents/skills/`, never directly in `.claude/skills/` ([ADR-0053](docs/adr/0053-multi-harness-conventions-and-prerelease-evolution.md)).
 - The default language is **English (`en`)** for project documentation, comments, descriptions, diagnostics, and commit messages. Use English identifiers and the canonical terms in [GLOSSARY.md](GLOSSARY.md).
 - Create or update translations into another language **only when explicitly requested**. Keep English documents at their unsuffixed paths; name translations with an uppercase `_LANG` suffix before the extension, for example `README.md` (English) and `README_ZH.md` (Chinese). Add language navigation at the top of each README with links to available translations.
 - Write an ADR and update its index when a decision is hard to reverse, surprising without context, and involves real trade-offs; see the [Git conventions](docs/conventions/git-workflow.md).
-- Maintain this file as the sole source of truth; `CLAUDE.md` must be a relative symlink resolving to it.
+- Maintain this file as the sole source of truth; `CLAUDE.md` and `GEMINI.md` must be relative symlinks resolving to it.
 - Do not push to a remote unless the owner explicitly requests it.
 - Do not append attribution, co-author lines, sign-offs, AI/tool/model credits, or other unsolicited commit footers or trailers. Include them only when the user explicitly requests them for that commit, using the identity they supply or confirm.
 
@@ -57,7 +58,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 
 Exit codes: `0` for success; `1` for failed checks; `2` for missing environment requirements, invalid arguments, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated.
 Each invocation overwrites `target/xtask/report.json`, recording each check's name, status, duration, failure summary, and artifact paths. Logs are in `target/xtask/<check-name>.log`.
-`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, and skill bodies; it also checks the CLAUDE.md and .claude/skills relative symlinks and skill frontmatter. It does not validate anchors.
+`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, and skill bodies; it also checks the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks and skill frontmatter. It does not validate anchors.
 Skill frontmatter uses single-line unquoted strings and must contain exactly name and description; name must match the directory name.
 
 ## Documentation index
@@ -70,7 +71,7 @@ Skill frontmatter uses single-line unquoted strings and must contain exactly nam
 
 ## Skill index
 
-Canonical skills live in `.agents/skills/`; Claude Code reads them through the `.claude/skills` relative symlink.
+Canonical skills live in `.agents/skills/`; Claude Code reads them through the `.claude/skills` relative symlink, while Codex and Gemini discover `.agents/skills/` directly.
 
 | Name | Purpose |
 | --- | --- |

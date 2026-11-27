@@ -15,6 +15,7 @@ impl Check for DocsCheck {
         let mut failures = Vec::new();
         for (link, target) in [
             ("CLAUDE.md", "AGENTS.md"),
+            ("GEMINI.md", "AGENTS.md"),
             (".claude/skills", ".agents/skills"),
         ] {
             if !valid_symlink(root, link, target) {
@@ -324,12 +325,14 @@ pub(crate) mod tests {
         }
 
         fn link(&self, target: &str) {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(target, self.0.join("CLAUDE.md")).expect("create symlink");
-            #[cfg(windows)]
-            std::os::windows::fs::symlink_file(target, self.0.join("CLAUDE.md")).expect(
-                "creating symlinks requires Windows developer mode or appropriate permissions",
-            );
+            for name in ["CLAUDE.md", "GEMINI.md"] {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, self.0.join(name)).expect("create symlink");
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_file(target, self.0.join(name)).expect(
+                    "creating symlinks requires Windows developer mode or appropriate permissions",
+                );
+            }
         }
     }
 
@@ -366,13 +369,28 @@ pub(crate) mod tests {
     fn missing_regular_wrong_and_dangling_symlinks_fail() {
         let fixture = Fixture::new();
         assert_eq!(DocsCheck.run(&fixture.0).0, Status::Fail);
-        fs::write(fixture.0.join("CLAUDE.md"), "regular file").expect("write regular file");
-        assert_eq!(DocsCheck.run(&fixture.0).0, Status::Fail);
-        fs::remove_file(fixture.0.join("CLAUDE.md")).expect("remove regular file");
-        for target in ["docs/nested/rules.md", "missing.md"] {
-            fixture.link(target);
+        fixture.link("AGENTS.md");
+        assert_eq!(DocsCheck.run(&fixture.0).0, Status::Pass);
+        for name in ["CLAUDE.md", "GEMINI.md"] {
+            fs::remove_file(fixture.0.join(name)).expect("remove symlink");
             assert_eq!(DocsCheck.run(&fixture.0).0, Status::Fail);
-            fs::remove_file(fixture.0.join("CLAUDE.md")).expect("remove incorrect symlink");
+            fs::write(fixture.0.join(name), "regular file").expect("write regular file");
+            assert_eq!(DocsCheck.run(&fixture.0).0, Status::Fail);
+            fs::remove_file(fixture.0.join(name)).expect("remove regular file");
+            for target in ["docs/nested/rules.md", "missing.md"] {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, fixture.0.join(name)).expect("create symlink");
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_file(target, fixture.0.join(name))
+                    .expect("create symlink");
+                assert_eq!(DocsCheck.run(&fixture.0).0, Status::Fail);
+                fs::remove_file(fixture.0.join(name)).expect("remove incorrect symlink");
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("AGENTS.md", fixture.0.join(name)).expect("restore symlink");
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file("AGENTS.md", fixture.0.join(name))
+                .expect("restore symlink");
         }
     }
 

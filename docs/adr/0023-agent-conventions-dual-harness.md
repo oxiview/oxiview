@@ -1,8 +1,12 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Agent conventions: one canonical repository source for Claude Code and Codex
+
+## Status
+
+Superseded by [ADR-0053](0053-multi-harness-conventions-and-prerelease-evolution.md), which extends the single-source harness to Gemini and codifies unrestricted breaking evolution across pre-release versions.
 
 Keep agent conventions and skills in the repository, sharing the same content between Claude Code and Codex:
 

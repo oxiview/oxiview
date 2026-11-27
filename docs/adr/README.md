@@ -26,7 +26,7 @@ Language: **English**
 | [0020](0020-cargo-workspace-xtask-stable.md) | Build: Cargo workspace + xtask, pinned stable, edition 2024 | Engineering |
 | [0021](0021-crate-layout-strategic-ddd.md) | Directories and crates: flat layout, oxiview- prefix, strategic DDD, ports/adapters | Engineering |
 | [0022](0022-foundation-libraries.md) | Foundation library choices | Engineering |
-| [0023](0023-agent-conventions-dual-harness.md) | Agent conventions: one canonical source for Claude Code and Codex | Engineering |
+| [0023](0023-agent-conventions-dual-harness.md) | Agent conventions: one canonical source for Claude Code and Codex (superseded by [0053](0053-multi-harness-conventions-and-prerelease-evolution.md)) | Engineering |
 | [0024](0024-project-name-oxiview.md) | Project name: oxiview | Engineering |
 | [0025](0025-owned-native-surface-handle.md) | Owned native surface handle and one unsafe constructor declaration in oxiview-base (superseded by [0048](0048-reclaimable-native-surface-handles.md)) | 2 Platform abstraction |
 | [0026](0026-m1-native-latency-gates.md) | M1 native latency gates: one-interval submission and actual presentation within a human-recorded baseline margin | Performance |
@@ -56,3 +56,4 @@ Language: **English**
 | [0050](0050-sample-motion-in-the-retained-tree.md) | Sample motion in the retained tree and share presentation geometry with input | 3 Frame scheduling / 11 Rendering / 14 Animation |
 | [0051](0051-adopt-linear-precision.md) | Adopt Linear Precision for official native UI | 5 Components and API / 7 Styling and themes |
 | [0052](0052-encapsulate-native-frame-leases.md) | Encapsulate synchronized native frame leases on the surface handle | 2 Platform abstraction / 3 Frame scheduling / 11 Rendering |
+| [0053](0053-multi-harness-conventions-and-prerelease-evolution.md) | Agent conventions: Codex, Claude Code, and Gemini parity and pre-release breaking evolution | Engineering |
