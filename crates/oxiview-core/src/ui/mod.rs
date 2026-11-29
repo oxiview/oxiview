@@ -25,6 +25,7 @@ mod keymap;
 mod layout;
 mod mailbox;
 mod motion;
+mod overlay;
 mod paint;
 mod pointer;
 mod scroll;
@@ -44,6 +45,10 @@ pub use keyboard::KEY_SEQUENCE_TIMEOUT;
 pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
 pub use motion::ReducedMotionPolicy;
+pub use overlay::{
+    AnchorPlacement, AnchoredPlacement, DismissReason, OverlayConfig, OverlayLayer,
+    OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
+};
 pub use pointer::{PointerEventKind, UiPointerEvent};
 pub use text::{rich_text, text};
 pub use theme::PreferenceSignals;
@@ -311,6 +316,7 @@ impl UiTree {
                 layout_changes: HashMap::new(),
                 viewports: sparse::SparseColumn::new(),
                 scroll_input: scroll::ScrollInput::default(),
+                overlays: overlay::OverlayState::default(),
             },
             interaction: interaction::InteractionSystem {
                 pointer: pointer::PointerState::default(),
@@ -577,6 +583,11 @@ impl UiTree {
         if old_parent == parent && old_index == index {
             return Ok(());
         }
+        let has_overlays = !self.spatial.overlays.is_empty();
+        let was_in_base = !has_overlays
+            || (!self.is_overlay_node(old_parent) && !self.has_overlay_ancestor(old_parent)?);
+        let now_in_base = !has_overlays
+            || (!self.is_overlay_node(parent) && !self.has_overlay_ancestor(parent)?);
         if old_parent != parent {
             self.outer_scope_owner(id)?
                 .adopt(self.lifetime_owner(parent)?)
@@ -586,10 +597,23 @@ impl UiTree {
         self.node_mut(parent)?.children.insert(index, id);
         self.node_mut(id)?.parent = Some(parent);
         self.invalidate_focus_order();
-        self.dirty_layout(parent, false, true)?;
-        if old_parent != parent {
+        if old_parent == parent {
+            self.dirty_layout(parent, false, true)?;
+        } else if was_in_base && now_in_base {
+            self.dirty_layout(parent, false, true)?;
             self.dirty_layout(old_parent, false, true)?;
             self.dirty_layout(id, false, false)?;
+            self.refresh_repeating_rotations()?;
+        } else {
+            if now_in_base {
+                self.dirty_layout(parent, false, true)?;
+                self.restore_subtree_to_base_layout(id)?;
+            } else if was_in_base {
+                self.dirty_layout(old_parent, false, true)?;
+                self.retire_subtree_from_base_layout(id)?;
+            }
+            self.spatial.overlays.dirty = true;
+            self.invalidate_paint_geometry();
             self.refresh_repeating_rotations()?;
         }
         Ok(())
@@ -669,6 +693,8 @@ fn validate_viewport(size: Size) -> Result<(), UiError> {
 mod attachment_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod overlay_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]

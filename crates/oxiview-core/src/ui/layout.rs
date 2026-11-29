@@ -21,6 +21,7 @@ impl UiTree {
         // The committed viewport was validated when layout ran.
         !self.arena.closed
             && !self.spatial.layout_dirty
+            && !self.spatial.overlays.dirty
             && self.spatial.viewport == viewport
             && !self.visual.theme.has_pending_styles()
     }
@@ -38,39 +39,51 @@ impl UiTree {
         if self.visual.theme.has_pending_styles() {
             self.settle_interaction_styles(handler, work)?;
         }
-        if !self.spatial.layout_dirty && self.spatial.viewport == viewport {
+        if !self.spatial.layout_dirty
+            && !self.spatial.overlays.dirty
+            && self.spatial.viewport == viewport
+        {
             return Ok(());
         }
-        let mut engine = std::mem::take(&mut self.spatial.engine);
-        let mut output = Vec::new();
-        let result = {
-            let mut adapter = TreeLayout {
-                tree: self,
-                output: &mut output,
-                viewport,
+        if self.spatial.layout_dirty || self.spatial.viewport != viewport {
+            let mut engine = std::mem::take(&mut self.spatial.engine);
+            let mut output = Vec::new();
+            let result = {
+                let mut adapter = TreeLayout {
+                    tree: self,
+                    output: &mut output,
+                    viewport,
+                };
+                engine.compute(
+                    &mut adapter,
+                    self.arena.root,
+                    viewport,
+                    &self.spatial.layout_changes,
+                )
             };
-            engine.compute(
-                &mut adapter,
-                self.arena.root,
-                viewport,
-                &self.spatial.layout_changes,
-            )
-        };
-        self.spatial.engine = engine;
-        let stats = result.map_err(|error| UiError::Layout(error.to_string()))?;
-        if self.spatial.scroll_input.viewports != 0
-            && (!output.is_empty() || self.spatial.viewport != viewport)
-        {
-            self.spatial.scroll_input.hover_pending = true;
+            self.spatial.engine = engine;
+            let stats = result.map_err(|error| UiError::Layout(error.to_string()))?;
+            if self.spatial.scroll_input.viewports != 0
+                && (!output.is_empty() || self.spatial.viewport != viewport)
+            {
+                self.spatial.scroll_input.hover_pending = true;
+            }
+            for (id, layout) in output {
+                self.commit_scroll_layout(id, layout)?;
+            }
+            self.spatial.viewport = viewport;
+            self.spatial.layout_dirty = false;
+            self.spatial.layout_changes = HashMap::new();
+            self.commands.diagnostics.record_layout(stats);
+            if !self.spatial.overlays.is_empty() {
+                self.layout_active_overlays(viewport)?;
+            }
+        } else if !self.spatial.overlays.is_empty() {
+            self.layout_active_overlays(viewport)?;
+        } else {
+            self.spatial.overlays.dirty = false;
         }
-        for (id, layout) in output {
-            self.commit_scroll_layout(id, layout)?;
-        }
-        self.spatial.viewport = viewport;
-        self.spatial.layout_dirty = false;
-        self.spatial.layout_changes = HashMap::new();
         self.invalidate_paint_geometry();
-        self.commands.diagnostics.record_layout(stats);
         Ok(())
     }
 
@@ -114,6 +127,9 @@ impl UiTree {
         self.spatial.layout_dirty = false;
         self.spatial.layout_changes = HashMap::new();
         self.spatial.engine.clear_cache();
+        if !self.spatial.overlays.is_empty() {
+            self.layout_active_overlays(viewport)?;
+        }
         self.invalidate_paint_geometry();
         self.commands.diagnostics.record_layout(stats);
         Ok(stats)
@@ -131,7 +147,7 @@ impl UiTree {
     }
 
     pub(super) fn bounds_with_scroll(&self, id: NodeId, translated: bool) -> Result<Rect, UiError> {
-        let path = self.path(id)?;
+        let path = self.surface_path(id)?;
         let mut x = 0.0;
         let mut y = 0.0;
         for ancestor in path {
@@ -164,6 +180,14 @@ impl UiTree {
         children: bool,
     ) -> Result<(), UiError> {
         let parent = self.node(id)?.parent;
+        if self.has_overlay_ancestor(id)? {
+            self.spatial.overlays.dirty = true;
+            self.invalidate_paint_geometry();
+            return Ok(());
+        }
+        if self.is_overlay_node(id) {
+            self.spatial.overlays.dirty = true;
+        }
         let change = self
             .spatial
             .layout_changes
@@ -199,11 +223,20 @@ pub(super) struct TreeLayout<'a> {
 impl LayoutTree for TreeLayout<'_> {
     type NodeId = NodeId;
     fn children(&self, id: NodeId) -> &[NodeId] {
+        if self.tree.is_overlay_node(id) {
+            return &[];
+        }
         self.tree
             .node(id)
             .map_or(&[], |node| node.children.as_slice())
     }
     fn layout_input(&self, id: NodeId) -> LayoutInput {
+        if self.tree.is_overlay_node(id) {
+            return LayoutInput {
+                display: oxiview_layout::Display::None,
+                ..LayoutInput::default()
+            };
+        }
         let mut input = self.tree.node(id).map_or_else(
             |_| LayoutInput::default(),
             |node| {

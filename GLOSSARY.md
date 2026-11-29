@@ -129,6 +129,10 @@ _Avoid_: relayout boundary
 A node with an independent compositing layer, so repainting its subtree does not affect content outside the layer.
 _Avoid_: layer (without qualification)
 
+**Overlay**:
+A self-drawn retained subtree that keeps its logical parent ownership while projecting its layout, painting, and input surface to a top-level window plane above enclosing clips and scroll viewports.
+_Avoid_: portal, native child view
+
 ## Styling and layout
 
 **Design token**:

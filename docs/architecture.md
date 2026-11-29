@@ -34,11 +34,11 @@ Adapters use their own ports and permitted lower layers. The composition root se
 
 ## Implemented UI and presentation path
 
-`oxiview-core` owns each window's retained UI tree. Internally that tree keeps node identity and the hot `Node` record in an arena, with visual, spatial, interaction, and command state in separate subdomains. Optional `oxiview-macros`
+`oxiview-core` owns each window's retained UI tree. Internally that tree keeps node identity and the hot `Node` record in an arena, with visual, spatial, interaction, and command state in separate subdomains. Self-drawn overlays remain attached to their logical parent and reactive scope in the arena while projecting layout, Scene painting, hit testing, and scroll boundaries onto a window-level plane with same-pass collision placement and a modal focus and shortcut stack. Optional `oxiview-macros`
 syntax expands to the same Rust Builders as handwritten views. Signals and
 node-owned scopes in `oxiview-reactive` drive bound properties and structural
 updates. The Taffy adapter reads typed layout inputs from the tree.
-[M2 layout](plans/m2-node-tree-and-layout.md) · [M3 views](plans/m3-reactivity-and-components.md)
+[M2 layout](plans/m2-node-tree-and-layout.md) · [M3 views](plans/m3-reactivity-and-components.md) · [Window overlays](adr/0056-window-overlay-plane-and-modal-focus-stack.md)
 
 M3+1 adds precompiled view fragments and named view, style and Rust declarations
 in optional `.oxi` files. The procedural macro crate uses `oxiview-syntax` for

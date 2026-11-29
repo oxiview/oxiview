@@ -598,3 +598,173 @@ fn headless_windows_render_scale_and_deliver_events() -> Result<(), String> {
     wait_color(&session.driver, &session.view_output, 14, 10, GREEN)?;
     session.finish()
 }
+
+#[test]
+fn facade_overlays_escape_clip_rasterize_above_scrim_and_trap_modal_focus() -> Result<(), String> {
+    use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey};
+    use oxiview::input::{Action, FocusPolicy, KeyBinding, KeyChord, Keymap};
+    use oxiview::layout::AnchoredPlacement;
+    use oxiview::style::Overflow;
+    use oxiview::{AnchorPlacement, DismissReason, OverlayConfig, OverlayLayer, OverlayPlacement};
+    use std::cell::Cell;
+
+    let mut tree = UiTree::new().map_err(text_of)?;
+    let viewport = Size::new(240.0, 180.0);
+
+    let bg_fired = Rc::new(Cell::new(0_u32));
+    let bg_fired_cb = Rc::clone(&bg_fired);
+    let ctrl = KeyModifiers {
+        control: true,
+        ..KeyModifiers::default()
+    };
+    let root_keymap = Keymap::new([KeyBinding::new(
+        "bg.secret",
+        [KeyChord::logical(LogicalKey::Character("b".into()), ctrl)],
+    )])
+    .map_err(text_of)?;
+    tree.set_keymap(tree.root(), root_keymap).map_err(text_of)?;
+    tree.register_action(
+        tree.root(),
+        Action::new("bg.secret", "Background action"),
+        move |_, _, _| bg_fired_cb.set(bg_fired_cb.get() + 1),
+    )
+    .map_err(text_of)?;
+
+    let mut clipped_card = Style {
+        background: color([240, 240, 245, 255]),
+        overflow: Overflow::Clip,
+        ..Style::default()
+    };
+    clipped_card.layout.position = Position::Absolute;
+    clipped_card.layout.inset.left = Length::Points(160.0);
+    clipped_card.layout.inset.top = Length::Points(140.0);
+    clipped_card.layout.width = Length::Points(48.0);
+    clipped_card.layout.height = Length::Points(24.0);
+
+    let trigger_slot: Rc<Cell<Option<oxiview::NodeId>>> = Rc::new(Cell::new(None));
+    let trigger_capture = Rc::clone(&trigger_slot);
+    let card_id = tree
+        .mount(
+            tree.root(),
+            oxiview::node()
+                .style(clipped_card)
+                .focusable(FocusPolicy::Tab)
+                .on_mount(move |id| trigger_capture.set(Some(id))),
+        )
+        .map_err(text_of)?;
+    let trigger_id = trigger_slot.get().ok_or("missing trigger id")?;
+    assert_eq!(card_id, trigger_id);
+    tree.focus(trigger_id).map_err(text_of)?;
+
+    let mut pop_style = Style {
+        background: color(GREEN),
+        ..Style::default()
+    };
+    pop_style.layout.width = Length::Points(96.0);
+    pop_style.layout.height = Length::Points(64.0);
+
+    let popover_id = tree
+        .mount(
+            card_id,
+            oxiview::node().style(pop_style).overlay(OverlayConfig::new(
+                OverlayLayer::Overlay,
+                OverlayPlacement::Anchored(
+                    AnchoredPlacement::new(trigger_id, AnchorPlacement::BottomStart).padding(8.0),
+                ),
+            )),
+        )
+        .map_err(text_of)?;
+
+    tree.layout(viewport).map_err(text_of)?;
+    assert_eq!(
+        tree.resolved_anchor_placement(popover_id)
+            .map_err(text_of)?,
+        Some(AnchorPlacement::TopStart),
+    );
+    let pop_bounds = tree.bounds(popover_id).map_err(text_of)?;
+    assert_eq!(pop_bounds, Rect::new(136.0, 72.0, 232.0, 136.0));
+
+    let painted = tree.paint(viewport, 1.0).map_err(text_of)?;
+    let image = oxiview::headless::render_headless_scene(
+        &painted,
+        oxiview::headless::PixelSize {
+            width: 240,
+            height: 180,
+        },
+    )
+    .map_err(text_of)?;
+    // Pixel (145, 85) is completely outside clipped_card (160..208, 140..164) yet painted GREEN!
+    assert_eq!(pixel(&image, 145, 85)?, GREEN);
+
+    // Open a Modal Dialog with Escape dismissal -> traps focus, blocks Ctrl+B, and restores focus on Escape.
+    let mut modal_style = Style {
+        background: color(RED),
+        ..Style::default()
+    };
+    modal_style.layout.width = Length::Points(100.0);
+    modal_style.layout.height = Length::Points(60.0);
+
+    let modal_btn_slot: Rc<Cell<Option<oxiview::NodeId>>> = Rc::new(Cell::new(None));
+    let modal_btn_capture = Rc::clone(&modal_btn_slot);
+    let modal_self: Rc<Cell<Option<oxiview::NodeId>>> = Rc::new(Cell::new(None));
+    let modal_self_dismiss = Rc::clone(&modal_self);
+    let modal_id = tree
+        .mount(
+            tree.root(),
+            oxiview::node()
+                .style(modal_style)
+                .overlay(OverlayConfig::modal())
+                .on_dismiss(move |reason, _, cmds| {
+                    assert_eq!(reason, DismissReason::Escape);
+                    if let Some(id) = modal_self_dismiss.get() {
+                        cmds.remove(id);
+                    }
+                })
+                .child(
+                    oxiview::node()
+                        .focusable(FocusPolicy::Tab)
+                        .on_mount(move |id| modal_btn_capture.set(Some(id))),
+                ),
+        )
+        .map_err(text_of)?;
+    modal_self.set(Some(modal_id));
+    assert_eq!(tree.focused_node(), modal_btn_slot.get());
+
+    // Ctrl+B on root is blocked by the active Modal boundary.
+    for pressed in [true, false] {
+        tree.dispatch(
+            &WindowEvent::Key {
+                code: KeyCode::Unidentified,
+                logical: LogicalKey::Character("b".into()),
+                modifiers: ctrl,
+                pressed,
+                repeat: false,
+                timestamp: Duration::from_millis(20),
+            },
+            viewport,
+            |_, _, _| {},
+        )
+        .map_err(text_of)?;
+    }
+    assert_eq!(bg_fired.get(), 0);
+
+    // Escape dismisses the Modal and restores focus to `trigger_id`.
+    for pressed in [true, false] {
+        tree.dispatch(
+            &WindowEvent::Key {
+                code: KeyCode::Escape,
+                logical: LogicalKey::Named(KeyCode::Escape),
+                modifiers: KeyModifiers::default(),
+                pressed,
+                repeat: false,
+                timestamp: Duration::from_millis(25),
+            },
+            viewport,
+            |_, _, _| {},
+        )
+        .map_err(text_of)?;
+    }
+    assert!(!tree.contains(modal_id));
+    assert_eq!(tree.focused_node(), Some(trigger_id));
+    Ok(())
+}

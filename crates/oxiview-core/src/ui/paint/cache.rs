@@ -63,6 +63,7 @@ impl PaintCache {
             // A non-identity sample is already a stacking context. Skip the
             // second column lookup and z-index walk on that hot path.
             let context = id == tree.arena.root
+                || tree.is_overlay_node(id)
                 || resolved.opacity < 1.0
                 || resolved.transform != oxiview_base::Affine::IDENTITY
                 || tree.stacking_context(node)?;

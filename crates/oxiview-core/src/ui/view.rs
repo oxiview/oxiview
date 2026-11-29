@@ -32,6 +32,8 @@ pub struct View {
     content: Option<Vec<Primitive>>,
     measure: Option<Box<dyn NodeMeasure>>,
     semantics: Option<NodeSemantics>,
+    pub(super) overlay: Option<super::OverlayConfig>,
+    pub(super) dismiss_handler: Option<Box<super::overlay::DismissHandler>>,
     pub(super) text_system: Option<Rc<RefCell<TextSystem>>>,
     pub(super) bindings: Vec<Binding>,
     pub(super) setup: Vec<Setup>,
@@ -48,6 +50,8 @@ pub fn node() -> View {
         content: None,
         measure: None,
         semantics: None,
+        overlay: None,
+        dismiss_handler: None,
         text_system: None,
         bindings: Vec::new(),
         setup: Vec::new(),
@@ -207,6 +211,12 @@ impl View {
         if outer.semantics.is_some() {
             inner.semantics = outer.semantics.take();
         }
+        if outer.overlay.is_some() {
+            inner.overlay = outer.overlay.take();
+        }
+        if outer.dismiss_handler.is_some() {
+            inner.dismiss_handler = outer.dismiss_handler.take();
+        }
         if outer.text_system.is_some() {
             inner.text_system = outer.text_system.take();
         }
@@ -348,6 +358,18 @@ impl UiTree {
             }
             for setup in view.setup {
                 setup(self, root, owner)?;
+            }
+            if let Some(dismiss) = view.dismiss_handler.take() {
+                self.node(root)?;
+                self.spatial
+                    .overlays
+                    .dismiss_handlers
+                    .insert(root.slot, Rc::new(RefCell::new(dismiss)));
+            }
+            if let Some(config) = view.overlay.take() {
+                let mut handler = |_: &UiPointerEvent, _: &UiTree, _: &mut UiCommands| {};
+                let mut work = super::commands::Work::default();
+                self.set_overlay_inner(root, Some(config), &mut handler, &mut work)?;
             }
             for binding in view.bindings {
                 binding(root, self.commands.mailbox.scoped(owner))?;

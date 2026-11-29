@@ -194,6 +194,13 @@ impl UiTree {
                 if *pressed {
                     self.interrupt_scroll();
                 }
+                if *pressed
+                    && self.accepts_input()
+                    && self.interaction.pointer.capture.is_none()
+                    && !self.spatial.overlays.is_empty()
+                {
+                    self.dismiss_on_outside_press(*position)?;
+                }
                 if *pressed && self.interaction.pointer.active {
                     if !self.interaction.pointer.pressed.contains(button) {
                         self.interaction.pointer.pressed.push(*button);
@@ -328,6 +335,7 @@ impl UiTree {
                     .closed = true;
                 self.spatial.engine.clear_cache();
                 self.spatial.layout_changes = HashMap::new();
+                self.spatial.overlays = Default::default();
                 self.arena.closed = true;
             }
             _ => {}
@@ -355,7 +363,7 @@ impl UiTree {
             && self.interaction.pointer.active
             && let Some(target) = self.hit_test(self.interaction.pointer.position)?
         {
-            return self.path(target);
+            return self.surface_path(target);
         }
         Ok(Vec::new())
     }
@@ -364,7 +372,7 @@ impl UiTree {
         self.interaction
             .pointer
             .capture
-            .map_or_else(|| self.geometric_path(), |holder| self.path(holder))
+            .map_or_else(|| self.geometric_path(), |holder| self.surface_path(holder))
     }
 
     pub(super) fn positional(
@@ -605,7 +613,7 @@ impl UiTree {
     ) -> Result<(), UiError> {
         self.interrupt_scroll();
         let route = if let Some(holder) = self.interaction.pointer.capture {
-            let mut path = self.path(holder)?;
+            let mut path = self.surface_path(holder)?;
             path.reverse();
             path
         } else {
@@ -652,7 +660,7 @@ impl UiTree {
             .capture
             .filter(|holder| self.descendant(*holder, subtree).unwrap_or(false));
         let route = if let Some(holder) = cancel {
-            let mut route = self.path(holder)?;
+            let mut route = self.surface_path(holder)?;
             route.reverse();
             route
         } else {

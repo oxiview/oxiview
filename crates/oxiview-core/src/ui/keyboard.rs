@@ -204,7 +204,10 @@ impl UiTree {
             .keyboard
             .sequence
             .take()
-            .filter(|pending| input.timestamp < pending.deadline);
+            .filter(|pending| {
+                input.timestamp < pending.deadline
+                    && self.interaction_available(pending.context).unwrap_or(false)
+            });
         if let Some(pending) = pending {
             if input.repeat {
                 self.interaction.state.keyboard.sequence = Some(pending);
@@ -215,7 +218,8 @@ impl UiTree {
                 return Ok(true);
             }
         }
-        let start = self.focused_node().unwrap_or(self.arena.root);
+        let top_modal = self.top_active_modal()?;
+        let start = self.focused_node().or(top_modal).unwrap_or(self.arena.root);
         if !self.interaction_available(start)? {
             return Ok(false);
         }
@@ -226,7 +230,15 @@ impl UiTree {
                 self.finish_step(id, Vec::new(), step, input, held)?;
                 return Ok(true);
             }
-            context = parent;
+            if Some(id) == top_modal {
+                break;
+            }
+            context = match parent {
+                Some(p) if top_modal.is_some() && self.is_inert_by_modal(p, None)? => {
+                    top_modal.filter(|&m| self.interaction_available(m).unwrap_or(false))
+                }
+                other => other,
+            };
         }
         Ok(false)
     }
@@ -301,9 +313,20 @@ impl UiTree {
 
     fn activate_from_key(&mut self, input: &KeyInput<'_>) -> Result<bool, UiError> {
         if matches!(input.logical, LogicalKey::Named(KeyCode::Escape)) && !input.repeat {
-            return self
-                .take_arm(|source| matches!(source, ArmedInput::Keyboard(_)))
-                .map(|press| press.is_some());
+            if self
+                .take_arm(|source| matches!(source, ArmedInput::Keyboard(_)))?
+                .is_some()
+            {
+                return Ok(true);
+            }
+            if input.modifiers == KeyModifiers::default() && self.dismiss_on_escape()? {
+                self.interaction
+                    .state
+                    .keyboard
+                    .suppress(HeldKey::from_input(input));
+                return Ok(true);
+            }
+            return Ok(false);
         }
         if input.modifiers != KeyModifiers::default() {
             return Ok(false);

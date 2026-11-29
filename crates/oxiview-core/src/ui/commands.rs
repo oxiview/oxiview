@@ -101,6 +101,8 @@ pub(super) enum Command {
     Disabled(NodeId, bool),
     Keymap(NodeId, Keymap),
     InvokeAction(NodeId, String),
+    SetOverlay(NodeId, Option<super::OverlayConfig>),
+    DismissHandler(NodeId, Option<Box<super::overlay::DismissHandler>>),
     SetAttachment(NodeId, AttachmentUpdate),
     RemoveAttachment(NodeId, AttachmentUpdate),
 }
@@ -132,6 +134,8 @@ impl Command {
             | Self::Disabled(id, _)
             | Self::Keymap(id, _)
             | Self::InvokeAction(id, _)
+            | Self::SetOverlay(id, _)
+            | Self::DismissHandler(id, _)
             | Self::SetAttachment(id, _)
             | Self::RemoveAttachment(id, _) => *id,
         }
@@ -614,6 +618,7 @@ impl UiTree {
                     self.invalidate_focus_order();
                     self.dirty_layout(id, true, false)?;
                     self.refresh_repeating_rotations()?;
+                    self.sync_overlay_activations(handler, work)?;
                 }
                 Ok(())
             }
@@ -624,11 +629,9 @@ impl UiTree {
             }
             Command::Clear(id) => {
                 let children = self.node(id)?.children.clone();
-                let capture_cost = self
-                    .interaction
-                    .pointer
-                    .capture
-                    .map_or(Ok(0), |holder| self.path(holder).map(|path| path.len()))?;
+                let capture_cost = self.interaction.pointer.capture.map_or(Ok(0), |holder| {
+                    self.surface_path(holder).map(|path| path.len())
+                })?;
                 self.check_budget(work, self.interaction.pointer.hover.len() + capture_cost)?;
                 self.lose_interaction(FocusScope::Descendants(id))?;
                 for child in children {
@@ -644,6 +647,8 @@ impl UiTree {
                 }
                 let parent_suppressed = self.suppressed(parent)?;
                 let parent_disabled = self.effectively_disabled(parent)?;
+                let parent_inert =
+                    !self.is_overlay_node(id) && self.is_inert_by_modal(parent, None)?;
                 let inherited_disabled_changed = parent != old_parent
                     && parent_disabled != self.effectively_disabled(old_parent)?;
                 let captured = self
@@ -653,21 +658,24 @@ impl UiTree {
                     .is_some_and(|holder| self.descendant(holder, id).unwrap_or(false));
                 if captured
                     && !parent_suppressed
+                    && !parent_inert
                     && let Some(holder) = self.interaction.pointer.capture
                 {
-                    let old_path = self.path(holder)?;
-                    let suffix = old_path
-                        .iter()
-                        .position(|ancestor| *ancestor == id)
-                        .ok_or(UiError::StaleNode)?;
-                    let mut next = self.path(parent)?;
-                    next.extend(old_path.into_iter().skip(suffix));
-                    self.check_hover_budget(&next, work)?;
+                    let old_path = self.surface_path(holder)?;
+                    if let Some(suffix) = old_path.iter().position(|ancestor| *ancestor == id) {
+                        let mut next = if self.is_overlay_node(id) {
+                            Vec::new()
+                        } else {
+                            self.surface_path(parent)?
+                        };
+                        next.extend(old_path.into_iter().skip(suffix));
+                        self.check_hover_budget(&next, work)?;
+                    }
                 }
-                if parent_suppressed {
+                if parent_suppressed || parent_inert {
                     self.cleanup(id, false, handler, work)?;
                 }
-                if parent_suppressed || parent_disabled {
+                if parent_suppressed || parent_disabled || parent_inert {
                     self.lose_interaction(FocusScope::Subtree(id))?;
                 } else if old_parent != parent
                     && let Some(focused) = self.focused_node()
@@ -676,6 +684,7 @@ impl UiTree {
                     self.interaction.state.keyboard.clear_sequence();
                 }
                 self.reparent_raw(id, parent, index, old_parent, old_index)?;
+                self.sync_overlay_activations(handler, work)?;
                 if inherited_disabled_changed {
                     self.publish_subtree_interaction(id)?;
                 }
@@ -690,6 +699,7 @@ impl UiTree {
                 if self.interaction.pointer.pressed.is_empty()
                     || !self.interaction.pointer.active
                     || self.suppressed(id)?
+                    || self.is_inert_by_modal(id, None)?
                 {
                     return Err(UiError::CaptureUnavailable);
                 }
@@ -701,7 +711,7 @@ impl UiTree {
                     };
                 }
                 self.layout_for_input(self.spatial.viewport, handler, work)?;
-                let next = self.path(id)?;
+                let next = self.surface_path(id)?;
                 self.check_hover_budget(&next, work)?;
                 if let Some(press) = &self.interaction.state.armed
                     && matches!(press.input, ArmedInput::Pointer { .. })
@@ -739,6 +749,19 @@ impl UiTree {
                 } else {
                     Err(UiError::ActionUnavailable(action))
                 }
+            }
+            Command::SetOverlay(id, config) => self.set_overlay_inner(id, config, handler, work),
+            Command::DismissHandler(id, callback) => {
+                self.node(id)?;
+                if let Some(cb) = callback {
+                    self.spatial
+                        .overlays
+                        .dismiss_handlers
+                        .insert(id.slot, Rc::new(RefCell::new(cb)));
+                } else {
+                    self.spatial.overlays.dismiss_handlers.remove(id.slot);
+                }
+                Ok(())
             }
             Command::SetAttachment(_, update) | Command::RemoveAttachment(_, update) => {
                 update(self)

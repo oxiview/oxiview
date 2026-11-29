@@ -205,6 +205,18 @@ impl UiTree {
         style: Style,
         scope: oxiview_reactive::Scope,
     ) -> Result<(), UiError> {
+        if !self.spatial.overlays.nodes.is_empty() {
+            for &ov in &self.spatial.overlays.nodes {
+                if let Some(entry) = self.spatial.overlays.entries.get(ov.slot)
+                    && entry.id == ov
+                    && let super::OverlayPlacement::Anchored(anc) = entry.config.placement
+                    && anc.anchor == id
+                    && self.descendant(parent, ov)?
+                {
+                    return Err(UiError::Cycle);
+                }
+            }
+        }
         self.arena
             .identities
             .try_borrow_mut()
@@ -248,6 +260,19 @@ impl UiTree {
             return Err(UiError::Closed);
         }
         Ok(())
+    }
+
+    pub(super) fn check_live_or_reserved(&self, id: NodeId) -> Result<(), UiError> {
+        self.check_node_owner(id)?;
+        let identities = self
+            .arena
+            .identities
+            .try_borrow()
+            .map_err(|_| UiError::ReservationBusy)?;
+        match identities.state(id)? {
+            IdentityState::Live | IdentityState::Reserved => Ok(()),
+            IdentityState::Free | IdentityState::Retired => Err(UiError::StaleNode),
+        }
     }
 
     pub(super) fn node(&self, id: NodeId) -> Result<&Node, UiError> {
@@ -379,6 +404,19 @@ impl UiTree {
             }
             parent_depth += 1;
         }
+        if !self.spatial.overlays.nodes.is_empty() {
+            for &ov in &self.spatial.overlays.nodes {
+                if let Some(entry) = self.spatial.overlays.entries.get(ov.slot)
+                    && entry.id == ov
+                    && let super::OverlayPlacement::Anchored(anc) = entry.config.placement
+                    && self.contains(anc.anchor)
+                    && self.descendant(anc.anchor, id)?
+                    && self.descendant(parent, ov)?
+                {
+                    return Err(UiError::Cycle);
+                }
+            }
+        }
         if old_parent != parent && parent_depth > self.depth(old_parent)? {
             let mut stack = vec![(id, parent_depth + 1)];
             while let Some((current, depth)) = stack.pop() {
@@ -497,5 +535,9 @@ impl UiTree {
         }
         self.interaction.editors.remove(slot);
         self.arena.attachments.remove(slot);
+        if let Some(removed) = self.spatial.overlays.entries.remove(slot) {
+            self.spatial.overlays.nodes.retain(|&id| id != removed.id);
+        }
+        self.spatial.overlays.dismiss_handlers.remove(slot);
     }
 }

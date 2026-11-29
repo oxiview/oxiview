@@ -736,11 +736,16 @@ impl UiTree {
             viewport,
             Rect::from_origin_size(Point::default(), self.spatial.viewport),
         );
-        for node in self.ancestors(id).skip(1) {
-            let node = node?;
-            if self.clips_descendants(node.id)? {
-                let (bounds, _) = self.padding_clip(node.id)?;
-                clip = intersect(clip, bounds);
+        if !self.is_overlay_node(id) {
+            for node in self.ancestors(id).skip(1) {
+                let node = node?;
+                if self.clips_descendants(node.id)? {
+                    let (bounds, _) = self.padding_clip(node.id)?;
+                    clip = intersect(clip, bounds);
+                }
+                if self.is_overlay_node(node.id) {
+                    break;
+                }
             }
         }
         Ok(clip)

@@ -154,12 +154,20 @@ impl UiTree {
     }
 
     pub(super) fn interaction_available(&self, id: NodeId) -> Result<bool, UiError> {
+        self.interaction_available_with_departing(id, None)
+    }
+
+    pub(super) fn interaction_available_with_departing(
+        &self,
+        id: NodeId,
+        departing: Option<FocusScope<'_>>,
+    ) -> Result<bool, UiError> {
         for node in self.ancestors(id) {
             if node?.blocks_interaction() {
                 return Ok(false);
             }
         }
-        Ok(true)
+        Ok(!self.is_inert_by_modal(id, departing)?)
     }
 
     pub(super) fn change_disabled(&mut self, id: NodeId, disabled: bool) -> Result<(), UiError> {

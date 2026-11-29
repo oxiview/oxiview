@@ -628,11 +628,14 @@ impl UiTree {
             self.prepare_display_suppression(id, style.layout.display, handler, work)?;
             if matches!(change, StyleChange::Immediate) {
                 let changed = self.apply_style(id, style)?;
+                self.sync_overlay_activations(handler, work)?;
                 return Ok(self.cancel_style_transition(id)? || changed);
             }
             let mut target = self.current_style_target(id)?;
             target.style = style;
-            return self.change_style_target(id, target, change);
+            let changed = self.change_style_target(id, target, change)?;
+            self.sync_overlay_activations(handler, work)?;
+            return Ok(changed);
         }
         let previous = self
             .visual
@@ -705,6 +708,7 @@ impl UiTree {
         )?;
         self.prepare_display_suppression(id, target.style.layout.display, handler, work)?;
         let changed = self.change_style_target(id, target, change)?;
+        self.sync_overlay_activations(handler, work)?;
         if consumer != old_consumer {
             if let Some(old) = old_consumer {
                 self.visual.theme.remove_consumer(id, &old);

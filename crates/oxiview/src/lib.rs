@@ -14,7 +14,8 @@ pub use oxiview_app::{
 };
 pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 pub use oxiview_core::{
-    NodeId, UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for, node,
+    AnchorPlacement, DismissReason, NodeId, OverlayConfig, OverlayLayer, OverlayPlacement,
+    UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for, node,
     rich_text, show, text,
 };
 pub use oxiview_macros::Props;
@@ -82,20 +83,23 @@ pub mod text {
     pub use oxiview_text::*;
 }
 
-/// Layout constraints, custom intrinsic measurement, and virtual extent indices.
+/// Layout constraints, custom intrinsic measurement, overlay placement, and virtual extent indices.
 pub mod layout {
-    pub use oxiview_core::NodeMeasure;
+    pub use oxiview_core::{
+        AnchorPlacement, AnchoredPlacement, NodeMeasure, OverlayConfig, OverlayLayer,
+        OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
+    };
     pub use oxiview_layout::*;
 }
 
-/// Focus, keyboard shortcuts, Actions, text editing bridges, and UI diagnostics.
+/// Focus, keyboard shortcuts, Actions, overlay dismissal, text editing bridges, and UI diagnostics.
 pub mod input {
     pub use oxiview_core::{
-        Action, ActionEvent, ActionSource, Editable, EditorInputError, EditorWindowState,
-        FocusEvent, FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord,
-        Keymap, KeymapError, NodeSemantics, PointerEventKind, PreferenceSignals,
-        ReducedMotionPolicy, ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender,
-        UiDiagnostics, UiDispatchResult, UiPointerEvent,
+        Action, ActionEvent, ActionSource, DismissReason, Editable, EditorInputError,
+        EditorWindowState, FocusEvent, FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT,
+        KeyBinding, KeyChord, Keymap, KeymapError, NodeSemantics, PointerEventKind,
+        PreferenceSignals, ReducedMotionPolicy, ShortcutKey, UiBatchReport, UiCommandOutcome,
+        UiCommandSender, UiDiagnostics, UiDispatchResult, UiPointerEvent,
     };
 }
 

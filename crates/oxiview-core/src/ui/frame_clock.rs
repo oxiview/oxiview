@@ -76,23 +76,19 @@ impl UiTree {
         slot.set_cursor(cursor);
     }
 
-    fn cursor_for_hit(&self, target: NodeId) -> Result<PointerCursor, UiError> {
-        let mut cursor = PointerCursor::Default;
-        for node in self.ancestors(target) {
-            let node = node?;
-            if node.disabled {
-                return Ok(PointerCursor::NotAllowed);
+    pub(super) fn cursor_for_hit(&self, target: NodeId) -> Result<PointerCursor, UiError> {
+        if self.effectively_disabled(target)? {
+            return Ok(PointerCursor::NotAllowed);
+        }
+        for id in self.surface_path(target)?.into_iter().rev() {
+            if self.interaction.editors.contains(id.slot) {
+                return Ok(PointerCursor::Text);
             }
-            if cursor != PointerCursor::Default {
-                continue;
-            }
-            if self.interaction.editors.contains(node.id.slot) {
-                cursor = PointerCursor::Text;
-            } else if self.activation_action(node.id)?.is_some() {
-                cursor = PointerCursor::Hand;
+            if self.activation_action(id)?.is_some() {
+                return Ok(PointerCursor::Hand);
             }
         }
-        Ok(cursor)
+        Ok(PointerCursor::Default)
     }
 
     pub(super) fn set_paint_dirty(&mut self, dirty: bool) {

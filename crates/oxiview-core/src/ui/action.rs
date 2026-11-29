@@ -217,7 +217,12 @@ impl UiTree {
         action: &str,
         timestamp: Duration,
     ) -> Result<(), UiError> {
-        let mut current = Some(self.focused_node().unwrap_or(self.arena.root));
+        let top_modal = self.top_active_modal()?;
+        let start = self.focused_node().or(top_modal).unwrap_or(self.arena.root);
+        if top_modal.is_some() && !self.interaction_available(start)? {
+            return Ok(());
+        }
+        let mut current = Some(start);
         while let Some(target) = current {
             let parent = self.node(target)?.parent;
             let callback = self
@@ -241,7 +246,15 @@ impl UiTree {
                 )?;
                 break;
             }
-            current = parent;
+            if Some(target) == top_modal {
+                break;
+            }
+            current = match parent {
+                Some(p) if top_modal.is_some() && self.is_inert_by_modal(p, None)? => {
+                    top_modal.filter(|&m| self.interaction_available(m).unwrap_or(false))
+                }
+                other => other,
+            };
         }
         Ok(())
     }

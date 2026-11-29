@@ -1,6 +1,6 @@
 //! Viewport geometry, scroll offsets, and incremental layout state.
 
-use super::{NodeId, scroll, sparse};
+use super::{NodeId, overlay, scroll, sparse};
 use oxiview_base::Size;
 use oxiview_layout::{IncrementalTaffyLayout, LayoutChange};
 use std::collections::HashMap;
@@ -13,4 +13,5 @@ pub(super) struct SpatialState {
     pub(super) layout_changes: HashMap<NodeId, LayoutChange<NodeId>>,
     pub(super) viewports: sparse::SparseColumn<scroll::Viewport>,
     pub(super) scroll_input: scroll::ScrollInput,
+    pub(super) overlays: overlay::OverlayState,
 }

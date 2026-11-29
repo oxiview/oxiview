@@ -45,7 +45,7 @@ pub(super) enum FocusScope<'a> {
 }
 
 impl FocusScope<'_> {
-    fn includes(self, tree: &UiTree, id: NodeId) -> Result<bool, UiError> {
+    pub(super) fn includes(self, tree: &UiTree, id: NodeId) -> Result<bool, UiError> {
         match self {
             Self::Node(target) => Ok(target == id),
             Self::Subtree(root) => tree.descendant(id, root),
@@ -181,7 +181,16 @@ impl UiTree {
     }
 
     pub(super) fn focus_eligible(&self, id: NodeId) -> Result<bool, UiError> {
-        Ok(self.node(id)?.focus_policy != FocusPolicy::None && self.interaction_available(id)?)
+        self.focus_eligible_with_departing(id, None)
+    }
+
+    pub(super) fn focus_eligible_with_departing(
+        &self,
+        id: NodeId,
+        departing: Option<FocusScope<'_>>,
+    ) -> Result<bool, UiError> {
+        Ok(self.node(id)?.focus_policy != FocusPolicy::None
+            && self.interaction_available_with_departing(id, departing)?)
     }
 
     pub(super) fn change_focus_policy(
@@ -245,10 +254,54 @@ impl UiTree {
         }
         let mut entries = std::mem::take(&mut self.interaction.state.focus_order.entries);
         entries.clear();
-        let result = self.collect_focus_order(self.arena.root, &mut entries);
+        let result = self.collect_focus_order_for(None, &mut entries);
         self.interaction.state.focus_order.entries = entries;
         self.interaction.state.focus_order.valid = result.is_ok();
         result
+    }
+
+    fn collect_focus_order_for(
+        &self,
+        departing: Option<FocusScope<'_>>,
+        entries: &mut Vec<FocusEntry>,
+    ) -> Result<(), UiError> {
+        if let Some(modal_id) = self.top_active_modal_excluding(departing)? {
+            let active = self.active_overlays_excluding(departing)?;
+            let modal_idx = active.iter().position(|&ov| ov == modal_id).unwrap_or(0);
+            for &ov_id in active.iter().skip(modal_idx) {
+                if self.overlay_layer(ov_id) == Some(super::OverlayLayer::Toast) {
+                    continue;
+                }
+                self.collect_surface_focus_order(ov_id, ov_id, entries)?;
+            }
+            return Ok(());
+        }
+        self.collect_focus_order(self.arena.root, entries)
+    }
+
+    fn collect_surface_focus_order(
+        &self,
+        surface_root: NodeId,
+        id: NodeId,
+        entries: &mut Vec<FocusEntry>,
+    ) -> Result<(), UiError> {
+        let node = self.node(id)?;
+        if node.blocks_interaction() {
+            return Ok(());
+        }
+        if id != surface_root && self.is_overlay_node(id) {
+            return Ok(());
+        }
+        if node.focus_policy != FocusPolicy::None {
+            entries.push(FocusEntry {
+                id,
+                policy: node.focus_policy,
+            });
+        }
+        for &child in &node.children {
+            self.collect_surface_focus_order(surface_root, child, entries)?;
+        }
+        Ok(())
     }
 
     fn collect_focus_order(
@@ -279,6 +332,39 @@ impl UiTree {
         scope: FocusScope<'_>,
     ) -> Result<Option<FocusRecovery>, UiError> {
         let Some(old) = self.interaction.state.focused else {
+            if !self.spatial.overlays.is_empty() {
+                for ov_id in self.active_overlays().into_iter().rev() {
+                    if !scope.includes(self, ov_id)? {
+                        continue;
+                    }
+                    if let Some(target) = self
+                        .interaction
+                        .node_interactions
+                        .get(ov_id.slot)
+                        .and_then(|interaction| interaction.return_target)
+                        && self
+                            .focus_eligible_with_departing(target, Some(scope))
+                            .unwrap_or(false)
+                        && !scope.includes(self, target)?
+                    {
+                        return Ok(Some(FocusRecovery(Some(target))));
+                    }
+                    if let Some(target) = self
+                        .spatial
+                        .overlays
+                        .entries
+                        .get(ov_id.slot)
+                        .filter(|entry| entry.id == ov_id && entry.config.restore_focus)
+                        .and_then(|entry| entry.invoker_focus)
+                        && self
+                            .focus_eligible_with_departing(target, Some(scope))
+                            .unwrap_or(false)
+                        && !scope.includes(self, target)?
+                    {
+                        return Ok(Some(FocusRecovery(Some(target))));
+                    }
+                }
+            }
             return Ok(None);
         };
         if !scope.includes(self, old)? {
@@ -286,26 +372,50 @@ impl UiTree {
         }
         for id in self.path(old)?.into_iter().rev() {
             self.node(id)?;
+            if !scope.includes(self, id)? {
+                continue;
+            }
             if let Some(target) = self
                 .interaction
                 .node_interactions
                 .get(id.slot)
                 .and_then(|interaction| interaction.return_target)
-                && scope.includes(self, id)?
-                && self.focus_eligible(target).unwrap_or(false)
+                && self
+                    .focus_eligible_with_departing(target, Some(scope))
+                    .unwrap_or(false)
+                && !scope.includes(self, target)?
+            {
+                return Ok(Some(FocusRecovery(Some(target))));
+            }
+            if let Some(target) = self
+                .spatial
+                .overlays
+                .entries
+                .get(id.slot)
+                .filter(|entry| entry.id == id && entry.config.restore_focus)
+                .and_then(|entry| entry.invoker_focus)
+                && self
+                    .focus_eligible_with_departing(target, Some(scope))
+                    .unwrap_or(false)
                 && !scope.includes(self, target)?
             {
                 return Ok(Some(FocusRecovery(Some(target))));
             }
         }
-        self.refresh_focus_order()?;
-        let order = &self.interaction.state.focus_order.entries;
-        if let Some(index) = order.iter().position(|entry| entry.id == old) {
-            for entry in order
+        let mut post_order = Vec::new();
+        self.collect_focus_order_for(Some(scope), &mut post_order)?;
+        if let Some(index) = post_order.iter().position(|entry| entry.id == old) {
+            for entry in post_order
                 .iter()
                 .skip(index + 1)
-                .chain(order.iter().take(index).rev())
+                .chain(post_order.iter().take(index).rev())
             {
+                if entry.policy == FocusPolicy::Tab && !scope.includes(self, entry.id)? {
+                    return Ok(Some(FocusRecovery(Some(entry.id))));
+                }
+            }
+        } else {
+            for entry in &post_order {
                 if entry.policy == FocusPolicy::Tab && !scope.includes(self, entry.id)? {
                     return Ok(Some(FocusRecovery(Some(entry.id))));
                 }

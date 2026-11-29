@@ -357,6 +357,27 @@ impl UiTree {
         )?;
         if !self.suppressed(self.arena.root)? {
             self.paint_context(&mut frame, root, self.arena.root, None, scale)?;
+            if !self.spatial.overlays.is_empty() {
+                for overlay_id in self.active_overlays() {
+                    if let Some(scrim) = self.overlay_scrim(overlay_id) {
+                        let [_, _, _, alpha] = scrim.to_srgb();
+                        if alpha > 0.0 {
+                            let rect =
+                                Rect::from_origin_size(Point::default(), self.spatial.viewport);
+                            append(
+                                &mut frame.scene,
+                                root,
+                                NodeKind::Draw(Primitive::Fill(
+                                    rect,
+                                    CornerRadii::default(),
+                                    Brush::Solid(scrim),
+                                )),
+                            )?;
+                        }
+                    }
+                    self.paint_context(&mut frame, root, overlay_id, None, scale)?;
+                }
+            }
         }
         let PaintFrame {
             scene,
@@ -399,8 +420,26 @@ impl UiTree {
         if self.suppressed(self.arena.root)? {
             return Ok(None);
         }
+        if !self.spatial.overlays.is_empty() {
+            for overlay_id in self.active_overlays().into_iter().rev() {
+                if let Some(hit) = self.hit_test_context(overlay_id, position)? {
+                    return Ok(Some(hit));
+                }
+                if self.overlay_layer(overlay_id) == Some(super::OverlayLayer::Modal) {
+                    return Ok(None);
+                }
+            }
+        }
+        self.hit_test_context(self.arena.root, position)
+    }
+
+    fn hit_test_context(
+        &self,
+        context_root: NodeId,
+        position: Point,
+    ) -> Result<Option<NodeId>, UiError> {
         let mut order = Vec::new();
-        self.flatten_context(self.arena.root, &mut order)?;
+        self.flatten_context(context_root, &mut order)?;
         for id in order.into_iter().rev() {
             let node = self.node(id)?;
             if !node.style.hit_test {
@@ -439,7 +478,9 @@ impl UiTree {
         remaining_depth: usize,
     ) -> Result<Option<(Point, Point)>, UiError> {
         let location = node.layout.location;
-        let (mut point, origin) = if let Some(parent) = node.parent {
+        let (mut point, origin) = if !self.is_overlay_node(node.id)
+            && let Some(parent) = node.parent
+        {
             if remaining_depth <= 1 {
                 return Err(UiError::DepthLimit);
             }
@@ -511,9 +552,15 @@ impl UiTree {
     }
 
     fn enclosing_context(&self, id: NodeId) -> Result<Option<NodeId>, UiError> {
+        if self.is_overlay_node(id) {
+            return Ok(None);
+        }
         for ancestor in self.ancestors(id).skip(1) {
             let ancestor = ancestor?;
-            if ancestor.id == self.arena.root || self.stacking_context(ancestor)? {
+            if ancestor.id == self.arena.root
+                || self.is_overlay_node(ancestor.id)
+                || self.stacking_context(ancestor)?
+            {
                 return Ok(Some(ancestor.id));
             }
         }
@@ -527,6 +574,9 @@ impl UiTree {
             stack.push((*child, false));
         }
         while let Some((id, positioned_ancestor)) = stack.pop() {
+            if self.is_overlay_node(id) {
+                continue;
+            }
             let node = self.node(id)?;
             if node.hidden || node.style.layout.display == Display::None {
                 continue;
@@ -610,7 +660,7 @@ impl UiTree {
             if self.clips_descendants(ancestor.id)? {
                 ancestors.push(ancestor.id);
             }
-            if clip_from == ancestor.id {
+            if clip_from == ancestor.id || self.is_overlay_node(ancestor.id) {
                 break;
             }
         }

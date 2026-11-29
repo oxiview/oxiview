@@ -190,7 +190,7 @@ impl UiTree {
         if self.suppressed(id)? {
             return Ok(false);
         }
-        let path = self.path(id)?;
+        let path = self.surface_path(id)?;
         let mut visible = None;
         let mut changed = false;
         for ancestor in path.into_iter().rev().skip(1) {
@@ -437,6 +437,9 @@ impl UiTree {
             if self.spatial.viewports.contains(node.id.slot) {
                 path.push(node.id);
             }
+            if self.is_overlay_node(node.id) {
+                break;
+            }
         }
         Ok(path)
     }
@@ -508,6 +511,9 @@ impl UiTree {
     }
 
     fn scroll_geometry_changed(&mut self) {
+        if !self.spatial.overlays.is_empty() && !self.spatial.layout_dirty {
+            let _ = self.reposition_active_overlays();
+        }
         self.dirty_paint();
         self.spatial.scroll_input.hover_pending = true;
     }
