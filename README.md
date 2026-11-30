@@ -6,25 +6,20 @@ A self-drawn Rust UI framework exclusively for native macOS, Windows, and Linux 
 
 Official controls and application chrome follow Linear Precision, the native light and dark house style. Run `cargo run -p widget-gallery` to try both appearances, validate an input and operate a virtual list by keyboard. [UI design principles](docs/conventions/ui-design.md) · [Widget Gallery](examples/widget-gallery/README.md)
 
-M1 delivers the first native macOS window, a deterministic headless platform,
-on-demand scheduling on a dedicated window thread, and GPU surface presentation
-with an SDF rounded-rectangle path. M2's Layout Lab exercises a retained UI
-tree, incremental Flex/Grid/Block layout, stacking, rounded clipping and
-pointer capture. M2 is complete. Layout Lab passed native manual review,
-and all eight tree and layout benchmarks passed against their recorded
-baselines. [M2 execution record](docs/plans/m2-node-tree-and-layout.md#execution-record)
-The playable [Snake game](examples/snake/README.md) uses M3 Signals, function
-components and optional JSX-like `view!` expressions in Rust source files.
-M3 is complete. Snake passed native review and all four reactive and component
-performance comparisons passed. [M3 acceptance record](docs/plans/m3-reactivity-and-components.md#acceptance-record)
-M4 is complete. Small glyphs are cached at the display scale and large
-outlines render through Vello GPU. The owner confirmed text clarity in the
-native Snake window. [M4 acceptance record](docs/plans/m4-text-and-snake.md#acceptance-record)
-M5 is complete. Snake's M5 fork passed native review for keyboard navigation, persistent rebinding and live appearance. Three focus-ring snapshots and three performance workloads have accepted baselines. [M5 acceptance record](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record)
-M6 is complete. The Markdown editor passed native macOS review for Chinese input, candidate positioning, undo and file round trips. The release replay covers the editing and preview behavior. [M6 acceptance record](docs/plans/m6-text-editing-and-markdown.md#acceptance-record)
-M1 is complete: native visual acceptance, fresh-clone verification and local
-performance baseline comparison passed. See the [execution record](docs/plans/m1-first-window.md)
-for measured results and remaining latency work.
+Applications use the public `oxiview` facade in `crates/oxiview`. `ManagedWindow` handles viewport scaling, input, and frame scheduling for retained views, and `WindowHost` provides hooks for custom window logic. Official controls publish typed `NodeSemantics` and support both direct `Signal` bindings and imperative updates in `UiTree`. The self-managed `ScrollArea` measures content and synchronizes its scrollbars. The window-level `Overlay` plane keeps anchored surfaces within the viewport by flipping or shifting them and traps keyboard focus in the active modal. [Public facade](docs/adr/0055-public-facade-and-managed-window-host.md) · [Overlays](docs/adr/0056-window-overlay-plane-and-modal-focus-stack.md) · [Reactive controls](docs/adr/0057-typed-semantics-reactive-controls-and-scroll-area.md)
+
+Milestones M-1 through M9, including M3+1, are complete.
+
+- **M1** delivered the first native macOS window, a deterministic headless backend, on-demand scheduling on a dedicated window thread, and GPU presentation with an SDF fast path for rounded rectangles. Native visual review, fresh-clone verification, and the local performance baseline comparison passed. [M1 execution record](docs/plans/m1-first-window.md)
+- **M2** exercised the retained node tree, incremental Flex/Grid/Block layout, stacking, rounded clipping, and pointer capture in Layout Lab. The demo passed native review and all eight tree and layout benchmarks passed against their recorded baselines. [M2 execution record](docs/plans/m2-node-tree-and-layout.md#execution-record)
+- **M3** introduced `Signal`, function components, and optional JSX-like `view!` expressions in Rust source files. Snake passed native review and all four reactive and component benchmarks passed against their baselines. [Snake game](examples/snake/README.md) · [M3 acceptance record](docs/plans/m3-reactivity-and-components.md#acceptance-record)
+- **M4** added text rendering with small glyphs cached at the display scale and large outlines rendered through Vello GPU. The owner confirmed text clarity in the native Snake window. [M4 acceptance record](docs/plans/m4-text-and-snake.md#acceptance-record)
+- **M5** added keyboard focus, `Action` dispatch through layered `Keymap` bindings, and themes. The Snake fork passed native review for keyboard navigation, persistent rebinding, and live appearance changes. Three focus-ring snapshots and three performance workloads have accepted baselines. [M5 acceptance record](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record)
+- **M6** added text editing and inline IME. The Markdown editor passed native macOS review for Chinese input, candidate positioning, undo, and opening and saving files. The release replay covers editing and preview behavior. [M6 acceptance record](docs/plans/m6-text-editing-and-markdown.md#acceptance-record)
+- **M7** delivered widgets and virtualized scrolling in Oxiview Logs. [M7 acceptance record](docs/plans/m7-widgets-and-scrolling.md#acceptance-record)
+- **M8** delivered interruptible animation, timelines, and retained transform and opacity updates in Motion Lab. [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-record)
+- **M9** delivered multiple windows and desktop services in the workbench, including menus, file panels, the clipboard, and drag and drop. [M9 acceptance record](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record)
+
 The toolchain is pinned to Rust stable 1.97.0 with edition 2024.
 
 ## Motion Lab
@@ -229,22 +224,11 @@ Run the standard local checks from the repository root.
 cargo xtask verify
 ```
 
-The [roadmap](docs/roadmap.md) links the milestone plans and their acceptance
-status. The [glossary](GLOSSARY.md) defines the framework terminology.
+`doctor` checks for stable `rustc` 1.97, the required Linux and Windows target libraries in `rustlib` (`x86_64-unknown-linux-musl` and `x86_64-pc-windows-msvc`), and `cargo-deny`. It prints installation commands for missing requirements and leaves installation to the developer.
 
-License: MIT OR Apache-2.0. Copyright The oxiview Authors.
+Once `doctor` passes, `verify` runs the formatting check (`fmt --check`), host Clippy (`lint`), Linux and Windows cross-target Clippy (`targets`), parallel workspace tests including pixel snapshots (`test`), dependency direction and advisory checks (`deps`), and documentation checks including bilingual README parity (`docs`). It aggregates failures across these checks. The Windows and Linux native ports are scheduled for M14 and M15, respectively. [ADR-0058](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md) · [Roadmap](docs/roadmap.md)
 
-`verify` checks for rustc 1.97 stable and cargo-deny, then runs formatting,
-Clippy, tests, dependency checks, and documentation checks. It aggregates failures
-from all checks after the environment check passes. `verify --full` also runs benchmarks.
-
-Other commands include `cargo xtask fmt [--check]`, `lint`, `test`, `deps`, and `doctor`.
-All subcommands support `--json`, which restricts stdout to the JSON report.
-Each run overwrites `target/xtask/report.json`; subprocess logs are saved in the same directory.
-Each check reports `name`, `status` (pass/fail/error), `duration_ms`,
-`failure_summary`, and `artifacts` (relative to the repository root).
-Exit codes: 0 for success, 1 for failed checks, and 2 for environment or xtask errors.
-`doctor` suggests installation commands for missing tools; it never installs them automatically.
+The individual commands are `cargo xtask fmt [--check]`, `cargo xtask lint`, `cargo xtask targets`, `cargo xtask test`, `cargo xtask deps`, and `cargo xtask doctor`. The global `--json` option restricts stdout to the JSON report. Each run overwrites `target/xtask/report.json` and saves subprocess logs in the same directory. Each check reports `name`, `status` (`pass`, `fail`, or `error`), `duration_ms`, `failure_summary`, and `artifacts` (paths relative to the repository root). Exit code `0` indicates success, `1` indicates failed checks, and `2` indicates missing requirements, invalid arguments, or xtask errors.
 
 `cargo xtask verify --full` also measures native windowed latency and idle CPU
 and compares this machine's performance baselines. It requires a visible macOS
@@ -252,7 +236,6 @@ session; keep the mouse still during the idle check. Missing baselines fail and
 may be recorded only after human confirmation. See
 [the performance protocol](docs/conventions/testing-performance.md).
 
-Windows and Linux remain planned native ports. The Markdown editor exercises
-M6 text input. The log viewer exercises M7 widgets and large collections. The original M1 demo and measurement modes
-retain their rendering/scheduling workload; use the separate M2 preview mode
-for node-tree and layout interaction.
+Framework terminology is defined in the [glossary](GLOSSARY.md).
+
+Licensed under MIT OR Apache-2.0. Copyright The oxiview Authors.

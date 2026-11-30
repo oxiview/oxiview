@@ -1,8 +1,10 @@
-//! Check convention entry points, Markdown relative links, and symlinks.
+//! Check convention entry points, Markdown relative links, and translation parity.
 
 use std::{fs, io, path::Path};
 
 use crate::{check::Check, report::Status};
+
+mod translation;
 
 pub(crate) struct DocsCheck;
 
@@ -25,8 +27,11 @@ impl Check for DocsCheck {
             }
         }
         if let Err(error) = check_file(root, &root.join("AGENTS.md"), &mut failures)
-            .and_then(|()| check_directory(root, &root.join("docs"), &mut failures))
+            .and_then(|()| {
+                check_directory(root, &root.join("docs"), MarkdownScope::Docs, &mut failures)
+            })
             .and_then(|()| check_skills(root, &mut failures))
+            .and_then(|()| check_workspace_markdown(root, &mut failures))
         {
             failures.push(format!("Cannot read documentation: {error}"));
             return (Status::Error, failures.join("\n"));
@@ -39,7 +44,7 @@ impl Check for DocsCheck {
         if failures.is_empty() {
             (
                 Status::Pass,
-                "Documentation relative links, skill frontmatter, and convention symlinks passed.\n".into(),
+                "Documentation relative links, translation parity, skill frontmatter, and convention symlinks passed.\n".into(),
             )
         } else {
             (Status::Fail, failures.join("\n"))
@@ -63,9 +68,7 @@ fn check_skills(root: &Path, failures: &mut Vec<String>) -> io::Result<()> {
         failures.push(".agents/skills: canonical skills directory is missing".into());
         return Ok(());
     }
-    let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(std::fs::DirEntry::path);
-    for entry in entries {
+    for entry in sorted_entries(&directory)? {
         if !entry.file_type()?.is_dir() {
             continue;
         }
@@ -151,16 +154,63 @@ fn skill_frontmatter(source: &str, directory: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_directory(root: &Path, directory: &Path, failures: &mut Vec<String>) -> io::Result<()> {
+fn sorted_entries(directory: &Path) -> io::Result<Vec<fs::DirEntry>> {
     let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(std::fs::DirEntry::path);
-    for entry in entries {
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
+}
+
+fn check_workspace_markdown(root: &Path, failures: &mut Vec<String>) -> io::Result<()> {
+    for entry in sorted_entries(root)? {
         let path = entry.path();
-        // Do not follow directory symlinks to avoid cycles; still read Markdown file symlink contents.
-        if entry.file_type()?.is_dir() {
-            check_directory(root, &path, failures)?;
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        if kind.is_file() && path.extension().is_some_and(|extension| extension == "md") {
+            if name != "AGENTS.md" {
+                check_file(root, &path, failures)?;
+            }
+            translation::check(root, &path, failures)?;
+        } else if kind.is_dir()
+            && ["crates", "examples", "editors", "fuzz"]
+                .iter()
+                .any(|directory| name == *directory)
+        {
+            check_directory(root, &path, MarkdownScope::Workspace, failures)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkdownScope {
+    Docs,
+    Workspace,
+}
+
+fn check_directory(
+    root: &Path,
+    directory: &Path,
+    scope: MarkdownScope,
+    failures: &mut Vec<String>,
+) -> io::Result<()> {
+    for entry in sorted_entries(directory)? {
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        if kind.is_dir() {
+            if scope == MarkdownScope::Docs || (name != "target" && name != "vendor") {
+                check_directory(root, &path, scope, failures)?;
+            }
         } else if path.extension().is_some_and(|extension| extension == "md") {
-            check_file(root, &path, failures)?;
+            // Keep checking Markdown file symlinks in docs/ as well.
+            if scope == MarkdownScope::Docs
+                || (kind.is_file() && name.as_encoded_bytes().starts_with(b"README"))
+            {
+                check_file(root, &path, failures)?;
+            }
+            if kind.is_file() {
+                translation::check(root, &path, failures)?;
+            }
         }
     }
     Ok(())
@@ -172,10 +222,7 @@ fn check_file(root: &Path, file: &Path, failures: &mut Vec<String>) -> io::Resul
     let display = file.strip_prefix(root).unwrap_or(file).display();
     let mut fence = None;
     for (line_number, line) in source.lines().enumerate() {
-        let trimmed = line.trim_start();
-        let marker = trimmed.chars().next().unwrap_or(' ');
-        let count = trimmed.chars().take_while(|&ch| ch == marker).count();
-        if matches!(marker, '`' | '~') && count >= 3 {
+        if let Some((marker, count, _)) = fence_marker(line) {
             match fence {
                 None => fence = Some((marker, count)),
                 Some((opening, length)) if marker == opening && count >= length => fence = None,
@@ -188,14 +235,9 @@ fn check_file(root: &Path, file: &Path, failures: &mut Vec<String>) -> io::Resul
         }
         for destination in inline_links(line) {
             let destination = destination.trim();
-            if destination.starts_with('#')
-                || destination.starts_with('/')
-                || destination.contains(':')
+            if let Some(path) = relative_link_path(destination)
+                && !parent.join(path).exists()
             {
-                continue;
-            }
-            let path = destination.split(['#', '?']).next().unwrap_or("");
-            if !path.is_empty() && !parent.join(path).exists() {
                 failures.push(format!(
                     "{display}:{}: broken link {destination}",
                     line_number + 1
@@ -204,6 +246,28 @@ fn check_file(root: &Path, file: &Path, failures: &mut Vec<String>) -> io::Resul
         }
     }
     Ok(())
+}
+
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = line.trim_start();
+    let marker = *trimmed.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let count = trimmed.bytes().take_while(|&byte| byte == marker).count();
+    (count >= 3).then(|| (marker, count, &trimmed[count..]))
+}
+
+fn relative_link_path(destination: &str) -> Option<&str> {
+    if destination.starts_with(['#', '/']) || destination.contains(':') {
+        return None;
+    }
+    let path = link_path(destination);
+    (!path.is_empty()).then_some(path)
+}
+
+fn link_path(destination: &str) -> &str {
+    destination.split(['#', '?']).next().unwrap_or("")
 }
 
 /// Parse single-line inline links, skipping code spans and supporting balanced parentheses, angle brackets, and optional titles.
@@ -333,6 +397,12 @@ pub(crate) mod tests {
                     "creating symlinks requires Windows developer mode or appropriate permissions",
                 );
             }
+        }
+
+        fn write_markdown(&self, path: &str, source: &str) {
+            let file = self.0.join(path);
+            fs::create_dir_all(file.parent().expect("document parent")).expect("create directory");
+            fs::write(file, source).expect("write Markdown fixture");
         }
     }
 
@@ -466,5 +536,294 @@ pub(crate) mod tests {
             inline_links("[A](a(b).md) [B](<some file.md> \"title\")"),
             vec!["a(b).md", "some file.md"]
         );
+    }
+
+    const ENGLISH_README: &str = r"# Workspace
+
+[中文](README_ZH.md?view=1#top)
+
+<!-- oxiview-perf:start -->
+## Performance
+| Metric | Result |
+| --- | --- |
+| [Layout](AGENTS.md) | 1 ms |
+```text
+benchmark output
+```
+<!-- oxiview-perf:end -->
+
+## Build
+```sh example
+# Example command
+echo '[Example](ignored.md)'
+```
+
+###
+[Rules](docs/nested/rules.md#layout) [Rules again](docs/nested/rules.md)
+[Website](https://example.invalid/) [English](README.md)
+";
+
+    const TRANSLATED_README: &str = r"# 工作区
+
+[English](README.md#top?view=1)
+
+  <!-- oxiview-perf:start -->
+| 指标 | 结果 |
+| --- | --- |
+| 布局 | 2 毫秒 |
+  <!-- oxiview-perf:end -->
+
+## 构建
+~~~~sh title=示例
+### Ignored heading
+~~~
+[Ignored link](ignored.md)
+~~~~
+
+###
+####### Ignored heading
+##Ignored
+[规则](./docs/nested/rules.md?view=1#build)
+[本页](#构建) [绝对路径](/out-of-scope) [中文版](./README_ZH.md)
+";
+
+    fn translated_readme(english: &str, translation: &str) -> (Status, String) {
+        let fixture = Fixture::new();
+        fixture.link("AGENTS.md");
+        fixture.write_markdown("README.md", english);
+        fixture.write_markdown("README_ZH.md", translation);
+        DocsCheck.run(&fixture.0)
+    }
+
+    #[test]
+    fn localized_readme_passes_with_different_generated_content() {
+        let (status, log) = translated_readme(ENGLISH_README, TRANSLATED_README);
+        assert_eq!(status, Status::Pass, "{log}");
+    }
+
+    #[test]
+    fn both_readmes_require_top_language_navigation() {
+        let english_without_switch = ENGLISH_README.replace("[中文](README_ZH.md?view=1#top)", "");
+        let (status, log) = translated_readme(&english_without_switch, TRANSLATED_README);
+        assert_eq!(status, Status::Fail);
+        assert_eq!(
+            log,
+            "README_ZH.md: README.md is missing a top language navigation link to README_ZH.md"
+        );
+
+        let translation_without_switch =
+            TRANSLATED_README.replace("[English](README.md#top?view=1)", "");
+        let (status, log) = translated_readme(ENGLISH_README, &translation_without_switch);
+        assert_eq!(status, Status::Fail);
+        assert_eq!(
+            log,
+            "README_ZH.md: missing top language navigation link to README.md"
+        );
+    }
+
+    #[test]
+    fn top_navigation_counts_nonempty_lines_outside_code_and_generated_content() {
+        let english = "# Workspace\n[中文](README_ZH.md)\n```text\n```\n";
+        let translation = "# 工作区\n```text\n[English](README.md)\n\
+            ```text inside the block\n[English](README.md)\n```\n\
+            <!-- oxiview-perf:start -->\n[English](README.md)\n<!-- oxiview-perf:end -->\n";
+        for (filler_lines, expected_status) in [(8, Status::Pass), (9, Status::Fail)] {
+            let translation = format!(
+                "{translation}{}[English](README.md)\n",
+                "一行说明\n\n".repeat(filler_lines)
+            );
+            let (status, log) = translated_readme(english, &translation);
+            assert_eq!(status, expected_status, "{log}");
+            if status == Status::Fail {
+                assert_eq!(
+                    log,
+                    "README_ZH.md: missing top language navigation link to README.md"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn heading_drift_reports_counts_levels_and_first_mismatch() {
+        for (translation, expected_levels, first_mismatch) in [
+            (
+                TRANSLATED_README.replace("## 构建", "### 构建"),
+                "actual 3 with levels [1, 3, 3]",
+                "first mismatch at heading 2 (English line 15 \"## Build\", translation line 11 \"### 构建\")",
+            ),
+            (
+                TRANSLATED_README.replace("\n###\n", "\n"),
+                "actual 2 with levels [1, 2]",
+                "first mismatch at heading 3",
+            ),
+        ] {
+            let (status, log) = translated_readme(ENGLISH_README, &translation);
+            assert_eq!(status, Status::Fail);
+            assert!(
+                log.starts_with("README_ZH.md: heading levels differ"),
+                "{log}"
+            );
+            assert!(
+                log.contains("expected 3 headings with levels [1, 2, 3]"),
+                "{log}"
+            );
+            assert!(log.contains(expected_levels), "{log}");
+            assert!(log.contains(first_mismatch), "{log}");
+        }
+    }
+
+    #[test]
+    fn fenced_code_drift_reports_info_strings_and_count() {
+        for (translation, expected_actual) in [
+            (
+                TRANSLATED_README.replace("~~~~sh", "~~~~rust"),
+                "[\"rust\"]",
+            ),
+            (format!("{TRANSLATED_README}\n```\n```\n"), "[\"sh\", \"\"]"),
+        ] {
+            let (status, log) = translated_readme(ENGLISH_README, &translation);
+            assert_eq!(status, Status::Fail);
+            assert_eq!(
+                log,
+                format!(
+                    "README_ZH.md: fenced code blocks differ (expected [\"sh\"], actual {expected_actual})"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn relative_link_drift_reports_missing_and_extra_targets() {
+        let rules = "[规则](./docs/nested/rules.md?view=1#build)";
+        for (links, expected) in [
+            (
+                "",
+                "README_ZH.md: missing relative links [\"docs/nested/rules.md\"]",
+            ),
+            (
+                "[入口](AGENTS.md)",
+                "README_ZH.md: missing relative links [\"docs/nested/rules.md\"]\n\
+                 README_ZH.md: unexpected extra relative links [\"AGENTS.md\"]",
+            ),
+            (
+                "[规则](docs/nested/rules.md) [入口](AGENTS.md)",
+                "README_ZH.md: unexpected extra relative links [\"AGENTS.md\"]",
+            ),
+        ] {
+            let (status, log) =
+                translated_readme(ENGLISH_README, &TRANSLATED_README.replace(rules, links));
+            assert_eq!(status, Status::Fail);
+            assert_eq!(log, expected);
+        }
+    }
+
+    #[test]
+    fn orphan_translations_require_canonical_siblings_in_every_scope() {
+        let fixture = Fixture::new();
+        fixture.link("AGENTS.md");
+        let orphans = [
+            ("README_ZH.md", "README.md"),
+            ("docs/nested/setup_guide_ABCDE.md", "setup_guide.md"),
+            ("crates/demo/notes_DE.md", "notes.md"),
+            ("examples/demo/notes_FR.md", "notes.md"),
+            ("editors/demo/notes_IT.md", "notes.md"),
+            ("fuzz/notes_JA.md", "notes.md"),
+        ];
+        for (path, _) in orphans {
+            fixture.write_markdown(path, "# Translation");
+        }
+        for path in [
+            "_ZH.md",
+            "guide_A.md",
+            "guide_zh.md",
+            "guide_ÄB.md",
+            "guide_ABCDEF.md",
+        ] {
+            fixture.write_markdown(path, "# Untagged document");
+        }
+        let (status, log) = DocsCheck.run(&fixture.0);
+        assert_eq!(status, Status::Fail);
+        assert_eq!(log.lines().count(), orphans.len(), "{log}");
+        for (path, canonical) in orphans {
+            assert!(
+                log.lines()
+                    .any(|line| line
+                        == format!("{path}: missing canonical English source {canonical}")),
+                "{log}"
+            );
+        }
+    }
+
+    #[test]
+    fn translation_parity_checks_non_readme_pairs_and_extra_languages() {
+        let fixture = Fixture::new();
+        fixture.link("AGENTS.md");
+        fixture.write_markdown(
+            "editors/demo/user_guide.md",
+            "# Guide\n[中文](user_guide_ZH.md) [Deutsch](user_guide_DE.md)",
+        );
+        fixture.write_markdown(
+            "editors/demo/user_guide_DE.md",
+            "# Anleitung\n[English](user_guide.md) [中文](./user_guide_ZH.md#top)",
+        );
+        fixture.write_markdown(
+            "editors/demo/user_guide_ZH.md",
+            "# 指南\n[English](user_guide.md)",
+        );
+        let (status, log) = DocsCheck.run(&fixture.0);
+        assert_eq!(status, Status::Pass, "{log}");
+
+        fixture.write_markdown(
+            "editors/demo/user_guide_ZH.md",
+            "# 指南\n[English](user_guide.md)\n## 安装",
+        );
+        let (status, log) = DocsCheck.run(&fixture.0);
+        assert_eq!(status, Status::Fail);
+        assert!(
+            log.starts_with("editors/demo/user_guide_ZH.md: heading levels differ"),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn workspace_links_are_checked_in_sorted_order_and_skip_excluded_paths() {
+        let fixture = Fixture::new();
+        fixture.link("AGENTS.md");
+        let checked = [
+            "ABOUT.md",
+            "README.md",
+            "crates/demo/README-extra.md",
+            "editors/demo/README.md",
+            "examples/demo/README.md",
+            "fuzz/README.md",
+        ];
+        let broken = "# Example\n[Broken](missing.md#section)";
+        for path in [
+            "crates/demo/notes.md",
+            "examples/target/README_ZH.md",
+            "examples/vendor/demo/README_ZH.md",
+            "vendor/demo/README_ZH.md",
+        ]
+        .into_iter()
+        .chain(checked.into_iter().rev())
+        {
+            fixture.write_markdown(path, broken);
+        }
+        #[cfg(unix)]
+        {
+            let symlink = std::os::unix::fs::symlink;
+            symlink("vendor/demo/README_ZH.md", fixture.0.join("LINK_ZH.md")).expect("link file");
+            symlink("../vendor", fixture.0.join("examples/linked-dir")).expect("link directory");
+            symlink(
+                "../vendor/demo/README_ZH.md",
+                fixture.0.join("examples/README_ZH.md"),
+            )
+            .expect("link README");
+        }
+
+        let (status, log) = DocsCheck.run(&fixture.0);
+        assert_eq!(status, Status::Fail);
+        let expected = checked.map(|path| format!("{path}:2: broken link missing.md#section"));
+        assert_eq!(log, expected.join("\n"));
     }
 }
