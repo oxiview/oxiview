@@ -452,13 +452,24 @@ name = "oxiview-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "oxiview-syntax",
  "oxiview-text",
+]
+
+[[package]]
+name = "oxiview-syntax"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
 name = "oxiview-text"
 version = "0.0.0"
 dependencies = [
+ "fontique",
  "icu_segmenter",
  "oxiview-base",
  "parley",

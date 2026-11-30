@@ -118,6 +118,7 @@ pub struct Analysis {
 }
 
 /// Analyzes ordinary Rust (`None`), or a module/fragment in the requested grammar.
+/// Every returned range can slice `text`, and every byte offset is a UTF-8 boundary in it.
 pub fn analyze(text: &str, mode: Option<crate::Source>) -> Analysis {
     let mut visitor = Index {
         text,
@@ -130,7 +131,7 @@ pub fn analyze(text: &str, mode: Option<crate::Source>) -> Analysis {
         None => syn::parse_file(text).map(|file| visitor.visit_file(&file)),
         Some(crate::Source::Module) => visitor.module(text),
         Some(crate::Source::Fragment) => syn::parse_str::<view::ViewInput>(text)
-            .inspect(|input| record_view(input, &mut visitor.result.bindings))
+            .inspect(|input| record_view(input, text, &mut visitor.result.bindings))
             .and_then(view::expand)
             .and_then(syn::parse2::<syn::Expr>)
             .map(|expr| visitor.visit_expr(&expr)),
@@ -139,7 +140,9 @@ pub fn analyze(text: &str, mode: Option<crate::Source>) -> Analysis {
         for error in errors {
             let mut range = error.span().byte_range();
             let message = error.to_string();
-            if range.is_empty() && message.contains("end of input") {
+            if text.get(range.clone()).is_none()
+                || (range.is_empty() && message.contains("end of input"))
+            {
                 range = text.len()..text.len();
             }
             visitor.result.problems.push(Problem { range, message });
@@ -200,6 +203,7 @@ struct Index<'a> {
     text: &'a str,
     result: Analysis,
     module: Vec<String>,
+    // Always a valid slice of text.
     scope: Range<usize>,
     owner: Option<SourcePath>,
 }
@@ -207,7 +211,9 @@ struct Index<'a> {
 impl Index<'_> {
     fn module(&mut self, text: &str) -> syn::Result<()> {
         let tokens = (|input: syn::parse::ParseStream<'_>| {
-            oxi::module_with_views(input, &mut |v| record_view(v, &mut self.result.bindings))
+            oxi::module_with_views(input, &mut |v| {
+                record_view(v, text, &mut self.result.bindings);
+            })
         })
         .parse_str(text)?;
         self.visit_file(&syn::parse2(tokens)?);
@@ -225,14 +231,20 @@ impl Index<'_> {
         let spelling = self.text.get(selection.clone()).filter(|s| !s.is_empty())?;
         let name = spelling.trim_start_matches("r#").to_owned();
         let start = extent.start.min(selection.start);
+        let extent = start..extent.end.max(selection.end);
+        let extent = if self.text.get(extent.clone()).is_some() {
+            extent
+        } else {
+            selection.clone()
+        };
         let detail = self
             .text
-            .get(start..detail_end.max(selection.end))
+            .get(extent.start..detail_end.max(selection.end))
             .unwrap_or(spelling);
         self.result.declarations.push(Declaration {
             name,
             kind,
-            extent: start..extent.end.max(selection.end),
+            extent,
             selection,
             scope: self.scope.clone(),
             module: self.module.clone(),
@@ -245,6 +257,11 @@ impl Index<'_> {
     }
 
     fn bind(&mut self, pattern: &Pat, scope: Range<usize>, header: Range<usize>) {
+        // Generated braces and source-backed tokens can give a scope whose endpoints
+        // are out of order. Such a scope cannot describe a source binding.
+        if self.text.get(scope.clone()).is_none() {
+            return;
+        }
         struct Bindings<'a, 'src>(&'a mut Index<'src>, Range<usize>);
         impl<'ast> Visit<'ast> for Bindings<'_, '_> {
             fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
@@ -275,23 +292,27 @@ impl Index<'_> {
             && let Some(d) = self.result.declarations.last_mut()
             && d.selection == pat.ident.span().byte_range()
         {
-            d.value = value;
+            d.value = value.filter(|source| source.is_in(self.text));
         }
     }
 
-    fn signature(decl: &mut Declaration, sig: &syn::Signature) {
+    fn signature(decl: &mut Declaration, sig: &syn::Signature, text: &str) {
         if let syn::ReturnType::Type(_, ty) = &sig.output {
-            decl.value = type_source(ty);
+            decl.value = type_source(ty).filter(|source| source.is_in(text));
         }
-        decl.input = sig.inputs.iter().find_map(|arg| {
-            let syn::FnArg::Typed(arg) = arg else {
-                return None;
-            };
-            Some(match arg.pat.as_ref() {
-                Pat::Ident(p) => p.ident.span().byte_range(),
-                pattern => pattern.span().byte_range(),
+        decl.input = sig
+            .inputs
+            .iter()
+            .find_map(|arg| {
+                let syn::FnArg::Typed(arg) = arg else {
+                    return None;
+                };
+                Some(match arg.pat.as_ref() {
+                    Pat::Ident(p) => p.ident.span().byte_range(),
+                    pattern => pattern.span().byte_range(),
+                })
             })
-        });
+            .filter(|range| text.get(range.clone()).is_some());
     }
 
     fn import(&mut self, tree: &UseTree, segments: &mut Vec<String>) {
@@ -390,6 +411,7 @@ impl<'ast> Visit<'ast> for Index<'_> {
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        let text = self.text;
         let ident = &item.sig.ident;
         let kind = match self.text.get(item.sig.fn_token.span.byte_range()) {
             Some("view") => Kind::View,
@@ -409,7 +431,7 @@ impl<'ast> Visit<'ast> for Index<'_> {
             start..braces.close().byte_range().end,
             braces.open().byte_range().start,
         ) {
-            Self::signature(d, &item.sig);
+            Self::signature(d, &item.sig, text);
         }
         self.function_body(&item.sig, &item.block);
     }
@@ -422,12 +444,14 @@ impl<'ast> Visit<'ast> for Index<'_> {
         } else {
             None
         };
+        let owner = owner.filter(|path| self.text.is_char_boundary(path.at));
         let outer = std::mem::replace(&mut self.owner, owner);
         visit::visit_item_impl(self, item);
         self.owner = outer;
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        let text = self.text;
         if let Some(owner) = self.owner.clone()
             && let Some(d) = self.declare(
                 &item.sig.ident,
@@ -438,12 +462,13 @@ impl<'ast> Visit<'ast> for Index<'_> {
             )
         {
             d.owner = Some(owner);
-            Self::signature(d, &item.sig);
+            Self::signature(d, &item.sig, text);
         }
         self.function_body(&item.sig, &item.block);
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        let text = self.text;
         let owner = SourcePath {
             segments: vec![item.ident.to_string()],
             at: item.ident.span().byte_range().start,
@@ -457,8 +482,8 @@ impl<'ast> Visit<'ast> for Index<'_> {
                     field.ty.span().byte_range().end,
                 )
             {
-                d.owner = Some(owner.clone());
-                d.value = type_source(&field.ty);
+                d.owner = text.is_char_boundary(owner.at).then(|| owner.clone());
+                d.value = type_source(&field.ty).filter(|source| source.is_in(text));
             }
         }
         visit::visit_item_struct(self, item);
@@ -492,7 +517,7 @@ impl<'ast> Visit<'ast> for Index<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         let bytes = block.brace_token.span.join().byte_range();
         let outer = self.scope.clone();
-        if !bytes.is_empty() {
+        if self.text.get(bytes.clone()).is_some_and(|s| !s.is_empty()) {
             self.scope = bytes;
         }
         visit::visit_block(self, block);
@@ -562,7 +587,7 @@ impl<'ast> Visit<'ast> for Index<'_> {
         let mode = match last.ident.to_string().as_str() {
             "view" => {
                 if let Ok(view) = mac.parse_body::<view::ViewInput>() {
-                    record_view(&view, &mut self.result.bindings);
+                    record_view(&view, self.text, &mut self.result.bindings);
                     if let Ok(expr) = view::expand(view).and_then(syn::parse2::<syn::Expr>) {
                         self.visit_expr(&expr);
                     }
@@ -573,10 +598,13 @@ impl<'ast> Visit<'ast> for Index<'_> {
             "oxi_module" => crate::Source::Module,
             _ => return,
         };
-        if let Ok(literal) = mac.parse_body::<syn::LitStr>() {
+        if let Ok(literal) = oxi::parse_include_literal(mac)
+            && let range = literal.span().byte_range()
+            && self.text.get(range.clone()).is_some()
+        {
             self.result.inclusions.push(Inclusion {
                 path: literal.value(),
-                range: literal.span().byte_range(),
+                range,
                 mode,
                 module: self.module.clone(),
             });
@@ -590,6 +618,7 @@ impl Index<'_> {
         if self.text.get(range.clone()).is_some_and(|s| ident == s) {
             record(
                 &mut self.result.bindings,
+                self.text,
                 range,
                 Binding::Member {
                     receiver,
@@ -600,3 +629,7 @@ impl Index<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "analysis_tests.rs"]
+mod tests;

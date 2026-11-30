@@ -40,7 +40,7 @@ Language: **English**
 | [0034](0034-pointer-input-processing-order.md) | Pointer input: stable dispatch and ordered command application | 6 Retained tree / invalidation / 10 IME and input |
 | [0035](0035-node-owned-reactive-scopes.md) | Reactive ownership: node scopes follow retained subtree moves | 4 State and reactivity / 6 Retained tree / invalidation |
 | [0036](0036-fifo-drawable-readiness.md) | Pace native frames by drawable availability | 3 Frame scheduling / 11 Rendering |
-| [0037](0037-optional-precompiled-oxi.md) | Optional precompiled .oxi sources share the Rust Builder contract | 5 Components and API |
+| [0037](0037-optional-precompiled-oxi.md) | Optional precompiled .oxi sources share the Rust Builder contract (scoped as frozen optional sugar by [0059](0059-rust-builder-primary-and-frozen-oxi-sugar.md)) | 5 Components and API |
 | [0038](0038-vello-gpu-and-glyph-atlas.md) | Use Vello GPU and a device-owned glyph atlas | 9 Text stack / 11 Rendering |
 | [0039](0039-keymap-prefix-conflicts.md) | Reject ambiguous shortcut prefixes within a focus context | 10 IME and input |
 | [0040](0040-local-style-over-theme-states.md) | Give explicit local properties precedence over theme state rules | 7 Styling and themes |
@@ -62,3 +62,4 @@ Language: **English**
 | [0056](0056-window-overlay-plane-and-modal-focus-stack.md) | Project retained overlays onto a window-level plane with a modal focus stack | 6 Retained tree / invalidation / 8 Layout / 10 IME and input |
 | [0057](0057-typed-semantics-reactive-controls-and-scroll-area.md) | Typed node semantics, reactive control bindings, and self-managed scroll areas | 4 State and reactivity / 5 Components and API / 8 Layout / 13 Accessibility |
 | [0058](0058-local-cross-target-gates-and-parallel-verification.md) | Verification: local Windows/Linux static Clippy gates and parallel test scheduling | Engineering |
+| [0059](0059-rust-builder-primary-and-frozen-oxi-sugar.md) | Component API and tooling: pure Rust Builder primary surface, frozen .oxi sugar, and syntax fuzzing | 5 Components and API / 15 Developer experience |

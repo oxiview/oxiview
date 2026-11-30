@@ -1,0 +1,5 @@
+use crate::Props;
+view 中文() { <Node id={"👩‍💻"}/> }
+style palette() {}
+fn ready() {}
+view editing(p: Props) { <Node

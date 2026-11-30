@@ -179,30 +179,5 @@ fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rejects_mismatched_and_duplicate_tags_with_specific_errors() {
-        let mismatch = syn::parse_str::<ViewInput>("<Node><Node /></Other>");
-        assert!(
-            matches!(mismatch,Err(error) if error.to_string().contains("closing tag does not match"))
-        );
-        let duplicate = syn::parse_str::<ViewInput>("<Node style={a} style={b}/>");
-        assert!(
-            matches!(duplicate,Err(error) if error.to_string().contains("duplicate view property"))
-        );
-    }
-    #[test]
-    fn rejects_unbraced_values_and_multiple_roots() {
-        assert!(syn::parse_str::<ViewInput>("<Node style=1/>").is_err());
-        assert!(syn::parse_str::<ViewInput>("<Node/><Node/>").is_err());
-    }
-    #[test]
-    fn component_props_are_explicit() -> Result<()> {
-        let parsed = syn::parse_str::<ViewInput>("<panel color={1}/>")?;
-        assert!(
-            matches!(expand(parsed),Err(error) if error.to_string().contains("component tags accept props"))
-        );
-        Ok(())
-    }
-}
+#[path = "view_tests.rs"]
+mod tests;

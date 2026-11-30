@@ -59,6 +59,10 @@ impl Parse for IncludeInput {
     }
 }
 
+pub(crate) fn parse_include_literal(mac: &syn::Macro) -> Result<LitStr> {
+    mac.parse_body::<IncludeInput>().map(|input| input.name)
+}
+
 fn expand_file(request: &IncludeInput, kind: Source) -> Result<TokenStream> {
     let name = &request.name;
     let relative = name.value();
@@ -399,5 +403,100 @@ mod tests {
         assert!(syn::parse_str::<IncludeInput>("crate = ::oxiview;").is_err());
         assert!(syn::parse_str::<IncludeInput>(r#""sample.oxi" extra"#).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn mixed_module_preserves_rust_items_attributes_and_generic_view_signature() -> Result<()> {
+        let generated = module.parse_str(
+            r#"
+            use crate::model::Props;
+            struct Model<T>(T);
+            fn helper<T>(value: T) -> T { value }
+            /// Renders a panel.
+            #[allow(non_snake_case)]
+            pub view Panel<T>(value: T) where T: Into<Props> {
+                let p = helper(value).into();
+                <Control props={p}/>
+            }
+            "#,
+        )?;
+        let expected = quote! {
+            use crate::model::Props;
+            struct Model<T>(T);
+            fn helper<T>(value: T) -> T { value }
+            #[doc = " Renders a panel."]
+            #[allow(non_snake_case)]
+            pub fn Panel<T>(value: T) -> ::oxiview_core::View where T: Into<Props> {
+                let p = helper(value).into();
+                ::oxiview_core::component(move || ::core::result::Result::Ok(Control(p)))
+            }
+        };
+        assert_eq!(generated.to_string(), expected.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn styles_preserve_explicit_spread_and_default_only_when_omitted() -> Result<()> {
+        let generated = module.parse_str(
+            r#"
+            crate = ::oxiview;
+            #[allow(unused)]
+            pub style card(base: Style) { layout: LayoutStyle { width: 1 }, ..base }
+            pub style default_card() { layout: LayoutStyle { width: 2 } }
+            pub style empty() {}
+            "#,
+        )?;
+        let expected = quote! {
+            #[allow(unused)]
+            pub fn card(base: Style) -> ::oxiview::style::Style {
+                ::oxiview::style::Style { layout: LayoutStyle { width: 1 }, ..base }
+            }
+            pub fn default_card() -> ::oxiview::style::Style {
+                ::oxiview::style::Style {
+                    layout: LayoutStyle { width: 2 },
+                    ..::core::default::Default::default()
+                }
+            }
+            pub fn empty() -> ::oxiview::style::Style {
+                ::oxiview::style::Style { ..::core::default::Default::default() }
+            }
+        };
+        assert_eq!(generated.to_string(), expected.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn inner_crate_override_does_not_change_sibling_items() -> Result<()> {
+        let generated = module.parse_str(
+            r#"
+            crate = ::oxiview;
+            view first() { crate = crate::ui; <Node/> }
+            view second() { <node/> }
+            style third() { ..base }
+            "#,
+        )?;
+        let expected = quote! {
+            fn first() -> crate::ui::View { crate::ui::node() }
+            fn second() -> ::oxiview::View { ::oxiview::node() }
+            fn third() -> ::oxiview::style::Style { ::oxiview::style::Style { ..base } }
+        };
+        assert_eq!(generated.to_string(), expected.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_non_field_style_bodies_trailing_tokens_and_bad_directives() {
+        for source in [
+            "style card() { make_style() }",
+            "style card() { width: 1; extra }",
+            "style card() { .. }",
+            "view demo() { <Node/>; trailing }",
+            "crate = ::oxiview view demo() { <Node/> }",
+            "view demo() { crate = ; <Node/> }",
+        ] {
+            assert!(module.parse_str(source).is_err(), "accepted {source:?}");
+        }
+        let trailing = module.parse_str("view demo() { <Node/> <Node/> }");
+        assert!(matches!(trailing, Err(error) if error.to_string().contains("expects one root")));
     }
 }

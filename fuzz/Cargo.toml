@@ -11,6 +11,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+oxiview-syntax = { path = "../crates/oxiview-syntax" }
 oxiview-text = { path = "../crates/oxiview-text" }
 
 [[bin]]
@@ -23,6 +24,13 @@ bench = false
 [[bin]]
 name = "input_session"
 path = "fuzz_targets/input_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oxi_syntax"
+path = "fuzz_targets/oxi_syntax.rs"
 test = false
 doc = false
 bench = false

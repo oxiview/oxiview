@@ -1,0 +1,5 @@
+crate = ::oxiview;
+<node id={"é مرحبا"}>
+    <Button props={p.model.name}/>
+    { let 中文 = p.method(); child(中文) }
+</node>

@@ -1,0 +1,5 @@
+use crate::{theme as t, Props};
+pub style card() { layout: LayoutStyle { width: t::WIDTH }, ..base }
+pub view panel<P>(p: P) where P: Into<Props> {
+    <Node style={card()}><Button props={p.into()}/></Node>
+}
