@@ -259,3 +259,6 @@ _Avoid_: phase, version
 **Composition root**:
 The only crate (`oxiview-app`) that can access all ports and concrete adapters and is responsible for wiring them together.
 _Avoid_: runtime, main crate
+
+**Pure domain crate**:
+A workspace crate whose production code computes deterministically over explicit inputs without ambient OS clocks, filesystem, network, process, environment, or thread-spawning access.

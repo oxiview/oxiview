@@ -63,3 +63,4 @@ Language: **English**
 | [0057](0057-typed-semantics-reactive-controls-and-scroll-area.md) | Typed node semantics, reactive control bindings, and self-managed scroll areas | 4 State and reactivity / 5 Components and API / 8 Layout / 13 Accessibility |
 | [0058](0058-local-cross-target-gates-and-parallel-verification.md) | Verification: local Windows/Linux static Clippy gates and parallel test scheduling | Engineering |
 | [0059](0059-rust-builder-primary-and-frozen-oxi-sugar.md) | Component API and tooling: pure Rust Builder primary surface, frozen .oxi sugar, and syntax fuzzing | 5 Components and API / 15 Developer experience |
+| [0060](0060-clean-architecture-invariants-and-pure-domain-gates.md) | Architecture: concentric role rings, anti-corruption public signatures, and pure domain isolation | Engineering / 2 Platform abstraction / 5 Components and API |
