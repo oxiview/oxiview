@@ -10,6 +10,8 @@ Every rule carries an explicit enforcement badge:
 - **`[Tool: <check>]`** — Enforced automatically today on every `cargo xtask verify` (`rustc`, `clippy`, `xtask fmt`, `xtask deps`, `xtask targets`, `xtask docs`, and boundary tests).
 - **`[Tool-Pending: Phase 2 — <check>]`** — Deterministic rule ratified in Phase 1 for automated enforcement via `[workspace.lints]`, `clippy.toml`, or `xtask style` in Phase 2, then promoted to `[Tool: ...]`.
 
+Pure Rust Builders and function components are the primary API surface ([ADR-0059](../adr/0059-rust-builder-primary-and-frozen-oxi-sugar.md)); when authoring or reviewing optional `.oxi` files (`oxi_module!`, `oxi_view!`) or inline `view!` markup, also follow the [.oxi and view! style guide](oxi-style-guide.md).
+
 ---
 
 ## 1. Judgment Rules (`[Review-Only]`)
