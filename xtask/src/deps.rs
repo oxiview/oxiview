@@ -6,6 +6,11 @@ use serde::Deserialize;
 
 use crate::{check::Check, report::Status};
 
+#[path = "patches.rs"]
+mod patches;
+
+use patches::{PatchRule, patch_violations, validate_patch_rules};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Rules {
@@ -15,6 +20,8 @@ pub(crate) struct Rules {
     pub(crate) cross_targets: Vec<String>,
     pub(crate) crates: BTreeMap<String, Layer>,
     external: Vec<ExternalRule>,
+    #[serde(default)]
+    pub(crate) patches: Vec<PatchRule>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +114,7 @@ pub(crate) fn read_rules(root: &Path) -> Result<Rules, String> {
             }
         }
     }
+    validate_patch_rules(&rules.patches)?;
     Ok(rules)
 }
 
@@ -228,32 +236,47 @@ fn audit(root: &Path) -> (Status, String) {
 
 pub(crate) struct DepsCheck;
 
+fn rule_result(result: Result<Vec<String>, String>, success: &str) -> (Status, String) {
+    match result {
+        Ok(errors) if errors.is_empty() => (Status::Pass, format!("{success}\n")),
+        Ok(errors) => (Status::Fail, format!("{}\n", errors.join("\n"))),
+        Err(error) => (Status::Error, format!("{error}\n")),
+    }
+}
+
 impl Check for DepsCheck {
     fn name(&self) -> &str {
         "deps"
     }
 
     fn run(&self, root: &Path) -> (Status, String) {
-        let direction =
-            read_rules(root).and_then(|rules| metadata(root).map(|data| violations(&data, &rules)));
-        let (status, mut log) = match direction {
-            Ok(errors) if errors.is_empty() => {
-                (Status::Pass, "Dependency-direction checks passed.\n".into())
+        let (status, mut log) = match read_rules(root) {
+            Ok(rules) => {
+                let (patch_status, mut log) = rule_result(
+                    patch_violations(root, &rules),
+                    "Upstream patch checks passed.",
+                );
+                let (direction_status, direction_log) = rule_result(
+                    metadata(root).map(|data| violations(&data, &rules)),
+                    "Dependency-direction checks passed.",
+                );
+                log.push_str(&direction_log);
+                (combined_status(patch_status, direction_status), log)
             }
-            Ok(errors) => (Status::Fail, format!("{}\n", errors.join("\n"))),
             Err(error) => (Status::Error, format!("{error}\n")),
         };
-        // Continue review after direction violations to retain all diagnostics.
+        // Continue the audit to retain advisory and license diagnostics.
         let (audit_status, audit_log) = audit(root);
         log.push_str(&audit_log);
-        let combined = if [status, audit_status].contains(&Status::Error) {
-            Status::Error
-        } else if [status, audit_status].contains(&Status::Fail) {
-            Status::Fail
-        } else {
-            Status::Pass
-        };
-        (combined, log)
+        (combined_status(status, audit_status), log)
+    }
+}
+
+fn combined_status(first: Status, second: Status) -> Status {
+    match (first, second) {
+        (Status::Error, _) | (_, Status::Error) => Status::Error,
+        (Status::Fail, _) | (_, Status::Fail) => Status::Fail,
+        _ => Status::Pass,
     }
 }
 

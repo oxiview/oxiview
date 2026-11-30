@@ -115,6 +115,14 @@ bindings/system availability on Linux. The implementation does not ask CoreText
 to shape or lay out text. No font server, browser, or external rendering process
 is introduced.
 
+The workspace pins `fontique =0.13.0` with default features disabled.
+`oxiview-text` inherits it directly only on `target_os = "linux"` and
+enables `fontconfig-dlopen`. Linux font discovery loads `libfontconfig` at
+runtime and falls back to pure-Rust `fonts.conf` parsing when the library is
+unavailable. Cross-target Clippy checks and minimal Linux builds can compile
+font discovery without host `pkg-config` or a Linux C sysroot.
+[ADR-0058](../adr/0058-local-cross-target-gates-and-parallel-verification.md)
+
 The initial resolution added 39 packages across all targets, including the
 ICU data crates, Fontique/Parley/HarfRust, Swash/Zeno/Yazi, and platform font
 discovery support. Parley reuses existing Peniko/resource-handle dependencies.
@@ -230,21 +238,52 @@ Run `cargo xtask deps` to review direction, licenses, advisories, duplicate vers
 
 ## Upstream patch queue
 
-Keep patches in the root Cargo.toml `[patch.crates-io]` and prioritize upstream fixes. Use traceable pinned commits or version-controlled local patches, not machine-specific directories. Record each new patch below with its crate, reason, upstream issue/PR link, and explicit removal condition. On upgrades, check whether upstream has merged and released the fix. Once the condition is met, remove the patch and entry, then verify again.
-
-The current deny policy rejects unapproved Git sources. Review the source allow rules before using a Git patch. The local Vello CPU patch is version-controlled with its Apache and MIT licenses.
+Use version-controlled local paths in the root `[patch.crates-io]` table
+and register each package and path in `[[patches]]`. Record the published
+version, archive SHA-256, license files, checksum manifest, and sorted list of
+added or changed files. `cargo xtask deps` checks both registrations, verifies
+license presence and file digests, and rejects unlisted files and symlinks.
+[Workspace manifest](../../Cargo.toml) · [Dependency rules](../../xtask/layers.toml)
 
 | Crate | Reason | Upstream issue / PR | Removal condition |
 | --- | --- | --- | --- |
 | `vello_cpu 0.4.0` | Decode straight sRGB images before filtering, retain linear float precision through compositing, and encode straight sRGB on output. The published RGBA8 interface loses low-coverage colors when quantized before conversion. | [Upstream pixel-format interface discussion](https://github.com/linebender/vello/issues/2010) and [pinned upstream renderer](https://github.com/linebender/vello/blob/b7e8f523b45c07a5edb806bb7241ef5afe34a882/vello_cpu/src/render.rs). The upstream issue concerns BGRA8. The linear transfer extension is maintained locally. | Remove when a release exposes equivalent sampling and float-to-straight-sRGB output and passes the analytic, snapshot and Snake parity tests. |
 
-The [local Vello CPU source](../../vendor/vello_cpu) starts from the published
-0.4.0 archive with SHA-256
+The local Vello CPU source starts from the published 0.4.0 archive with SHA-256
 `5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf`.
-The patch carries the frame's image resources through dispatch to the f32
-sampler and writes each finished strip to RGBA8. A CPU frame keeps float
-precision during blending without allocating a full-window float readback.
-[Linear conversion](../../vendor/vello_cpu/src/linear.rs) · [CPU composition tests](../../crates/oxiview-render-cpu/src/tests.rs)
+The checksum manifest covers 36 byte-identical upstream files, including both
+licenses. The vendor copy excludes eight archive files consisting of package
+metadata, the changelog, the upstream lockfile, and four examples.
+[Vendored crate](../../vendor/vello_cpu) · [Checksum manifest](../../vendor/vello_cpu/.upstream-checksums.toml)
+
+| File under `vendor/vello_cpu` | Local change |
+| --- | --- |
+| `Cargo.toml` | Disables publishing and removes target declarations for the omitted upstream examples. |
+| `src/dispatch/mod.rs` | Adds the optional linear image resources to the rasterizer dispatch interface. |
+| `src/dispatch/multi_threaded.rs` | Passes the resources and straight-sRGB output flag to the parallel fine rasterizer. |
+| `src/dispatch/single_threaded.rs` | Passes linear image resources through single-threaded rendering and selects straight-sRGB packing for the final strips. |
+| `src/fine/common/image.rs` | Samples linear tiles and decodes and premultiplies straight-sRGB texels before filtering. |
+| `src/fine/mod.rs` | Selects the linear image sampler and packs composited strips as straight-sRGB RGBA8. |
+| `src/lib.rs` | Registers the linear module and exports `LinearImages`. |
+| `src/linear.rs` (added) | Defines `LinearImages::insert_srgb`, `LinearImages::insert_tile`, and the `pack_srgb` conversion. |
+| `src/render.rs` | Adds the `RenderContext::render_linear` entry point for float compositing and straight-sRGB output. |
+
+### Upstream upgrade and patch removal checklist
+
+1. Check whether the new `vello_cpu` release supports straight-sRGB image
+   decoding before bilinear filtering and packing linear-float strips to
+   straight sRGB.
+2. If upstream provides both, delete `vendor/vello_cpu`, the root
+   `[patch.crates-io]` override, and the matching `[[patches]]` entry.
+3. If the local extension is still required, unpack the published `.crate`
+   archive and record its SHA-256. Replay only the files in `modified`, regenerate
+   `.upstream-checksums.toml` from the untouched archive files retained in the
+   vendor tree, and retain `LICENSE-APACHE` and `LICENSE-MIT`.
+4. Run the analytic linear-blending tests in `oxiview-render-cpu`, the full
+   pixel snapshot suite against the existing baselines, the CPU/GPU comparison
+   tests, and `cargo xtask verify`. Wait for explicit confirmation before
+   accepting any snapshot changes.
+   [CPU composition tests](../../crates/oxiview-render-cpu/src/tests.rs) · [Snapshot conventions](testing-snapshots.md)
 
 ## When to write an ADR
 
@@ -281,7 +320,7 @@ network failure refreshing the database is not evidence of an advisory pass.
 
 | Dependency | Assessment and scope |
 | --- | --- |
-| `proptest =1.12.0` | MIT OR Apache-2.0. The [published release](https://docs.rs/crate/proptest/1.12.0) is dated 2026-10-10; [upstream commits](https://github.com/proptest-rs/proptest/commits/main/) show maintenance of random generation, toolchain compatibility, and safety fixes during 2026. Pure Rust, with no native build tool or system-library requirement beyond Rust's platform support. Used in the dev-dependencies of `oxiview-scene` and the Snake example for generated Scene edits and game inputs. Neither std nor the existing workspace test harness provides generated strategies and automatic shrinking. |
+| `proptest =1.12.0` | MIT OR Apache-2.0. The published release is dated 2026-10-10. Upstream commits show maintenance of random generation, toolchain compatibility, and safety fixes during 2026. Pure Rust, with no native build tool or system-library requirement beyond Rust's platform support. Dev-only consumers are `oxiview-scene` for generated Scene edits, `oxiview-core` for UI tree edit equivalence, `oxiview-syntax` for `.oxi` and Rust span-range invariants, and `snake` for generated game inputs. Neither std nor the existing workspace test harness provides generated strategies and automatic shrinking. [Published release](https://docs.rs/crate/proptest/1.12.0) · [Upstream commits](https://github.com/proptest-rs/proptest/commits/main/) · [ADR-0059](../adr/0059-rust-builder-primary-and-frozen-oxi-sugar.md) |
 
 Only `std` is enabled; default fork, timeout, and bit-set support are disabled.
 The published dependency metadata lists `bitflags`, `chacha20`, `core_detect`,
@@ -311,12 +350,13 @@ its existing two `miniz_oxide` versions. This initial footprint provided path
 rasterization and compositing without implementing those algorithms inside
 the framework.
 
-M4 enables `f32_pipeline` for the CPU adapter's COLR compositing.
-The adapter uses Vello CPU for coverage and floating-point blend operators
-and directly pins its existing SIMD dependency, [Fearless SIMD 1.2.0](https://docs.rs/crate/fearless_simd/1.2.0),
-with default features disabled. Fearless SIMD is pure Rust and MIT OR
-Apache-2.0. No new runtime package is introduced. The ordinary scene uses the
-existing u8 pipeline.
+The workspace now enables `std` and `f32_pipeline` with default features
+disabled. `CpuRenderer::render` composites scenes in linear float precision
+through `RenderContext::render_linear` and packs straight-sRGB RGBA8 bytes
+per strip. The adapter uses Vello CPU for coverage and floating-point blend
+operators. It directly pins its existing pure-Rust SIMD dependency with
+default features disabled under MIT OR Apache-2.0.
+[Workspace features](../../Cargo.toml) · [CPU renderer](../../crates/oxiview-render-cpu/src/lib.rs) · [Fearless SIMD 1.2.0](https://docs.rs/crate/fearless_simd/1.2.0)
 
 The text port and CPU adapter pin [Skrifa 0.49.0](https://docs.rs/crate/skrifa/0.49.0)
 with only `std` enabled. It provides color glyph detection, outline extraction,
@@ -328,9 +368,8 @@ types stay private.
 
 The API is unstable, output can change between versions, gradient quality is
 below the GPU path, and pixels will not match the GPU renderer byte for byte.
-Snapshots catch silent output drift. Bumping the version requires re-reviewing
-and re-accepting baselines, including changes to transitive rasterizer packages.
-The exact pin alone does not freeze the transitive graph; retain Cargo.lock.
+Snapshots catch silent output drift. Review output changes on rasterizer and
+transitive dependency upgrades, and retain Cargo.lock to pin the transitive graph.
 
 Both adapters use the owned straight-RGBA8 image and physical pixel size
 introduced in Scene in M1 S4 and moved to `oxiview-base` in M4. Existing
