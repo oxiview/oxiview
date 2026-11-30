@@ -7,6 +7,7 @@ The [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-r
 ## Hard rules
 
 - Target native platforms only; do not use WebView, HTML/CSS, WASM, or browser targets. Implement only the specified milestone step.
+- Follow the [Rust style guide](docs/conventions/style-guide.md). Mechanical limits run in verify; focus authoring and review on its `[Review-Only]` rules: deep module seams, explicit pixel/coordinate/color-space units in Rustdoc, why/invariant comments, canonical `*Style`/`*Patch`/`*Options`/`*Spec` naming, scalar stage tracing with finite/ordered clamp bounds, and hermetic behavioral tests.
 - Follow [Linear Precision](docs/conventions/ui-design.md) when creating, modifying or reviewing any official control, extension component or first-party application chrome. Use its native semantic tokens, light and dark palettes, typography, state geometry and keyboard, IME and Reduce Motion rules.
 - Use Rust stable 1.97 and edition 2024; framework builds must not use nightly or unstable features.
 - `cargo xtask verify` must pass before committing. Run verification locally only ([ADR-0019](docs/adr/0019-local-only-verification.md)).
@@ -66,7 +67,7 @@ Skill frontmatter uses single-line unquoted strings and must contain exactly nam
 
 - [ADR index](docs/adr/README.md), [roadmap](docs/roadmap.md), [plans](docs/plans/), [M-1 plan](docs/plans/m-1-engineering-baseline.md)
 - [Architecture and context mapping](docs/architecture.md), [glossary](GLOSSARY.md)
-- [Unsafe, panic, and errors](docs/conventions/unsafe-panic-errors.md), [API stability](docs/conventions/api-stability.md)
+- [Rust style guide](docs/conventions/style-guide.md), [Unsafe, panic, and errors](docs/conventions/unsafe-panic-errors.md), [API stability](docs/conventions/api-stability.md)
 - [Dependency management](docs/conventions/dependencies.md), [Git workflow](docs/conventions/git-workflow.md)
 - [Pixel snapshots](docs/conventions/testing-snapshots.md), [Benchmarks and performance baselines](docs/conventions/testing-performance.md)
 
