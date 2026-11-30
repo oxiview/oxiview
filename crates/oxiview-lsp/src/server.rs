@@ -4,6 +4,7 @@ use crate::{
     workspace::{Workspace, file_path},
 };
 use lsp_server::{ErrorCode, Message, Notification, Request, Response};
+use oxiview_syntax::{format_oxi, release_span_cache};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -88,9 +89,16 @@ fn diagnostics(ws: &Workspace, path: &Path, uri: &str) -> Message {
     let problems: Vec<_> = entry
         .into_iter()
         .flat_map(|e| {
-            e.doc.facts.problems.iter().map(|d| json!({
-        "range":e.doc.range(&d.range), "severity":1, "source":"oxiview", "message":d.message
-    }))
+            let doc = &e.doc;
+            doc.facts
+                .problems
+                .iter()
+                .map(|d| (d, 1))
+                .chain(doc.style_problems.iter().map(|d| (d, 2)))
+                .map(|(d, severity)| {
+                    json!({"range": doc.range(&d.range), "severity": severity,
+                           "source": "oxiview", "message": d.message})
+                })
         })
         .collect();
     let mut payload = json!({"uri":uri,"diagnostics":problems});
@@ -145,6 +153,27 @@ fn query(ws: &mut Workspace, method: &str, args: Value) -> Result<Value, (ErrorC
     let invalid = |s| (ErrorCode::InvalidParams, s);
     ws.refresh(false);
     match method {
+        "textDocument/formatting" => {
+            let req = params::<DocumentParams>(args).map_err(invalid)?;
+            let path = path(&req.text_document).map_err(invalid)?;
+            let Some(entry) = ws.files.get(&path) else {
+                return Ok(Value::Null);
+            };
+            let doc = &entry.doc;
+            let Some(kind) = doc.grammar else {
+                return Ok(Value::Null);
+            };
+            let formatted = format_oxi(&doc.text, kind);
+            release_span_cache();
+            if let Ok(new_text) = formatted
+                && new_text != doc.text
+            {
+                return Ok(
+                    json!([{"range": doc.range(&(0..doc.text.len())), "newText": new_text}]),
+                );
+            }
+            Ok(json!([]))
+        }
         "textDocument/documentSymbol" => {
             let doc = params::<DocumentParams>(args).map_err(invalid)?;
             Ok(features::symbols(
@@ -228,6 +257,7 @@ fn request(ws: &mut Workspace, state: &mut State, req: Request) -> Response {
                     "completionProvider":{"triggerCharacters":["<"," ",":"]},"hoverProvider":true,
                     "definitionProvider":true,"declarationProvider":true,"implementationProvider":true,
                     "typeDefinitionProvider":true,"referencesProvider":true,
+                    "documentFormattingProvider":true,
                     "documentSymbolProvider":true,"workspaceSymbolProvider":true}})
             }),
         (_, State::Starting) => Err((

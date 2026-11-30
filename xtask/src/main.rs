@@ -7,6 +7,7 @@ mod bench;
 mod check;
 mod deps;
 mod docs;
+mod fmt;
 mod hooks;
 #[cfg(test)]
 mod house_style_tests;
@@ -262,13 +263,6 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             return;
         }
     }
-    let fmt = |check| {
-        let mut args = vec!["fmt", "--all"];
-        if check {
-            args.push("--check");
-        }
-        cargo_check("fmt", args)
-    };
     let lint = || {
         cargo_check(
             "lint",
@@ -282,10 +276,9 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             ],
         )
     };
-    let format_check = fmt(matches!(
-        task,
-        Task::Fmt { check: true } | Task::Verify { .. }
-    ));
+    let format_check = fmt::FmtCheck {
+        check: matches!(task, Task::Fmt { check: true } | Task::Verify { .. }),
+    };
     let lint_check = lint();
     let include_deps = matches!(task, Task::Deps | Task::Verify { .. });
     let checks: &[&dyn Check] = match task {

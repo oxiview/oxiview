@@ -6,9 +6,8 @@ All Rust rules in [style-guide.md](style-guide.md) govern embedded Rust expressi
 Every rule carries an explicit enforcement badge:
 
 - **`[Review-Only]`** — Semantic or architectural judgment that static tools cannot verify. All `[Review-Only]` rules are co-located in Section 1 so authors and reviewers spend cognitive and context budget where tools cannot help.
-- **`[Tool: <check>]`** — Enforced automatically today (`xtask lint`, `xtask test`, `xtask docs`, and `oxiview-syntax` + fuzz).
-- **`[Tool-Pending: C-OxiTool — <check>]`** — Deterministic formatting (`oxiview_syntax::format_oxi` wired into `cargo xtask fmt` and `oxiview-lsp` `textDocument/formatting` for Neovim/LazyVim) and source-level `.oxi` lints (`oxiview_syntax` -> `oxiview-lsp` diagnostics + `xtask style`) delivered in the `.oxi` tooling step preceding Phase 2.
-- **`[Tool-Pending: Phase 2 — xtask style]`** — Repository-wide `.oxi` verification gate enforced in `cargo xtask verify`.
+- **`[Tool: <check>]`** — Active enforcement by the named tool. `cargo xtask verify` checks formatting with `xtask fmt`. `oxiview-lsp` provides the same formatting and publishes source-level style warnings in the editor.
+- **`[Tool-Pending: Phase 2 — xtask style]`** — Planned repository-wide style gate in `cargo xtask verify`.
 
 ---
 
@@ -112,16 +111,16 @@ let action = ActionButtonProps::primary(ui, Action::StartGame, "Start game");
 
 ## 2. Ordering and Sorting Rules
 
-1. **Top-level file item order (`Source::Module`)** `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`:
+1. **Top-level file item order (`Source::Module`)** `[Tool: xtask fmt + oxiview-lsp]`:
    1. Top-of-file `//` purpose and mount-lifetime header comment
    2. Optional `crate = ...;` directive (framework test overrides only)
    3. `use` import block
    4. Exported views (`pub view`, `pub(crate) view`), ordered top-down from outer shell to sub-views
    5. Private helper views (`view`)
    6. Styles (`pub style` / `pub(crate) style`, then private `style`)
-2. **Pure `.oxi` module items**: forbid raw Rust `struct`, `enum`, `trait`, `impl`, `fn`, `const`, `static`, `type`, and `mod` declarations inside `.oxi` files; define all Rust types, constants, and functions in `.rs` `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-3. **`use` import sorting**: merge shared module prefixes and sort `use` paths lexicographically in ascending ASCII order (`rustfmt` style), followed by a single blank line `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`.
-4. **`<Node>` attribute five-bucket canonical order**: sort `<Node>` attributes monotonically across the five buckets below, and alphabetically by attribute name within the same bucket `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`:
+2. **Pure `.oxi` module items**: forbid raw Rust `struct`, `enum`, `trait`, `impl`, `fn`, `const`, `static`, `type`, and `mod` declarations inside `.oxi` files; define all Rust types, constants, and functions in `.rs` `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+3. **`use` import sorting**: merge shared module prefixes and sort `use` paths lexicographically in ascending ASCII order (`rustfmt` style), followed by a single blank line `[Tool: xtask fmt + oxiview-lsp]`.
+4. **`<Node>` attribute five-bucket canonical order**: sort `<Node>` attributes monotonically across the five buckets below, and alphabetically by attribute name within the same bucket `[Tool: xtask fmt + oxiview-lsp]`:
 
    | Bucket | Attributes (alphabetical within bucket) |
    | --- | --- |
@@ -131,38 +130,38 @@ let action = ActionButtonProps::primary(ui, Action::StartGame, "Start game");
    | **4. Semantics, Focus & Overlay** | `focusable`, `keymap`, `overlay`, `semantics`, `tab_index` |
    | **5. Lifecycle & Event Callbacks *(always last)*** | `on_action`, `on_editor_commit`, `on_focus`, `on_mount`, `on_pointer`, `on_*` |
 
-5. **`style` top-level field order and base spread**: order outer `style` fields as `layout` -> visual surface (`background`, `border_*`, `corner_radii`, `opacity`, `z_index`, `overflow`) -> interaction (`hit_test`, `cursor`) -> explicit `..base`; omit redundant outer `..Default::default()` because `oxiview-syntax` appends it automatically when no `..base` is present `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`.
+5. **`style` top-level field order and base spread**: order outer `style` fields as `layout` -> visual surface (`background`, `border_*`, `corner_radii`, `opacity`, `z_index`, `overflow`) -> interaction (`hit_test`, `cursor`) -> explicit `..base`; omit redundant outer `..Default::default()` because `oxiview-syntax` appends it automatically when no `..base` is present `[Tool: xtask fmt + oxiview-lsp]`.
 
 ---
 
 ## 3. Naming Rules
 
 - **File names**: name files in lowercase `snake_case.oxi` matching the primary view or slot (`screen.oxi`, `sidebar.oxi`, `button_face.oxi`) `[Tool-Pending: Phase 2 — xtask style]`.
-- **`view` names**: name views as lowercase `snake_case` UI region or component nouns (`screen`, `game_panel`, `status_bar`); forbid verb prefixes `render_*`, `build_*`, `make_*`, `create_*`, and `draw_*` `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-- **`style` names**: name styles as lowercase `snake_case` layout role nouns (`window_surface`, `play_area`, `header`); forbid redundant `*_style` suffixes `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-- **Tag casing**: write the built-in retained container in PascalCase **`<Node>`** (forbid the lowercase `<node>` alias); write custom function component tags in lowercase `snake_case` `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-syntax lint]`.
-- **Parameter caps**: limit `view` and `style` signatures to at most **`3` parameters** and forbid **`2` or more bare `bool` parameters** `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
+- **`view` names**: name views as lowercase `snake_case` UI region or component nouns (`screen`, `game_panel`, `status_bar`); forbid verb prefixes `render_*`, `build_*`, `make_*`, `create_*`, and `draw_*` `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+- **`style` names**: name styles as lowercase `snake_case` layout role nouns (`window_surface`, `play_area`, `header`); forbid redundant `*_style` suffixes `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+- **Tag casing**: write the built-in retained container in PascalCase **`<Node>`** (the formatter normalizes the lowercase `<node>` alias) `[Tool: xtask fmt + oxiview-lsp]`. Write custom function component tags in lowercase `snake_case` `[Tool: oxiview-lsp]` `[Tool-Pending: Phase 2 — xtask style]`.
+- **Parameter caps**: limit `view` and `style` signatures to at most **`3` parameters** and forbid **`2` or more bare `bool` parameters** `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
 - **Facade path hygiene**: invoke the public facade macros (`oxiview::{view, oxi_view, oxi_module}`) in application crates rather than hardcoding internal `crate = ::oxiview_core;` directives `[Tool-Pending: Phase 2 — xtask style]`.
 
 ---
 
 ## 4. Comment Rules
 
-- **No `//!` or `<!-- -->` comments**: `oxi_module!` emits a leading `const _: ()` dependency tracker inside the enclosing Rust module, so `//!` inner doc attributes fail macro expansion, and HTML `<!-- -->` comments are invalid syntax `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
+- **No `//!` or `<!-- -->` comments**: `oxi_module!` emits a leading `const _: ()` dependency tracker inside the enclosing Rust module, so `//!` inner doc attributes fail macro expansion, and HTML `<!-- -->` comments are invalid syntax `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
 - **File header comment**: begin every `.oxi` file with 1–3 `//` lines stating its UI region and mount lifetime `[Tool-Pending: Phase 2 — xtask style]`.
-- **Exported item Rustdoc**: document every `pub` and `pub(crate)` `view` and `style` item with `///` outer doc comments, which lower onto the generated Rust `fn` `[Tool-Pending: C-OxiTool — oxiview-syntax lint + rustc missing_docs]`.
+- **Exported item Rustdoc**: document every `pub` and `pub(crate)` `view` and `style` item with `///` outer doc comments, which lower onto the generated Rust `fn` `[Tool: oxiview-lsp + rustc missing_docs]`.
 
 ---
 
 ## 5. Line Length, Wrapping, and Complexity Bounds
 
-- **Whitespace and width**: format `.oxi` sources with 4-space indentation, no tabs, **`<= 100` columns** per line, no trailing whitespace, a single trailing `\n`, 1 blank line between top-level items, and at most 1 consecutive blank line `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`.
+- **Whitespace and width**: format `.oxi` sources with 4-space indentation, no tabs, **`<= 100` columns** per line, no trailing whitespace, a single trailing `\n`, 1 blank line between top-level items, and at most 1 consecutive blank line `[Tool: xtask fmt + oxiview-lsp]`.
 - **File and view complexity caps**:
-  - `.oxi` file length: **`<= 180` lines** `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-  - Leading `let` setup statements in a `view` body: **`<= 12` statements** `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-  - Visual tag nesting depth inside a single `view` or fragment: **`<= 6` levels** (parser hard ceiling remains `64` `[Tool: oxiview-syntax + fuzz]`) `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-  - Attribute `{...}` expressions: **single expression only** (forbid `;`-separated statement blocks `{ a; b }`) and **`<= 3` lines** `[Tool-Pending: C-OxiTool — oxiview-syntax lint + xtask style]`.
-- **Opening tag wrapping** `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`:
+  - `.oxi` file length: **`<= 180` lines** `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+  - Leading `let` setup statements in a `view` body: **`<= 12` statements** `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+  - Visual tag nesting depth inside a single `view` or fragment: **`<= 6` levels** (parser hard ceiling remains `64` `[Tool: oxiview-syntax + fuzz]`) `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+  - Attribute `{...}` expressions: **single expression only** (forbid `;`-separated statement blocks `{ a; b }`) and **`<= 3` lines** `[Tool: oxiview-lsp] [Tool-Pending: Phase 2 — xtask style]`.
+- **Opening tag wrapping** `[Tool: xtask fmt + oxiview-lsp]`:
   - Keep an opening tag on a single line when it has `<= 2` attributes and total line length is `<= 100` columns.
   - Wrap to multi-line when an opening tag has `>= 3` attributes or exceeds `100` columns: place **1 attribute per line**, indented `+4` spaces from `<Tag` (never column-aligned to `<Node `), with the closing `>` or `/>` on its own line aligned with `<Tag`:
 
@@ -183,11 +182,11 @@ let action = ActionButtonProps::primary(ui, Action::StartGame, "Start game");
 </Node>
 ```
 
-- **Self-closing tags and child line-breaking** `[Tool-Pending: C-OxiTool — xtask fmt + oxiview-lsp]`:
+- **Self-closing tags and child line-breaking** `[Tool: xtask fmt + oxiview-lsp]`:
   - Write empty elements in compact self-closing form with no space before `/>` (`<Node style={spacer()}/>`, `<sidebar props={props}/>`; forbid `<Node></Node>` and `<Node />`).
   - Allow a single inline child (`<Node style={badge()}>{label}</Node>`) only when the opening tag is single-line, there is **exactly 1** short `{expr}` child, and total line length is **`<= 80` columns**.
   - Whenever an element has **`>= 2` children** (forbid `{title}{subtitle}` on one line) or any nested `<Tag>` child, place **1 child per line** at `+4` indent with `</Tag>` on its own aligned line.
 - **Compiler, LSP, and Neovim integration**:
   - Every referenced `.oxi` source expands through `rustc` and `clippy -D warnings` `[Tool: xtask lint]`.
   - Parser UTF-8 byte-range invariants across valid and incomplete inputs run in unit, `proptest`, and corpus regression suites `[Tool: xtask test]` and under coverage-guided fuzzing ([fuzz/README.md](../../fuzz/README.md)) `[Tool: oxiview-syntax + fuzz]`.
-  - Deterministic formatting and source-level `.oxi` lints run identically in `cargo xtask fmt [--check]`, `oxiview-lsp` (`textDocument/formatting` and `publishDiagnostics`), and [editors/oxi.nvim](../../editors/oxi.nvim/README.md) `[Tool-Pending: C-OxiTool — oxiview-lsp + oxi.nvim]`.
+  - The same formatter backs `cargo xtask fmt [--check]` and `oxiview-lsp` (`textDocument/formatting`). [oxi.nvim](../../editors/oxi.nvim/README.md) connects Neovim to the server for formatting and style warnings (`publishDiagnostics`) `[Tool: xtask fmt + oxiview-lsp + oxi.nvim]`.

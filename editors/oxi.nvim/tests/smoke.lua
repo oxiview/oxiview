@@ -68,6 +68,7 @@ local function check()
 
   local client, screen = attached()
   assert(client.offset_encoding == "utf-16")
+  assert(client:supports_method("textDocument/formatting"), "missing .oxi formatting capability")
   for _, key in ipairs({ "gd", "gr", "gI", "gD", "gy", "K" }) do
     assert(not vim.tbl_isempty(vim.fn.maparg(key, "n", false, true)), "missing LazyVim mapping " .. key)
   end
@@ -134,10 +135,19 @@ local function check()
       return d.source == "oxiview" and d.lnum == 2 and d.message:find("closing tag")
     end)
   end), "missing positioned diagnostic")
-  vim.api.nvim_buf_set_lines(fragment, 0, -1, false, { "<Node/>" })
+  vim.api.nvim_buf_set_lines(fragment, 0, -1, false, { "<node />" })
+  assert(vim.wait(5000, function()
+    return vim.iter(vim.diagnostic.get(fragment)):any(function(d)
+      return d.source == "oxiview" and d.severity == vim.diagnostic.severity.WARN
+        and d.message:find("<Node>", 1, true)
+    end)
+  end), "missing lowercase node style warning")
+  vim.lsp.buf.format({ bufnr = fragment, async = false })
+  assert(vim.deep_equal(vim.api.nvim_buf_get_lines(fragment, 0, -1, false), { "<Node/>" }),
+    "formatting did not normalize the node tag")
   assert(vim.wait(5000, function() return #vim.diagnostic.get(fragment) == 0 end), "stale diagnostic")
   check_icons(base)
-  print(("LazyVim .oxi acceptance passed (%s): explorer icons, Node.style gd/gr/gI/gD/gy, component navigation, hover, completion, symbols, captures and live diagnostics"):format(client.config.cmd[1]))
+  print(("LazyVim .oxi acceptance passed (%s): explorer icons, Node.style gd/gr/gI/gD/gy, component navigation, hover, completion, symbols, captures, formatting and live diagnostics"):format(client.config.cmd[1]))
 end
 
 local ok, err = xpcall(check, debug.traceback)

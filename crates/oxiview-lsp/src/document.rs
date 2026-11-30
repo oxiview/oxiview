@@ -1,4 +1,4 @@
-use oxiview_syntax::{Analysis, Source, analyze, release_span_cache};
+use oxiview_syntax::{Analysis, Problem, Source, analyze, lint_oxi, release_span_cache};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, path::Path};
 
@@ -22,7 +22,9 @@ pub(crate) struct Change {
 
 pub(crate) struct Document {
     pub text: String,
+    pub grammar: Option<Source>,
     pub facts: Analysis,
+    pub style_problems: Vec<Problem>,
     lines: Vec<usize>,
 }
 
@@ -85,8 +87,33 @@ pub(crate) fn block_comment_len(bytes: &[u8]) -> usize {
     i
 }
 
-fn inferred_mode(mut text: &str) -> Source {
-    text = text.trim_start_matches('\u{feff}');
+fn inferred_mode(text: &str) -> Source {
+    let text = skip_trivia(text.trim_start_matches('\u{feff}'));
+    let body = after_crate_directive(text).map_or(text, skip_trivia);
+    if body.starts_with(['<', '{']) {
+        Source::Fragment
+    } else {
+        Source::Module
+    }
+}
+
+fn after_crate_directive(text: &str) -> Option<&str> {
+    let mut rest = skip_trivia(text.strip_prefix("crate")?).strip_prefix('=')?;
+    // A semicolon inside a comment cannot end the directive.
+    while let Some(index) = rest.find([';', '/']) {
+        let tail = &rest[index..];
+        if let Some(body) = tail.strip_prefix(';') {
+            return Some(body);
+        }
+        rest = skip_trivia(tail);
+        if rest.len() == tail.len() {
+            break;
+        }
+    }
+    None
+}
+
+fn skip_trivia(mut text: &str) -> &str {
     loop {
         text = text.trim_start();
         if let Some(comment) = text.strip_prefix("//") {
@@ -96,17 +123,8 @@ fn inferred_mode(mut text: &str) -> Source {
                 .get(block_comment_len(text.as_bytes())..)
                 .unwrap_or_default();
         } else {
-            break;
+            return text;
         }
-    }
-    if text.starts_with(['<', '{'])
-        || text
-            .strip_prefix("crate")
-            .is_some_and(|s| s.trim_start().starts_with('='))
-    {
-        Source::Fragment
-    } else {
-        Source::Module
     }
 }
 
@@ -117,11 +135,16 @@ impl Document {
             .is_some_and(|ext| ext == "oxi")
             .then(|| mode.unwrap_or_else(|| inferred_mode(&text)));
         let facts = analyze(&text, grammar);
+        let style_problems = grammar
+            .filter(|_| facts.problems.is_empty())
+            .map_or_else(Vec::new, |kind| lint_oxi(&text, kind));
         release_span_cache();
         Self {
             lines: line_starts(&text),
             text,
+            grammar,
             facts,
+            style_problems,
         }
     }
 
@@ -221,6 +244,19 @@ mod tests {
         assert_eq!(
             inferred_mode("/* 🐍 /* nested */ */\n<Node/>"),
             Source::Fragment
+        );
+    }
+
+    #[test]
+    fn inference_after_crate_directive_uses_the_body() {
+        assert_eq!(inferred_mode("crate = path; <Node/>"), Source::Fragment);
+        assert_eq!(
+            inferred_mode("\u{feff} // 🐍\ncrate /*;*/ = path; /* a /* b */ */ {value}"),
+            Source::Fragment
+        );
+        assert_eq!(
+            inferred_mode("crate = path; pub view demo() { <Node/> }"),
+            Source::Module
         );
     }
 

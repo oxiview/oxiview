@@ -1,18 +1,16 @@
+//! Loads and expands external .oxi sources with the compiler grammar.
+
 use crate::view::{self, ViewInput};
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use std::{env, fs, path::PathBuf};
 use syn::{
-    Attribute, ExprStruct, FnArg, Generics, Ident, Item, LitStr, Path, Result, Stmt, Token,
-    Visibility, braced, parenthesized,
-    parse::{Parse, ParseStream, Parser, discouraged::Speculative},
-    punctuated::Punctuated,
+    LitStr, Path, Result, Token,
+    parse::{Parse, ParseStream, Parser},
 };
 
-mod keyword {
-    syn::custom_keyword!(view);
-    syn::custom_keyword!(style);
-}
+pub(crate) mod grammar;
+use grammar::{Body, ModuleItem};
 
 /// Grammar selected by the importing file macro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +43,7 @@ struct IncludeInput {
 impl Parse for IncludeInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let (core, style) = if input.peek(Token![crate]) {
-            let path = parse_crate_directive(input)?;
+            let path = parse_crate_directive(input)?.path;
             let style = style_of(&path)?;
             (path, style)
         } else {
@@ -127,7 +125,7 @@ pub(crate) fn module_with_paths(
 ) -> Result<TokenStream> {
     // A `crate = path;` written in the file wins over the caller's default.
     let (core, style) = if input.peek(Token![crate]) && input.peek2(Token![=]) {
-        let path = parse_crate_directive(input)?;
+        let path = parse_crate_directive(input)?.path;
         let style = style_of(&path)?;
         (path, style)
     } else {
@@ -135,80 +133,46 @@ pub(crate) fn module_with_paths(
     };
     let mut items = TokenStream::new();
     while !input.is_empty() {
-        let ahead = input.fork();
-        let attrs = ahead.call(Attribute::parse_outer)?;
-        let visibility: Visibility = ahead.parse()?;
-        let is_view = ahead.peek(keyword::view);
-        if !(is_view || ahead.peek(keyword::style)) || !ahead.peek2(Ident) {
-            input.parse::<Item>()?.to_tokens(&mut items);
-            continue;
+        match ModuleItem::parse(input, &core, &style)? {
+            ModuleItem::Rust(item) => item.to_tokens(&mut items),
+            ModuleItem::Named(item) => {
+                let grammar::NamedItem {
+                    signature,
+                    braces,
+                    body,
+                } = *item;
+                let grammar::Signature {
+                    attrs,
+                    visibility,
+                    keyword,
+                    name,
+                    generics,
+                    args,
+                    where_clause,
+                    ..
+                } = signature;
+                let function = quote_spanned!(keyword.span()=> fn);
+                let (ty, expression) = match body {
+                    Body::View(body) => {
+                        let view_core = body.view.core.clone();
+                        observe(&body.view);
+                        let setup = body.setup;
+                        let root = view::expand(body.view)?;
+                        (quote!(#view_core::View), quote!(#(#setup)* #root))
+                    }
+                    Body::Style(literal) => {
+                        (quote!(#style::Style), grammar::expand_style(literal)?)
+                    }
+                };
+                let mut block = TokenStream::new();
+                braces.surround(&mut block, |tokens| tokens.extend(expression));
+                items.extend(quote! {
+                    #(#attrs)* #visibility #function #name #generics(#args) -> #ty #where_clause #block
+                });
+            }
         }
-        input.advance_to(&ahead);
-        let keyword: Ident = input.parse()?;
-        let function = quote_spanned!(keyword.span()=> fn);
-        let name: Ident = input.parse()?;
-        let generics: Generics = input.parse()?;
-        let args;
-        parenthesized!(args in input);
-        let args = Punctuated::<FnArg, Token![,]>::parse_terminated(&args)?;
-        let where_clause: Option<syn::WhereClause> = input.parse()?;
-        let body;
-        let braces = braced!(body in input);
-        let (ty, expression) = if is_view {
-            let (view_core, expression) = view_body(&body, &core, observe)?;
-            (quote!(#view_core::View), expression)
-        } else {
-            (quote!(#style::Style), style_body(&body, &style)?)
-        };
-        let mut block = TokenStream::new();
-        braces.surround(&mut block, |tokens| tokens.extend(expression));
-        items.extend(quote! {
-            #(#attrs)* #visibility #function #name #generics(#args) -> #ty #where_clause #block
-        });
     }
     Ok(items)
-}
-
-fn view_body(
-    body: ParseStream<'_>,
-    default_core: &Path,
-    observe: &mut impl FnMut(&ViewInput),
-) -> Result<(Path, TokenStream)> {
-    let mut setup = TokenStream::new();
-    while !body.is_empty() {
-        // A block statement or a qualified Rust call can start like a view root.
-        let ahead = body.fork();
-        let statement = ahead.parse::<Stmt>();
-        let starts_view = body.peek(Token![<])
-            || body.peek(syn::token::Brace)
-            || (body.peek(Token![crate]) && body.peek2(Token![=]));
-        if starts_view && (statement.is_err() || ahead.is_empty()) {
-            let input = ViewInput::parse_with_default_core(body, default_core)?;
-            let core = input.core.clone();
-            observe(&input);
-            let root = view::expand(input)?;
-            return Ok((core, quote!(#setup #root)));
-        }
-        statement?.to_tokens(&mut setup);
-        body.advance_to(&ahead);
-    }
-    Err(body.error("expected a root view after the setup statements"))
-}
-
-fn style_body(body: ParseStream<'_>, style: &Path) -> Result<TokenStream> {
-    let fields: TokenStream = body.parse()?;
-    let mut literal: ExprStruct = syn::parse2(quote!(#style::Style { #fields }))?;
-    if literal.rest.is_none() {
-        if literal.dot2_token.is_some() {
-            return Err(body.error("expected a base style after `..`"));
-        }
-        if !literal.fields.is_empty() && !literal.fields.trailing_punct() {
-            literal.fields.push_punct(Default::default());
-        }
-        literal.dot2_token = Some(Default::default());
-        literal.rest = Some(syn::parse2(quote!(::core::default::Default::default()))?);
-    }
-    Ok(literal.into_token_stream())
 }
 
 fn uses_builtin_paths(core: &Path, style: &Path) -> Result<bool> {
@@ -219,19 +183,25 @@ fn same_path(left: &Path, right: &Path) -> bool {
     left.to_token_stream().to_string() == right.to_token_stream().to_string()
 }
 
-fn default_core() -> Result<Path> {
+pub(crate) fn default_core() -> Result<Path> {
     syn::parse2(quote!(::oxiview_core))
 }
 
-fn default_style() -> Result<Path> {
+pub(crate) fn default_style() -> Result<Path> {
     syn::parse2(quote!(::oxiview_style))
 }
 
-fn style_of(core: &Path) -> Result<Path> {
+pub(crate) fn style_of(core: &Path) -> Result<Path> {
     syn::parse2(quote!(#core::style))
 }
 
-fn parse_crate_directive(input: ParseStream<'_>) -> Result<Path> {
+pub(crate) struct CrateDirective {
+    pub(crate) path: Path,
+    pub(crate) start: Span,
+    pub(crate) end: Span,
+}
+
+pub(crate) fn parse_crate_directive(input: ParseStream<'_>) -> Result<CrateDirective> {
     let crate_token = input.parse::<Token![crate]>()?;
     if !input.peek(Token![=]) {
         return Err(syn::Error::new(
@@ -241,8 +211,12 @@ fn parse_crate_directive(input: ParseStream<'_>) -> Result<Path> {
     }
     input.parse::<Token![=]>()?;
     let path = Path::parse_mod_style(input)?;
-    input.parse::<Token![;]>()?;
-    Ok(path)
+    let end = input.parse::<Token![;]>()?.span;
+    Ok(CrateDirective {
+        path,
+        start: crate_token.span,
+        end,
+    })
 }
 
 #[cfg(test)]

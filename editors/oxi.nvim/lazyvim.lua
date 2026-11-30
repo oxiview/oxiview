@@ -19,4 +19,13 @@ return {
       require("oxi.icons").mini_options(opts)
     end,
   },
+  {
+    "stevearc/conform.nvim",
+    optional = true,
+    opts = {
+      formatters_by_ft = {
+        oxi = { lsp_format = "prefer" },
+      },
+    },
+  },
 }

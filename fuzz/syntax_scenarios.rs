@@ -1,8 +1,9 @@
-//! Shared source analysis oracle for libFuzzer and stable tests.
+//! Shared source tooling oracle for libFuzzer and stable tests.
+//! Pass `--no-cfg-fuzzing` to cargo-fuzz so proc-macro2 retains byte spans.
 
 use oxiview_syntax::{
     Analysis, Binding, BoundUse, Declaration, Import, Inclusion, Problem, Source, ValueSource,
-    analyze, release_span_cache,
+    analyze, format_oxi, lint_oxi, release_span_cache,
 };
 use std::ops::Range;
 
@@ -138,6 +139,31 @@ pub fn check_source(source: &str) {
                 Binding::Item(path) | Binding::Props(path) => offset("binding path", path.at),
                 Binding::Member { receiver, .. } => value_source(receiver),
             }
+        }
+    }
+    for kind in [Source::Module, Source::Fragment] {
+        let check = |text: &str, problem: &Problem| {
+            assert!(
+                problem.range.start <= problem.range.end
+                    && text.get(problem.range.clone()).is_some(),
+                "invalid tooling range {problem:?} in {kind:?} for {text:?}"
+            );
+        };
+        for problem in lint_oxi(source, kind) {
+            check(source, &problem);
+        }
+        match format_oxi(source, kind) {
+            Ok(formatted) => {
+                assert_eq!(
+                    format_oxi(&formatted, kind).as_ref(),
+                    Ok(&formatted),
+                    "{source:?}"
+                );
+                for problem in lint_oxi(&formatted, kind) {
+                    check(&formatted, &problem);
+                }
+            }
+            Err(problem) => check(source, &problem),
         }
     }
     release_span_cache();

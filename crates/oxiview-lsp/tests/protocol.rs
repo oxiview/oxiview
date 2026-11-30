@@ -71,6 +71,8 @@ fn node_properties_navigate_to_their_rust_builder_and_find_real_uses() -> Result
     let property = position(&board_text, "style={overlay_surface()}", 1)?;
     let at = json!({"textDocument":document,"position":property});
     let node = position(&board_text, "<Node style={overlay_surface()}", 2)?;
+    let button_face = project.join("src/button_face.oxi");
+    let binding = position(&fs::read_to_string(&button_face)?, "bind_style=", 1)?;
     let inputs = vec![
         json!({"id":0,"method":"initialize","params":{"rootUri":uri(&project)?}}),
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri(&board)?,"version":1,"text":board_text}}}),
@@ -81,7 +83,7 @@ fn node_properties_navigate_to_their_rust_builder_and_find_real_uses() -> Result
         json!({"id":5,"method":"textDocument/declaration","params":at}),
         json!({"id":6,"method":"textDocument/typeDefinition","params":at}),
         json!({"id":7,"method":"textDocument/definition","params":{"textDocument":document,"position":position(&board_text,"<action_button props=",16)?}}),
-        json!({"id":8,"method":"textDocument/definition","params":{"textDocument":{"uri":uri(&project.join("src/button_face.oxi"))?},"position":{"line":0,"character":7}}}),
+        json!({"id":8,"method":"textDocument/definition","params":{"textDocument":{"uri":uri(&button_face)?},"position":binding}}),
         json!({"id":9,"method":"shutdown"}),
         json!({"method":"exit"}),
     ];
@@ -151,6 +153,103 @@ fn node_properties_navigate_to_their_rust_builder_and_find_real_uses() -> Result
         response(&replies, 8)?["result"][0]["range"]["start"],
         position(&code, "pub fn bind_style(", 7)?
     );
+    Ok(())
+}
+
+#[test]
+fn formatting_returns_utf16_edits_for_modules_and_fragments() -> Result<(), Box<dyn Error>> {
+    let root = example()?.join("src");
+    for (file, text, expected, end) in [
+        (
+            "unsaved_module.oxi",
+            "crate=::oxiview;\npub view demo(){<Node>{\"🐍\"}</Node>}",
+            "crate = ::oxiview;\n\npub view demo() {\n    <Node>{\"🐍\"}</Node>\n}\n",
+            json!({"line":1,"character":36}),
+        ),
+        (
+            "unsaved_fragment.oxi",
+            "<node>{\"🐍\"}</node>",
+            "<Node>{\"🐍\"}</Node>\n",
+            json!({"line":0,"character":19}),
+        ),
+    ] {
+        let path = root.join(file);
+        let rust = uri(&path.with_extension("rs"))?;
+        let uri = uri(&path)?;
+        let open = |uri: &str, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}});
+        let update = |version, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}});
+        let format = |id, uri: &str| json!({"id":id,"method":"textDocument/formatting","params":{"textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}}});
+        let replies = session(vec![
+            json!({"id":0,"method":"initialize","params":{}}),
+            format(1, &uri),
+            open(&rust, "fn main() {}"),
+            format(2, &rust),
+            open(&uri, text),
+            format(3, &uri),
+            update(2, expected),
+            format(4, &uri),
+            update(3, "<Node>"),
+            format(5, &uri),
+            json!({"id":6,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ])?;
+        assert_eq!(
+            response(&replies, 0)?["result"]["capabilities"]["documentFormattingProvider"],
+            true
+        );
+        for id in [1, 2] {
+            assert_eq!(response(&replies, id)?.get("result"), Some(&Value::Null));
+        }
+        assert_eq!(
+            response(&replies, 3)?["result"],
+            json!([{
+                "range":{"start":{"line":0,"character":0},"end":end},"newText":expected
+            }])
+        );
+        for id in [4, 5] {
+            assert_eq!(response(&replies, id)?["result"], json!([]));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostics_warn_for_style_then_prioritize_syntax_and_clear() -> Result<(), Box<dyn Error>> {
+    let uri = uri(&example()?.join("src/unsaved_style.oxi"))?;
+    let text = "<Node>{\"🐍\"}<node/></Node>";
+    let update = |version, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}});
+    let replies = session(vec![
+        json!({"id":0,"method":"initialize","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}}),
+        update(2, "<Node><!-- invalid .oxi comment --></Node>"),
+        update(3, "<Node/>"),
+        json!({"id":1,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ])?;
+    let diagnostic = |version| -> Result<&Value, Box<dyn Error>> {
+        Ok(&replies
+            .iter()
+            .find(|r| {
+                r["method"] == "textDocument/publishDiagnostics"
+                    && r["params"]["version"] == version
+            })
+            .ok_or("missing diagnostics")?["params"]["diagnostics"])
+    };
+    assert_eq!(
+        diagnostic(1)?,
+        &json!([{
+            "severity":2,"source":"oxiview","message":"write the built-in tag as <Node>",
+            "range":{"start":position(text, "<node", 1)?,"end":position(text, "<node", 5)?}
+        }])
+    );
+    let errors = diagnostic(2)?.as_array().ok_or("missing syntax errors")?;
+    assert!(!errors.is_empty());
+    assert!(
+        errors
+            .iter()
+            .all(|d| d["severity"] == 1 && d["source"] == "oxiview")
+    );
+    assert_eq!(diagnostic(3)?, &json!([]));
     Ok(())
 }
 

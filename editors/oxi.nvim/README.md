@@ -27,6 +27,18 @@ can put this plugin on its runtime path and call `require("oxi").setup()`.
 Pass `{ cmd = { "/path/to/oxiview-lsp" } }` to select a particular executable.
 The default command is `oxiview-lsp` on PATH.
 
+## Formatting and style diagnostics
+
+`oxiview-lsp` formats `.oxi` buffers with `textDocument/formatting`. LazyVim
+uses it on save (`:w`) and with `<leader>cf` through the included Conform spec.
+In a custom Neovim setup, run `:lua vim.lsp.buf.format()` in an `.oxi` buffer.
+From the repository root, `cargo xtask fmt` applies the same formatter to
+workspace `.oxi` sources, and `cargo xtask fmt --check` checks for differences.
+
+Once a buffer parses, the server publishes source-level style warnings such
+as lowercase `<node>` and missing `///` on exported views. Syntax errors
+appear as error diagnostics while the buffer is incomplete.
+
 ## Try it in Snake
 
 1. In [screen.oxi](../../examples/snake-oxi/src/screen.oxi), place the cursor
@@ -60,7 +72,7 @@ trait method resolution belong to the Rust toolchain. Use
 
 Run from the checkout with the plugin installed in LazyVim. This uses the
 actual editor configuration, checks the rendered `.oxi` and `.rs` explorer
-icons, makes temporary in-memory edits and discards them on exit.
+icons, and exercises formatting and diagnostics through in-memory edits.
 
 ```sh
 nvim --headless -i NONE -n examples/snake-oxi/src/screen.oxi \

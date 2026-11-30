@@ -4,56 +4,17 @@ use oxiview_reactive::{Memo, Signal};
 use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, linear::TypeRole};
 use snake::{
     application::Action,
-    game::{Difficulty, Direction},
     chrome::{self, centered_label, label},
+    game::{Difficulty, Direction},
     presentation::{RunSummary, blank, column, px, row},
 };
 use std::{rc::Rc, sync::atomic::Ordering};
-
-view button(props: ButtonProps) {
-    <action_button props={props}/>
-}
 
 struct ScoreProps {
     ui: Ui,
     caption: &'static str,
     value: Memo<u32>,
     accent: bool,
-}
-view score_card(props: ScoreProps) {
-    let ScoreProps {
-        ui,
-        caption,
-        value,
-        accent,
-    } = props;
-    let caption = label(&ui, caption, TypeRole::LabelSm, "muted");
-    let number = label(&ui, "0", TypeRole::DisplayLg, "text").bind_text(move || Ok(value.get()?.to_string()));
-    <Node theme_type={if accent { "score_accent" } else { "score" }} style_patch={chrome::score_card()}> {caption} {number} </Node>
-}
-
-view history_row(ui: Ui, run: Signal<RunSummary>) {
-    ui.counters.history_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Run", TypeRole::BodyMd, "muted")
-        .bind_text(move || {
-            let item = run.get()?;
-            Ok(format!(
-                "Run {:02}  ·  {}",
-                item.id,
-                if item.won {
-                    "Cleared".into()
-                } else {
-                    format!("Level {}", item.level)
-                }
-            ))
-        })
-        .style(blank(LayoutStyle {
-            flex_grow: 1.0,
-            min_width: px(0.0),
-            ..Default::default()
-        }));
-    let score = label(&ui, "0", TypeRole::CodeSm, "text").bind_text(move || Ok(run.get()?.score.to_string()));
-    <Node style={history_line()}> {title} {score} </Node>
 }
 
 pub(crate) view sidebar(ui: Ui) {
@@ -148,16 +109,71 @@ pub(crate) view sidebar(ui: Ui) {
         <action_button props={restart}/>
         <Node style={pace_section()}>
             {pace_heading}
-            <Node style={pace_options()} children={choices}/>
+            <Node children={choices} style={pace_options()}/>
         </Node>
         <Node style={direction_pad()}>
             <Node style={up_row()}>{up}</Node>
-            <Node style={turn_row()}>{left}{down}{right}</Node>
+            <Node style={turn_row()}>
+                {left}
+                {down}
+                {right}
+            </Node>
             {instructions}
         </Node>
         <Node style={history_panel()}>
-            {history_title}{empty_history}{history}
+            {history_title}
+            {empty_history}
+            {history}
         </Node>
+    </Node>
+}
+
+view button(props: ButtonProps) {
+    <action_button props={props}/>
+}
+
+view score_card(props: ScoreProps) {
+    let ScoreProps {
+        ui,
+        caption,
+        value,
+        accent,
+    } = props;
+    let caption = label(&ui, caption, TypeRole::LabelSm, "muted");
+    let number = label(&ui, "0", TypeRole::DisplayLg, "text").bind_text(move || Ok(value.get()?.to_string()));
+    <Node
+        theme_type={if accent { "score_accent" } else { "score" }}
+        style_patch={chrome::score_card()}
+    >
+        {caption}
+        {number}
+    </Node>
+}
+
+view history_row(ui: Ui, run: Signal<RunSummary>) {
+    ui.counters.history_mounts.fetch_add(1, Ordering::SeqCst);
+    let title = label(&ui, "Run", TypeRole::BodyMd, "muted")
+        .bind_text(move || {
+            let item = run.get()?;
+            Ok(format!(
+                "Run {:02}  ·  {}",
+                item.id,
+                if item.won {
+                    "Cleared".into()
+                } else {
+                    format!("Level {}", item.level)
+                }
+            ))
+        })
+        .style(blank(LayoutStyle {
+            flex_grow: 1.0,
+            min_width: px(0.0),
+            ..Default::default()
+        }));
+    let score = label(&ui, "0", TypeRole::CodeSm, "text").bind_text(move || Ok(run.get()?.score.to_string()));
+    <Node style={history_line()}>
+        {title}
+        {score}
     </Node>
 }
 

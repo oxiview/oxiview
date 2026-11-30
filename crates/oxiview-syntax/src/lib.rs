@@ -4,11 +4,16 @@ extern crate proc_macro;
 
 mod analysis;
 mod bindings;
+mod format;
+mod lint;
 mod oxi;
+mod source;
 mod view;
 
 pub use analysis::{Analysis, Declaration, Import, Inclusion, Kind, Problem, analyze};
 pub use bindings::{Binding, BoundUse, MemberUse, SourcePath, ValueSource};
+pub use format::format_oxi;
+pub use lint::lint_oxi;
 pub use oxi::{Source, include};
 
 /// Releases standalone lexer source maps on a dedicated editor analysis thread.

@@ -91,8 +91,8 @@ pub struct Inclusion {
     pub module: Vec<String>,
 }
 
-/// A compiler grammar diagnostic with a source range.
-#[derive(Clone, Debug)]
+/// A syntax or style diagnostic with a source range.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     /// Offending source bytes.
     pub range: Range<usize>,

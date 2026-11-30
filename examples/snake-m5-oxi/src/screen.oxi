@@ -46,7 +46,10 @@ pub(crate) view screen(ui: Ui) {
     ));
     <Node theme_type={"window"} style_patch={themed_layout(window_surface().layout)}>
         <Node theme_type={"toolbar"} style_patch={themed_layout(header().layout)}>
-            <Node style={heading()}>{title}{subtitle}</Node>
+            <Node style={heading()}>
+                {title}
+                {subtitle}
+            </Node>
             {open}
             <Node bind_style={move || Ok(phase_badge(phase.get()?, ui.linear_palette()?))}>
                 {badge_label}
@@ -57,7 +60,10 @@ pub(crate) view screen(ui: Ui) {
             <game_panel props={game_props}/>
             <sidebar props={sidebar_props}/>
         </Node>
-        <Node theme_type={"footer"} style_patch={themed_layout(footer().layout)}>{note}{keys}</Node>
+        <Node theme_type={"footer"} style_patch={themed_layout(footer().layout)}>
+            {note}
+            {keys}
+        </Node>
     </Node>
 }
 

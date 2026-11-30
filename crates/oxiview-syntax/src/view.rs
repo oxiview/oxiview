@@ -1,4 +1,6 @@
-use proc_macro2::TokenStream;
+//! Parses retained view markup and lowers it to Rust Builder calls.
+
+use proc_macro2::{TokenStream, extra::DelimSpan};
 use quote::{ToTokens, quote, quote_spanned};
 use std::collections::BTreeSet;
 use syn::{
@@ -20,20 +22,27 @@ impl ViewInput {
         input: ParseStream<'_>,
         default_core: &Path,
     ) -> Result<Self> {
-        let core = if input.peek(Token![crate]) {
-            input.parse::<Token![crate]>()?;
+        let directive = if input.peek(Token![crate]) {
+            let start = input.parse::<Token![crate]>()?.span;
             input.parse::<Token![=]>()?;
             let path = Path::parse_mod_style(input)?;
-            input.parse::<Token![;]>()?;
-            path
+            let end = input.parse::<Token![;]>()?.span;
+            Some(crate::oxi::CrateDirective { path, start, end })
         } else {
-            default_core.clone()
+            None
         };
+        let core = directive
+            .as_ref()
+            .map_or_else(|| default_core.clone(), |d| d.path.clone());
         let root = parse_node(input, 0)?;
         if !input.is_empty() {
             return Err(input.error("view! expects one root; wrap siblings in a Node"));
         }
-        Ok(Self { core, root })
+        Ok(Self {
+            core,
+            root,
+            directive,
+        })
     }
 }
 
@@ -43,35 +52,40 @@ impl Parse for ViewInput {
         Self::parse_with_default_core(input, &default_core)
     }
 }
-fn expression(input: ParseStream<'_>) -> Result<Expr> {
+fn expression(input: ParseStream<'_>) -> Result<(Expr, DelimSpan, bool)> {
     let content;
     let brace_token = braced!(content in input);
     let mut stmts = content.call(syn::Block::parse_within)?;
     if stmts.len() == 1
         && let Some(Stmt::Expr(expr, None)) = stmts.first()
     {
-        return Ok(expr.clone());
+        return Ok((expr.clone(), brace_token.span, false));
     }
-    Ok(Expr::Block(syn::ExprBlock {
-        attrs: Vec::new(),
-        label: None,
-        block: syn::Block {
-            brace_token,
-            stmts: std::mem::take(&mut stmts),
-        },
-    }))
+    Ok((
+        Expr::Block(syn::ExprBlock {
+            attrs: Vec::new(),
+            label: None,
+            block: syn::Block {
+                brace_token,
+                stmts: std::mem::take(&mut stmts),
+            },
+        }),
+        brace_token.span,
+        true,
+    ))
 }
 fn parse_node(input: ParseStream<'_>, depth: usize) -> Result<Node> {
     if depth >= 64 {
         return Err(input.error("view! nesting exceeds 64 levels"));
     }
     if input.peek(syn::token::Brace) {
-        return Ok(Node::Expression(Box::new(expression(input)?)));
+        let (expr, braces, _) = expression(input)?;
+        return Ok(Node::Expression(Box::new(expr), braces));
     }
     if !input.peek(Token![<]) {
         return Err(input.error("expected a view tag or a Rust {expression} child"));
     }
-    input.parse::<Token![<]>()?;
+    let start = input.parse::<Token![<]>()?.span;
     let tag = Path::parse_mod_style(input)?;
     let mut attributes = Vec::new();
     let mut names = BTreeSet::new();
@@ -84,24 +98,31 @@ fn parse_node(input: ParseStream<'_>, depth: usize) -> Result<Node> {
         if !input.peek(syn::token::Brace) {
             return Err(input.error("view property values must be Rust expressions in braces"));
         }
+        let (value, braces, statement_block) = expression(input)?;
         attributes.push(Attribute {
             name,
-            value: expression(input)?,
+            value,
+            braces,
+            statement_block,
         });
     }
     if input.peek(Token![/]) {
         input.parse::<Token![/]>()?;
-        input.parse::<Token![>]>()?;
+        let end = input.parse::<Token![>]>()?.span;
         return Ok(Node::Element {
             tag,
             closing: None,
             attributes,
             children: Vec::new(),
+            start,
+            end,
+            opening_end: end,
+            closing_start: None,
         });
     }
-    input.parse::<Token![>]>()?;
+    let opening_end = input.parse::<Token![>]>()?.span;
     let mut children = Vec::new();
-    let closing = loop {
+    let (closing, closing_start, end) = loop {
         if input.is_empty() {
             return Err(syn::Error::new_spanned(
                 &tag,
@@ -110,7 +131,7 @@ fn parse_node(input: ParseStream<'_>, depth: usize) -> Result<Node> {
         }
         let fork = input.fork();
         if fork.parse::<Token![<]>().is_ok() && fork.peek(Token![/]) {
-            input.parse::<Token![<]>()?;
+            let closing_start = input.parse::<Token![<]>()?.span;
             input.parse::<Token![/]>()?;
             let closing = Path::parse_mod_style(input)?;
             if closing.to_token_stream().to_string() != tag.to_token_stream().to_string() {
@@ -119,8 +140,8 @@ fn parse_node(input: ParseStream<'_>, depth: usize) -> Result<Node> {
                     format!("closing tag does not match {}", tag.to_token_stream()),
                 ));
             }
-            input.parse::<Token![>]>()?;
-            break closing.span();
+            let end = input.parse::<Token![>]>()?.span;
+            break (closing.span(), closing_start, end);
         }
         children.push(parse_node(input, depth + 1)?);
     };
@@ -129,6 +150,10 @@ fn parse_node(input: ParseStream<'_>, depth: usize) -> Result<Node> {
         closing: Some(closing),
         attributes,
         children,
+        start,
+        end,
+        opening_end,
+        closing_start: Some(closing_start),
     })
 }
 pub(crate) fn expand(input: ViewInput) -> Result<TokenStream> {
@@ -136,7 +161,7 @@ pub(crate) fn expand(input: ViewInput) -> Result<TokenStream> {
 }
 fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
     match node {
-        Node::Expression(expression) => Ok(quote!(#expression)),
+        Node::Expression(expression, _) => Ok(quote!(#expression)),
         Node::Element {
             tag,
             attributes,
@@ -154,12 +179,7 @@ fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
             } else {
                 let mut props = None;
                 for attribute in attributes {
-                    if attribute.name != "props" {
-                        return Err(syn::Error::new(
-                            attribute.name.span(),
-                            "component tags accept props={...}; Node properties belong on the component's returned Builder",
-                        ));
-                    }
+                    validate_component_property(&attribute.name)?;
                     props = Some(attribute.value);
                 }
                 let call = if let Some(props) = props {
@@ -175,6 +195,17 @@ fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
             }
             Ok(result)
         }
+    }
+}
+
+pub(crate) fn validate_component_property(name: &Ident) -> Result<()> {
+    if name == "props" {
+        Ok(())
+    } else {
+        Err(syn::Error::new(
+            name.span(),
+            "component tags accept props={...}; Node properties belong on the component's returned Builder",
+        ))
     }
 }
 

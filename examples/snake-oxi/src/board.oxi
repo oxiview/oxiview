@@ -1,13 +1,42 @@
 use crate::{controls::{ButtonProps, action_button}, messages::{overlay_message, overlay_title}};
 use oxiview_base::CornerRadii;
 use oxiview_core::show;
-use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, Length, Overflow, Position, linear::TypeRole};
+use oxiview_style::{
+    Alignment,
+    ContentAlignment,
+    Edges,
+    LayoutStyle,
+    Length,
+    Overflow,
+    Position,
+    linear::TypeRole,
+};
 use snake::{
     application::Action,
     chrome::{centered_label, overlay_backdrop},
     presentation::{BOARD, Ui, color, column, draw_board, px, row},
 };
 use std::{rc::Rc, sync::{Arc, atomic::Ordering}};
+
+pub(crate) view game_panel(ui: Ui) {
+    let game = ui.state;
+    let board_size = ui.board_size;
+    let counters = Arc::clone(&ui.counters);
+    let slot = Rc::clone(&ui.slots.board);
+    let overlay_ui = ui.clone();
+    let conditional = show(ui.overlay_visible, move || Ok(overlay_branch(overlay_ui.clone())))
+        .style(overlay_position());
+    <Node
+        style={board_surface()}
+        bind_content={move || {
+            counters.board_updates.fetch_add(1, Ordering::SeqCst);
+            Ok(draw_board(&game.get()?, board_size.get()?))
+        }}
+        on_mount={move |id| slot.set(Some(id))}
+    >
+        {conditional}
+    </Node>
+}
 
 view overlay_branch(props: Ui) {
     <overlay props={props}/>
@@ -37,28 +66,12 @@ view overlay(ui: Ui) {
     <Node style={overlay_surface()}>
         {overlay_backdrop()}
         <Node style={overlay_copy()}>
-            {title} {subtitle}
+            {title}
+            {subtitle}
             <Node style={overlay_action()}>
                 <action_button props={button}/>
             </Node>
         </Node>
-    </Node>
-}
-
-pub(crate) view game_panel(ui: Ui) {
-    let game = ui.state;
-    let board_size = ui.board_size;
-    let counters = Arc::clone(&ui.counters);
-    let slot = Rc::clone(&ui.slots.board);
-    let overlay_ui = ui.clone();
-    let conditional = show(ui.overlay_visible, move || Ok(overlay_branch(overlay_ui.clone())))
-        .style(overlay_position());
-    <Node style={board_surface()} on_mount={move |id| slot.set(Some(id))}
-        bind_content={move || {
-            counters.board_updates.fetch_add(1, Ordering::SeqCst);
-            Ok(draw_board(&game.get()?, board_size.get()?))
-        }}>
-        {conditional}
     </Node>
 }
 
@@ -122,9 +135,9 @@ style board_surface() {
         ..column()
     },
     background: color(BOARD),
-    border_radii: CornerRadii::uniform(24.0),
     border_color: color([38, 61, 46]),
-    overflow: Overflow::Clip,
+    border_radii: CornerRadii::uniform(24.0),
     z_index: Some(0),
+    overflow: Overflow::Clip,
     hit_test: false,
 }

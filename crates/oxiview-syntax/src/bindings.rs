@@ -181,7 +181,7 @@ fn view_value(view: &ViewInput) -> Option<ValueSource> {
                 .push(if builtin(tag) { "node" } else { "component" }.into());
             Some(ValueSource::Call(path))
         }
-        Node::Expression(expr) => expression_source(expr),
+        Node::Expression(expr, _) => expression_source(expr),
     }
 }
 pub(crate) fn record_view(view: &ViewInput, text: &str, uses: &mut BTreeMap<usize, BoundUse>) {
@@ -194,6 +194,7 @@ fn record_node(node: &Node, core: &Path, text: &str, uses: &mut BTreeMap<usize, 
         closing,
         attributes,
         children,
+        ..
     } = node
     else {
         return;

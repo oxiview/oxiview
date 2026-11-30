@@ -3680,6 +3680,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "oxiview-syntax",
  "oxiview-testing",
  "serde",
  "serde_json",
