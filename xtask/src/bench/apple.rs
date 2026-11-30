@@ -3,12 +3,49 @@
 use super::{Check, Result, Status, native, scroll};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub(crate) const NAME: &str = "bench-m7-hitches";
 pub(crate) const RESULTS: &str = "bench-m7-hitches-results.json";
 const METRIC: &str = "list_100k_scroll_apple_hitch_ms_per_second";
 const TARGET: f64 = 1.2;
+
+struct ScopedTempDir(PathBuf);
+
+impl ScopedTempDir {
+    fn new(root: &Path) -> Result<Self> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let parent = root.join("target/xtask/tmp");
+        let path = parent.join(format!("m7-hitches-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&parent)
+            .and_then(|()| fs::create_dir(&path))
+            .map_err(|error| {
+                format!(
+                    "Cannot create trace temporary directory {}: {error}",
+                    path.display()
+                )
+            })?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScopedTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 pub(crate) struct AppleHitchCheck;
 
@@ -87,6 +124,7 @@ fn measure(root: &Path, directory: &Path) -> Result<(Status, f64, Value)> {
         json!({"executable": native::VIEWER_EXECUTABLE, "executable_sha256": hash, "arguments": ["--measure-scroll", "--json"]}).to_string(),
     ).map_err(|error| error.to_string())?;
     let raw = directory.join("viewer.json");
+    let temp_dir = ScopedTempDir::new(root)?;
     let output = Command::new("/usr/bin/python3")
         .args(["-I", "-B"])
         .arg(root.join("xtask/m7_hitches/observe.py"))
@@ -97,6 +135,7 @@ fn measure(root: &Path, directory: &Path) -> Result<(Status, f64, Value)> {
         .arg(&viewer)
         .arg("--raw-json")
         .arg(&raw)
+        .env("TMPDIR", temp_dir.path())
         .env_remove("OXIVIEW_METAL_TIMING_FILE")
         .current_dir(root)
         .output()

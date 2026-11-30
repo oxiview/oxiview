@@ -14,10 +14,12 @@ mod perf_report;
 mod report;
 mod scaffold;
 mod snapshot;
+mod targets;
+mod test_runner;
 
 use std::{path::Path, process::ExitCode};
 
-use check::{CommandCheck, execute};
+use check::{Check, CommandCheck, execute};
 use clap::{Parser, Subcommand};
 use report::{CheckResult, Report};
 
@@ -41,6 +43,8 @@ enum Task {
     },
     /// Run strict Clippy checks.
     Lint,
+    /// Check cross-platform compilation and Clippy lints for non-host targets.
+    Targets,
     /// Run workspace tests.
     Test,
     /// Check dependency direction, licenses, advisories, and sources.
@@ -140,7 +144,7 @@ enum Task {
 fn cargo_check(name: &'static str, args: Vec<&'static str>) -> CommandCheck {
     CommandCheck {
         name,
-        program: std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()),
+        program: check::cargo_program().to_string_lossy().into_owned(),
         args,
         environment: false,
         required_rust: false,
@@ -165,6 +169,7 @@ fn doctor(root: &Path, report: &mut Report) {
     for check in [&rustc, &deny] {
         report.checks.push(execute(check, root));
     }
+    report.checks.push(execute(&targets::DoctorTargets, root));
 }
 
 fn run(task: Task, root: &Path, report: &mut Report) {
@@ -251,7 +256,7 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             .push(execute(&snapshot::SnapshotCheck { accept }, root));
         return;
     }
-    if matches!(task, Task::Doctor | Task::Verify { .. }) {
+    if matches!(task, Task::Doctor | Task::Targets | Task::Verify { .. }) {
         doctor(root, report);
         if matches!(task, Task::Doctor) || report.exit_code() != 0 {
             return;
@@ -277,23 +282,33 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             ],
         )
     };
-    let test = || cargo_check("test", vec!["test", "--workspace"]);
+    let format_check = fmt(matches!(
+        task,
+        Task::Fmt { check: true } | Task::Verify { .. }
+    ));
+    let lint_check = lint();
     let include_deps = matches!(task, Task::Deps | Task::Verify { .. });
-    let checks = match task {
-        Task::Fmt { check } => vec![fmt(check)],
-        Task::Lint => vec![lint()],
-        Task::Test => vec![test()],
-        Task::Verify { .. } => vec![fmt(true), lint(), test()],
+    let checks: &[&dyn Check] = match task {
+        Task::Fmt { .. } => &[&format_check],
+        Task::Lint => &[&lint_check],
+        Task::Targets => &[&targets::TargetsCheck],
+        Task::Test => &[&test_runner::TestCheck],
+        Task::Verify { .. } => &[
+            &format_check,
+            &lint_check,
+            &targets::TargetsCheck,
+            &test_runner::TestCheck,
+        ],
         Task::Doctor
         | Task::Deps
         | Task::Snapshot { .. }
         | Task::Bench { .. }
         | Task::PerfReport { .. }
         | Task::InstallHooks { .. }
-        | Task::NewCrate { .. } => Vec::new(),
+        | Task::NewCrate { .. } => &[],
     };
-    for check in checks {
-        report.checks.push(execute(&check, root));
+    for &check in checks {
+        report.checks.push(execute(check, root));
     }
     if include_deps {
         report.checks.push(execute(&deps::DepsCheck, root));
@@ -396,6 +411,22 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[test]
+    fn targets_subcommand_accepts_global_json() {
+        for args in [
+            ["xtask", "--json", "targets"],
+            ["xtask", "targets", "--json"],
+        ] {
+            let cli = Cli::try_parse_from(args).expect("valid targets command");
+            assert!(matches!(cli.command, Task::Targets));
+            assert!(cli.json);
+        }
+        let error = Cli::try_parse_from(["xtask", "targets", "--target", "other"])
+            .err()
+            .expect("unexpected target override");
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+    }
 
     #[test]
     fn bench_accepts_each_flag_once_in_either_order() {

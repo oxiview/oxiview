@@ -12,15 +12,18 @@ pub(crate) struct Rules {
     exempt: Vec<String>,
     forbidden: Vec<String>,
     dev_only: Vec<String>,
+    pub(crate) cross_targets: Vec<String>,
     pub(crate) crates: BTreeMap<String, Layer>,
     external: Vec<ExternalRule>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Layer {
     pub(crate) context: String,
     pub(crate) role: String,
+    #[serde(default)]
+    pub(crate) host_only: bool,
     allow: Vec<String>,
 }
 
@@ -81,6 +84,17 @@ pub(crate) fn read_rules(root: &Path) -> Result<Rules, String> {
         .map_err(|error| format!("Cannot read layers.toml: {error}"))?;
     let rules: Rules =
         toml::from_str(&source).map_err(|error| format!("Invalid layers.toml: {error}"))?;
+    if rules.cross_targets.is_empty()
+        || rules
+            .cross_targets
+            .iter()
+            .any(|target| target.trim().is_empty())
+    {
+        return Err(
+            "layers.toml: cross-targets must contain at least one triple and no blank entries"
+                .into(),
+        );
+    }
     for (name, layer) in &rules.crates {
         if layer.context.is_empty() || layer.role.is_empty() {
             return Err(format!("layers.toml: {name} is missing context or role"));

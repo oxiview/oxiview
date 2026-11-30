@@ -5,6 +5,7 @@
 exempt = ["xtask", "window", "snake", "snake-oxi", "snake-m5-oxi", "markdown-editor-oxi", "log-viewer-oxi", "animation-fps", "motion-lab", "desktop-workbench", "widget-gallery"]
 forbidden = ["xtask"]
 dev-only = ["oxiview-testing"]
+cross-targets = ["x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 
 [crates.oxiview]
 context = "facade"
@@ -73,6 +74,7 @@ allow = ["oxiview-base", "oxiview-scene"]
 [crates.oxiview-platform-macos]
 context = "platform"
 role = "adapter"
+host-only = true
 allow = ["oxiview-base", "oxiview-platform"]
 
 [crates.oxiview-platform-headless]

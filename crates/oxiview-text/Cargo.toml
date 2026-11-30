@@ -18,6 +18,9 @@ swash.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique = { workspace = true, features = ["fontconfig-dlopen"] }
+
 [dev-dependencies]
 divan.workspace = true
 

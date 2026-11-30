@@ -1,5 +1,19 @@
 use super::*;
 
+#[test]
+fn scoped_trace_directory_cleans_up_recordings_on_drop() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repository root");
+    let temp = ScopedTempDir::new(root).expect("create trace temporary directory");
+    let path = temp.path().to_owned();
+    assert!(path.is_dir());
+    assert_eq!(path.parent(), Some(root.join("target/xtask/tmp").as_path()));
+    fs::write(path.join("capture.ktrace"), b"trace fixture").expect("write trace fixture");
+    drop(temp);
+    assert!(!path.exists());
+}
+
 fn survey() -> (Value, Value) {
     let raw = scroll::tests::fixture_120(None);
     let observer = observation_for(&raw);

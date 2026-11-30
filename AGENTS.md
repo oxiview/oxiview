@@ -34,6 +34,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | --- | --- |
 | `fmt` / `fmt --check` | Format the workspace / check formatting only |
 | `lint` | Run Clippy on all workspace targets with `-D warnings` |
+| `targets` | Run Clippy with `-D warnings` across non-host-only crates for Linux and Windows targets |
 | `test` | Run workspace tests, including pixel snapshot self-tests |
 | `deps` | Check dependency direction and run cargo-deny after refreshing the advisory database |
 | `snapshot --review` | List pending snapshots for human review of actual / diff images |
@@ -52,8 +53,8 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | `perf-report` / `perf-report --check` | Render or check the latest five measurement campaigns in both READMEs and the complete [performance history](docs/performance/history.md). Use `--start` and `--add` for [new measurements](docs/conventions/testing-performance.md). |
 | `new-crate <name> --context <context>` | Create a registered crate with inherited workspace settings; refuse overwrites |
 | `install-hooks` / `install-hooks --uninstall` | Optionally install a pre-push verify hook; `--force` backs up before overwriting; uninstall removes only matching hooks |
-| `doctor` | Check Rust 1.97 stable and cargo-deny; suggest installation commands for missing tools |
-| `verify` / `verify --full` | Run fmt, lint, test, deps, and docs after doctor passes; full adds bench |
+| `doctor` | Check Rust 1.97 stable, the required `rustup` targets for cross-target checks, and `cargo-deny`. Suggest installation commands for missing requirements. |
+| `verify` / `verify --full` | Run fmt, lint, targets, test, deps, and docs after doctor passes; full adds bench |
 | `help [subcommand]` / `--help` | Show help |
 
 Exit codes: `0` for success; `1` for failed checks; `2` for missing environment requirements, invalid arguments, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated.

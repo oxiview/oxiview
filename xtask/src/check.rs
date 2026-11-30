@@ -1,6 +1,6 @@
 //! Common check abstraction and subprocess execution.
 
-use std::{path::Path, process::Command, time::Instant};
+use std::{ffi::OsString, path::Path, process::Command, time::Instant};
 
 use crate::report::{CheckResult, Status};
 
@@ -11,6 +11,19 @@ pub(crate) trait Check {
     fn artifacts(&self) -> &[&str] {
         &[]
     }
+    fn failure_summary<'a>(&self, log: &'a str) -> &'a str {
+        log
+    }
+}
+
+pub(crate) fn cargo_program() -> OsString {
+    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
+pub(crate) fn cargo_command(root: &Path) -> Command {
+    let mut command = Command::new(cargo_program());
+    command.current_dir(root).env("CARGO_TERM_COLOR", "never");
+    command
 }
 
 pub(crate) struct CommandCheck {
@@ -76,8 +89,15 @@ fn supported_rust(output: &str) -> bool {
 pub(crate) fn execute(check: &dyn Check, root: &Path) -> CheckResult {
     let start = Instant::now();
     let (mut status, mut log) = check.run(root);
-    if check.name() == "test" && status != Status::Pass && crate::snapshot::has_pending(root) {
-        log.push_str("\nPending pixel snapshots; run cargo xtask snapshot --review.\n");
+    let mut failure_summary =
+        (status != Status::Pass).then(|| check.failure_summary(&log).to_owned());
+    if check.name() == "test"
+        && let Some(summary) = &mut failure_summary
+        && crate::snapshot::has_pending(root)
+    {
+        let hint = "\nPending pixel snapshots; run cargo xtask snapshot --review.\n";
+        summary.push_str(hint);
+        log.push_str(hint);
     }
     let path = format!("target/xtask/{}.log", check.name());
     let mut artifacts = Vec::new();
@@ -85,7 +105,9 @@ pub(crate) fn execute(check: &dyn Check, root: &Path) -> CheckResult {
         Ok(()) => artifacts.push(path),
         Err(error) => {
             status = Status::Error;
-            log.push_str(&format!("\nCannot write log: {error}"));
+            failure_summary
+                .get_or_insert_with(String::new)
+                .push_str(&format!("\nCannot write log: {error}"));
         }
     }
     for artifact in check.artifacts() {
@@ -98,7 +120,7 @@ pub(crate) fn execute(check: &dyn Check, root: &Path) -> CheckResult {
         name: check.name().into(),
         status,
         duration_ms: start.elapsed().as_millis(),
-        failure_summary: (status != Status::Pass).then_some(log),
+        failure_summary,
         artifacts,
     }
 }

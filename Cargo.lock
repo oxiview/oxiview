@@ -1910,6 +1910,7 @@ name = "oxiview-text"
 version = "0.0.0"
 dependencies = [
  "divan",
+ "fontique",
  "icu_segmenter",
  "oxiview-base",
  "parley",

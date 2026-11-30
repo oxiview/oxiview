@@ -65,6 +65,35 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn cross_targets_and_host_only_parse_from_workspace_rules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repository root");
+    let rules = read_rules(root).expect("workspace rules");
+    assert_eq!(
+        rules.cross_targets,
+        ["x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
+    );
+    assert!(rules.crates["oxiview-platform-macos"].host_only);
+    assert!(!rules.crates["oxiview-text"].host_only);
+}
+
+#[test]
+fn cross_targets_must_include_at_least_one_nonblank_triple() {
+    let fixture = Fixture::new(&[]);
+    fs::create_dir(fixture.0.join("xtask")).expect("create fixture xtask directory");
+    for targets in ["[]", "['']", "['valid-target', '  ']"] {
+        fs::write(fixture.0.join("xtask/layers.toml"), format!(
+            "exempt = []\nforbidden = []\ndev-only = []\nexternal = []\ncross-targets = {targets}\n[crates]\n"
+        )).expect("write fixture rules");
+        let error = read_rules(&fixture.0).err().expect("invalid target list");
+        assert!(
+            error.contains("cross-targets must contain at least one triple and no blank entries")
+        );
+    }
+}
+
+#[test]
 fn compliant_dependencies_pass() {
     let fixture = Fixture::new(&[
         ("oxiview-base", ""),
