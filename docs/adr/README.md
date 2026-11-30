@@ -60,3 +60,4 @@ Language: **English**
 | [0054](0054-window-runtime-and-open-node-attachments.md) | Window runtime, open node attachments, and five retained-tree pipeline subdomains | 3 Frame scheduling / 6 Retained tree / invalidation |
 | [0055](0055-public-facade-and-managed-window-host.md) | Public facade, tree-owned text, and the managed window host | 5 Components and API / 3 Frame scheduling |
 | [0056](0056-window-overlay-plane-and-modal-focus-stack.md) | Project retained overlays onto a window-level plane with a modal focus stack | 6 Retained tree / invalidation / 8 Layout / 10 IME and input |
+| [0057](0057-typed-semantics-reactive-controls-and-scroll-area.md) | Typed node semantics, reactive control bindings, and self-managed scroll areas | 4 State and reactivity / 5 Components and API / 8 Layout / 13 Accessibility |

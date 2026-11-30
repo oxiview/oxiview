@@ -10,8 +10,8 @@ use crate::{
 };
 use oxiview_base::{BezierPath, Color, CornerRadii, PathCommand, Point, Rect, Size};
 use oxiview_core::{
-    Action, NodeId, NodeSemantics, RichText, TextSpan, TextSpanStyle, TextStyle, UiError, UiTree,
-    View, node,
+    Action, NodeId, NodeSemantics, RichText, SemanticRole, TextSpan, TextSpanStyle, TextStyle,
+    UiError, UiTree, View, node,
 };
 use oxiview_scene::{Brush, FillRule, Primitive};
 use oxiview_style::{
@@ -147,12 +147,12 @@ pub(crate) fn list_row(
         bottom: px(5.),
     };
     record_surface(layout, row_role(row.index, selected))
-        .semantics(NodeSemantics {
-            role: "listitem".into(),
-            label: format!("Record {}", record.line),
-            value: record.severity.label().into(),
-            ..Default::default()
-        })
+        .semantics(
+            NodeSemantics::new(SemanticRole::ListItem, format!("Record {}", record.line))
+                .with_value(record.severity.label())
+                .with_selected(selected)
+                .with_expanded(expanded),
+        )
         .content(record_indicator(row.frame.size(), selected, false, palette))
         .child(disclosure(expanded, palette.accent))
         .child(record_label(
@@ -333,7 +333,11 @@ pub(crate) fn table_item(
                 };
             (
                 value,
-                if is_row_header { "rowheader" } else { "cell" },
+                if is_row_header {
+                    SemanticRole::RowHeader
+                } else {
+                    SemanticRole::Cell
+                },
                 text,
                 row_role(index, false),
             )
@@ -342,18 +346,14 @@ pub(crate) fn table_item(
             let value = heading_label(book, column);
             (
                 value,
-                "columnheader",
+                SemanticRole::ColumnHeader,
                 cell_label(column.label(), TypeRole::LabelSm, MUTED),
                 "log-column-heading",
             )
         }
     };
     let cell = record_surface(layout, theme)
-        .semantics(NodeSemantics {
-            role: role.into(),
-            label: value,
-            ..Default::default()
-        })
+        .semantics(NodeSemantics::new(role, value))
         .child(label)
         .child(super::style::surface(
             Style {
@@ -453,10 +453,11 @@ mod tests {
             tree.root(),
             list_row(&book, row, false, false, LinearPalette::light()),
         )?;
-        assert_eq!(
-            tree.semantics(node)?.ok_or("missing row semantics")?.label,
-            "Record 1"
-        );
+        let semantics = tree.semantics(node)?.ok_or("missing row semantics")?;
+        assert_eq!(semantics.role, SemanticRole::ListItem);
+        assert_eq!(semantics.label, "Record 1");
+        assert_eq!(semantics.selected, Some(false));
+        assert_eq!(semantics.expanded, Some(false));
         Ok(())
     }
 }

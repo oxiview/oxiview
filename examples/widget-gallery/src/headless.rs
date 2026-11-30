@@ -6,6 +6,7 @@ use oxiview::desktop::{
 use oxiview::headless::{
     HeadlessPlatform, PixelSize, render_headless_scene, run_headless_multi_window,
 };
+use oxiview::input::CheckedState;
 use oxiview::style::AppearanceMode;
 use oxiview::window::{Application, FrameKind, FrameTiming, PaintedScene, Scheduler};
 use oxiview::{AppWindow, NodeId, Point, WindowAttributes};
@@ -144,7 +145,7 @@ fn exercise_script(replay: &mut Replay) -> Result {
 
     replay.click(apply)?;
     require(
-        replay.window.host().validation.is_some() && replay.window.host().pending_name.is_none(),
+        replay.window.host().is_invalid() && replay.window.host().pending_name().is_none(),
         "An invalid workspace name was accepted",
     )?;
     let size = replay.window.viewport();
@@ -168,7 +169,7 @@ fn exercise_script(replay: &mut Replay) -> Result {
         })
     })?;
     require(
-        replay.window.host().validation.is_none() && replay.value(field)? == replacement,
+        !replay.window.host().is_invalid() && replay.value(field)? == replacement,
         "Committed input did not clear validation or update semantics",
     )?;
 
@@ -179,7 +180,8 @@ fn exercise_script(replay: &mut Replay) -> Result {
     )?;
     replay.key(KeyCode::Space)?;
     require(
-        !replay.window.host().numbered && replay.value(numbers)? == "false",
+        !replay.window.host().numbered()
+            && replay.checked(numbers)? == Some(CheckedState::Unchecked),
         "Space did not toggle row numbers",
     )?;
     replay.key(KeyCode::Tab)?;
@@ -190,8 +192,7 @@ fn exercise_script(replay: &mut Replay) -> Result {
     let button_width = replay.window.tree().bounds(apply)?.size().width();
     replay.key(KeyCode::Enter)?;
     require(
-        replay.value(apply)? == "loading"
-            && replay.window.tree().interaction_state(apply)?.disabled,
+        replay.busy(apply)? && replay.window.tree().interaction_state(apply)?.disabled,
         "Enter did not start the busy button and block activation",
     )?;
     require(
@@ -200,12 +201,12 @@ fn exercise_script(replay: &mut Replay) -> Result {
     )?;
     replay.click(apply)?;
     require(
-        replay.window.host().pending_name.as_deref() == Some(replacement),
+        replay.window.host().pending_name().as_deref() == Some(replacement),
         "Busy activation changed the pending name",
     )?;
     replay.click(finish)?;
     require(
-        replay.value(apply)?.is_empty() && replay.window.host().pending_name.is_none(),
+        !replay.busy(apply)? && replay.window.host().pending_name().is_none(),
         "Finish did not clear the busy state",
     )?;
     replay.click(reset)?;
@@ -345,6 +346,24 @@ impl Replay {
             .semantics(id)?
             .ok_or("Missing control semantics")?
             .value)
+    }
+
+    fn checked(&self, id: NodeId) -> Result<Option<CheckedState>> {
+        Ok(self
+            .window
+            .tree()
+            .semantics(id)?
+            .ok_or("Missing control semantics")?
+            .checked)
+    }
+
+    fn busy(&self, id: NodeId) -> Result<bool> {
+        Ok(self
+            .window
+            .tree()
+            .semantics(id)?
+            .ok_or("Missing control semantics")?
+            .busy)
     }
 }
 

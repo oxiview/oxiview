@@ -323,6 +323,17 @@ impl UiCommands {
             Box::new(move |tree| tree.remove_attachment::<T>(id).map(|_| ())),
         ))
     }
+    /// Queues an arbitrary retained-tree update executed within `id`'s reactive scope.
+    pub fn update(
+        &mut self,
+        id: NodeId,
+        callback: impl FnOnce(&mut UiTree) -> Result<(), UiError> + 'static,
+    ) {
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.run_node_update(id, callback)),
+        ));
+    }
     /// Stops remaining ancestors of the current event without discarding commands.
     pub fn stop_propagation(&mut self) {
         self.stop = true;
@@ -368,6 +379,27 @@ impl UiTree {
     /// Hides or shows this subtree without removing its nodes.
     pub fn set_visible(&mut self, id: NodeId, visible: bool) -> Result<(), UiError> {
         self.direct_command(Command::Visible(id, visible))
+    }
+
+    pub(super) fn run_node_update(
+        &mut self,
+        id: NodeId,
+        callback: impl FnOnce(&mut Self) -> Result<(), UiError>,
+    ) -> Result<(), UiError> {
+        let owner = self.lifetime_owner(id)?;
+        let saved_hover_pending =
+            std::mem::replace(&mut self.spatial.scroll_input.hover_pending, false);
+        let mut saved_queue = std::mem::take(&mut self.commands.queue);
+        let result = match owner.run(|| Ok(callback(self))) {
+            Ok(inner) => inner,
+            Err(ReactiveError::Disposed) => Ok(()),
+            Err(error) => Err(super::reactive_error(error)),
+        };
+        let update_hover_pending = self.spatial.scroll_input.hover_pending;
+        saved_queue.append(&mut self.commands.queue);
+        self.commands.queue = saved_queue;
+        self.spatial.scroll_input.hover_pending = saved_hover_pending || update_hover_pending;
+        result
     }
 
     pub(super) fn direct_command(&mut self, command: Command) -> Result<(), UiError> {

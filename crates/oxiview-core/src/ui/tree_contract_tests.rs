@@ -416,10 +416,7 @@ fn teardown_respects_the_current_order_and_keeps_root_state_on_clear() {
     tree.set_style(root, tagged_style(0)).unwrap();
     tree.set_semantics(
         root,
-        Some(NodeSemantics {
-            label: "Root".into(),
-            ..NodeSemantics::default()
-        }),
+        Some(NodeSemantics::new(super::SemanticRole::Window, "Root")),
     )
     .unwrap();
 

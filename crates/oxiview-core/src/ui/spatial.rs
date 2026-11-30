@@ -12,6 +12,9 @@ pub(super) struct SpatialState {
     pub(super) layout_dirty: bool,
     pub(super) layout_changes: HashMap<NodeId, LayoutChange<NodeId>>,
     pub(super) viewports: sparse::SparseColumn<scroll::Viewport>,
+    pub(super) scroll_signals:
+        std::cell::RefCell<sparse::SparseColumn<oxiview_reactive::Signal<scroll::ScrollState>>>,
+    pub(super) scroll_listeners: sparse::SparseColumn<Vec<scroll::SharedScrollListener>>,
     pub(super) scroll_input: scroll::ScrollInput,
     pub(super) overlays: overlay::OverlayState,
 }

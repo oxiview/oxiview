@@ -1,8 +1,8 @@
 use crate::app_error;
 use oxiview_base::{Affine, CornerRadii, Point, Size};
 use oxiview_core::{
-    Action, FocusPolicy, NodeId, NodeSemantics, TextAlign, TextStyle, TextSystem, UiTree, View,
-    linear_text_style, node, text,
+    Action, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextAlign, TextStyle, TextSystem,
+    UiTree, View, linear_text_style, node, text,
 };
 use oxiview_platform::WindowAttributes;
 use oxiview_style::{
@@ -370,12 +370,7 @@ impl LabView {
         self.tree
             .set_semantics(
                 self.reduce,
-                Some(NodeSemantics {
-                    role: "button".into(),
-                    label: "Reduce motion".into(),
-                    value: label.into(),
-                    ..Default::default()
-                }),
+                Some(NodeSemantics::new(SemanticRole::Button, "Reduce motion").with_value(label)),
             )
             .map_err(app_error)
     }
@@ -443,11 +438,7 @@ fn control(style: Style, control: Control, name: &str, action: Rc<Cell<Option<Co
             },
         )
         .focusable(FocusPolicy::Tab)
-        .semantics(NodeSemantics {
-            role: "button".into(),
-            label: name.into(),
-            ..Default::default()
-        })
+        .semantics(NodeSemantics::new(SemanticRole::Button, name))
         .on_action(Action::new(ACTIVATE, name), move |_, _, _| {
             action.set(Some(control))
         })

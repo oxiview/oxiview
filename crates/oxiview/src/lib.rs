@@ -15,8 +15,8 @@ pub use oxiview_app::{
 pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 pub use oxiview_core::{
     AnchorPlacement, DismissReason, NodeId, OverlayConfig, OverlayLayer, OverlayPlacement,
-    UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for, node,
-    rich_text, show, text,
+    ScrollAxes, UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for,
+    node, rich_text, show, text,
 };
 pub use oxiview_macros::Props;
 pub use oxiview_platform::WindowAttributes;
@@ -87,7 +87,8 @@ pub mod text {
 pub mod layout {
     pub use oxiview_core::{
         AnchorPlacement, AnchoredPlacement, NodeMeasure, OverlayConfig, OverlayLayer,
-        OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
+        OverlayPlacement, PointPlacement, ScrollAxes, ScrollState, ViewportAlign,
+        ViewportPlacement,
     };
     pub use oxiview_layout::*;
 }
@@ -95,11 +96,12 @@ pub mod layout {
 /// Focus, keyboard shortcuts, Actions, overlay dismissal, text editing bridges, and UI diagnostics.
 pub mod input {
     pub use oxiview_core::{
-        Action, ActionEvent, ActionSource, DismissReason, Editable, EditorInputError,
+        Action, ActionEvent, ActionSource, CheckedState, DismissReason, Editable, EditorInputError,
         EditorWindowState, FocusEvent, FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT,
-        KeyBinding, KeyChord, Keymap, KeymapError, NodeSemantics, PointerEventKind,
-        PreferenceSignals, ReducedMotionPolicy, ShortcutKey, UiBatchReport, UiCommandOutcome,
-        UiCommandSender, UiDiagnostics, UiDispatchResult, UiPointerEvent,
+        KeyBinding, KeyChord, Keymap, KeymapError, NodeSemantics, NumericSemantics,
+        PointerEventKind, PreferenceSignals, ReducedMotionPolicy, SemanticRole, ShortcutKey,
+        UiBatchReport, UiCommandOutcome, UiCommandSender, UiDiagnostics, UiDispatchResult,
+        UiPointerEvent,
     };
 }
 

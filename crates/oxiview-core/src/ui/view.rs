@@ -160,6 +160,14 @@ impl View {
             .push(Box::new(move |tree, id, _| callback(tree, id)));
         self
     }
+    /// Installs a reactive binding that receives the mounted identity and its scoped sender.
+    pub fn on_binding(
+        mut self,
+        binding: impl FnOnce(NodeId, UiCommandSender) -> Result<(), UiError> + 'static,
+    ) -> Self {
+        self.bindings.push(Box::new(binding));
+        self
+    }
     /// Receives the real identity after node construction; the callback runs once.
     pub fn on_mount(mut self, callback: impl FnOnce(NodeId) + 'static) -> Self {
         self.mounted.push(Box::new(callback));

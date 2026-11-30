@@ -1,6 +1,10 @@
 use super::theme::ensure_theme;
-use super::{label, px, semantic, typography, value};
-use oxiview_core::{Editable, NodeId, TextStyle, UiError, UiTree, View, editable_text, node};
+use super::{label, px, reactive_ui_error, typography, ui_reactive_error, update_semantics};
+use oxiview_core::{
+    Editable, NodeId, NodeSemantics, SemanticRole, TextStyle, UiCommands, UiError, UiTree, View,
+    editable_text, node,
+};
+use oxiview_reactive::{Signal, effect, untrack};
 use oxiview_style::{
     Edges, FlexDirection, LayoutPatch, Overflow, StylePatch,
     linear::{LinearMetrics, TypeRole},
@@ -17,6 +21,12 @@ const ERROR_FIELD: &str = "text-field-error";
 pub struct TextField {
     editable: Editable,
     validation: Rc<RefCell<Option<Validation>>>,
+}
+
+impl Default for TextField {
+    fn default() -> Self {
+        Self::new("")
+    }
 }
 
 struct Validation {
@@ -71,20 +81,120 @@ impl TextField {
                     ..Default::default()
                 })
                 .child(self.field(name, style, false))
-                .on_mount(move |host| {
-                    *validation.borrow_mut() = Some(Validation {
+                .on_setup(move |_, host| {
+                    *validation
+                        .try_borrow_mut()
+                        .map_err(|_| UiError::HandlerBusy)? = Some(Validation {
                         host,
                         style: alert_style,
                         explanation: None,
                     });
+                    Ok(())
                 }),
         )
     }
 
+    /// Installs a callback invoked whenever committed text changes.
+    pub fn on_change(
+        &self,
+        view: View,
+        callback: impl FnMut(&str, &UiTree, &mut UiCommands) + 'static,
+    ) -> View {
+        let field = self.clone();
+        view.on_setup(move |tree, _| {
+            let editor_id = field
+                .node()
+                .ok_or_else(|| UiError::View("TextField editor is not mounted".into()))?;
+            tree.set_editor_commit_handler(editor_id, callback)
+        })
+    }
+
+    /// Builds a single-line field two-way bound to `value` with IME-safe external staging.
+    pub fn bound_view(&self, name: &str, style: TextStyle, value: Signal<String>) -> View {
+        self.bind_value(self.view(name, style), value)
+    }
+
+    /// Builds a validated single-line field two-way bound to `value` and reactive `error`.
+    pub fn bound_view_with_validation(
+        &self,
+        name: &str,
+        style: TextStyle,
+        value: Signal<String>,
+        error: Signal<Option<String>>,
+    ) -> View {
+        let view = self.bind_value(self.view_with_validation(name, style), value);
+        self.bind_error(view, error)
+    }
+
+    /// Binds validation error presentation to a reactive signal on a field built with [Self::view_with_validation].
+    pub fn bind_error(&self, view: View, error: Signal<Option<String>>) -> View {
+        let field = self.clone();
+        view.on_binding(move |host_id, sender| {
+            effect(move || {
+                let next = error.get()?;
+                let field = field.clone();
+                sender
+                    .update(host_id, move |tree| field.set_error(tree, next.as_deref()))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
+    /// Binds availability to a reactive signal within the mounted node's scope.
+    pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
+        let field = self.clone();
+        view.on_binding(move |id, sender| {
+            effect(move || {
+                let is_enabled = enabled.get()?;
+                let field = field.clone();
+                sender
+                    .update(id, move |tree| field.set_enabled(tree, is_enabled))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
+    fn bind_value(&self, view: View, value: Signal<String>) -> View {
+        let setup_field = self.clone();
+        let bind_field = self.clone();
+        view.on_setup(move |tree, _| {
+            let editor_id = setup_field
+                .node()
+                .ok_or_else(|| UiError::View("TextField editor is not mounted".into()))?;
+            let initial = untrack(|| value.get()).map_err(ui_reactive_error)?;
+            tree.set_editor_source(editor_id, initial)?;
+            tree.set_editor_commit_handler(editor_id, move |committed, _, _| {
+                let _ = value.set_if_changed(committed.to_owned());
+            })
+        })
+        .on_binding(move |_, sender| {
+            let editor_id = bind_field
+                .node()
+                .ok_or_else(|| UiError::View("TextField editor is not mounted".into()))?;
+            effect(move || {
+                let next = value.get()?;
+                sender
+                    .set_editor_source(editor_id, next)
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
     fn field(&self, name: &str, style: TextStyle, flex: bool) -> View {
+        let initial_source = self
+            .editor()
+            .try_borrow()
+            .map(|model| model.source().to_owned())
+            .unwrap_or_default();
         let editing = editable_text(self.editable.clone(), typography(style, TypeRole::BodyMd))
             .theme_type(FIELD)
-            .semantics(semantic("textbox", name, self.editor().borrow().source()))
+            .semantics(NodeSemantics::new(SemanticRole::TextBox, name).with_value(initial_source))
             .style_patch(StylePatch {
                 overflow: Some(Overflow::Clip),
                 layout: LayoutPatch {
@@ -106,7 +216,12 @@ impl TextField {
             });
         if flex {
             let validation = self.validation.clone();
-            editing.on_mount(move |_| *validation.borrow_mut() = None)
+            editing.on_setup(move |_, _| {
+                *validation
+                    .try_borrow_mut()
+                    .map_err(|_| UiError::HandlerBusy)? = None;
+                Ok(())
+            })
         } else {
             editing
         }
@@ -140,7 +255,10 @@ impl TextField {
             }
             (Some(explanation), Some(message)) => {
                 tree.set_text(explanation, message)?;
-                tree.set_semantics(explanation, Some(semantic("alert", message, "")))?;
+                tree.set_semantics(
+                    explanation,
+                    Some(NodeSemantics::new(SemanticRole::Alert, message)),
+                )?;
             }
             (Some(explanation), None) => {
                 tree.remove(explanation)?;
@@ -148,6 +266,7 @@ impl TextField {
             }
             (None, None) => {}
         }
+        update_semantics(tree, id, |sem| sem.invalid = message.is_some())?;
         if message.is_some() {
             tree.set_theme_variant(id, FIELD, ERROR_FIELD)?;
         } else {
@@ -161,7 +280,8 @@ impl TextField {
         if let Some(id) = self.node() {
             let model = self.editor();
             let model = model.try_borrow().map_err(|_| UiError::HandlerBusy)?;
-            value(tree, id, model.source())?;
+            let source = model.source().to_owned();
+            update_semantics(tree, id, |sem| sem.value = source)?;
         }
         Ok(())
     }
@@ -183,7 +303,7 @@ impl TextField {
 
 fn alert(style: TextStyle, message: &str) -> View {
     label(message, style, TypeRole::BodySm, "text-field-validation")
-        .semantics(semantic("alert", message, ""))
+        .semantics(NodeSemantics::new(SemanticRole::Alert, message))
         .style_patch(StylePatch {
             layout: LayoutPatch {
                 margin: Some(Edges {

@@ -226,7 +226,10 @@ fn gallery_reflows_and_routes_nested_scrolling() -> Result {
     assert_eq!(replay.window.tree().focused_node(), Some(apply));
     replay.assert_visible(apply)?;
     replay.click(apply)?;
-    assert_eq!(replay.window.host().pending_name.as_deref(), Some("Design"));
+    assert_eq!(
+        replay.window.host().pending_name().as_deref(),
+        Some("Design")
+    );
     replay.wheel(Point::new(8., 100.), 48.)?;
     replay.assert_visible(reset)?;
     replay.assert_visible(finish)?;
@@ -235,7 +238,7 @@ fn gallery_reflows_and_routes_nested_scrolling() -> Result {
             > replay.window.tree().bounds(apply)?.edges()[1]
     );
     replay.click(finish)?;
-    assert!(replay.window.host().pending_name.is_none());
+    assert!(replay.window.host().pending_name().is_none());
 
     let outer_before = replay.window.tree().scroll_offset(page)?.y();
     replay.wheel(Point::new(8., 100.), 1_000.)?;
@@ -341,7 +344,7 @@ fn reset_repaints_a_previously_valid_name() -> Result {
         .node()
         .ok_or("Missing Reset button")?;
     replay.click(reset)?;
-    assert!(replay.window.host().validation.is_none());
+    assert!(!replay.window.host().is_invalid());
     let clean = editor_pixels(&mut replay, field)?;
 
     replay.click(field)?;
@@ -352,7 +355,7 @@ fn reset_repaints_a_previously_valid_name() -> Result {
         text: previous.into(),
         kind: TextCommitKind::Typing,
     })?;
-    assert!(replay.window.host().validation.is_none());
+    assert!(!replay.window.host().is_invalid());
     assert_eq!(replay.value(field)?, previous);
     replay.window.tree_mut().focus(reset)?;
     assert!(editor_pixels(&mut replay, field)? != clean);

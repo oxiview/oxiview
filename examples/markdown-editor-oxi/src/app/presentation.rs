@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::commands::EMPTY_QUERY_NOTICE;
-use oxiview_core::NodeSemantics;
+use oxiview_core::{NodeSemantics, SemanticRole};
 
 #[derive(Default)]
 pub(super) struct Presentation {
@@ -106,6 +106,12 @@ impl EditorApp {
             view::FIND_FIELD
         };
         self.tree.set_theme_type(node, role)?;
+        if let Some(semantics) = self.tree.semantics(node)?.cloned()
+            && semantics.invalid != invalid
+        {
+            self.tree
+                .set_semantics(node, Some(semantics.with_invalid(invalid)))?;
+        }
         self.tree
             .set_visible(self.ui.slots.find_error.get()?, invalid)?;
         self.query_error = invalid;
@@ -186,11 +192,7 @@ impl EditorApp {
             self.tree.set_text(status, message.clone())?;
             self.tree.set_semantics(
                 status,
-                Some(NodeSemantics {
-                    role: "status".into(),
-                    label: message,
-                    ..NodeSemantics::default()
-                }),
+                Some(NodeSemantics::new(SemanticRole::Status, message)),
             )?;
             let role = if issues > 0 || notice == EMPTY_QUERY_NOTICE {
                 "error-label"

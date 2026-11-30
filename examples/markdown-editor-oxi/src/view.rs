@@ -3,8 +3,8 @@
 use crate::commands::{Command, Commands, EMPTY_QUERY_NOTICE};
 use oxiview_base::Color;
 use oxiview_core::{
-    Action, Editable, FocusPolicy, NodeId, NodeSemantics, TextStyle, View, editable_text,
-    linear_text_style, node, text,
+    Action, Editable, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, View,
+    editable_text, linear_text_style, node, text,
 };
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutPatch, LayoutStyle, Length, Overflow,
@@ -119,11 +119,7 @@ fn button(ui: &Ui, cmd: Command) -> View {
             ..StylePatch::default()
         })
         .focusable(FocusPolicy::Tab)
-        .semantics(NodeSemantics {
-            label: cmd.label().into(),
-            role: "button".into(),
-            ..Default::default()
-        })
+        .semantics(NodeSemantics::new(SemanticRole::Button, cmd.label()))
         .on_action(Action::new(cmd.id(), cmd.label()), move |_, _, _| {
             commands.push(cmd)
         })
@@ -234,11 +230,7 @@ fn editor(control: Editable, name: &str, role: TypeRole) -> View {
         control,
         typography(role, LinearPalette::light().text_primary),
     )
-    .semantics(NodeSemantics {
-        label: name.into(),
-        role: "textbox".into(),
-        ..Default::default()
-    })
+    .semantics(NodeSemantics::new(SemanticRole::TextBox, name))
     .style_patch(StylePatch {
         overflow: Some(Overflow::Clip),
         ..StylePatch::default()
@@ -271,15 +263,12 @@ pub(super) fn find_bar(ui: &Ui) -> View {
         bar("chrome", 48.)
             .child(label("Find", TypeRole::LabelSm, "secondary-text"))
             .child(search_field(ui.query.clone(), "Find in Markdown source"))
-            .child(ui.slots.find_error.mount(
-                label(EMPTY_QUERY_NOTICE, TypeRole::BodySm, "error-label").semantics(
-                    NodeSemantics {
-                        label: EMPTY_QUERY_NOTICE.into(),
-                        role: "alert".into(),
-                        ..NodeSemantics::default()
-                    },
+            .child(
+                ui.slots.find_error.mount(
+                    label(EMPTY_QUERY_NOTICE, TypeRole::BodySm, "error-label")
+                        .semantics(NodeSemantics::new(SemanticRole::Alert, EMPTY_QUERY_NOTICE)),
                 ),
-            ))
+            )
             .child(label("Replace with", TypeRole::LabelSm, "secondary-text"))
             .child(search_field(ui.replacement.clone(), "Replacement text"))
             .children(
@@ -343,11 +332,7 @@ pub(super) fn pane(ui: &Ui, is_source: bool) -> View {
     } else {
         ui.slots.preview.mount(
             node()
-                .semantics(NodeSemantics {
-                    label: title.into(),
-                    role: "document".into(),
-                    ..Default::default()
-                })
+                .semantics(NodeSemantics::new(SemanticRole::Document, title))
                 .style_patch(StylePatch {
                     layout: fill(),
                     overflow: Some(Overflow::Clip),
@@ -373,11 +358,7 @@ pub(super) fn pane(ui: &Ui, is_source: bool) -> View {
 pub(super) fn footer(ui: &Ui) -> View {
     let message = ui.slots.status.mount(
         label("Ready", TypeRole::BodySm, "secondary-text")
-            .semantics(NodeSemantics {
-                role: "status".into(),
-                label: "Ready".into(),
-                ..NodeSemantics::default()
-            })
+            .semantics(NodeSemantics::new(SemanticRole::Status, "Ready"))
             .style_patch(StylePatch {
                 layout: LayoutPatch {
                     min_width: Some(px(0.)),

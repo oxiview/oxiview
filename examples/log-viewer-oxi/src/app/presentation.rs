@@ -2,7 +2,7 @@
 
 use super::*;
 use oxiview_base::Color;
-use oxiview_core::{NodeId, NodeSemantics};
+use oxiview_core::{NodeId, NodeSemantics, SemanticRole};
 use oxiview_style::linear::LinearPalette;
 use oxiview_widgets::{
     collection::{CellKey, CellSelection, ListAnchor, RowOrderChange},
@@ -279,15 +279,17 @@ impl ViewerApp {
         ] {
             self.tree.set_visible(id, visible)?;
         }
+        let role = if table {
+            SemanticRole::Table
+        } else {
+            SemanticRole::List
+        };
         let mut semantics = self
             .tree
             .semantics(collection)?
             .cloned()
-            .unwrap_or(NodeSemantics {
-                label: "Log records".into(),
-                ..Default::default()
-            });
-        semantics.role = if table { "table" } else { "list" }.into();
+            .unwrap_or_else(|| NodeSemantics::new(role.clone(), "Log records"));
+        semantics.role = role;
         self.tree.set_semantics(collection, Some(semantics))?;
         self.tree.layout(self.viewport)?;
         let extent = if table {
@@ -456,6 +458,7 @@ impl ViewerApp {
                 continue;
             };
             let selected = self.list_key == Some(key);
+            let expanded = self.expanded == Some(key);
             view::apply_record_style(
                 &mut self.tree,
                 node,
@@ -464,6 +467,14 @@ impl ViewerApp {
                 selected && focus_visible,
                 palette,
             )?;
+            if let Some(semantics) = self.tree.semantics(node)?
+                && (semantics.selected != Some(selected) || semantics.expanded != Some(expanded))
+            {
+                let mut semantics = semantics.clone();
+                semantics.selected = Some(selected);
+                semantics.expanded = Some(expanded);
+                self.tree.set_semantics(node, Some(semantics))?;
+            }
             if !(content || palette_changed) {
                 continue;
             }
@@ -475,7 +486,6 @@ impl ViewerApp {
             };
             let (disclosure, line, time, level, message) =
                 (*disclosure, *line, *time, *level, *message);
-            let expanded = self.expanded == Some(key);
             if palette_changed {
                 self.tree.set_content(
                     disclosure,

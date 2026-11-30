@@ -7,6 +7,7 @@ use crate::{
 };
 use oxiview_app::{HeadlessOutput, run_headless};
 use oxiview_base::{Point, Rect, RgbaImage, Size};
+use oxiview_core::SemanticRole;
 use oxiview_platform::{
     KeyCode, KeyModifiers, PhysicalSize, PlatformCommand, PointerButton, ShortcutPlatform,
     SystemPreferences, TextInputEdit, TextInputEvent, TextInputSnapshot, WindowAttributes,
@@ -82,7 +83,7 @@ impl State {
         while let Some(node) = pending.pop() {
             pending.extend(app.tree.children(node)?.iter().copied());
             if let Some(semantics) = app.tree.semantics(node)?
-                && semantics.role == "button"
+                && semantics.role == SemanticRole::Button
             {
                 let bounds = app.tree.bounds(node)?;
                 let point = center(bounds);

@@ -1,4 +1,4 @@
-use super::{Node, NodeId, UiError, UiTree};
+use super::{Node, NodeId, UiCommandSender, UiCommands, UiError, UiTree, commands::Command};
 use oxiview_base::{Affine, Point};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -208,4 +208,42 @@ pub(super) fn place_transform(transform: Affine, origin: Point) -> Affine {
 
 fn translation(x: f64, y: f64) -> Affine {
     Affine::new([1.0, 0.0, 0.0, 1.0, x, y])
+}
+
+impl UiCommands {
+    /// Queues an explicit transform and opacity override for a node and its subtree.
+    pub fn set_composite(&mut self, id: NodeId, transform: Affine, opacity: f64) {
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.set_composite(id, transform, opacity)),
+        ));
+    }
+
+    /// Queues clearing of an explicit transform and opacity override.
+    pub fn clear_composite(&mut self, id: NodeId) {
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.clear_composite(id)),
+        ));
+    }
+}
+
+impl UiCommandSender {
+    /// Queues an explicit transform and opacity override for a node and its subtree.
+    pub fn set_composite(
+        &self,
+        node: NodeId,
+        transform: Affine,
+        opacity: f64,
+    ) -> Result<(), UiError> {
+        self.mutate(
+            node,
+            Box::new(move |tree, _, _| tree.set_composite(node, transform, opacity)),
+        )
+    }
+
+    /// Queues clearing of an explicit transform and opacity override.
+    pub fn clear_composite(&self, node: NodeId) -> Result<(), UiError> {
+        self.mutate(node, Box::new(move |tree, _, _| tree.clear_composite(node)))
+    }
 }

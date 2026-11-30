@@ -7,17 +7,29 @@ use oxiview_platform::{ScrollMomentum, ScrollPhase};
 use oxiview_style::Overflow;
 use std::time::Duration;
 
+mod state;
+pub(super) use state::SharedScrollListener;
+pub use state::{ScrollAxes, ScrollState};
+
 const DECAY_PER_SECOND: f64 = 8.0;
 const MIN_SPEED: f64 = 8.0;
 const MAX_SPEED: f64 = 4_000.0;
 const RELEASE_TIMEOUT: Duration = Duration::from_millis(80);
 
 pub(super) struct Viewport {
+    id: NodeId,
     extent: Size,
+    explicit_extent: Option<Size>,
     pub(super) offset: Point,
+    auto_axes: ScrollAxes,
+    last_notified: Option<ScrollState>,
 }
 
 impl Viewport {
+    pub(super) fn is_auto(&self) -> bool {
+        self.auto_axes.any()
+    }
+
     fn max_offset(&self, size: Size, border_width: f64) -> Point {
         // Match the padding-box inset used for paint and hit testing.
         let width = (size.width() - 2.0 * border_width).max(0.0);
@@ -41,6 +53,7 @@ pub(super) struct ScrollInput {
     motion: Motion,
     reduced_motion: bool,
     pub(super) viewports: usize,
+    pub(super) auto_viewports: usize,
     pub(super) hover_pending: bool,
 }
 
@@ -73,9 +86,10 @@ impl Direct {
         };
         if !elapsed.is_zero() {
             let seconds = elapsed.as_secs_f64();
+            let hi = MAX_SPEED.max(-MAX_SPEED);
             self.velocity = Point::new(
-                (delta.x() / seconds).clamp(-MAX_SPEED, MAX_SPEED),
-                (delta.y() / seconds).clamp(-MAX_SPEED, MAX_SPEED),
+                (delta.x() / seconds).clamp(-MAX_SPEED, hi),
+                (delta.y() / seconds).clamp(-MAX_SPEED, hi),
             );
         }
         self.last_motion = Some(timestamp);
@@ -108,6 +122,7 @@ impl UiTree {
         if self.spatial.viewports.contains(id.slot) {
             let mut changed_offset = false;
             if let Some(viewport) = self.spatial.viewports.get_mut(id.slot) {
+                viewport.explicit_extent = Some(extent);
                 if viewport.extent == extent {
                     return Ok(false);
                 }
@@ -126,13 +141,24 @@ impl UiTree {
             self.spatial.viewports.insert(
                 id.slot,
                 Viewport {
+                    id,
                     extent,
+                    explicit_extent: Some(extent),
                     offset: Point::default(),
+                    auto_axes: ScrollAxes::NONE,
+                    last_notified: None,
                 },
             );
             self.node_mut(id)?.painting = None;
             self.spatial.scroll_input.viewports += 1;
             self.scroll_geometry_changed();
+        }
+        if self.has_scroll_observers(id.slot) {
+            if !self.spatial.layout_dirty {
+                self.notify_scroll_viewport(id)?;
+            } else {
+                self.publish_scroll_signal_only(id)?;
+            }
         }
         Ok(true)
     }
@@ -506,6 +532,9 @@ impl UiTree {
         };
         if changed {
             self.scroll_geometry_changed();
+            if self.has_scroll_observers(id.slot) {
+                self.notify_scroll_viewport(id)?;
+            }
         }
         Ok(changed)
     }
@@ -524,10 +553,9 @@ fn finite_point(point: Point) -> bool {
 }
 
 fn clamp(offset: Point, max: Point) -> Point {
-    Point::new(
-        offset.x().clamp(0.0, max.x()),
-        offset.y().clamp(0.0, max.y()),
-    )
+    let max_x = max.x().max(0.0);
+    let max_y = max.y().max(0.0);
+    Point::new(offset.x().clamp(0.0, max_x), offset.y().clamp(0.0, max_y))
 }
 
 fn consume_axis(offset: f64, max: f64, delta: f64) -> (f64, f64) {
@@ -539,7 +567,8 @@ fn consume_axis(offset: f64, max: f64, delta: f64) -> (f64, f64) {
     } else {
         // The viewport has room for the entire update. Subtracting absolute
         // offsets here would pass floating-point rounding noise to its parent.
-        ((offset + delta).clamp(0.0, max), 0.0)
+        let hi = max.max(0.0);
+        ((offset + delta).clamp(0.0, hi), 0.0)
     }
 }
 

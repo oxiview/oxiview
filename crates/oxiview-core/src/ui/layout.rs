@@ -45,6 +45,26 @@ impl UiTree {
         {
             return Ok(());
         }
+        self.run_base_and_overlay_layout(viewport)?;
+        if self.spatial.scroll_input.auto_viewports != 0 {
+            self.sync_auto_scroll_extents()?;
+        }
+        self.notify_changed_scroll_viewports()?;
+        if self.visual.theme.has_pending_styles() {
+            self.settle_interaction_styles(handler, work)?;
+        }
+        if self.spatial.layout_dirty || self.spatial.overlays.dirty {
+            self.run_base_and_overlay_layout(viewport)?;
+            if self.spatial.scroll_input.auto_viewports != 0 {
+                self.sync_auto_scroll_extents()?;
+            }
+            self.notify_changed_scroll_viewports()?;
+        }
+        self.invalidate_paint_geometry();
+        Ok(())
+    }
+
+    fn run_base_and_overlay_layout(&mut self, viewport: Size) -> Result<(), UiError> {
         if self.spatial.layout_dirty || self.spatial.viewport != viewport {
             let mut engine = std::mem::take(&mut self.spatial.engine);
             let mut output = Vec::new();
@@ -83,7 +103,6 @@ impl UiTree {
         } else {
             self.spatial.overlays.dirty = false;
         }
-        self.invalidate_paint_geometry();
         Ok(())
     }
 
@@ -103,6 +122,36 @@ impl UiTree {
         if self.visual.theme.has_pending_styles() {
             self.settle_interaction_styles(&mut |_, _, _| {}, &mut commands::Work::default())?;
         }
+        let stats = self.run_external_layout(engine, viewport)?;
+        if self.spatial.scroll_input.auto_viewports != 0 {
+            self.sync_auto_scroll_extents()?;
+        }
+        self.notify_changed_scroll_viewports()?;
+        if self.visual.theme.has_pending_styles() {
+            self.settle_interaction_styles(&mut |_, _, _| {}, &mut commands::Work::default())?;
+        }
+        if self.spatial.layout_dirty || self.spatial.overlays.dirty {
+            if self.spatial.layout_dirty {
+                self.run_external_layout(engine, viewport)?;
+            } else if !self.spatial.overlays.is_empty() {
+                self.layout_active_overlays(viewport)?;
+            } else {
+                self.spatial.overlays.dirty = false;
+            }
+            if self.spatial.scroll_input.auto_viewports != 0 {
+                self.sync_auto_scroll_extents()?;
+            }
+            self.notify_changed_scroll_viewports()?;
+        }
+        self.invalidate_paint_geometry();
+        Ok(stats)
+    }
+
+    fn run_external_layout(
+        &mut self,
+        engine: &mut impl LayoutEngine<NodeId>,
+        viewport: Size,
+    ) -> Result<LayoutStats, UiError> {
         let mut output = Vec::new();
         let mut adapter = TreeLayout {
             tree: self,
@@ -130,7 +179,6 @@ impl UiTree {
         if !self.spatial.overlays.is_empty() {
             self.layout_active_overlays(viewport)?;
         }
-        self.invalidate_paint_geometry();
         self.commands.diagnostics.record_layout(stats);
         Ok(stats)
     }

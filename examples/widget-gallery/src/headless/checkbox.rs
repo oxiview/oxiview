@@ -194,7 +194,7 @@ fn checkbox_face_activates_from_indicator_label_gap_and_padding() -> Result {
             inside,
             "{position:?}"
         );
-        let next = replay.window.host().numbered ^ inside;
+        let next = replay.window.host().numbered() ^ inside;
         for pressed in [true, false] {
             replay.send(|timestamp| WindowEvent::PointerButton {
                 position,
@@ -203,8 +203,8 @@ fn checkbox_face_activates_from_indicator_label_gap_and_padding() -> Result {
                 timestamp,
             })?;
         }
-        assert_eq!(replay.window.host().numbered, next);
-        assert_eq!(replay.value(face)?, if next { "true" } else { "false" });
+        assert_eq!(replay.window.host().numbered(), next);
+        assert_eq!(replay.checked(face)?, Some(CheckedState::from(next)));
         let row = replay
             .window
             .host()

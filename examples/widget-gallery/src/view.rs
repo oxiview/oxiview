@@ -1,7 +1,9 @@
-use crate::{AppResult, Controls, Intent, Intents, app_error};
+use crate::{AppResult, Controls, DEFAULT_NAME, Signals, app_error};
+use oxiview::input::{NodeSemantics, SemanticRole};
+use oxiview::reactive::untrack;
 use oxiview::style::{
-    Alignment, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length,
-    Position, Style, StylePatch,
+    Alignment, AppearanceMode, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutPatch,
+    LayoutStyle, Length, Position, Style, StylePatch,
     linear::{LinearPalette, TypeRole},
 };
 use oxiview::text::{TextStyle, linear_text_style};
@@ -9,7 +11,7 @@ use oxiview::widgets::{
     collection::ListRow,
     controls::{ScrollbarAxis, ToggleKind},
 };
-use oxiview::{NodeId, Size, UiTree, View, input::NodeSemantics, node, text};
+use oxiview::{NodeId, ReactiveError, ScrollAxes, Size, UiError, UiTree, View, effect, node, text};
 use std::{cell::Cell, rc::Rc};
 
 pub(crate) const WIDTH: u32 = 728;
@@ -121,11 +123,7 @@ impl Labels {
                 },
                 ..Default::default()
             })
-            .semantics(NodeSemantics {
-                role: "listitem".into(),
-                label: name.clone(),
-                ..Default::default()
-            });
+            .semantics(NodeSemantics::new(SemanticRole::ListItem, name.clone()));
         if numbered {
             result = result.child(self.label(&format!("{:03}", row.key), TypeRole::CodeSm, true));
         }
@@ -134,13 +132,11 @@ impl Labels {
 }
 
 pub(crate) struct Nodes {
+    #[cfg(test)]
     pub(crate) page: NodeId,
-    canvas: NodeId,
     columns: NodeId,
     form: NodeId,
     pub(crate) viewport: NodeId,
-    pub(crate) range: NodeId,
-    pub(crate) status: NodeId,
 }
 
 impl Nodes {
@@ -161,47 +157,33 @@ impl Nodes {
         }
         Ok(())
     }
-
-    pub(crate) fn sync_page_extent(&self, tree: &mut UiTree, viewport: Size) -> AppResult {
-        let bottom = tree.layout_bounds(self.canvas)?.edges()[3];
-        tree.set_scroll_content_extent(
-            self.page,
-            Size::new(viewport.width(), bottom + PAGE_MARGIN),
-        )?;
-        Ok(())
-    }
 }
 
 pub(crate) fn mount(
     tree: &mut UiTree,
     controls: &Controls,
     labels: &Labels,
-    intents: &Intents,
+    signals: Signals,
 ) -> AppResult<Nodes> {
+    #[cfg(test)]
     let page = Rc::new(Cell::new(None));
-    let canvas_id = Rc::new(Cell::new(None));
     let columns_id = Rc::new(Cell::new(None));
     let form_id = Rc::new(Cell::new(None));
-    let viewport = Rc::new(Cell::new(None));
-    let range = Rc::new(Cell::new(None));
-    let status = Rc::new(Cell::new(None));
     let button = labels.control(TypeRole::LabelLg);
-    let emit = intents.clone();
-    let appearance = controls.appearance.view(
+
+    let appearance = controls.appearance.bound_view(
         "Appearance",
         ["Light", "Dark"],
         button.clone(),
-        move |index| emit.push(Intent::Appearance(index)),
+        signals.appearance,
     )?;
-    let emit = intents.clone();
     let numbers = controls
         .numbers
-        .view(
+        .bound_view(
             "Show row numbers",
             button.clone(),
             ToggleKind::Checkbox,
-            true,
-            move |checked| emit.push(Intent::Numbers(checked)),
+            signals.numbered,
         )
         .style_patch(StylePatch {
             layout: LayoutPatch {
@@ -211,27 +193,58 @@ pub(crate) fn mount(
             },
             ..Default::default()
         });
-    let emit = intents.clone();
+
     let reset = controls.reset.view("Reset name", button.clone(), move || {
-        emit.push(Intent::Reset)
+        let _ = signals.name.set_if_changed(DEFAULT_NAME.to_owned());
+        let _ = signals.pending_name.set_if_changed(None);
+        let _ = signals.loading.set_if_changed(false);
+        let _ = signals.finish_enabled.set_if_changed(false);
+        let _ = signals
+            .status
+            .set_if_changed("Name reset. Ready to apply.".into());
     });
-    let emit = intents.clone();
+
+    let sender = tree.command_sender();
+    let name_control = controls.name.clone();
     let apply = controls
         .apply
         .primary_view("Apply name", button.clone(), move || {
-            emit.push(Intent::Apply)
+            let is_invalid = untrack(|| signals.error.get()).ok().flatten().is_some();
+            let pending = untrack(|| signals.pending_name.get()).ok().flatten();
+            if !is_invalid && pending.is_none() {
+                let trimmed = untrack(|| signals.name.get())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                let _ = signals.pending_name.set_if_changed(Some(trimmed));
+                let _ = signals.loading.set_if_changed(true);
+                let _ = signals.finish_enabled.set_if_changed(true);
+                let _ = signals
+                    .status
+                    .set_if_changed("Applying name… Select Finish to complete.".into());
+            } else if is_invalid && let Some(field_id) = name_control.node() {
+                let _ = sender.focus(field_id);
+            }
         });
-    let emit = intents.clone();
-    let finish = controls
-        .finish
-        .view("Finish", button, move || emit.push(Intent::Finish));
-    let emit = intents.clone();
-    let scrollbar =
-        controls
-            .scrollbar
-            .view(ScrollbarAxis::Vertical, "Sample records scroll", move |y| {
-                emit.push(Intent::Scroll(y))
-            })?;
+    let apply = controls.apply.bind_loading(apply, signals.loading);
+
+    let finish = controls.finish.view("Finish", button, move || {
+        if let Some(applied) = untrack(|| signals.pending_name.get()).ok().flatten() {
+            let _ = signals.pending_name.set_if_changed(None);
+            let _ = signals.loading.set_if_changed(false);
+            let _ = signals.finish_enabled.set_if_changed(false);
+            let _ = signals
+                .status
+                .set_if_changed(format!("Applied “{applied}”."));
+        }
+    });
+    let finish = controls.finish.bind_enabled(finish, signals.finish_enabled);
+
+    let scrollbar = controls.scrollbar.bound_view(
+        ScrollbarAxis::Vertical,
+        "Sample records scroll",
+        &controls.records_viewport,
+    )?;
 
     let heading = |name: &str| labels.label(name, TypeRole::HeadlineMd, false);
     let caption = |name: &str| labels.label(name, TypeRole::LabelSm, true);
@@ -261,9 +274,12 @@ pub(crate) fn mount(
         .children([caption("Appearance"), appearance]),
     ]);
 
-    let field = controls
-        .name
-        .view_with_validation("Workspace name", labels.control(TypeRole::BodyMd));
+    let field = controls.name.bound_view_with_validation(
+        "Workspace name",
+        labels.control(TypeRole::BodyMd),
+        signals.name,
+        signals.error,
+    );
     let input = layout(column(8.)).children([
         heading("Input"),
         layout(column(4.)).children([
@@ -281,6 +297,7 @@ pub(crate) fn mount(
         ]),
     ]);
     let choices = layout(column(4.)).children([heading("Choices"), layout(row(0.)).child(numbers)]);
+    let status_sig = signals.status;
     let actions = layout(column(8.)).children([
         heading("Actions"),
         layout(LayoutStyle {
@@ -292,7 +309,7 @@ pub(crate) fn mount(
         .children([apply, reset, finish]),
         labels
             .label("No name applied.", TypeRole::BodySm, true)
-            .on_mount(record_id(&status)),
+            .bind_text(move || status_sig.get()),
     ]);
     let form = layout(LayoutStyle {
         width: px(FORM_WIDTH),
@@ -302,6 +319,7 @@ pub(crate) fn mount(
     .children([input, rule(), choices, rule(), actions])
     .on_mount(record_id(&form_id));
 
+    let range_sig = signals.range_text;
     let records_header = layout(LayoutStyle {
         flex_wrap: FlexWrap::Wrap,
         row_gap: px(4.),
@@ -311,21 +329,18 @@ pub(crate) fn mount(
         heading("Sample records"),
         labels
             .label("", TypeRole::CodeSm, true)
-            .on_mount(record_id(&range)),
+            .bind_text(move || range_sig.get()),
     ]);
-    let records_viewport = layout(LayoutStyle {
-        position: Position::Relative,
-        flex_grow: 1.,
-        min_width: px(0.),
-        min_height: px(4. * ROW_HEIGHT),
-        ..Default::default()
-    })
-    .semantics(NodeSemantics {
-        role: "list".into(),
-        label: "Sample records".into(),
-        ..Default::default()
-    })
-    .on_mount(record_id(&viewport));
+    let records_viewport = controls.records_viewport.mount_virtual(
+        layout(LayoutStyle {
+            position: Position::Relative,
+            flex_grow: 1.,
+            min_width: px(0.),
+            min_height: px(4. * ROW_HEIGHT),
+            ..Default::default()
+        })
+        .semantics(NodeSemantics::new(SemanticRole::List, "Sample records")),
+    );
     let records_panel = themed(
         "gallery-records",
         LayoutPatch {
@@ -364,8 +379,8 @@ pub(crate) fn mount(
             ..Default::default()
         },
     )
-    .child(columns)
-    .on_mount(record_id(&canvas_id));
+    .child(columns);
+    let appearance_sig = signals.appearance;
     let shell = themed(
         "gallery-shell",
         LayoutPatch {
@@ -377,30 +392,45 @@ pub(crate) fn mount(
             ..Default::default()
         },
     )
-    .children([header, canvas])
-    .on_mount(record_id(&page));
+    .auto_scroll(ScrollAxes::VERTICAL)
+    .on_binding(move |shell_id, sender| {
+        effect(move || {
+            let next = appearance_sig.get()?;
+            sender
+                .update(shell_id, move |tree| {
+                    let is_dark = usize::from(tree.linear_palette() == LinearPalette::dark());
+                    if is_dark != next {
+                        tree.set_appearance_mode(if next == 0 {
+                            AppearanceMode::Light
+                        } else {
+                            AppearanceMode::Dark
+                        })?;
+                    }
+                    Ok(())
+                })
+                .map_err(|error| ReactiveError::User(error.to_string()))
+        })
+        .map(|_| ())
+        .map_err(|error| UiError::Reactive(error.to_string()))
+    })
+    .children([header, canvas]);
+    #[cfg(test)]
+    let shell = shell.on_mount(record_id(&page));
     tree.mount(tree.root(), shell)?;
 
     Ok(Nodes {
+        #[cfg(test)]
         page: page.get().ok_or_else(|| app_error("Page did not mount"))?,
-        canvas: canvas_id
-            .get()
-            .ok_or_else(|| app_error("Canvas did not mount"))?,
         columns: columns_id
             .get()
             .ok_or_else(|| app_error("Columns did not mount"))?,
         form: form_id
             .get()
             .ok_or_else(|| app_error("Form did not mount"))?,
-        viewport: viewport
-            .get()
+        viewport: controls
+            .records_viewport
+            .node()
             .ok_or_else(|| app_error("Record viewport did not mount"))?,
-        range: range
-            .get()
-            .ok_or_else(|| app_error("Record range did not mount"))?,
-        status: status
-            .get()
-            .ok_or_else(|| app_error("Action status did not mount"))?,
     })
 }
 

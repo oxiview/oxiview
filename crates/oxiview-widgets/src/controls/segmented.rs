@@ -1,10 +1,13 @@
 use super::theme::ensure_theme;
-use super::{Handle, activating, face, label, px, semantic, toggle_value, value};
+use super::{
+    Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,
+};
 use oxiview_core::{
-    Action, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, TextStyle, UiError, UiTree, View,
-    node,
+    Action, CheckedState, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, NodeSemantics,
+    SemanticRole, TextStyle, UiError, UiTree, View, node,
 };
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey};
+use oxiview_reactive::{Signal, effect, untrack};
 use oxiview_style::{
     Edges, LayoutPatch, Length, Position, StylePatch,
     linear::{LinearMetrics, TypeRole},
@@ -49,7 +52,9 @@ impl Segmented {
             )
         }))
         .map_err(|error| UiError::View(error.to_string()))?;
-        let selected = self.selected.get();
+        let selected_index = self.selected.get().min(1);
+        self.selected.set(selected_index);
+        let setup_selected = self.selected.clone();
         let mut group = node()
             .theme_type("segments")
             .style_patch(StylePatch {
@@ -62,12 +67,18 @@ impl Segmented {
                 },
                 ..Default::default()
             })
-            .semantics(semantic("radiogroup", name, ""));
-        for (index, option) in options.into_iter().enumerate() {
+            .semantics(NodeSemantics::new(SemanticRole::RadioGroup, name));
+        for (index, ((option, seg_handle), ind_handle)) in options
+            .into_iter()
+            .zip(&self.segments)
+            .zip(&self.indicators)
+            .enumerate()
+        {
             let press = choose.clone();
             let arrow = choose.clone();
+            let other = 1usize.saturating_sub(index);
 
-            let selected = index == selected;
+            let selected = index == selected_index;
             let face = face(
                 SEGMENT,
                 if selected {
@@ -85,10 +96,14 @@ impl Segmented {
                 face
             };
             let segment = activating(face, option, move || press(index))
-                .semantics(semantic("radio", option, toggle_value(selected)))
+                .semantics(
+                    NodeSemantics::new(SemanticRole::Radio, option)
+                        .with_checked(CheckedState::from(selected))
+                        .with_selected(selected),
+                )
                 .on_action(
                     Action::new(INACTIVE, "Select the other option"),
-                    move |_, _, _| arrow(1 - index),
+                    move |_, _, _| arrow(other),
                 )
                 .keymap(keymap.clone())
                 .child(label(
@@ -97,10 +112,58 @@ impl Segmented {
                     TypeRole::LabelLg,
                     "segment-label",
                 ))
-                .child(self.indicators[index].mount(indicator(selected)));
-            group = group.child(self.segments[index].mount(segment));
+                .child(ind_handle.mount(indicator(selected)));
+            group = group.child(seg_handle.mount(segment));
         }
-        Ok(ensure_theme(self.group.mount(group)))
+        Ok(ensure_theme(self.group.mount(group.on_setup(
+            move |_, _| {
+                setup_selected.set(selected_index);
+                Ok(())
+            },
+        ))))
+    }
+
+    /// Builds a two-way reactive choice synchronized with `selected`.
+    pub fn bound_view(
+        &self,
+        name: &str,
+        options: [&str; 2],
+        typography: TextStyle,
+        selected: Signal<usize>,
+    ) -> Result<View, UiError> {
+        let initial = untrack(|| selected.get()).unwrap_or(0).min(1);
+        self.selected.set(initial);
+        let seg = self.clone();
+        let view = self.view(name, options, typography, move |index| {
+            let _ = selected.set_if_changed(index);
+        })?;
+        Ok(view.on_binding(move |id, sender| {
+            effect(move || {
+                let next = selected.get()?;
+                let seg = seg.clone();
+                sender
+                    .update(id, move |tree| seg.set_selected(tree, next))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        }))
+    }
+
+    /// Binds availability of both options to a reactive signal within the mounted node's scope.
+    pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
+        let seg = self.clone();
+        view.on_binding(move |id, sender| {
+            effect(move || {
+                let is_enabled = enabled.get()?;
+                let seg = seg.clone();
+                sender
+                    .update(id, move |tree| seg.set_enabled(tree, is_enabled))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
     }
 
     /// Updates availability of both options.
@@ -119,16 +182,18 @@ impl Segmented {
         }
         let transfer = self
             .node(old)
-            .is_some_and(|old| tree.focused_node() == Some(old));
-        for option in 0..self.segments.len() {
-            if let Some(id) = self.node(option) {
+            .is_some_and(|old_id| tree.focused_node() == Some(old_id));
+        for (option, (seg_handle, ind_handle)) in
+            self.segments.iter().zip(&self.indicators).enumerate()
+        {
+            if let Some(id) = seg_handle.node() {
                 let selected = option == index;
                 if selected {
                     tree.set_theme_variant(id, SEGMENT, SELECTED_SEGMENT)?;
                 } else {
                     tree.set_theme_type(id, SEGMENT)?;
                 }
-                if let Some(indicator) = self.indicators[option].node() {
+                if let Some(indicator) = ind_handle.node() {
                     tree.set_theme_type(indicator, indicator_type(selected))?;
                 }
                 tree.set_focus_policy(
@@ -139,7 +204,10 @@ impl Segmented {
                         FocusPolicy::Programmatic
                     },
                 )?;
-                value(tree, id, toggle_value(selected))?;
+                update_semantics(tree, id, |sem| {
+                    sem.checked = Some(CheckedState::from(selected));
+                    sem.selected = Some(selected);
+                })?;
             }
         }
         if transfer && let Some(id) = self.node(index) {

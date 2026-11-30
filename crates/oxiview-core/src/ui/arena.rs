@@ -482,7 +482,11 @@ impl UiTree {
                 .node_interactions
                 .get(current.slot)
                 .is_some_and(|interaction| interaction.activation.is_some());
-            let has_scroll = self.spatial.viewports.contains(current.slot);
+            let (has_scroll, has_auto_scroll) = self
+                .spatial
+                .viewports
+                .get(current.slot)
+                .map_or((false, false), |vp| (true, vp.is_auto()));
             let node = self
                 .arena
                 .nodes
@@ -496,6 +500,9 @@ impl UiTree {
             }
             if has_scroll {
                 self.spatial.scroll_input.viewports -= 1;
+            }
+            if has_auto_scroll {
+                self.spatial.scroll_input.auto_viewports -= 1;
             }
             self.purge_node_columns(current.slot);
             self.arena
@@ -523,6 +530,15 @@ impl UiTree {
         self.visual.node_styles.remove(slot);
         self.visual.composites.remove(slot);
         self.spatial.viewports.remove(slot);
+        match self.spatial.scroll_signals.try_borrow_mut() {
+            Ok(mut signals) => {
+                signals.remove(slot);
+            }
+            Err(_) => {
+                tracing::error!(slot, "scroll signal column is busy during node purge");
+            }
+        }
+        self.spatial.scroll_listeners.remove(slot);
         self.interaction.handlers.remove(slot);
         self.interaction.node_interactions.remove(slot);
         match self.interaction.interaction_signals.try_borrow_mut() {

@@ -165,8 +165,8 @@ fn button_uses_retained_activation_and_theme_state() -> Result<(), Box<dyn std::
     assert_eq!(button.node(), Some(id));
     let semantics = tree.semantics(id)?.ok_or("missing button semantics")?;
     assert_eq!(
-        (semantics.role.as_str(), semantics.label.as_str()),
-        ("button", "Open")
+        (&semantics.role, semantics.label.as_str(), semantics.busy),
+        (&oxiview_core::SemanticRole::Button, "Open", false)
     );
     assert_eq!(semantics.actions, [ACTIVATE]);
     tree.layout(VIEWPORT)?;
@@ -230,12 +230,20 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
             move |value| changed.set(value),
         ),
     )?;
+    assert_eq!(
+        tree.semantics(toggle)?.ok_or("missing switch")?.role,
+        oxiview_core::SemanticRole::Switch
+    );
+    assert_eq!(
+        tree.semantics(toggle)?.ok_or("missing switch")?.checked,
+        Some(oxiview_core::CheckedState::Unchecked)
+    );
     assert!(tree.invoke_action(toggle, ACTIVATE)?);
     assert!(next.get());
     switches.set_checked(&mut tree, ToggleKind::Switch, true)?;
     assert_eq!(
-        tree.semantics(toggle)?.ok_or("missing switch")?.value,
-        "true"
+        tree.semantics(toggle)?.ok_or("missing switch")?.checked,
+        Some(oxiview_core::CheckedState::Checked)
     );
     assert!(tree.invoke_action(toggle, ACTIVATE)?);
     assert!(!next.get());
@@ -280,10 +288,22 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let border = tree.children(id)?[0];
     assert_eq!(
+        tree.semantics(id)?.ok_or("missing checkbox")?.role,
+        oxiview_core::SemanticRole::Checkbox
+    );
+    assert_eq!(
+        tree.semantics(id)?.ok_or("missing checkbox")?.checked,
+        Some(oxiview_core::CheckedState::Unchecked)
+    );
+    assert_eq!(
         tree.style(border)?.border_color,
         LinearPalette::dark().border_strong
     );
     checkbox.set_checked(&mut tree, ToggleKind::Checkbox, true)?;
+    assert_eq!(
+        tree.semantics(id)?.ok_or("missing checkbox")?.checked,
+        Some(oxiview_core::CheckedState::Checked)
+    );
     assert_eq!(tree.style(border)?.background, LinearPalette::dark().accent);
     tree.layout(VIEWPORT)?;
     let box_bounds = tree.bounds(border)?;
@@ -453,10 +473,16 @@ fn segment_selection_combines_with_focus() -> Result<(), Box<dyn std::error::Err
     assert_eq!(selection.get(), 1);
     choice.set_selected(&mut tree, 1)?;
     assert_eq!(tree.focused_node(), Some(table));
+    let table_sem = tree.semantics(table)?.ok_or("missing segment")?;
+    assert_eq!(table_sem.role, oxiview_core::SemanticRole::Radio);
+    assert_eq!(table_sem.checked, Some(oxiview_core::CheckedState::Checked));
+    assert_eq!(table_sem.selected, Some(true));
+    let list_sem = tree.semantics(list)?.ok_or("missing list segment")?;
     assert_eq!(
-        tree.semantics(table)?.ok_or("missing segment")?.value,
-        "true"
+        list_sem.checked,
+        Some(oxiview_core::CheckedState::Unchecked)
     );
+    assert_eq!(list_sem.selected, Some(false));
 
     tree.set_appearance_mode(AppearanceMode::Dark)?;
     assert_eq!(
@@ -485,8 +511,8 @@ fn field_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
     search.sync_value(&mut tree)?;
     let semantics = tree.semantics(id)?.ok_or("missing search semantics")?;
     assert_eq!(
-        (semantics.role.as_str(), semantics.value.as_str()),
-        ("textbox", "after")
+        (&semantics.role, semantics.value.as_str(), semantics.invalid),
+        (&oxiview_core::SemanticRole::TextBox, "after", false)
     );
     assert!(!semantics.actions.is_empty());
     Ok(())
@@ -575,9 +601,12 @@ fn remounted_scrollbar_uses_unchanged_viewport_metrics() -> Result<(), Box<dyn s
     scrollbar.update(&mut tree, axis, metrics)?;
     tree.layout(VIEWPORT)?;
     assert!(!tree.interaction_state(track)?.disabled);
+    let track_sem = tree.semantics(track)?.ok_or("missing scrollbar")?;
+    assert_eq!(track_sem.role, oxiview_core::SemanticRole::Scrollbar);
+    assert_eq!(track_sem.value, "50%");
     assert_eq!(
-        tree.semantics(track)?.ok_or("missing scrollbar")?.value,
-        "50%"
+        track_sem.numeric,
+        Some(oxiview_core::NumericSemantics::new(320.).range(0., 640.))
     );
     let thumb = scrollbar.thumb_node().ok_or("missing thumb")?;
     assert!(tree.bounds(thumb)?.size().height() > 0.);
@@ -891,10 +920,9 @@ fn primary_button_uses_readable_hover_and_preserves_loading_geometry()
     assert_eq!(presses.get(), 1);
     tree.layout(VIEWPORT)?;
     assert_eq!(tree.bounds(id)?, button_bounds);
-    assert_eq!(
-        tree.semantics(id)?.ok_or("missing button semantics")?.value,
-        "loading"
-    );
+    let loading_sem = tree.semantics(id)?.ok_or("missing button semantics")?;
+    assert!(loading_sem.busy);
+    assert_eq!(loading_sem.actions, [ACTIVATE]);
     let indicator = tree.children(id)?[1];
     assert_eq!(
         tree.bounds(indicator)?.size(),
@@ -1102,8 +1130,9 @@ fn field_error_and_palette_updates_preserve_preedit() -> Result<(), Box<dyn std:
     let alert = tree
         .semantics(explanation)?
         .ok_or("missing validation semantics")?;
-    assert_eq!(alert.role, "alert");
+    assert_eq!(alert.role, oxiview_core::SemanticRole::Alert);
     assert_eq!(alert.label, "Enter a valid query");
+    assert!(tree.semantics(id)?.ok_or("missing semantics")?.invalid);
     let (stroke, width) =
         ring(&mut tree, LinearPalette::dark().error)?.ok_or("missing error ring")?;
     assert_eq!(
@@ -1158,9 +1187,606 @@ fn field_error_and_palette_updates_preserve_preedit() -> Result<(), Box<dyn std:
     );
     search.set_error(&mut tree, None)?;
     assert!(!tree.contains(explanation));
+    assert!(!tree.semantics(id)?.ok_or("missing semantics")?.invalid);
     assert_eq!(
         tree.style(id)?.border_color,
         LinearPalette::dark().focus_ring
     );
+    Ok(())
+}
+
+#[cfg(feature = "button")]
+#[test]
+fn button_signal_bindings_sync_loading_and_preserve_disabled_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::SemanticRole;
+    use oxiview_reactive::signal;
+    use std::rc::Rc;
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    let enabled = signal(true)?;
+    let loading = signal(false)?;
+    let clicks = Rc::new(Cell::new(0_u32));
+    let clicks_cb = Rc::clone(&clicks);
+    let button = Button::default();
+    let view = button.primary_view("Deploy", typography(), move || {
+        clicks_cb.set(clicks_cb.get() + 1);
+    });
+    let view = button.bind_enabled(view, enabled);
+    let view = button.bind_loading(view, loading);
+    let id = tree.mount(tree.root(), view)?;
+
+    assert!(!tree.interaction_state(id)?.disabled);
+    assert!(tree.invoke_action(id, ACTIVATE)?);
+    assert_eq!(clicks.get(), 1);
+
+    loading.set(true)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    let sem = tree.semantics(id)?.ok_or("missing button semantics")?;
+    assert_eq!(sem.role, SemanticRole::Button);
+    assert!(sem.busy);
+    assert_eq!(sem.actions, [ACTIVATE]);
+    assert!(tree.interaction_state(id)?.disabled);
+    assert!(!tree.invoke_action(id, ACTIVATE)?);
+
+    // Disabling via signal while loading is active keeps button disabled after loading clears.
+    enabled.set(false)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    loading.set(false)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    let sem = tree.semantics(id)?.ok_or("missing button semantics")?;
+    assert!(!sem.busy);
+    assert_eq!(sem.actions, [ACTIVATE]);
+    assert!(tree.interaction_state(id)?.disabled);
+    assert!(!tree.invoke_action(id, ACTIVATE)?);
+
+    enabled.set(true)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(!tree.interaction_state(id)?.disabled);
+    assert!(tree.invoke_action(id, ACTIVATE)?);
+    assert_eq!(clicks.get(), 2);
+    Ok(())
+}
+
+#[cfg(feature = "toggle")]
+#[test]
+fn toggle_bound_view_syncs_two_way_without_subscribing_caller_effect()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::{CheckedState, SemanticRole};
+    use oxiview_reactive::{effect, signal};
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    tree.set_state_transitions_enabled(false)?;
+    let checked = signal(true)?;
+    let enabled = signal(true)?;
+
+    let outer_runs = Rc::new(Cell::new(0_u32));
+    let outer_runs_cb = Rc::clone(&outer_runs);
+    let built: Rc<std::cell::RefCell<Option<View>>> = Rc::new(std::cell::RefCell::new(None));
+    let built_cb = Rc::clone(&built);
+    let toggle = Toggle::default();
+    let toggle_in_eff = toggle.clone();
+    let _eff = effect(move || {
+        outer_runs_cb.set(outer_runs_cb.get() + 1);
+        let v = toggle_in_eff.bound_view("Auto save", typography(), ToggleKind::Switch, checked);
+        let v = toggle_in_eff.bind_enabled(v, enabled);
+        *built_cb.borrow_mut() = Some(v);
+        Ok(())
+    })?;
+    assert_eq!(outer_runs.get(), 1);
+
+    let view = built.borrow_mut().take().ok_or("missing built view")?;
+    let id = tree.mount(tree.root(), view)?;
+    assert_eq!(toggle.node(), Some(id));
+    let sem = tree.semantics(id)?.ok_or("missing toggle semantics")?;
+    assert_eq!(sem.role, SemanticRole::Switch);
+    assert_eq!(sem.checked, Some(CheckedState::Checked));
+
+    // User activation flips signal -> outer effect must NOT re-run!
+    assert!(tree.invoke_action(id, ACTIVATE)?);
+    assert!(!checked.get()?);
+    assert_eq!(outer_runs.get(), 1);
+    assert_eq!(
+        tree.semantics(id)?.ok_or("missing toggle")?.checked,
+        Some(CheckedState::Unchecked)
+    );
+
+    // External signal update pushes back to control.
+    checked.set(true)?;
+    assert_eq!(outer_runs.get(), 1);
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert_eq!(
+        tree.semantics(id)?.ok_or("missing toggle")?.checked,
+        Some(CheckedState::Checked)
+    );
+
+    // Reactive disabled signal blocks activation.
+    enabled.set(false)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(tree.interaction_state(id)?.disabled);
+    assert!(!tree.invoke_action(id, ACTIVATE)?);
+    assert!(checked.get()?);
+    Ok(())
+}
+
+#[cfg(feature = "segmented")]
+#[test]
+fn segmented_bound_view_syncs_two_way_and_clamps_initial_selection()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::{CheckedState, SemanticRole};
+    use oxiview_reactive::signal;
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    tree.set_state_transitions_enabled(false)?;
+    let selected = signal(9_usize)?;
+    let enabled = signal(true)?;
+    let choice = Segmented::default();
+    let view = choice.bound_view("Mode", ["Preview", "Source"], typography(), selected)?;
+    let view = choice.bind_enabled(view, enabled);
+    let group_id = tree.mount(tree.root(), view)?;
+
+    let group_sem = tree.semantics(group_id)?.ok_or("missing group semantics")?;
+    assert_eq!(group_sem.role, SemanticRole::RadioGroup);
+    assert_eq!(group_sem.label, "Mode");
+
+    let first = choice.node(0).ok_or("missing first segment")?;
+    let second = choice.node(1).ok_or("missing second segment")?;
+    assert_eq!(
+        tree.semantics(second)?.ok_or("missing second")?.checked,
+        Some(CheckedState::Checked)
+    );
+    assert_eq!(
+        tree.semantics(second)?.ok_or("missing second")?.selected,
+        Some(true)
+    );
+
+    // Arrow key updates Signal<usize> and transfers focus to option 0.
+    tree.focus(second)?;
+    send(&mut tree, key(KeyCode::ArrowLeft, true))?;
+    assert_eq!(selected.get()?, 0);
+    assert_eq!(tree.focused_node(), Some(first));
+    assert_eq!(
+        tree.semantics(first)?.ok_or("missing first")?.checked,
+        Some(CheckedState::Checked)
+    );
+
+    // External Signal<usize> mutation transfers focus back to option 1.
+    selected.set(1)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert_eq!(tree.focused_node(), Some(second));
+    assert_eq!(
+        tree.semantics(second)?.ok_or("missing second")?.selected,
+        Some(true)
+    );
+
+    enabled.set(false)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(tree.interaction_state(second)?.disabled);
+    Ok(())
+}
+
+#[cfg(feature = "text-field")]
+#[test]
+fn text_field_bound_view_with_validation_stages_external_signal_during_ime_preedit()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::SemanticRole;
+    use oxiview_reactive::signal;
+    use std::rc::Rc;
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    tree.set_state_transitions_enabled(false)?;
+    let value = signal("Initial".to_string())?;
+    let error = signal(Some("Too short".to_string()))?;
+    let enabled = signal(true)?;
+    let commits = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let commits_cb = Rc::clone(&commits);
+
+    let field = TextField::default();
+    let view = field.bound_view_with_validation("Handle", typography(), value, error);
+    let view = field.bind_enabled(view, enabled);
+    let host = tree.mount(tree.root(), view)?;
+    let editor_id = field.node().ok_or("missing editor")?;
+
+    // Initial value & validation error applied on mount.
+    assert_eq!(field.editor().borrow().source(), "Initial");
+    let sem = tree.semantics(editor_id)?.ok_or("missing semantics")?;
+    assert_eq!(sem.role, SemanticRole::TextBox);
+    assert_eq!(sem.value, "Initial");
+    assert!(sem.invalid);
+    assert_eq!(tree.children(host)?.len(), 2);
+    let alert_id = tree.children(host)?[1];
+    assert_eq!(
+        tree.semantics(alert_id)?.ok_or("missing alert")?.role,
+        SemanticRole::Alert
+    );
+
+    // Clear error reactively.
+    error.set(None)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(
+        !tree
+            .semantics(editor_id)?
+            .ok_or("missing semantics")?
+            .invalid
+    );
+    assert_eq!(tree.children(host)?.len(), 1);
+
+    // Typing commit updates Signal<String>.
+    tree.focus(editor_id)?;
+    let state = tree
+        .focused_editor_state(VIEWPORT)?
+        .ok_or("missing editor session")?;
+    let session = TextInputSession(state.session);
+    assert!(tree.apply_text_input_event(
+        TextInputEvent {
+            session,
+            revision: state.input_revision,
+            sequence: 1,
+            edit: TextInputEdit::Commit {
+                range: 7..7,
+                text: "!".into(),
+                kind: TextCommitKind::Typing,
+            },
+            timestamp: Duration::from_millis(5),
+        },
+        VIEWPORT,
+    )?);
+    assert_eq!(value.get()?, "Initial!");
+    assert_eq!(
+        tree.semantics(editor_id)?.ok_or("missing semantics")?.value,
+        "Initial!"
+    );
+
+    // Start inline IME composition ("zhong"), then mutate `value` externally mid-composition!
+    let pre_ime = tree
+        .focused_editor_state(VIEWPORT)?
+        .ok_or("missing editor session")?;
+    assert!(tree.apply_text_input_event(
+        TextInputEvent {
+            session,
+            revision: pre_ime.input_revision,
+            sequence: 2,
+            edit: TextInputEdit::SetMarked {
+                range: 8..8,
+                text: "zhong".into(),
+                selection: 5..5,
+            },
+            timestamp: Duration::from_millis(10),
+        },
+        VIEWPORT,
+    )?);
+    value.set("RemoteOverride".into())?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+
+    // Active IME preedit is untouched while external update is staged (5A-1)!
+    let during_ime = tree
+        .focused_editor_state(VIEWPORT)?
+        .ok_or("IME session aborted")?;
+    assert_eq!(during_ime.session, state.session);
+    assert_eq!(during_ime.marked, Some(8..13));
+    assert_eq!(during_ime.text, "Initial!zhong");
+    assert_eq!(field.editor().borrow().source(), "Initial!");
+
+    // Commit IME -> staged external source reconciles cleanly once marked clears!
+    assert!(tree.apply_text_input_event(
+        TextInputEvent {
+            session,
+            revision: during_ime.input_revision,
+            sequence: 3,
+            edit: TextInputEdit::Commit {
+                range: 8..13,
+                text: "中".into(),
+                kind: TextCommitKind::Composition,
+            },
+            timestamp: Duration::from_millis(15),
+        },
+        VIEWPORT,
+    )?);
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert_eq!(field.editor().borrow().source(), "RemoteOverride");
+    assert_eq!(value.get()?, "RemoteOverride");
+    assert_eq!(
+        tree.semantics(editor_id)?.ok_or("missing semantics")?.value,
+        "RemoteOverride"
+    );
+
+    // Also verify `on_change` works on standalone `field.view(...)`.
+    let plain_field = TextField::new("abc");
+    let plain_view = plain_field.on_change(
+        plain_field.view("Plain", typography()),
+        move |committed, _, _| {
+            commits_cb.borrow_mut().push(committed.to_owned());
+        },
+    );
+    let plain_id = tree.mount(tree.root(), plain_view)?;
+    tree.set_editor_source(plain_id, "xyz")?;
+    plain_field
+        .editor()
+        .borrow_mut()
+        .replace(3..3, "!", Duration::ZERO)?;
+    tree.refresh_editor(plain_id)?;
+    assert_eq!(&*commits.borrow(), &["xyz!"]);
+
+    enabled.set(false)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(tree.interaction_state(editor_id)?.disabled);
+    Ok(())
+}
+
+#[cfg(feature = "scrollbar")]
+#[test]
+fn scroll_area_vertical_settles_on_frame_one_and_syncs_wheel_drag_keys_and_focus_reveal()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::{FocusPolicy, NumericSemantics, ScrollAxes, SemanticRole, node};
+    use oxiview_style::{FlexDirection, LayoutPatch, StylePatch};
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    let bottom_target: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let bottom_capture = Rc::clone(&bottom_target);
+
+    let content = node()
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                flex_direction: Some(FlexDirection::Column),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(node().style_patch(StylePatch {
+            layout: LayoutPatch {
+                height: Some(px(560.)),
+                flex_shrink: Some(0.),
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .child(
+            node()
+                .focusable(FocusPolicy::Tab)
+                .style_patch(StylePatch {
+                    layout: LayoutPatch {
+                        height: Some(px(40.)),
+                        flex_shrink: Some(0.),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .on_mount(move |id| bottom_capture.set(Some(id))),
+        );
+
+    let area = ScrollArea::default();
+    let area_id = tree.mount(tree.root(), area.vertical("Document", content)?)?;
+    assert_eq!(area.node(), Some(area_id));
+    let vp_id = area.viewport_node().ok_or("missing viewport node")?;
+    let track = area
+        .vertical_scrollbar()
+        .node()
+        .ok_or("missing scrollbar track")?;
+    let thumb = area
+        .vertical_scrollbar()
+        .thumb_node()
+        .ok_or("missing scrollbar thumb")?;
+
+    // Single layout call settles both child extent AND scrollbar thumb on Frame 1!
+    tree.layout(VIEWPORT)?;
+    assert_eq!(
+        tree.semantics(area_id)?
+            .ok_or("missing area semantics")?
+            .role,
+        SemanticRole::ScrollArea
+    );
+    assert!(!tree.interaction_state(track)?.disabled);
+    let thumb_h = tree.bounds(thumb)?.size().height();
+    // Viewport height is 160, content height is 600 => max_offset = 440, thumb = 160 * 160 / 600 = 42.666...
+    assert!((thumb_h - (160. * 160. / 600.)).abs() < 0.01);
+    assert_eq!(
+        tree.semantics(track)?
+            .ok_or("missing track semantics")?
+            .numeric,
+        Some(NumericSemantics::new(0.).range(0., 440.))
+    );
+
+    // Wheel scroll updates viewport offset and syncs scrollbar thumb + numeric semantics.
+    send(
+        &mut tree,
+        WindowEvent::Wheel {
+            position: Point::new(40., 40.),
+            delta_x: 0.,
+            delta_y: 110.,
+            timestamp: Duration::from_millis(10),
+        },
+    )?;
+    tree.layout(VIEWPORT)?;
+    assert_eq!(tree.scroll_offset(vp_id)?, Point::new(0., 110.));
+    assert_eq!(
+        tree.semantics(track)?
+            .ok_or("missing track semantics")?
+            .value,
+        "25%"
+    );
+    assert_eq!(
+        tree.semantics(track)?
+            .ok_or("missing track semantics")?
+            .numeric,
+        Some(NumericSemantics::new(110.).range(0., 440.))
+    );
+    let expected_top = (160. - thumb_h) * 0.25;
+    assert!((tree.bounds(thumb)?.origin().y() - expected_top).abs() < 0.01);
+
+    // Dragging the scrollbar thumb moves the viewport offset proportionally.
+    let track_bounds = tree.bounds(track)?;
+    let grab = point(track_bounds, Point::new(6., expected_top + 4.));
+    let drag_to = point(track_bounds, Point::new(6., (160. - thumb_h) * 0.5 + 4.));
+    send(&mut tree, pointer(grab, true))?;
+    send(
+        &mut tree,
+        WindowEvent::PointerMoved {
+            position: drag_to,
+            timestamp: Duration::from_millis(20),
+        },
+    )?;
+    send(&mut tree, pointer(drag_to, false))?;
+    assert!((tree.scroll_offset(vp_id)?.y() - 220.).abs() < 0.01);
+
+    // Keyboard End & Home on focused scrollbar track drive viewport offset.
+    tree.focus(track)?;
+    send(&mut tree, key(KeyCode::End, true))?;
+    send(&mut tree, key(KeyCode::End, false))?;
+    assert_eq!(tree.scroll_offset(vp_id)?, Point::new(0., 440.));
+    assert_eq!(tree.semantics(track)?.ok_or("missing track")?.value, "100%");
+    send(&mut tree, key(KeyCode::Home, true))?;
+    send(&mut tree, key(KeyCode::Home, false))?;
+    assert_eq!(tree.scroll_offset(vp_id)?, Point::new(0., 0.));
+
+    // Tab traversal reveals offscreen target AND updates scrollbar automatically!
+    let target_id = bottom_target.get().ok_or("missing bottom target")?;
+    tree.clear_focus()?;
+    send(&mut tree, key(KeyCode::Tab, true))?;
+    send(&mut tree, key(KeyCode::Tab, false))?;
+    assert_eq!(tree.focused_node(), Some(target_id));
+    assert_eq!(tree.scroll_offset(vp_id)?, Point::new(0., 440.));
+    assert_eq!(
+        tree.semantics(track)?.ok_or("missing track")?.numeric,
+        Some(NumericSemantics::new(440.).range(0., 440.))
+    );
+
+    // Also verify reverse mount order: Scrollbar mounted BEFORE ScrollViewport!
+    let mut rev_tree = UiTree::with_text_system(system()?)?;
+    let rev_vp = ScrollViewport::default();
+    let rev_bar = Scrollbar::default();
+    let bar_first = rev_bar.bound_view(ScrollbarAxis::Vertical, "Reverse", &rev_vp)?;
+    let vp_second = rev_vp.mount_auto(
+        ScrollAxes::VERTICAL,
+        node()
+            .style_patch(StylePatch {
+                overflow: Some(oxiview_style::Overflow::Clip),
+                layout: LayoutPatch {
+                    display: Some(oxiview_style::Display::Block),
+                    flex_grow: Some(1.),
+                    min_height: Some(px(0.)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .child(node().style_patch(StylePatch {
+                layout: LayoutPatch {
+                    height: Some(px(400.)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })),
+    );
+    rev_tree.mount(
+        rev_tree.root(),
+        node()
+            .style_patch(StylePatch {
+                layout: LayoutPatch {
+                    width: Some(Length::Percent(1.)),
+                    height: Some(Length::Percent(1.)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .child(bar_first)
+            .child(vp_second),
+    )?;
+    rev_tree.layout(VIEWPORT)?;
+    let rev_thumb = rev_bar.thumb_node().ok_or("missing reverse thumb")?;
+    assert!(rev_tree.bounds(rev_thumb)?.size().height() > 0.);
+
+    // Also verify ScrollArea::horizontal and ScrollArea::both settle both thumbs on Frame 1.
+    let mut both_tree = UiTree::with_text_system(system()?)?;
+    let both_area = ScrollArea::default();
+    both_tree.mount(
+        both_tree.root(),
+        both_area.both(
+            "Canvas",
+            node().style_patch(StylePatch {
+                layout: LayoutPatch {
+                    width: Some(px(800.)),
+                    height: Some(px(500.)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )?,
+    )?;
+    both_tree.layout(VIEWPORT)?;
+    let v_thumb = both_area
+        .vertical_scrollbar()
+        .thumb_node()
+        .ok_or("missing v thumb")?;
+    let h_thumb = both_area
+        .horizontal_scrollbar()
+        .thumb_node()
+        .ok_or("missing h thumb")?;
+    assert!(both_tree.bounds(v_thumb)?.size().height() > 0.);
+    assert!(both_tree.bounds(h_thumb)?.size().width() > 0.);
+
+    let mut horiz_tree = UiTree::with_text_system(system()?)?;
+    let horiz_area = ScrollArea::default();
+    horiz_tree.mount(
+        horiz_tree.root(),
+        horiz_area.horizontal(
+            "Strip",
+            node().style_patch(StylePatch {
+                layout: LayoutPatch {
+                    width: Some(px(700.)),
+                    height: Some(px(60.)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )?,
+    )?;
+    horiz_tree.layout(VIEWPORT)?;
+    let strip_thumb = horiz_area
+        .horizontal_scrollbar()
+        .thumb_node()
+        .ok_or("missing strip thumb")?;
+    assert!(horiz_tree.bounds(strip_thumb)?.size().width() > 0.);
+    Ok(())
+}
+
+#[cfg(all(feature = "scrollbar", feature = "collection"))]
+#[test]
+fn scroll_area_virtual_vertical_drives_virtual_list_without_manual_scrollbar_plumbing()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::collection::VirtualList;
+    use oxiview_core::{NumericSemantics, node};
+
+    let mut tree = UiTree::with_text_system(system()?)?;
+    let area = ScrollArea::default();
+    let mut list = VirtualList::new(32., 1)?;
+    list.set_rows(0..50)?;
+
+    tree.mount(tree.root(), area.virtual_vertical("Records", node())?)?;
+    let vp_id = area.viewport_node().ok_or("missing virtual viewport")?;
+    let track = area
+        .vertical_scrollbar()
+        .node()
+        .ok_or("missing scrollbar track")?;
+    tree.set_scroll_content_extent(vp_id, Size::new(0., list.total_height()))?;
+    tree.layout(VIEWPORT)?;
+
+    let vp_size = tree.scroll_viewport_bounds(vp_id)?.size();
+    list.reconcile(&mut tree, vp_id, 0., vp_size, |_| node())?;
+    assert!(list.row_node(0).is_some());
+    assert!(list.row_node(49).is_none());
+    assert_eq!(
+        tree.semantics(track)?.ok_or("missing track")?.numeric,
+        Some(NumericSemantics::new(0.).range(0., 1600. - 160.))
+    );
+
+    // End key on scrollbar jumps viewport to bottom; VirtualList reconciles bottom window.
+    tree.focus(track)?;
+    send(&mut tree, key(KeyCode::End, true))?;
+    send(&mut tree, key(KeyCode::End, false))?;
+    let bottom_offset = tree.scroll_offset(vp_id)?.y();
+    assert_eq!(bottom_offset, 1440.);
+    list.reconcile(&mut tree, vp_id, bottom_offset, vp_size, |_| node())?;
+    assert!(list.row_node(0).is_none());
+    assert!(list.row_node(49).is_some());
+    assert_eq!(tree.semantics(track)?.ok_or("missing track")?.value, "100%");
     Ok(())
 }

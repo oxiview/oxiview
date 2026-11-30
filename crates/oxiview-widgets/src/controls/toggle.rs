@@ -1,7 +1,13 @@
 use super::theme::ensure_theme;
-use super::{Handle, activating, face, label, px, semantic, toggle_value, value};
+use super::{
+    Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,
+};
 use oxiview_base::Affine;
-use oxiview_core::{FocusPolicy, NodeId, TextStyle, UiError, UiTree, View, node};
+use oxiview_core::{
+    CheckedState, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, UiError, UiTree,
+    View, node,
+};
+use oxiview_reactive::{Signal, effect, untrack};
 use oxiview_style::{
     Edges, LayoutPatch, Length, Position, StylePatch,
     linear::{LinearMetrics, TypeRole},
@@ -15,7 +21,7 @@ const KNOB_INSET: f64 = 3.;
 const KNOB_TRAVEL: f64 = SWITCH_WIDTH - KNOB_SIZE - 2. * KNOB_INSET;
 
 /// Shape and semantic role of a two-state control.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToggleKind {
     /// A discrete checkbox.
     Checkbox,
@@ -24,10 +30,17 @@ pub enum ToggleKind {
 }
 
 impl ToggleKind {
-    fn role(self) -> &'static str {
+    fn face_type(self) -> &'static str {
         match self {
             Self::Checkbox => "checkbox",
             Self::Switch => "switch",
+        }
+    }
+
+    fn semantic_role(self) -> SemanticRole {
+        match self {
+            Self::Checkbox => SemanticRole::Checkbox,
+            Self::Switch => SemanticRole::Switch,
         }
     }
 
@@ -67,7 +80,7 @@ impl Toggle {
     ) -> View {
         self.checked.set(checked);
         let current = self.checked.clone();
-        let role = kind.role();
+        let setup_current = self.checked.clone();
         let (width, height, detail) = match kind {
             ToggleKind::Checkbox => (
                 LinearMetrics::ICON_SM,
@@ -85,7 +98,7 @@ impl Toggle {
             self.face.mount(
                 activating(
                     face(
-                        role,
+                        kind.face_type(),
                         FocusPolicy::Tab,
                         LinearMetrics::COMPACT_ROW_MIN,
                         LinearMetrics::SPACE_2,
@@ -94,7 +107,10 @@ impl Toggle {
                     name,
                     move || callback(!current.get()),
                 )
-                .semantics(semantic(role, name, toggle_value(checked)))
+                .semantics(
+                    NodeSemantics::new(kind.semantic_role(), name)
+                        .with_checked(CheckedState::from(checked)),
+                )
                 .child(
                     self.mark.mount(
                         node()
@@ -114,12 +130,60 @@ impl Toggle {
                             .child(self.detail.mount(detail)),
                     ),
                 )
-                .child(label),
+                .child(label)
+                .on_setup(move |_, _| {
+                    setup_current.set(checked);
+                    Ok(())
+                }),
             ),
         )
     }
 
-    /// Updates the value, mark and semantic value without replacing the View.
+    /// Builds a two-way reactive toggle synchronized with `checked`.
+    pub fn bound_view(
+        &self,
+        name: &str,
+        typography: TextStyle,
+        kind: ToggleKind,
+        checked: Signal<bool>,
+    ) -> View {
+        let initial = untrack(|| checked.get()).unwrap_or(false);
+        let toggle = self.clone();
+        self.view(name, typography, kind, initial, move |_| {
+            if let Ok(cur) = untrack(|| checked.get()) {
+                let _ = checked.set_if_changed(!cur);
+            }
+        })
+        .on_binding(move |id, sender| {
+            effect(move || {
+                let next = checked.get()?;
+                let toggle = toggle.clone();
+                sender
+                    .update(id, move |tree| toggle.set_checked(tree, kind, next))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
+    /// Binds availability to a reactive signal within the mounted node's scope.
+    pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
+        let toggle = self.clone();
+        view.on_binding(move |id, sender| {
+            effect(move || {
+                let is_enabled = enabled.get()?;
+                let toggle = toggle.clone();
+                sender
+                    .update(id, move |tree| toggle.set_enabled(tree, is_enabled))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
+    /// Updates the value, mark and semantic checked state without replacing the View.
     pub fn set_checked(
         &self,
         tree: &mut UiTree,
@@ -142,7 +206,9 @@ impl Toggle {
                     tree.set_composite(detail, knob_transform(checked), 1.)?;
                 }
             }
-            value(tree, face, toggle_value(checked))?;
+            update_semantics(tree, face, |sem| {
+                sem.checked = Some(CheckedState::from(checked));
+            })?;
         }
         self.checked.set(checked);
         Ok(())

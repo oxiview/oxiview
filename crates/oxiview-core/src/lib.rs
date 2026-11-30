@@ -10,13 +10,14 @@ pub use oxiview_text::{
     TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem,
 };
 pub use ui::{
-    Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, DismissReason, Editable,
-    EditorInputError, EditorWindowState, FocusEvent, FocusEventKind, FocusPolicy,
-    KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap, KeymapError, NodeId, NodeMeasure,
-    NodeSemantics, OverlayConfig, OverlayLayer, OverlayPlacement, PointPlacement, PointerEventKind,
-    PreferenceSignals, ReducedMotionPolicy, ShortcutKey, UiBatchReport, UiCommandOutcome,
-    UiCommandSender, UiCommands, UiDiagnostics, UiDispatchResult, UiError, UiPointerEvent, UiTree,
-    View, ViewportAlign, ViewportPlacement, component, editable_text, for_each, keyed_for, node,
+    Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, CheckedState,
+    DismissReason, Editable, EditorInputError, EditorWindowState, FocusEvent, FocusEventKind,
+    FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap, KeymapError, NodeId,
+    NodeMeasure, NodeSemantics, NumericSemantics, OverlayConfig, OverlayLayer, OverlayPlacement,
+    PointPlacement, PointerEventKind, PreferenceSignals, ReducedMotionPolicy, ScrollAxes,
+    ScrollState, SemanticRole, ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender,
+    UiCommands, UiDiagnostics, UiDispatchResult, UiError, UiPointerEvent, UiTree, View,
+    ViewportAlign, ViewportPlacement, component, editable_text, for_each, keyed_for, node,
     rich_text, show, text,
 };
 

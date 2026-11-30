@@ -1,6 +1,7 @@
 use super::{
     NodeId, NodeStyles, Rc, StyleChange, Theme, ThemeRole, UiError, UiTree, ViewStyles, Work,
 };
+use crate::ui::{UiCommandSender, UiCommands, commands::Command};
 
 impl ThemeRole {
     pub(super) fn validate(widget: &str, base: Option<&str>) -> Result<(), UiError> {
@@ -107,5 +108,57 @@ impl UiTree {
             }
         }
         result
+    }
+}
+
+impl UiCommands {
+    /// Queues selection of another theme widget type for a live node.
+    pub fn set_theme_type(&mut self, id: NodeId, widget: impl Into<String>) {
+        let widget = widget.into();
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.set_theme_type(id, &widget).map(|_| ())),
+        ));
+    }
+
+    /// Queues selection of a variant theme role with base role fallback for a live node.
+    pub fn set_theme_variant(
+        &mut self,
+        id: NodeId,
+        base: impl Into<String>,
+        variant: impl Into<String>,
+    ) {
+        let base = base.into();
+        let variant = variant.into();
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.set_theme_variant(id, &base, &variant).map(|_| ())),
+        ));
+    }
+}
+
+impl UiCommandSender {
+    /// Queues selection of another theme widget type for a live node.
+    pub fn set_theme_type(&self, node: NodeId, widget: impl Into<String>) -> Result<(), UiError> {
+        let widget = widget.into();
+        self.mutate(
+            node,
+            Box::new(move |tree, _, _| tree.set_theme_type(node, &widget).map(|_| ())),
+        )
+    }
+
+    /// Queues selection of a variant theme role with base role fallback for a live node.
+    pub fn set_theme_variant(
+        &self,
+        node: NodeId,
+        base: impl Into<String>,
+        variant: impl Into<String>,
+    ) -> Result<(), UiError> {
+        let base = base.into();
+        let variant = variant.into();
+        self.mutate(
+            node,
+            Box::new(move |tree, _, _| tree.set_theme_variant(node, &base, &variant).map(|_| ())),
+        )
     }
 }

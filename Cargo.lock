@@ -1928,6 +1928,7 @@ dependencies = [
  "oxiview-core",
  "oxiview-layout",
  "oxiview-platform",
+ "oxiview-reactive",
  "oxiview-scene",
  "oxiview-style",
  "oxiview-text",

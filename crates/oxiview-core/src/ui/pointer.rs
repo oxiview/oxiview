@@ -335,6 +335,7 @@ impl UiTree {
                     .closed = true;
                 self.spatial.engine.clear_cache();
                 self.spatial.layout_changes = HashMap::new();
+                self.spatial.scroll_input = Default::default();
                 self.spatial.overlays = Default::default();
                 self.arena.closed = true;
             }

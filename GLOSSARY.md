@@ -133,6 +133,10 @@ _Avoid_: layer (without qualification)
 A self-drawn retained subtree that keeps its logical parent ownership while projecting its layout, painting, and input surface to a top-level window plane above enclosing clips and scroll viewports.
 _Avoid_: portal, native child view
 
+**Node semantics**:
+The typed accessibility role, label, value, states, numeric range, and supported Actions attached to a UI node.
+_Avoid_: ARIA attributes, accessibility string map
+
 ## Styling and layout
 
 **Design token**:
@@ -163,6 +167,10 @@ _Avoid_: layout engine (reserved for a specific implementation)
 
 **Scroll viewport**:
 The clipped region through which content is visible at a given scroll offset.
+
+**Scroll area**:
+A retained scroll viewport paired with automatic content-extent measurement or virtualized extents and synchronized scrollbar controls.
+_Avoid_: scroll container, scroll view
 
 **Scroll anchor**:
 An item key and a position within that item that identify a reading position across changes in content geometry.

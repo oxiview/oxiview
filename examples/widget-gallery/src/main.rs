@@ -9,18 +9,16 @@ use oxiview::style::linear::LinearPalette;
 use oxiview::style::{AppearanceMode, Theme};
 use oxiview::text::TextSystem;
 use oxiview::widgets::collection::VirtualList;
-use oxiview::widgets::controls::{
-    Button, Scrollbar, ScrollbarAxis, ScrollbarMetrics, Segmented, TextField, Toggle, ToggleKind,
-};
+use oxiview::widgets::controls::{Button, ScrollViewport, Scrollbar, Segmented, TextField, Toggle};
 #[cfg(all(target_os = "macos", feature = "native-smoke"))]
 use oxiview::window::FrameSubmission;
 use oxiview::window::{Error, FrameTiming};
 use oxiview::{
-    HostTurn, ManagedWindow, Point, Size, UiTree, WindowAttributes, WindowHost, ui_error,
+    HostTurn, ManagedWindow, Scope, Signal, Size, UiTree, WindowAttributes, WindowHost, effect,
+    reactive::untrack, signal, ui_error,
 };
 use oxiview::{desktop::SystemPreferences, desktop::WindowEvent};
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -75,9 +73,18 @@ pub(crate) fn select_appearance(window: &mut ManagedWindow<Gallery>, index: usiz
         AppearanceMode::Dark
     };
     window.tree_mut().set_appearance_mode(mode)?;
-    let segmented = window.host().controls.appearance.clone();
     let selected = usize::from(window.tree().linear_palette() == LinearPalette::dark());
-    segmented.set_selected(window.tree_mut(), selected)?;
+    window
+        .host()
+        .signals
+        .appearance
+        .set_if_changed(selected)
+        .map_err(app_error)?;
+    let viewport = window.viewport();
+    window
+        .tree_mut()
+        .flush_updates(viewport, |_, _, _| {})
+        .map_err(ui_error)?;
     Ok(())
 }
 
@@ -87,48 +94,55 @@ pub(crate) fn open(deterministic: bool) -> AppResult<ManagedWindow<Gallery>> {
     Ok(ManagedWindow::new(tree, view::SIZE, host))
 }
 
-struct Controls {
-    appearance: Segmented,
-    name: TextField,
-    numbers: Toggle,
-    reset: Button,
-    apply: Button,
-    finish: Button,
-    scrollbar: Scrollbar,
+fn validate_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        Some("Enter a workspace name.".into())
+    } else if name.chars().count() > 32 {
+        Some("Use 32 characters or fewer.".into())
+    } else if !name
+        .chars()
+        .all(|character| character.is_alphanumeric() || character == ' ' || character == '-')
+    {
+        Some("Use letters, numbers, spaces or hyphens.".into())
+    } else {
+        None
+    }
 }
 
-pub(crate) enum Intent {
-    Appearance(usize),
-    Numbers(bool),
-    Reset,
-    Apply,
-    Finish,
-    Scroll(f64),
+#[derive(Clone, Copy)]
+pub(crate) struct Signals {
+    pub(crate) appearance: Signal<usize>,
+    pub(crate) name: Signal<String>,
+    pub(crate) error: Signal<Option<String>>,
+    pub(crate) numbered: Signal<bool>,
+    pub(crate) loading: Signal<bool>,
+    pub(crate) finish_enabled: Signal<bool>,
+    pub(crate) pending_name: Signal<Option<String>>,
+    pub(crate) status: Signal<String>,
+    pub(crate) range_text: Signal<String>,
 }
 
-#[derive(Clone, Default)]
-struct Intents(Rc<RefCell<VecDeque<Intent>>>);
-
-impl Intents {
-    fn push(&self, intent: Intent) {
-        self.0.borrow_mut().push_back(intent);
-    }
-
-    fn next(&self) -> Option<Intent> {
-        self.0.borrow_mut().pop_front()
-    }
+pub(crate) struct Controls {
+    pub(crate) appearance: Segmented,
+    pub(crate) name: TextField,
+    pub(crate) numbers: Toggle,
+    pub(crate) reset: Button,
+    pub(crate) apply: Button,
+    pub(crate) finish: Button,
+    pub(crate) records_viewport: ScrollViewport,
+    pub(crate) scrollbar: Scrollbar,
 }
 
 pub(crate) struct Gallery {
+    _scope: Scope,
+    pub(crate) signals: Signals,
     pub(crate) controls: Controls,
     labels: view::Labels,
     pub(crate) nodes: view::Nodes,
-    intents: Intents,
     pub(crate) records: VirtualList,
-    pub(crate) numbered: bool,
+    last_numbered: bool,
     range: std::ops::Range<usize>,
-    pub(crate) validation: Option<&'static str>,
-    pub(crate) pending_name: Option<String>,
     last_viewport: Size,
     #[cfg(all(target_os = "macos", feature = "native-smoke"))]
     pub(crate) native_observer: Option<native_probe::Observer>,
@@ -147,164 +161,108 @@ impl Gallery {
             tree.set_text_system(Rc::new(RefCell::new(system)));
         }
         tree.set_theme(Theme::from_toml(include_str!("theme.toml")).map_err(app_error)?)?;
+        let initial_name = "Studio!";
+        let initial_appearance = usize::from(tree.linear_palette() == LinearPalette::dark());
+        let scope = Scope::new().map_err(app_error)?;
+        let signals = scope
+            .owner()
+            .run(|| {
+                let appearance = signal(initial_appearance)?;
+                let name = signal(initial_name.to_owned())?;
+                let error = signal(validate_name(initial_name))?;
+                let numbered = signal(true)?;
+                let loading = signal(false)?;
+                let finish_enabled = signal(false)?;
+                let pending_name = signal(None)?;
+                let status = signal("No name applied.".to_owned())?;
+                let range_text = signal(String::new())?;
+                effect(move || {
+                    let current = name.get()?;
+                    error.set_if_changed(validate_name(&current))?;
+                    Ok(())
+                })?;
+                Ok(Signals {
+                    appearance,
+                    name,
+                    error,
+                    numbered,
+                    loading,
+                    finish_enabled,
+                    pending_name,
+                    status,
+                    range_text,
+                })
+            })
+            .map_err(app_error)?;
+
         let controls = Controls {
             appearance: Segmented::default(),
-            name: TextField::new("Studio!"),
+            name: TextField::new(initial_name),
             numbers: Toggle::default(),
             reset: Button::default(),
             apply: Button::default(),
             finish: Button::default(),
+            records_viewport: ScrollViewport::default(),
             scrollbar: Scrollbar::default(),
         };
         let labels = view::Labels::new(deterministic);
-        let intents = Intents::default();
-        let nodes = view::mount(tree, &controls, &labels, &intents)?;
+        let nodes = view::mount(tree, &controls, &labels, signals)?;
         let mut records = VirtualList::new(ROW_HEIGHT, 2).map_err(app_error)?;
         records.set_rows(1..=COUNT as u64).map_err(app_error)?;
         let mut gallery = Self {
+            _scope: scope,
+            signals,
             controls,
             labels,
             nodes,
-            intents,
             records,
-            numbered: true,
+            last_numbered: true,
             range: 0..0,
-            validation: None,
-            pending_name: None,
             last_viewport: view::SIZE,
             #[cfg(all(target_os = "macos", feature = "native-smoke"))]
             native_observer: None,
         };
-        gallery.validate(tree, Duration::ZERO)?;
-        gallery
-            .controls
-            .finish
-            .set_enabled(tree, false)
-            .map_err(ui_error)?;
         gallery.sync_layout(tree, view::SIZE, false)?;
         Ok(gallery)
     }
 
+    pub(crate) fn is_invalid(&self) -> bool {
+        untrack(|| self.signals.error.get())
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub(crate) fn pending_name(&self) -> Option<String> {
+        untrack(|| self.signals.pending_name.get()).ok().flatten()
+    }
+
+    pub(crate) fn numbered(&self) -> bool {
+        untrack(|| self.signals.numbered.get()).unwrap_or(true)
+    }
+
     fn sync_appearance(&mut self, tree: &mut UiTree) -> AppResult {
         let index = usize::from(tree.linear_palette() == LinearPalette::dark());
-        self.controls
+        self.signals
             .appearance
-            .set_selected(tree, index)
+            .set_if_changed(index)
+            .map_err(app_error)?;
+        tree.flush_updates(self.last_viewport, |_, _, _| {})
             .map_err(ui_error)?;
-        Ok(())
-    }
-
-    fn validate(&mut self, tree: &mut UiTree, _now: Duration) -> AppResult {
-        let control = &self.controls.name;
-        let model = control.editor();
-        let editor = model.borrow();
-        let name = editor.source().trim();
-        let error = if name.is_empty() {
-            Some("Enter a workspace name.")
-        } else if name.chars().count() > 32 {
-            Some("Use 32 characters or fewer.")
-        } else if !name
-            .chars()
-            .all(|character| character.is_alphanumeric() || character == ' ' || character == '-')
-        {
-            Some("Use letters, numbers, spaces or hyphens.")
-        } else {
-            None
-        };
-        drop(editor);
-        if error != self.validation {
-            control.set_error(tree, error).map_err(ui_error)?;
-            self.validation = error;
-        }
-        control.sync_value(tree).map_err(ui_error)?;
-        Ok(())
-    }
-
-    fn perform(&mut self, tree: &mut UiTree, now: Duration, intent: Intent) -> AppResult {
-        match intent {
-            Intent::Appearance(index) => {
-                let mode = if index == 0 {
-                    AppearanceMode::Light
-                } else {
-                    AppearanceMode::Dark
-                };
-                tree.set_appearance_mode(mode)?;
-                self.sync_appearance(tree)?;
-            }
-            Intent::Numbers(checked) => {
-                self.controls
-                    .numbers
-                    .set_checked(tree, ToggleKind::Checkbox, checked)?;
-                self.numbered = checked;
-                self.records.clear(tree).map_err(app_error)?;
-            }
-            Intent::Scroll(y) => {
-                tree.set_scroll_offset(self.nodes.viewport, Point::new(0., y))?;
-            }
-            Intent::Apply if self.validation.is_none() && self.pending_name.is_none() => {
-                let name = self
-                    .controls
-                    .name
-                    .editor()
-                    .borrow()
-                    .source()
-                    .trim()
-                    .to_owned();
-                self.pending_name = Some(name);
-                self.controls.apply.set_loading(tree, true)?;
-                self.controls.finish.set_enabled(tree, true)?;
-                tree.set_text(
-                    self.nodes.status,
-                    "Applying name… Select Finish to complete.",
-                )?;
-            }
-            Intent::Finish => {
-                if let Some(name) = self.pending_name.take() {
-                    self.end_apply(tree)?;
-                    tree.set_text(self.nodes.status, format!("Applied “{name}”."))?;
-                }
-            }
-            Intent::Reset => {
-                let model = self.controls.name.editor();
-                let mut editor = model.borrow_mut();
-                let end = editor.source().len();
-                editor
-                    .replace(0..end, DEFAULT_NAME, now)
-                    .map_err(app_error)?;
-                drop(editor);
-                if let Some(field) = self.controls.name.node() {
-                    tree.refresh_editor(field)?;
-                }
-                self.validate(tree, now)?;
-                self.pending_name = None;
-                self.end_apply(tree)?;
-                tree.set_text(self.nodes.status, "Name reset. Ready to apply.")?;
-            }
-            Intent::Apply => {
-                if self.validation.is_some()
-                    && let Some(name) = self.controls.name.node()
-                {
-                    tree.focus(name)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn end_apply(&mut self, tree: &mut UiTree) -> AppResult {
-        self.controls.apply.set_loading(tree, false)?;
-        self.controls.finish.set_enabled(tree, false)?;
         Ok(())
     }
 
     fn sync_layout(&mut self, tree: &mut UiTree, viewport: Size, resized: bool) -> AppResult {
         let node = self.nodes.viewport;
-        // Row wrappers copy the measured viewport width. That measurement moves by a
-        // fraction of a point after the wrappers, range label, or thumb are written,
-        // so repeat until a pass places nothing new.
+        let numbered = self.numbered();
+        if numbered != self.last_numbered {
+            self.last_numbered = numbered;
+            self.records.clear(tree).map_err(app_error)?;
+        }
+        // Row wrappers copy the measured viewport width. Repeat until virtual rows
+        // and the range caption settle; ScrollViewport and Scrollbar synchronize automatically.
         for pass in 0..4 {
             tree.layout(viewport)?;
-            self.nodes.sync_page_extent(tree, viewport)?;
             if pass == 0
                 && resized
                 && let Some(focused) = tree.focused_node()
@@ -312,12 +270,11 @@ impl Gallery {
                 tree.reveal_node(focused)?;
             }
             let visible = tree.bounds(node)?.size();
-            tree.set_scroll_content_extent(
+            let extent_changed = tree.set_scroll_content_extent(
                 node,
                 Size::new(visible.width(), self.records.total_height()),
             )?;
             let offset = tree.scroll_offset(node)?.y();
-            let numbered = self.numbered;
             let stats = self
                 .records
                 .reconcile(tree, node, offset, visible, |row| {
@@ -327,31 +284,24 @@ impl Gallery {
             let range = self.records.visible_rows(offset, visible.height());
             let range_changed = range != self.range;
             if range_changed {
-                tree.set_text(
-                    self.nodes.range,
-                    format!("{}–{} of {COUNT}", range.start + 1, range.end),
-                )?;
+                self.signals
+                    .range_text
+                    .set_if_changed(format!("{}–{} of {COUNT}", range.start + 1, range.end))
+                    .map_err(app_error)?;
+                tree.flush_updates(viewport, |_, _, _| {})
+                    .map_err(ui_error)?;
                 self.range = range;
             }
-            let maximum = tree.scroll_max_offset(node)?.y();
-            let thumb_changed = self.controls.scrollbar.update(
-                tree,
-                ScrollbarAxis::Vertical,
-                ScrollbarMetrics {
-                    viewport: visible.height(),
-                    maximum,
-                    offset,
-                },
-            )?;
             if stats.constructed == 0
                 && stats.disposed == 0
                 && stats.repositioned == 0
                 && !range_changed
-                && !thumb_changed
+                && !extent_changed
             {
                 break;
             }
         }
+        tree.layout(viewport)?;
         Ok(())
     }
 }
@@ -376,10 +326,6 @@ impl WindowHost for Gallery {
         if resized {
             self.nodes.resize(tree, self.last_viewport, turn.viewport)?;
             self.last_viewport = turn.viewport;
-        }
-        self.validate(tree, turn.now)?;
-        while let Some(intent) = self.intents.next() {
-            self.perform(tree, turn.now, intent)?;
         }
         self.sync_layout(tree, turn.viewport, resized)?;
         #[cfg(all(target_os = "macos", feature = "native-smoke"))]

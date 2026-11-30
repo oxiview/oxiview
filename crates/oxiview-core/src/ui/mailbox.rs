@@ -2,6 +2,7 @@ use super::{
     Identities, Keymap, NodeId, Reservation, UiError, UiTree,
     commands::{Command, Mutation, UiCommands},
 };
+use oxiview_base::Point;
 use oxiview_reactive::Owner;
 use oxiview_scene::Primitive;
 use oxiview_style::Style;
@@ -97,6 +98,25 @@ impl UiCommandSender {
     pub fn set_disabled(&self, node: NodeId, disabled: bool) -> Result<(), UiError> {
         self.post(Command::Disabled(node, disabled))
     }
+    /// Queues hiding or showing a subtree without removing its nodes.
+    pub fn set_visible(&self, node: NodeId, visible: bool) -> Result<(), UiError> {
+        self.post(Command::Visible(node, visible))
+    }
+    /// Queues a clamped viewport offset and interrupts the current scroll gesture.
+    pub fn set_scroll_offset(&self, node: NodeId, offset: Point) -> Result<(), UiError> {
+        self.post(Command::ScrollOffset(node, offset))
+    }
+    /// Queues an arbitrary retained-tree update executed within `node`'s reactive scope.
+    pub fn update(
+        &self,
+        node: NodeId,
+        callback: impl FnOnce(&mut UiTree) -> Result<(), UiError> + 'static,
+    ) -> Result<(), UiError> {
+        self.mutate(
+            node,
+            Box::new(move |tree, _, _| tree.run_node_update(node, callback)),
+        )
+    }
     /// Queues an application or binding request for logical focus.
     pub fn focus(&self, node: NodeId) -> Result<(), UiError> {
         self.post(Command::Focus(node))
@@ -184,5 +204,10 @@ impl UiTree {
     /// Returns a sender whose work is applied at the next dispatch or flush boundary.
     pub fn command_sender(&self) -> UiCommandSender {
         self.commands.mailbox.clone()
+    }
+
+    /// Returns a sender scoped to `id`'s lifetime so commands cancel cleanly if `id` is disposed.
+    pub fn scoped_command_sender(&self, id: NodeId) -> Result<UiCommandSender, UiError> {
+        Ok(self.commands.mailbox.scoped(self.lifetime_owner(id)?))
     }
 }

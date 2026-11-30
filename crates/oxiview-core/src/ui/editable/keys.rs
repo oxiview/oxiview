@@ -320,6 +320,7 @@ impl UiTree {
             editor.note_edit(false)?;
             self.dirty_editor(id);
         }
+        self.sync_editor_committed(id)?;
         Ok(())
     }
 }

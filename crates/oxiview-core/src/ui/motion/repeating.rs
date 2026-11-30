@@ -1,4 +1,5 @@
 use super::{Duration, NodeId, UiError, UiTree};
+use crate::ui::{UiCommandSender, UiCommands, commands::Command};
 use oxiview_base::{Affine, Point};
 use std::f64::consts::TAU;
 
@@ -151,5 +152,49 @@ impl UiTree {
     pub(in crate::ui) fn forget_repeating_rotations(&mut self) {
         self.visual.style_motion.repeating.clear();
         self.publish_style_demand();
+    }
+}
+
+impl UiCommands {
+    /// Queues registration of a repeating presentation rotation around `center`.
+    pub fn set_repeating_rotation(&mut self, id: NodeId, center: Point, period: Duration) {
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.set_repeating_rotation(id, center, period).map(|_| ())),
+        ));
+    }
+
+    /// Queues clearing of a repeating presentation rotation.
+    pub fn clear_repeating_rotation(&mut self, id: NodeId) {
+        self.push(Command::Mutation(
+            id,
+            Box::new(move |tree, _, _| tree.clear_repeating_rotation(id).map(|_| ())),
+        ));
+    }
+}
+
+impl UiCommandSender {
+    /// Queues registration of a repeating presentation rotation around `center`.
+    pub fn set_repeating_rotation(
+        &self,
+        node: NodeId,
+        center: Point,
+        period: Duration,
+    ) -> Result<(), UiError> {
+        self.mutate(
+            node,
+            Box::new(move |tree, _, _| {
+                tree.set_repeating_rotation(node, center, period)
+                    .map(|_| ())
+            }),
+        )
+    }
+
+    /// Queues clearing of a repeating presentation rotation.
+    pub fn clear_repeating_rotation(&self, node: NodeId) -> Result<(), UiError> {
+        self.mutate(
+            node,
+            Box::new(move |tree, _, _| tree.clear_repeating_rotation(node).map(|_| ())),
+        )
     }
 }

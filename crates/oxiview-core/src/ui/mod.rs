@@ -29,6 +29,7 @@ mod overlay;
 mod paint;
 mod pointer;
 mod scroll;
+mod semantics;
 mod sparse;
 mod spatial;
 mod text;
@@ -50,6 +51,8 @@ pub use overlay::{
     OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
 };
 pub use pointer::{PointerEventKind, UiPointerEvent};
+pub use scroll::{ScrollAxes, ScrollState};
+pub use semantics::{CheckedState, NodeSemantics, NumericSemantics, SemanticRole};
 pub use text::{rich_text, text};
 pub use theme::PreferenceSignals;
 pub use view::{View, component, for_each, keyed_for, node, show};
@@ -187,19 +190,6 @@ pub enum UiError {
     RevisionExhausted,
 }
 
-/// Optional retained semantics with Action names contributed by registrations.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NodeSemantics {
-    /// Application-defined semantic role.
-    pub role: String,
-    /// Human-readable label.
-    pub label: String,
-    /// Current semantic value.
-    pub value: String,
-    /// Identifiers of supported actions.
-    pub actions: Vec<String>,
-}
-
 /// Intrinsic leaf measurement using only owned layout-port values.
 pub trait NodeMeasure {
     /// Returns intrinsic content dimensions under the supplied constraints.
@@ -315,6 +305,8 @@ impl UiTree {
                 layout_dirty: true,
                 layout_changes: HashMap::new(),
                 viewports: sparse::SparseColumn::new(),
+                scroll_signals: RefCell::new(sparse::SparseColumn::new()),
+                scroll_listeners: sparse::SparseColumn::new(),
                 scroll_input: scroll::ScrollInput::default(),
                 overlays: overlay::OverlayState::default(),
             },
@@ -488,25 +480,6 @@ impl UiTree {
             }
         }
         Ok(())
-    }
-    /// Stores optional owned semantics without requesting a visual frame.
-    pub fn set_semantics(
-        &mut self,
-        id: NodeId,
-        semantics: Option<NodeSemantics>,
-    ) -> Result<(), UiError> {
-        self.node(id)?;
-        if let Some(semantics) = semantics {
-            self.arena.semantics.insert(id.slot, semantics);
-        } else {
-            self.arena.semantics.remove(id.slot);
-        }
-        self.sync_action_semantics(id)
-    }
-    /// Reads retained semantic data and the node's supported Action names.
-    pub fn semantics(&self, id: NodeId) -> Result<Option<&NodeSemantics>, UiError> {
-        self.node(id)?;
-        Ok(self.arena.semantics.get(id.slot))
     }
     /// Stores a typed value on a live node, replacing any previous value of that type.
     ///
@@ -697,6 +670,8 @@ mod layout_tests;
 mod overlay_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod semantics_and_scroll_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -16,7 +16,9 @@ use crate::{
     app::{Intent, Intents, Mode},
     model::Severity,
 };
-use oxiview_core::{FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextStyle, View, node};
+use oxiview_core::{
+    FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole, TextStyle, View, node,
+};
 use oxiview_platform::PointerButton;
 use oxiview_style::{
     Alignment, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length, Overflow,
@@ -309,11 +311,7 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
         "log-records",
     )
     .focusable(FocusPolicy::Tab)
-    .semantics(NodeSemantics {
-        role: "list".into(),
-        label: "Log records".into(),
-        ..Default::default()
-    })
+    .semantics(NodeSemantics::new(SemanticRole::List, "Log records"))
     .on_pointer(move |event, _, commands| {
         if pointer_interaction(event.kind, event.button, event.buttons) {
             match event.kind {
@@ -495,11 +493,10 @@ fn detail(ui: &Ui) -> View {
                     },
                     ELEVATED,
                 )
-                .semantics(NodeSemantics {
-                    role: "document".into(),
-                    label: "Selected log record".into(),
-                    ..Default::default()
-                })
+                .semantics(NodeSemantics::new(
+                    SemanticRole::Document,
+                    "Selected log record",
+                ))
                 .child(ui.detail_body.mount(body)),
             ),
         )

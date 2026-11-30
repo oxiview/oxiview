@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::{FileReply, FileRequest};
+use oxiview_core::SemanticRole;
 use oxiview_platform::{
     KeyCode, KeyModifiers, PointerButton, ShortcutPlatform, TextCommitKind, TextInputSnapshot,
     WindowWake,
@@ -978,23 +979,27 @@ fn switching_system_appearance_keeps_find_focus_and_marked_text() -> Result {
     window.shortcut(KeyCode::KeyF, false)?;
     let query = window.app.ui.query.node().ok_or("Find did not mount")?;
     assert_eq!(
-        window
-            .app
-            .tree
-            .semantics(query)?
-            .map(|node| node.label.as_str()),
-        Some("Find in Markdown source")
+        window.app.tree.semantics(query)?.map(|node| (
+            &node.role,
+            node.label.as_str(),
+            node.invalid
+        )),
+        Some((&SemanticRole::TextBox, "Find in Markdown source", false))
     );
     window.stroke(KeyCode::Enter, KeyModifiers::default())?;
     let status = window.app.ui.slots.status.get()?;
     let explanation = window.app.ui.slots.find_error.get()?;
     assert_eq!(
+        window.app.tree.semantics(query)?.map(|node| node.invalid),
+        Some(true)
+    );
+    assert_eq!(
         window
             .app
             .tree
             .semantics(explanation)?
-            .map(|node| node.label.as_str()),
-        Some("Enter text to find.")
+            .map(|node| (&node.role, node.label.as_str())),
+        Some((&SemanticRole::Alert, "Enter text to find."))
     );
     assert!(window.app.tree.bounds(explanation)?.size().width() > 0.);
     assert_eq!(window.app.tree.text_source(status)?, "");
@@ -1069,8 +1074,8 @@ fn switching_system_appearance_keeps_find_focus_and_marked_text() -> Result {
             .app
             .tree
             .semantics(query)?
-            .map(|node| node.value.as_str()),
-        Some("text")
+            .map(|node| (node.value.as_str(), node.invalid)),
+        Some(("text", false))
     );
     assert_ne!(
         window.app.tree.style(query)?.border_color,

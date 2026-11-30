@@ -4,9 +4,10 @@ use super::{
 };
 use oxiview_base::{Color, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions};
+#[cfg(test)]
+use oxiview_platform::TextInputSession;
 use oxiview_platform::{
-    PointerButton, TextCommitKind, TextInputEdit, TextInputEvent, TextInputGeometry,
-    TextInputSession, TextInputSnapshot,
+    PointerButton, TextCommitKind, TextInputEdit, TextInputEvent, TextInputSnapshot,
 };
 use oxiview_style::linear::LinearPalette;
 use oxiview_text::{
@@ -15,7 +16,6 @@ use oxiview_text::{
 };
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
-    ops::Range,
     rc::Rc,
     sync::atomic::AtomicU64,
     time::Duration,
@@ -23,9 +23,12 @@ use std::{
 
 mod keys;
 mod painting;
+mod state;
 #[cfg(test)]
 mod tests;
 pub(super) use painting::EditorDraws;
+use state::EditorCommitHandler;
+pub use state::EditorWindowState;
 
 static NEXT_EDITOR_SESSION: AtomicU64 = AtomicU64::new(1);
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
@@ -72,94 +75,6 @@ impl Editable {
             .model
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)
-    }
-}
-
-/// Retained editor geometry and native text state in logical window coordinates.
-#[derive(Clone)]
-pub struct EditorWindowState {
-    /// Focused editor node.
-    pub node: NodeId,
-    /// Focus lifetime.
-    pub session: u64,
-    /// Revision of the editor's current presentation.
-    pub revision: u64,
-    /// Base revision for input-method callbacks.
-    pub input_revision: u64,
-    /// Highest native event sequence already accepted.
-    pub acknowledged: u64,
-    /// The displayed text, including active preedit.
-    pub text: String,
-    /// Selection and active caret in displayed UTF-8 bytes.
-    pub selection: Selection,
-    /// Marked range in displayed UTF-8 bytes.
-    pub marked: Option<Range<usize>>,
-    /// Active insertion rectangle.
-    pub caret: Rect,
-    /// Visible content box in the window.
-    pub viewport: Rect,
-    layout: EditLayout,
-    origin: Point,
-}
-
-impl EditorWindowState {
-    /// Returns the actual range and geometry of the first connected visual segment.
-    pub fn first_rect(&self, range: Range<usize>) -> Option<(Range<usize>, Rect)> {
-        if range.is_empty() && range.start == self.selection.active.offset {
-            return Some((range, self.caret));
-        }
-        self.layout
-            .first_rect(range)
-            .map(|(range, rect)| (range, translate_rect(rect, self.origin)))
-    }
-
-    /// Finds the UTF-8 insertion offset nearest the supplied window point.
-    pub fn character_index_at_point(&self, point: Point) -> usize {
-        self.layout.hit_test(relative(point, self.origin)).offset
-    }
-
-    fn into_platform(self) -> TextInputSnapshot {
-        let [x0, y0, x1, y1] = self.viewport.edges();
-        let visible_y = y0 - self.origin.y()..y1 - self.origin.y();
-        let mut geometry = Vec::new();
-        let mut last = None;
-        let active = self.selection.active.offset;
-        let mut active_included = false;
-        for (range, rect) in self.layout.visible_range_rects(visible_y) {
-            let rect = translate_rect(rect, self.origin);
-            let [left, _, right, _] = rect.edges();
-            if x0 >= right || left >= x1 {
-                continue;
-            }
-            if last != Some(range.start) {
-                active_included |= range.start == active;
-                if let Some((range, rect)) = self.first_rect(range.start..range.start) {
-                    geometry.push(TextInputGeometry { range, rect });
-                }
-                last = Some(range.start);
-            }
-            geometry.push(TextInputGeometry { range, rect });
-        }
-        if !active_included && nonempty(intersect(self.viewport, self.caret)) {
-            let index = geometry.partition_point(|fragment| fragment.range.start < active);
-            geometry.insert(
-                index,
-                TextInputGeometry {
-                    range: active..active,
-                    rect: self.caret,
-                },
-            );
-        }
-        TextInputSnapshot {
-            session: TextInputSession(self.session),
-            revision: self.input_revision,
-            acknowledged: self.acknowledged,
-            text: self.text,
-            selection: self.selection.range(),
-            marked: self.marked,
-            caret: self.caret,
-            geometry,
-        }
     }
 }
 
@@ -230,6 +145,9 @@ pub(super) struct EditorNode {
     reveal: Cell<bool>,
     blink: Cell<Blink>,
     last_edit: Cell<u64>,
+    committed_revision: Cell<u64>,
+    staged_external: RefCell<Option<String>>,
+    commit_handler: Option<Rc<RefCell<Box<EditorCommitHandler>>>>,
     desired_x: Cell<Option<f64>>,
     drag_anchor: Cell<Option<Caret>>,
 }
@@ -302,9 +220,14 @@ pub fn editable_text(control: Editable, style: TextStyle) -> View {
         {
             return Err(UiError::View("editable control is already mounted".into()));
         }
-        let (mode, revision) = {
+        let (mode, revision, committed_revision, initial_source) = {
             let model = control.model()?;
-            (model.mode(), model.presentation().revision)
+            (
+                model.mode(),
+                model.presentation().revision,
+                model.committed_revision(),
+                model.source().to_owned(),
+            )
         };
         keys::install(tree, id, mode)?;
         control.0.node.set(Some(id));
@@ -327,10 +250,22 @@ pub fn editable_text(control: Editable, style: TextStyle) -> View {
                 reveal: Cell::new(true),
                 blink: Cell::default(),
                 last_edit: Cell::new(revision),
+                committed_revision: Cell::new(committed_revision),
+                staged_external: RefCell::new(None),
+                commit_handler: None,
                 desired_x: Cell::new(None),
                 drag_anchor: Cell::new(None),
             },
         );
+        if let Some(sem) = tree.arena.semantics.get_mut(id.slot)
+            && matches!(
+                sem.role,
+                super::SemanticRole::TextBox | super::SemanticRole::SearchBox
+            )
+            && sem.value.is_empty()
+        {
+            sem.value = initial_source;
+        }
         tree.install_editor_style(id)
     }));
     view
@@ -383,11 +318,12 @@ impl UiCommands {
 impl UiTree {
     /// Schedules repaint and caret reveal after an application edits the shared model.
     pub fn refresh_editor(&mut self, id: NodeId) -> Result<bool, UiError> {
-        if !self.editor(id)?.note_edit(true)? {
-            return Ok(false);
+        let edited = self.editor(id)?.note_edit(true)?;
+        if edited {
+            self.dirty_editor(id);
         }
-        self.dirty_editor(id);
-        Ok(true)
+        let synced = self.sync_editor_committed(id)?;
+        Ok(edited || synced)
     }
 
     /// Scrolls the viewport by logical horizontal and vertical distances.
@@ -539,17 +475,27 @@ impl UiTree {
         desired: Option<f64>,
     ) -> Result<bool, EditorInputError> {
         let id = self.active_editor_id().ok_or(EditError::StaleInput)?;
-        let editor = self.editor(id)?;
-        let changed = editor
-            .control
-            .model_mut()?
-            .apply_native(session, revision, sequence, edit, now)?;
-        editor.desired_x.set(desired);
+        let changed = {
+            let editor = self.editor(id)?;
+            let changed = editor
+                .control
+                .model_mut()?
+                .apply_native(session, revision, sequence, edit, now)?;
+            editor.desired_x.set(desired);
+            if changed {
+                editor.note_edit(false)?;
+            }
+            changed
+        };
         if changed {
-            editor.note_edit(false)?;
             self.dirty_editor(id);
         }
-        Ok(changed)
+        let synced = self.sync_editor_committed(id)?;
+        if !self.commands.queue.is_empty() || self.visual.theme.has_pending_styles() {
+            self.finish_input(&mut |_, _, _| {}, &mut super::commands::Work::default())?;
+            self.publish_pointer_cursor();
+        }
+        Ok(changed || synced)
     }
 
     /// Advances the focused caret and returns its next absolute update deadline.
@@ -594,6 +540,10 @@ impl UiTree {
     pub fn set_editor_window_active(&mut self, active: bool) -> Result<bool, UiError> {
         let had_editor = self.active_editor_id().is_some();
         self.update_window_input(Some(active), None)?;
+        if !self.commands.queue.is_empty() || self.visual.theme.has_pending_styles() {
+            self.finish_input(&mut |_, _, _| {}, &mut super::commands::Work::default())?;
+            self.publish_pointer_cursor();
+        }
         Ok(had_editor != self.active_editor_id().is_some())
     }
 
@@ -660,15 +610,20 @@ impl UiTree {
         }
         for (target, focused) in [(old, false), (new, true)] {
             let Some(id) = target else { continue };
-            let Some(editor) = self.interaction.editors.get(id.slot) else {
-                continue;
+            let is_editor = if let Some(editor) = self.interaction.editors.get(id.slot) {
+                editor.note_edit(true)?;
+                editor.blink.set(Blink::default());
+                editor.desired_x.set(None);
+                editor.drag_anchor.set(None);
+                editor.reveal.set(focused);
+                true
+            } else {
+                false
             };
-            editor.note_edit(true)?;
-            editor.blink.set(Blink::default());
-            editor.desired_x.set(None);
-            editor.drag_anchor.set(None);
-            editor.reveal.set(focused);
-            self.dirty_editor(id);
+            if is_editor {
+                self.dirty_editor(id);
+                self.sync_editor_committed(id)?;
+            }
         }
         Ok(())
     }
@@ -864,19 +819,17 @@ impl EditorNode {
 
 fn clamp_scroll(scroll: Point, bounds: Rect, viewport: Size) -> Point {
     let [left, top, right, bottom] = bounds.edges();
-    Point::new(
-        scroll
-            .x()
-            .clamp(left.min(0.0), (right - viewport.width()).max(0.0)),
-        scroll
-            .y()
-            .clamp(top.min(0.0), (bottom - viewport.height()).max(0.0)),
-    )
+    let lo_x = left.min(0.0);
+    let hi_x = (right - viewport.width()).max(0.0).max(lo_x);
+    let lo_y = top.min(0.0);
+    let hi_y = (bottom - viewport.height()).max(0.0).max(lo_y);
+    Point::new(scroll.x().clamp(lo_x, hi_x), scroll.y().clamp(lo_y, hi_y))
 }
 
 fn reveal_caret(scroll: Point, viewport: Size, rect: Rect) -> Point {
     fn reveal_axis(scroll: f64, size: f64, low: f64, high: f64) -> f64 {
-        let margin = ((size - (high - low)) / 2.0).clamp(0.0, 4.0);
+        let hi = 4.0_f64.max(0.0);
+        let margin = ((size - (high - low)) / 2.0).clamp(0.0, hi);
         if low - margin < scroll || high - low > size {
             low - margin
         } else if high + margin > scroll + size {

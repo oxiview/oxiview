@@ -5,6 +5,8 @@
 #[cfg(feature = "button")]
 mod button;
 #[cfg(feature = "scrollbar")]
+mod scroll_area;
+#[cfg(feature = "scrollbar")]
 mod scrollbar;
 #[cfg(feature = "segmented")]
 mod segmented;
@@ -17,6 +19,8 @@ mod toggle;
 #[cfg(feature = "button")]
 pub use button::Button;
 #[cfg(feature = "scrollbar")]
+pub use scroll_area::{ScrollArea, ScrollViewport};
+#[cfg(feature = "scrollbar")]
 pub use scrollbar::{Scrollbar, ScrollbarAxis, ScrollbarMetrics};
 #[cfg(feature = "segmented")]
 pub use segmented::Segmented;
@@ -26,7 +30,7 @@ pub use theme::{CONTROL_THEME, install_theme};
 #[cfg(feature = "toggle")]
 pub use toggle::{Toggle, ToggleKind};
 
-use oxiview_core::{NodeId, NodeSemantics, UiError, UiTree, View};
+use oxiview_core::{NodeId, NodeSemantics, UiError, UiTree};
 use oxiview_style::Length;
 #[cfg(any(
     feature = "button",
@@ -34,8 +38,10 @@ use oxiview_style::Length;
     feature = "scrollbar",
     feature = "toggle"
 ))]
-use std::cell::Cell;
-use std::rc::Rc;
+use {
+    oxiview_core::View,
+    std::{cell::Cell, rc::Rc},
+};
 
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
 use oxiview_core::{Action, FocusPolicy, node};
@@ -88,7 +94,7 @@ fn typography(style: TextStyle, role: TypeRole) -> TextStyle {
     feature = "text-field",
     feature = "toggle"
 ))]
-fn label(value: &str, style: TextStyle, role: TypeRole, widget: &str) -> View {
+fn label(value: &str, style: TextStyle, role: TypeRole, widget: &str) -> oxiview_core::View {
     text(value, typography(style, role))
         .theme_type(widget)
         .style_patch(StylePatch {
@@ -114,8 +120,13 @@ struct Handle(Rc<Cell<Option<NodeId>>>);
 ))]
 impl Handle {
     fn mount(&self, view: View) -> View {
-        let handle = self.clone();
-        view.on_mount(move |id| handle.0.set(Some(id)))
+        let setup = self.clone();
+        let mounted = self.clone();
+        view.on_setup(move |_, id| {
+            setup.0.set(Some(id));
+            Ok(())
+        })
+        .on_mount(move |id| mounted.0.set(Some(id)))
     }
 
     fn node(&self) -> Option<NodeId> {
@@ -123,29 +134,39 @@ impl Handle {
     }
 }
 
-fn semantic(role: &str, name: &str, value: &str) -> NodeSemantics {
-    NodeSemantics {
-        role: role.into(),
-        label: name.into(),
-        value: value.into(),
-        ..Default::default()
-    }
-}
-
-fn value(tree: &mut UiTree, id: NodeId, value: &str) -> Result<(), UiError> {
-    if let Some(old) = tree.semantics(id)?
-        && old.value != value
-    {
-        let mut semantics = old.clone();
-        semantics.value = value.into();
-        tree.set_semantics(id, Some(semantics))?;
+fn update_semantics(
+    tree: &mut UiTree,
+    id: NodeId,
+    mutate: impl FnOnce(&mut NodeSemantics),
+) -> Result<(), UiError> {
+    if let Some(old) = tree.semantics(id)? {
+        let mut next = old.clone();
+        mutate(&mut next);
+        if &next != old {
+            tree.set_semantics(id, Some(next))?;
+        }
     }
     Ok(())
 }
 
-#[cfg(any(feature = "segmented", feature = "toggle"))]
-fn toggle_value(checked: bool) -> &'static str {
-    if checked { "true" } else { "false" }
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "text-field",
+    feature = "toggle"
+))]
+fn ui_reactive_error(error: oxiview_reactive::ReactiveError) -> UiError {
+    UiError::Reactive(error.to_string())
+}
+
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "text-field",
+    feature = "toggle"
+))]
+fn reactive_ui_error(error: UiError) -> oxiview_reactive::ReactiveError {
+    oxiview_reactive::ReactiveError::User(error.to_string())
 }
 
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]

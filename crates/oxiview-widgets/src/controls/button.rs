@@ -1,7 +1,12 @@
 use super::theme::ensure_theme;
-use super::{Handle, activating, face, label, px, semantic, value};
+use super::{
+    Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,
+};
 use oxiview_base::{Affine, Point};
-use oxiview_core::{FocusPolicy, NodeId, TextStyle, UiError, UiTree, View, node};
+use oxiview_core::{
+    FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, UiError, UiTree, View, node,
+};
+use oxiview_reactive::{Signal, effect};
 use oxiview_style::{
     Edges, LayoutPatch, Length, Position, StylePatch,
     linear::{LinearMetrics, TypeRole},
@@ -99,6 +104,38 @@ impl Button {
         self.view_of_kind(Kind::Primary, name, typography, callback)
     }
 
+    /// Binds availability to a reactive signal within the mounted node's scope.
+    pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
+        let button = self.clone();
+        view.on_binding(move |id, sender| {
+            effect(move || {
+                let is_enabled = enabled.get()?;
+                let button = button.clone();
+                sender
+                    .update(id, move |tree| button.set_enabled(tree, is_enabled))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
+    /// Binds loading state to a reactive signal within the mounted node's scope.
+    pub fn bind_loading(&self, view: View, loading: Signal<bool>) -> View {
+        let button = self.clone();
+        view.on_binding(move |id, sender| {
+            effect(move || {
+                let is_loading = loading.get()?;
+                let button = button.clone();
+                sender
+                    .update(id, move |tree| button.set_loading(tree, is_loading))
+                    .map_err(reactive_ui_error)
+            })
+            .map(|_| ())
+            .map_err(ui_reactive_error)
+        })
+    }
+
     fn view_of_kind(
         &self,
         kind: Kind,
@@ -120,16 +157,17 @@ impl Button {
                     name,
                     callback,
                 )
-                .semantics(semantic("button", name, ""))
+                .semantics(NodeSemantics::new(SemanticRole::Button, name))
                 .child(
                     self.label
                         .mount(label(name, typography, TypeRole::LabelLg, kind.label())),
                 )
-                .on_mount(move |_| {
+                .on_setup(move |_, _| {
                     state.set(State {
                         kind,
                         ..State::default()
                     });
+                    Ok(())
                 }),
             ),
         )
@@ -176,7 +214,7 @@ impl Button {
             tree.set_disabled(id, !state.enabled)?;
             tree.set_theme_type(id, state.kind.face())?;
         }
-        value(tree, id, if loading { "loading" } else { "" })?;
+        update_semantics(tree, id, |sem| sem.busy = loading)?;
         self.state.set(state);
         Ok(())
     }

@@ -3,8 +3,8 @@
 
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{
-    Action as UiAction, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, TextAlign,
-    UiCommands, UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
+    Action as UiAction, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole,
+    TextAlign, UiCommands, UiError, UiPointerEvent, UiTree, linear_text_style, node, text,
 };
 use oxiview_platform::{
     PhysicalSize, PointerButton, SystemPreferences, WindowAttributes, WindowEvent, WindowWaker,
@@ -781,11 +781,7 @@ impl LayoutDemo {
                         ..Default::default()
                     })
                     .focusable(FocusPolicy::Tab)
-                    .semantics(NodeSemantics {
-                        role: "button".into(),
-                        label: caption.into(),
-                        ..Default::default()
-                    })
+                    .semantics(NodeSemantics::new(SemanticRole::Button, caption))
                     .on_action(UiAction::new(id, caption), move |_, tree, commands| {
                         target.borrow_mut().activate(action, tree, commands);
                     })

@@ -4,7 +4,8 @@
 use oxiview_base::Size;
 use oxiview_core::{
     Action, ActionEvent, ActionSource, FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord,
-    Keymap, KeymapError, NodeId, NodeSemantics, UiDispatchResult, UiError, UiTree, node,
+    Keymap, KeymapError, NodeId, NodeSemantics, SemanticRole, UiDispatchResult, UiError, UiTree,
+    node,
 };
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, WindowEvent};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -408,7 +409,7 @@ fn actions_are_enumerable_and_programmatic_dispatch_respects_node_lifetime() {
             root,
             node()
                 .semantics(NodeSemantics {
-                    role: "button".into(),
+                    role: SemanticRole::Button,
                     actions: vec!["old.action".into()],
                     ..NodeSemantics::default()
                 })
@@ -435,7 +436,8 @@ fn actions_are_enumerable_and_programmatic_dispatch_respects_node_lifetime() {
         ]
     );
     let semantics = tree.semantics(id).unwrap().unwrap();
-    assert_eq!(semantics.role, "button");
+    assert_eq!(semantics.role, SemanticRole::Button);
+    assert_eq!(semantics.role.as_str(), "button");
     assert_eq!(semantics.actions, ["test.first", "test.second"]);
     assert!(tree.invoke_action(id, "test.first").unwrap());
     assert_eq!(action_names(&trace), ["test.second"]);
