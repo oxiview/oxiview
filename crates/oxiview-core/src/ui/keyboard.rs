@@ -1,3 +1,5 @@
+//! Keyboard dispatch, shortcuts, and focus navigation for the UI tree.
+
 use super::{
     ActionSource, KeyChord, Keymap, NodeId, UiError, UiTree, View,
     interaction::{ArmedActivation, ArmedInput},

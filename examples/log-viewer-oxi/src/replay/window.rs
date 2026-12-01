@@ -11,7 +11,9 @@ use oxiview_platform::{
     TextInputEdit, TextInputEvent, TextInputSnapshot, WindowAttributes, WindowEvent, WindowId,
     WindowWaker,
 };
-use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyTransition, ResizeOutcome, WaitKind};
+use oxiview_platform_headless::{
+    Driver, HeadlessPlatform, KeyTransition, ResizeOutcome, ScrollDelta, WaitKind,
+};
 use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::{
     path::PathBuf,
@@ -208,7 +210,8 @@ impl Window {
     }
 
     pub(super) fn scroll(&self, point: Point, dy: f64, phase: ScrollPhase) -> Result<()> {
-        self.driver.scroll(self.id, point, 0., dy, phase, None)?;
+        self.driver
+            .scroll(self.id, point, ScrollDelta { x: 0.0, y: dy }, phase, None)?;
         Ok(())
     }
 

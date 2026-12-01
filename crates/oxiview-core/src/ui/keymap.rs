@@ -1,3 +1,5 @@
+//! Key chords and action bindings used by keyboard dispatch.
+
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey};
 use std::collections::HashSet;
 
@@ -66,6 +68,7 @@ impl KeyChord {
 
 /// A shortcut sequence for a named Action in one focus context.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
 pub struct KeyBinding {
     /// Stable identifier of the Action to invoke.
     pub action: String,

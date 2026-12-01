@@ -45,6 +45,10 @@ fn run(options: Options) -> Result<()> {
     Err("On-screen FPS requires the native macOS backend. Use --headless to render two animation phases.".into())
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> ExitCode {
     match run(Options::parse()) {
         Ok(()) => ExitCode::SUCCESS,

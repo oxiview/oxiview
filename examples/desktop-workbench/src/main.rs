@@ -16,6 +16,10 @@ type Result<T> = std::result::Result<T, BoxError>;
 
 const USAGE: &str = "Usage: desktop-workbench [--shared] [--native-smoke] | --headless | --help";
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {

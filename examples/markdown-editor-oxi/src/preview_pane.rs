@@ -48,7 +48,7 @@ impl PreviewPane {
                 let mut compiler = Compiler::default();
                 while let Ok(mut job) = pending.recv() {
                     for next in pending.try_iter() {
-                        job = next
+                        job = next;
                     }
                     let doc =
                         compiler.compile_named(&job.source, &job.directory, job.path.as_deref());

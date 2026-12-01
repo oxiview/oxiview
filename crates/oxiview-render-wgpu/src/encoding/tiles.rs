@@ -8,14 +8,14 @@ const EDGE: u32 = 16; // Mirrored in raster.wgsl.
 #[derive(Clone, Copy)]
 pub(super) struct Bounds([f64; 4]);
 impl Bounds {
-    pub const EMPTY: Self = Self([
+    pub(super) const EMPTY: Self = Self([
         f64::INFINITY,
         f64::INFINITY,
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     ]);
 
-    pub fn shape(rect: Rect, outset: f64, transform: Affine) -> Self {
+    pub(super) fn shape(rect: Rect, outset: f64, transform: Affine) -> Self {
         let [a, b, c, d] = rect.edges();
         let (l, t, r, b) = (
             a.min(c) - outset,
@@ -55,13 +55,13 @@ impl Bounds {
         Self([l - pad, t - pad, r + pad, b + pad])
     }
 
-    pub fn union(self, other: Self) -> Self {
+    pub(super) fn union(self, other: Self) -> Self {
         let Self([l, t, r, b]) = self;
         let Self([x, y, z, w]) = other;
         Self([l.min(x), t.min(y), r.max(z), b.max(w)])
     }
 
-    pub fn intersect(self, other: Self) -> Self {
+    pub(super) fn intersect(self, other: Self) -> Self {
         let Self([l, t, r, b]) = self;
         let Self([x, y, z, w]) = other;
         Self([l.max(x), t.max(y), r.min(z), b.min(w)])

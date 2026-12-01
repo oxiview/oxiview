@@ -5,7 +5,7 @@ use oxiview_base::Size;
 use oxiview_platform::{
     KeyCode, PhysicalSize, WindowAttributes, WindowEvent, WindowId, WindowWaker,
 };
-use oxiview_platform_headless::{Driver, HeadlessPlatform, ResizeOutcome, WaitKind};
+use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyAction, ResizeOutcome, WaitKind};
 use oxiview_scene::{EncodedNode, Primitive};
 use oxiview_window::{
     Application, FrameSubmission, FrameTiming, LatencyRecord, PaintedScene, Scheduler,
@@ -166,10 +166,10 @@ impl Harness {
         Ok(())
     }
     fn press(&mut self, code: KeyCode) -> TestResult<()> {
-        self.driver.key(self.id, code, true, false, None)?;
+        self.driver.key(self.id, code, KeyAction::Press, None)?;
         self.event(|event|matches!(event,WindowEvent::Key {code:received,pressed:true,..} if *received==code))?;
         self.blocked()?;
-        self.driver.key(self.id, code, false, false, None)?;
+        self.driver.key(self.id, code, KeyAction::Release, None)?;
         self.event(|event| matches!(event, WindowEvent::Key { code: received, pressed: false, .. } if *received == code))?;
         self.blocked()
     }

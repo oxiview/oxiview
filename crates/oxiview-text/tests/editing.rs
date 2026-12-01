@@ -1,5 +1,4 @@
 //! Owned model and Parley geometry tests with pinned Noto fonts.
-#![allow(clippy::unwrap_used)]
 
 use oxiview_base::{Affine, Point};
 use oxiview_text::{
@@ -97,7 +96,8 @@ fn undo_delimits_selection_replacement_nonadjacent_typing_and_injected_time() {
 }
 
 #[test]
-fn native_callbacks_validate_utf8_session_and_order_and_restore_the_original_selection() {
+fn native_callbacks_validate_utf8_session_and_order_and_restore_the_original_selection()
+-> Result<(), EditError> {
     let original = "😀old title";
     let mut editor = Editor::new(original, EditMode::MultiLine);
     let original_selection = Selection::new(7, 4);
@@ -147,33 +147,47 @@ fn native_callbacks_validate_utf8_session_and_order_and_restore_the_original_sel
         Err(EditError::StaleInput)
     );
 
-    editor
-        .apply_native(
-            11,
-            revision,
-            2,
-            NativeEdit::Mark {
-                text: "中".into(),
-                replacement: Some(4..7),
-                selection: 3..3,
-            },
-            ms(4),
-        )
-        .unwrap();
+    check_native_commit_and_undo(
+        editor,
+        mark,
+        original,
+        original_selection,
+        committed,
+        revision,
+    )
+}
+
+fn check_native_commit_and_undo(
+    mut editor: Editor,
+    mark: NativeEdit,
+    original: &str,
+    original_selection: Selection,
+    committed: u64,
+    revision: u64,
+) -> Result<(), EditError> {
+    editor.apply_native(
+        11,
+        revision,
+        2,
+        NativeEdit::Mark {
+            text: "中".into(),
+            replacement: Some(4..7),
+            selection: 3..3,
+        },
+        ms(4),
+    )?;
     assert_eq!(editor.presentation().text, "😀中ng title");
     assert_eq!(editor.presentation().marked, Some(4..9));
-    editor
-        .apply_native(
-            11,
-            revision,
-            3,
-            NativeEdit::Commit {
-                text: "中文".into(),
-                replacement: Some(4..10),
-            },
-            ms(5),
-        )
-        .unwrap();
+    editor.apply_native(
+        11,
+        revision,
+        3,
+        NativeEdit::Commit {
+            text: "中文".into(),
+            replacement: Some(4..10),
+        },
+        ms(5),
+    )?;
     assert_eq!(editor.source(), "😀中文title");
     assert_eq!(editor.presentation().marked, None);
     assert_eq!(editor.committed_revision(), committed + 1);
@@ -181,30 +195,29 @@ fn native_callbacks_validate_utf8_session_and_order_and_restore_the_original_sel
     assert_eq!(editor.acknowledged(), 3);
 
     let before_mark = editor.selection();
-    editor
-        .apply_native(11, revision, 4, mark.clone(), ms(6))
-        .unwrap();
-    assert!(editor.end_session(11).unwrap());
+    editor.apply_native(11, revision, 4, mark.clone(), ms(6))?;
+    assert!(editor.end_session(11)?);
     assert_eq!(editor.selection(), before_mark);
     assert_eq!(editor.source(), "😀中文title");
     assert_eq!(editor.presentation().text, editor.source());
     assert_eq!(editor.committed_revision(), committed + 1);
 
-    editor.begin_session(12).unwrap();
+    editor.begin_session(12)?;
     assert_eq!(
         editor.apply_native(11, revision, 5, mark.clone(), ms(7)),
         Err(EditError::StaleInput)
     );
-    editor.undo().unwrap();
+    editor.undo()?;
     assert_eq!(editor.source(), original);
     assert_eq!(editor.selection(), original_selection);
     assert!(!editor.can_undo());
-    assert!(editor.redo().unwrap());
+    assert!(editor.redo()?);
     assert_eq!(editor.source(), "😀中文title");
     assert_eq!(
         editor.apply_native(12, revision, 1, mark, ms(8)),
         Err(EditError::StaleInput)
     );
+    Ok(())
 }
 
 #[test]
@@ -299,24 +312,24 @@ fn word_deletion_uses_unicode_and_an_explicit_batch_undo_restores_selection() {
     assert_eq!(editor.source(), "one العربية two");
 }
 
-fn fonts() -> (TextSystem, TextStyle) {
+fn fonts() -> Result<(TextSystem, TextStyle), oxiview_text::Error> {
     let mut system = TextSystem::without_system_fonts();
     for bytes in [
         include_bytes!("fonts/NotoSans.ttf").as_slice(),
         include_bytes!("fonts/NotoSansArabic.ttf").as_slice(),
     ] {
-        system.register_font(bytes.to_vec()).unwrap();
+        system.register_font(bytes.to_vec())?;
     }
     let style = TextStyle {
         family: Some("Noto Sans, Noto Sans Arabic".into()),
         ..TextStyle::default()
     };
-    (system, style)
+    Ok((system, style))
 }
 
 #[test]
 fn wrapped_line_affinities_empty_lines_and_visible_draws_use_one_layout() {
-    let (mut text, style) = fonts();
+    let (mut text, style) = fonts().expect("bundled test fonts are valid");
     let source = "office hour gathers everyone around e\u{301}lan.\r\n\n";
     let layout = text.layout_editable(source, &style, Some(108.0)).unwrap();
     let rects = layout.visible_range_rects(0.0..layout.size().height());
@@ -359,7 +372,7 @@ fn wrapped_line_affinities_empty_lines_and_visible_draws_use_one_layout() {
 
 #[test]
 fn mixed_direction_geometry_round_trips_and_visual_arrows_cross_arabic_in_reverse_logical_order() {
-    let (mut text, style) = fonts();
+    let (mut text, style) = fonts().expect("bundled test fonts are valid");
     let source = "abc العربية def e\u{301} office";
     let layout = text.layout_editable(source, &style, Some(340.0)).unwrap();
     let rtl_start = source.find("العربية").unwrap();

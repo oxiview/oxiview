@@ -23,6 +23,10 @@ enum StoredKey {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the settings wire format stores each independent key modifier as a boolean"
+)]
 struct Modifiers {
     shift: bool,
     control: bool,

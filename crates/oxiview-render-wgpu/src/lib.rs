@@ -1,16 +1,11 @@
-//! GPU rendering adapter with offscreen readback and per-window surfaces.
-//!
-//! The instance, adapter, and device are process-wide and shared by every context.
-//! Device loss discards the old device and rebuilds it for every context on next
-//! use. Offscreen rendering needs no window. The SDF fast path uses analytic
-//! coverage for UI geometry under similarities (translation, uniform scale,
-//! rotation and reflection). Vello renders general affine geometry, images and
-//! vector glyphs. The device retains an atlas of uploaded image pixels across
-//! frames. Both paths composite in linear light and expose straight sRGB RGBA8
-//! offscreen. Native presentation preserves the surface's premultiplied alpha.
+//! Encodes scenes for offscreen GPU readback and native window presentation.
+//! Rendering serializes access to one process-wide device, which is recreated after loss.
+//! Offscreen pixels are straight sRGB RGBA8, and window presentation preserves premultiplied alpha.
 
-// Native surface and Metal interoperability are confined to this adapter.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "native surface and Metal interoperability are confined to this adapter"
+)]
 
 mod acquisition;
 mod atlas;
@@ -69,6 +64,10 @@ pub struct RenderContext {
 }
 impl RenderContext {
     /// Acquires the shared device, returning `NoAdapter` on machines without one.
+    ///
+    /// # Errors
+    /// Returns an error when no compatible adapter or device can be acquired or the shared
+    /// device state is unavailable.
     pub fn new() -> Result<Self, Error> {
         let process =
             Arc::clone(PROCESS.get_or_init(|| Arc::new(Mutex::new(device::Process::new()))));
@@ -81,6 +80,10 @@ impl RenderContext {
 
     /// Creates a per-window surface on the window thread, initially suspended.
     /// The producing adapter's handle contract supplies native lifetime guarantees.
+    ///
+    /// # Errors
+    /// Returns an error for an unsupported, expired, or already leased native handle, or a GPU
+    /// surface initialization failure.
     pub fn create_surface(
         &self,
         handle: oxiview_base::NativeSurfaceHandle,
@@ -90,6 +93,10 @@ impl RenderContext {
 
     /// Encodes and renders `root` on transparent pixels, then reads straight RGBA8.
     /// A loss during rendering is reported; the next call rebuilds shared state.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid physical pixel size, scene encoding failure, or GPU
+    /// rendering or readback failure.
     pub fn render(&self, scene: &Scene, root: NodeId, size: PixelSize) -> Result<RgbaImage, Error> {
         if size.width == 0 || size.height == 0 {
             return Err(Error::InvalidSize(size));
@@ -119,6 +126,9 @@ impl RenderContext {
     ///
     /// This affects every context in this process. Their next operation acquires
     /// the replacement device; callers should coordinate this diagnostic action.
+    ///
+    /// # Errors
+    /// Returns an error if the shared process device state cannot be locked.
     pub fn simulate_device_loss(&self) -> Result<(), Error> {
         self.process
             .lock()

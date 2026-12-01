@@ -14,16 +14,21 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MotionPolicy {
+    pub reduced: bool,
+    pub system_reduced: bool,
+    pub explicit: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
-pub struct Observation {
+pub(crate) struct Observation {
     pub stage: Stage,
     pub puck: MotionSample,
     pub target: f64,
     pub demos: DemoSample,
     pub dragging: bool,
-    pub reduced: bool,
-    pub system_reduced: bool,
-    pub explicit: bool,
+    pub policy: MotionPolicy,
     pub active: bool,
     pub style_active: bool,
     pub retarget: Option<Handoff>,
@@ -36,16 +41,14 @@ pub struct Observation {
 }
 
 impl Observation {
-    pub fn new(stage: Stage, puck: MotionSample, demos: DemoSample) -> Self {
+    pub(crate) fn new(stage: Stage, puck: MotionSample, demos: DemoSample) -> Self {
         Self {
             stage,
             puck,
             target: puck.value,
             demos,
             dragging: false,
-            reduced: false,
-            system_reduced: false,
-            explicit: false,
+            policy: MotionPolicy::default(),
             active: false,
             style_active: false,
             retarget: None,
@@ -59,24 +62,24 @@ impl Observation {
     }
 }
 
-pub struct Request {
+pub(crate) struct Request {
     pub events: Vec<WindowEvent>,
     pub reply: Sender<Observation>,
 }
 
-pub struct Port {
+pub(crate) struct Port {
     pub context: AppContext,
     requests: Sender<Request>,
 }
 
 impl Port {
-    pub fn inspect(&self) -> Result<Observation> {
+    pub(crate) fn inspect(&self) -> Result<Observation> {
         self.deliver(Vec::new())
     }
 
     // Native smoke uses window-local events sent through the app's wake handle.
     // Headless uses the backend Driver for input and a wake as a FIFO fence.
-    pub fn deliver(&self, events: Vec<WindowEvent>) -> Result<Observation> {
+    pub(crate) fn deliver(&self, events: Vec<WindowEvent>) -> Result<Observation> {
         let (reply, result) = mpsc::channel();
         self.requests
             .send(Request { events, reply })
@@ -86,7 +89,7 @@ impl Port {
     }
 }
 
-pub fn window() -> (AppWindow, Receiver<Port>) {
+pub(crate) fn window() -> (AppWindow, Receiver<Port>) {
     let (ready, port) = mpsc::channel();
     let window = AppWindow::try_new(view::attributes(), move |context| {
         let (requests, events) = mpsc::channel();
@@ -97,7 +100,7 @@ pub fn window() -> (AppWindow, Receiver<Port>) {
     (window, port)
 }
 
-pub fn require(condition: bool, failure: &str) -> Result<()> {
+pub(crate) fn require(condition: bool, failure: &str) -> Result<()> {
     if condition {
         Ok(())
     } else {
@@ -105,7 +108,7 @@ pub fn require(condition: bool, failure: &str) -> Result<()> {
     }
 }
 
-pub fn check_handoff(handoff: Option<Handoff>, label: &str) -> Result<Handoff> {
+pub(crate) fn check_handoff(handoff: Option<Handoff>, label: &str) -> Result<Handoff> {
     let handoff = handoff.ok_or_else(|| format!("{label} did not occur"))?;
     require(
         handoff.before.active
@@ -118,15 +121,19 @@ pub fn check_handoff(handoff: Option<Handoff>, label: &str) -> Result<Handoff> {
     Ok(handoff)
 }
 
-pub const IDLE_OPPORTUNITIES: u32 = 120;
+pub(crate) const IDLE_OPPORTUNITIES: u32 = 120;
 
-pub struct Watchdog {
+pub(crate) struct Watchdog {
     stop: Option<Sender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Watchdog {
-    pub fn start(label: &'static str, limit: Duration) -> Result<Self> {
+    #[expect(
+        clippy::print_stderr,
+        reason = "this command reports its results and errors to the terminal"
+    )]
+    pub(crate) fn start(label: &'static str, limit: Duration) -> Result<Self> {
         let (stop, wait) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("motion-lab-watchdog".into())

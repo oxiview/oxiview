@@ -1,5 +1,7 @@
 use super::*;
+use oxiview_base::Point;
 use oxiview_base::{Color, Rect, Size};
+use std::path::PathBuf;
 use std::sync::{Barrier, mpsc};
 
 fn ms(n: u64) -> Duration {
@@ -96,8 +98,14 @@ fn injected_events_preserve_capture_time_and_fifo() {
         d.pointer_moved(e.id(), p, Some(ms(3))).unwrap();
         d.pointer_button(e.id(), PointerButton::Primary, true, p, None)
             .unwrap();
-        d.key(e.id(), KeyCode::KeyA, true, true, Some(ms(2)))
-            .unwrap();
+        let keys = [
+            (KeyAction::Press, true, false, Some(ms(1))),
+            (KeyAction::Repeat, true, true, Some(ms(2))),
+            (KeyAction::Release, false, false, None),
+        ];
+        for (action, _, _, timestamp) in keys {
+            d.key(e.id(), KeyCode::KeyA, action, timestamp).unwrap();
+        }
         d.request_redraw(e.id()).unwrap();
         d.request_user_close(e.id()).unwrap();
         assert_eq!(
@@ -116,17 +124,19 @@ fn injected_events_preserve_capture_time_and_fifo() {
                 timestamp: ms(20)
             }
         );
-        assert_eq!(
-            e.wait_event().unwrap(),
-            WindowEvent::Key {
-                code: KeyCode::KeyA,
-                logical: LogicalKey::Character("a".into()),
-                modifiers: KeyModifiers::default(),
-                pressed: true,
-                repeat: true,
-                timestamp: ms(2)
-            }
-        );
+        for (_, pressed, repeat, timestamp) in keys {
+            assert_eq!(
+                e.wait_event().unwrap(),
+                WindowEvent::Key {
+                    code: KeyCode::KeyA,
+                    logical: LogicalKey::Character("a".into()),
+                    modifiers: KeyModifiers::default(),
+                    pressed,
+                    repeat,
+                    timestamp: timestamp.unwrap_or(ms(20))
+                }
+            );
+        }
         assert_eq!(e.wait_event().unwrap(), WindowEvent::RedrawRequested);
         assert_eq!(e.wait_event().unwrap(), WindowEvent::CloseRequested);
         assert_eq!(e.poll_event().unwrap(), None);
@@ -872,74 +882,84 @@ fn editor_services_inject_reordered_replies_and_stale_input() {
             [open_request, save_request]
         );
 
-        let late_edit = TextInputEvent {
-            session: TextInputSession(13),
-            revision: 1,
-            sequence: 5,
-            timestamp: ms(7),
-            edit: TextInputEdit::Commit {
-                range: 1..2,
-                text: "stale".into(),
-                kind: TextCommitKind::Composition,
-            },
-        };
-        let position = Point::new(4.0, 5.0);
-        driver.text_input(id, late_edit.clone()).unwrap();
-        driver
-            .wheel(id, position, -12.0, 24.0, Some(ms(8)))
-            .unwrap();
-        driver
-            .clipboard_reply(id, cut, Err("board changed".into()))
-            .unwrap();
-        driver.file_panel_reply(id, save, Ok(None)).unwrap();
-        driver
-            .file_panel_reply(id, open, Ok(Some(PathBuf::from("/notes/你好.md"))))
-            .unwrap();
-        driver
-            .clipboard_reply(
-                id,
-                paste,
-                Ok(ClipboardResponse::Read(Some("中文 😀".into()))),
-            )
-            .unwrap();
-        driver
-            .clipboard_reply(id, paste, Ok(ClipboardResponse::Read(None)))
-            .expect_err("identity is retired after its reply");
+        assert_editor_replies(&mut *endpoint, &driver, [paste, cut, open, save]);
 
-        let expected = [
-            WindowEvent::TextInput(late_edit),
-            WindowEvent::Wheel {
-                position,
-                delta_x: -12.0,
-                delta_y: 24.0,
-                timestamp: ms(8),
-            },
-            WindowEvent::Clipboard {
-                id: cut,
-                result: Err("board changed".into()),
-            },
-            WindowEvent::FilePanel {
-                id: save,
-                result: Ok(None),
-            },
-            WindowEvent::FilePanel {
-                id: open,
-                result: Ok(Some(PathBuf::from("/notes/你好.md"))),
-            },
-            WindowEvent::Clipboard {
-                id: paste,
-                result: Ok(ClipboardResponse::Read(Some("中文 😀".into()))),
-            },
-        ];
-        for event in expected {
-            assert_eq!(endpoint.wait_event().unwrap(), event);
-        }
         assert_eq!(driver.counters(id).unwrap().frames, 0);
         endpoint
             .flush_platform(vec![PlatformCommand::TextInput(None)])
             .unwrap();
         assert_eq!(driver.text_input_snapshot(id).unwrap(), None);
     });
+}
+
+fn assert_editor_replies(
+    endpoint: &mut dyn WindowEndpoint,
+    driver: &Driver,
+    [paste, cut, open, save]: [RequestId; 4],
+) {
+    let id = endpoint.id();
+    let late_edit = TextInputEvent {
+        session: TextInputSession(13),
+        revision: 1,
+        sequence: 5,
+        timestamp: ms(7),
+        edit: TextInputEdit::Commit {
+            range: 1..2,
+            text: "stale".into(),
+            kind: TextCommitKind::Composition,
+        },
+    };
+    let position = Point::new(4.0, 5.0);
+    driver.text_input(id, late_edit.clone()).unwrap();
+    driver
+        .wheel(id, position, -12.0, 24.0, Some(ms(8)))
+        .unwrap();
+    driver
+        .clipboard_reply(id, cut, Err("board changed".into()))
+        .unwrap();
+    driver.file_panel_reply(id, save, Ok(None)).unwrap();
+    driver
+        .file_panel_reply(id, open, Ok(Some(PathBuf::from("/notes/你好.md"))))
+        .unwrap();
+    driver
+        .clipboard_reply(
+            id,
+            paste,
+            Ok(ClipboardResponse::Read(Some("中文 😀".into()))),
+        )
+        .unwrap();
+    driver
+        .clipboard_reply(id, paste, Ok(ClipboardResponse::Read(None)))
+        .expect_err("identity is retired after its reply");
+
+    let expected = [
+        WindowEvent::TextInput(late_edit),
+        WindowEvent::Wheel {
+            position,
+            delta_x: -12.0,
+            delta_y: 24.0,
+            timestamp: ms(8),
+        },
+        WindowEvent::Clipboard {
+            id: cut,
+            result: Err("board changed".into()),
+        },
+        WindowEvent::FilePanel {
+            id: save,
+            result: Ok(None),
+        },
+        WindowEvent::FilePanel {
+            id: open,
+            result: Ok(Some(PathBuf::from("/notes/你好.md"))),
+        },
+        WindowEvent::Clipboard {
+            id: paste,
+            result: Ok(ClipboardResponse::Read(Some("中文 😀".into()))),
+        },
+    ];
+    for event in expected {
+        assert_eq!(endpoint.wait_event().unwrap(), event);
+    }
 }
 
 fn run_two(test: impl FnOnce(Box<dyn WindowEndpoint>, Box<dyn WindowEndpoint>, Driver) + Send) {
@@ -1326,64 +1346,73 @@ fn menu_drop_and_chrome_observe_applied_desktop_requests() {
             endpoint.poll_event().unwrap(),
             Some(WindowEvent::Desktop(DesktopEvent::MenuActivated(action)))
         );
-        let position = Point::new(10.0, 20.0);
-        let payload = DropPayload {
-            files: vec![PathBuf::from("/notes.md")],
-            text: Some("notes".into()),
-        };
-        driver.drop_payload(id, position, payload.clone()).unwrap();
-        assert_eq!(
-            endpoint.poll_event().unwrap(),
-            Some(WindowEvent::Desktop(DesktopEvent::Dropped {
-                position,
-                payload: DropPayload {
-                    files: payload.files.clone(),
-                    text: None
-                },
-            }))
-        );
-        endpoint
-            .flush_platform(vec![
-                desktop_command(4, DesktopCommand::SetMenu(Vec::new())),
-                desktop_command(
-                    5,
-                    DesktopCommand::SetDropAcceptance(DropAcceptance {
-                        files: false,
-                        text: true,
-                    }),
-                ),
-            ])
-            .unwrap();
-        for id in [4, 5] {
-            assert_eq!(
-                endpoint.poll_event().unwrap(),
-                Some(desktop_response(id, Ok(DesktopResponse::Applied)))
-            );
-        }
-        assert!(driver.menu_activate(id, action).is_err());
-        driver
-            .drop_payload(
-                id,
-                position,
-                DropPayload {
-                    files: payload.files.clone(),
-                    text: None,
-                },
-            )
-            .unwrap();
-        assert_eq!(endpoint.poll_event().unwrap(), None);
-        driver.drop_payload(id, position, payload.clone()).unwrap();
-        assert_eq!(
-            endpoint.poll_event().unwrap(),
-            Some(WindowEvent::Desktop(DesktopEvent::Dropped {
-                position,
-                payload: DropPayload {
-                    files: Vec::new(),
-                    text: payload.text
-                },
-            }))
-        );
+        assert_drop_acceptance_changes(&mut *endpoint, &driver, action);
     });
+}
+
+fn assert_drop_acceptance_changes(
+    endpoint: &mut dyn WindowEndpoint,
+    driver: &Driver,
+    action: MenuItemId,
+) {
+    let id = endpoint.id();
+    let position = Point::new(10.0, 20.0);
+    let payload = DropPayload {
+        files: vec![PathBuf::from("/notes.md")],
+        text: Some("notes".into()),
+    };
+    driver.drop_payload(id, position, payload.clone()).unwrap();
+    assert_eq!(
+        endpoint.poll_event().unwrap(),
+        Some(WindowEvent::Desktop(DesktopEvent::Dropped {
+            position,
+            payload: DropPayload {
+                files: payload.files.clone(),
+                text: None
+            },
+        }))
+    );
+    endpoint
+        .flush_platform(vec![
+            desktop_command(4, DesktopCommand::SetMenu(Vec::new())),
+            desktop_command(
+                5,
+                DesktopCommand::SetDropAcceptance(DropAcceptance {
+                    files: false,
+                    text: true,
+                }),
+            ),
+        ])
+        .unwrap();
+    for id in [4, 5] {
+        assert_eq!(
+            endpoint.poll_event().unwrap(),
+            Some(desktop_response(id, Ok(DesktopResponse::Applied)))
+        );
+    }
+    assert!(driver.menu_activate(id, action).is_err());
+    driver
+        .drop_payload(
+            id,
+            position,
+            DropPayload {
+                files: payload.files.clone(),
+                text: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(endpoint.poll_event().unwrap(), None);
+    driver.drop_payload(id, position, payload.clone()).unwrap();
+    assert_eq!(
+        endpoint.poll_event().unwrap(),
+        Some(WindowEvent::Desktop(DesktopEvent::Dropped {
+            position,
+            payload: DropPayload {
+                files: Vec::new(),
+                text: payload.text
+            },
+        }))
+    );
 }
 
 #[test]
@@ -1753,10 +1782,21 @@ fn native_scroll_phases_keep_fractional_distances_and_capture_order() {
             (ScrollPhase::MomentumEnd, 0.0, 0.0, None),
         ];
         for (phase, x, y, time) in stream {
-            driver.scroll(id, position, x, y, phase, time).unwrap();
+            driver
+                .scroll(id, position, ScrollDelta { x, y }, phase, time)
+                .unwrap();
         }
         assert!(matches!(
-            driver.scroll(id, position, f64::INFINITY, 0.0, ScrollPhase::Update, None),
+            driver.scroll(
+                id,
+                position,
+                ScrollDelta {
+                    x: f64::INFINITY,
+                    y: 0.0
+                },
+                ScrollPhase::Update,
+                None
+            ),
             Err(DriverError::Invalid(_))
         ));
         for (phase, delta_x, delta_y, timestamp) in stream {

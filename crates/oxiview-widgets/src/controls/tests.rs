@@ -275,6 +275,16 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
         LinearPalette::dark().container_high
     );
 
+    assert_dark_checkbox_selection(&mut tree, parent)?;
+
+    Ok(())
+}
+
+#[cfg(feature = "toggle")]
+fn assert_dark_checkbox_selection(
+    tree: &mut UiTree,
+    parent: NodeId,
+) -> Result<(), Box<dyn std::error::Error>> {
     let checkbox = Toggle::default();
     let id = tree.mount(
         parent,
@@ -299,7 +309,7 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
         tree.style(border)?.border_color,
         LinearPalette::dark().border_strong
     );
-    checkbox.set_checked(&mut tree, ToggleKind::Checkbox, true)?;
+    checkbox.set_checked(tree, ToggleKind::Checkbox, true)?;
     assert_eq!(
         tree.semantics(id)?.ok_or("missing checkbox")?.checked,
         Some(oxiview_core::CheckedState::Checked)
@@ -315,7 +325,7 @@ fn toggle_publishes_current_value() -> Result<(), Box<dyn std::error::Error>> {
             oxiview_base::Affine::IDENTITY,
         );
     }
-    let strokes = fills(&mut tree, LinearPalette::dark().on_accent)?;
+    let strokes = fills(tree, LinearPalette::dark().on_accent)?;
     assert_eq!(strokes.len(), 2);
     for (rect, transform) in strokes {
         assert_eq!(rect.size().height(), LinearMetrics::ICON_STROKE);
@@ -530,7 +540,7 @@ fn thumb_capture_maps_fractional_travel_to_viewport_offset()
     let track = tree.mount(
         tree.root(),
         scrollbar.view(ScrollbarAxis::Vertical, "Offset", move |offset| {
-            proposed.set(offset)
+            proposed.set(offset);
         })?,
     )?;
     tree.layout(VIEWPORT)?;
@@ -882,7 +892,7 @@ fn primary_button_uses_readable_hover_and_preserves_loading_geometry()
     let id = tree.mount(
         parent,
         button.primary_view("Publish report", typography(), move || {
-            record.set(record.get() + 1)
+            record.set(record.get() + 1);
         }),
     )?;
     tree.layout(VIEWPORT)?;
@@ -1133,28 +1143,8 @@ fn field_error_and_palette_updates_preserve_preedit() -> Result<(), Box<dyn std:
     assert_eq!(alert.role, oxiview_core::SemanticRole::Alert);
     assert_eq!(alert.label, "Enter a valid query");
     assert!(tree.semantics(id)?.ok_or("missing semantics")?.invalid);
-    let (stroke, width) =
-        ring(&mut tree, LinearPalette::dark().error)?.ok_or("missing error ring")?;
-    assert_eq!(
-        stroke.edges()[0],
-        bounds.edges()[0] - LinearMetrics::FOCUS_OUTSET - width / 2.
-    );
-    let painted = tree.paint(VIEWPORT, 1.)?;
-    assert!(
-        painted
-            .scene
-            .encode(painted.root)?
-            .nodes
-            .iter()
-            .any(|draw| matches!(
-                draw,
-                EncodedNode::Draw {
-                    primitive: Primitive::Fill(rect, _, Brush::Solid(color)),
-                    ..
-                } if *color == LinearPalette::dark().accent
-                    && rect.size().height() == LinearMetrics::IME_UNDERLINE_WIDTH
-            ))
-    );
+    assert_error_ring_and_preedit_underline(&mut tree, bounds)?;
+
     let marked = tree
         .focused_editor_state(VIEWPORT)?
         .ok_or("input session ended")?;
@@ -1191,6 +1181,35 @@ fn field_error_and_palette_updates_preserve_preedit() -> Result<(), Box<dyn std:
     assert_eq!(
         tree.style(id)?.border_color,
         LinearPalette::dark().focus_ring
+    );
+    Ok(())
+}
+
+#[cfg(feature = "text-field")]
+fn assert_error_ring_and_preedit_underline(
+    tree: &mut UiTree,
+    bounds: oxiview_base::Rect,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (stroke, width) = ring(tree, LinearPalette::dark().error)?.ok_or("missing error ring")?;
+    assert_eq!(
+        stroke.edges()[0],
+        bounds.edges()[0] - LinearMetrics::FOCUS_OUTSET - width / 2.
+    );
+    let painted = tree.paint(VIEWPORT, 1.)?;
+    assert!(
+        painted
+            .scene
+            .encode(painted.root)?
+            .nodes
+            .iter()
+            .any(|draw| matches!(
+                draw,
+                EncodedNode::Draw {
+                    primitive: Primitive::Fill(rect, _, Brush::Solid(color)),
+                    ..
+                } if *color == LinearPalette::dark().accent
+                    && rect.size().height() == LinearMetrics::IME_UNDERLINE_WIDTH
+            ))
     );
     Ok(())
 }
@@ -1369,7 +1388,6 @@ fn segmented_bound_view_syncs_two_way_and_clamps_initial_selection()
 #[test]
 fn text_field_bound_view_with_validation_stages_external_signal_during_ime_preedit()
 -> Result<(), Box<dyn std::error::Error>> {
-    use oxiview_core::SemanticRole;
     use oxiview_reactive::signal;
     use std::rc::Rc;
 
@@ -1387,29 +1405,7 @@ fn text_field_bound_view_with_validation_stages_external_signal_during_ime_preed
     let host = tree.mount(tree.root(), view)?;
     let editor_id = field.node().ok_or("missing editor")?;
 
-    // Initial value & validation error applied on mount.
-    assert_eq!(field.editor().borrow().source(), "Initial");
-    let sem = tree.semantics(editor_id)?.ok_or("missing semantics")?;
-    assert_eq!(sem.role, SemanticRole::TextBox);
-    assert_eq!(sem.value, "Initial");
-    assert!(sem.invalid);
-    assert_eq!(tree.children(host)?.len(), 2);
-    let alert_id = tree.children(host)?[1];
-    assert_eq!(
-        tree.semantics(alert_id)?.ok_or("missing alert")?.role,
-        SemanticRole::Alert
-    );
-
-    // Clear error reactively.
-    error.set(None)?;
-    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
-    assert!(
-        !tree
-            .semantics(editor_id)?
-            .ok_or("missing semantics")?
-            .invalid
-    );
-    assert_eq!(tree.children(host)?.len(), 1);
+    assert_initial_field_validation(&mut tree, &field, [host, editor_id], error)?;
 
     // Typing commit updates Signal<String>.
     tree.focus(editor_id)?;
@@ -1490,6 +1486,56 @@ fn text_field_bound_view_with_validation_stages_external_signal_during_ime_preed
         "RemoteOverride"
     );
 
+    assert_standalone_field_change(&mut tree, commits_cb, &commits)?;
+
+    enabled.set(false)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(tree.interaction_state(editor_id)?.disabled);
+    Ok(())
+}
+
+#[cfg(feature = "text-field")]
+fn assert_initial_field_validation(
+    tree: &mut UiTree,
+    field: &TextField,
+    [host, editor_id]: [NodeId; 2],
+    error: oxiview_reactive::Signal<Option<String>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::SemanticRole;
+
+    // Initial value & validation error applied on mount.
+    assert_eq!(field.editor().borrow().source(), "Initial");
+    let sem = tree.semantics(editor_id)?.ok_or("missing semantics")?;
+    assert_eq!(sem.role, SemanticRole::TextBox);
+    assert_eq!(sem.value, "Initial");
+    assert!(sem.invalid);
+    assert_eq!(tree.children(host)?.len(), 2);
+    let alert_id = tree.children(host)?[1];
+    assert_eq!(
+        tree.semantics(alert_id)?.ok_or("missing alert")?.role,
+        SemanticRole::Alert
+    );
+
+    // Clear error reactively.
+    error.set(None)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(
+        !tree
+            .semantics(editor_id)?
+            .ok_or("missing semantics")?
+            .invalid
+    );
+    assert_eq!(tree.children(host)?.len(), 1);
+
+    Ok(())
+}
+
+#[cfg(feature = "text-field")]
+fn assert_standalone_field_change(
+    tree: &mut UiTree,
+    commits_cb: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    commits: &std::cell::RefCell<Vec<String>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // Also verify `on_change` works on standalone `field.view(...)`.
     let plain_field = TextField::new("abc");
     let plain_view = plain_field.on_change(
@@ -1507,9 +1553,6 @@ fn text_field_bound_view_with_validation_stages_external_signal_during_ime_preed
     tree.refresh_editor(plain_id)?;
     assert_eq!(&*commits.borrow(), &["xyz!"]);
 
-    enabled.set(false)?;
-    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
-    assert!(tree.interaction_state(editor_id)?.disabled);
     Ok(())
 }
 
@@ -1517,47 +1560,16 @@ fn text_field_bound_view_with_validation_stages_external_signal_during_ime_preed
 #[test]
 fn scroll_area_vertical_settles_on_frame_one_and_syncs_wheel_drag_keys_and_focus_reveal()
 -> Result<(), Box<dyn std::error::Error>> {
-    use oxiview_core::{FocusPolicy, NumericSemantics, ScrollAxes, SemanticRole, node};
-    use oxiview_style::{FlexDirection, LayoutPatch, StylePatch};
+    use oxiview_core::{NumericSemantics, SemanticRole};
 
     let mut tree = UiTree::with_text_system(system()?)?;
-    let bottom_target: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
-    let bottom_capture = Rc::clone(&bottom_target);
+    let VerticalScrollFixture {
+        area,
+        viewport: vp_id,
+        bottom_target,
+    } = mount_vertical_scroll_fixture(&mut tree)?;
+    let area_id = area.node().ok_or("missing area node")?;
 
-    let content = node()
-        .style_patch(StylePatch {
-            layout: LayoutPatch {
-                flex_direction: Some(FlexDirection::Column),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .child(node().style_patch(StylePatch {
-            layout: LayoutPatch {
-                height: Some(px(560.)),
-                flex_shrink: Some(0.),
-                ..Default::default()
-            },
-            ..Default::default()
-        }))
-        .child(
-            node()
-                .focusable(FocusPolicy::Tab)
-                .style_patch(StylePatch {
-                    layout: LayoutPatch {
-                        height: Some(px(40.)),
-                        flex_shrink: Some(0.),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                })
-                .on_mount(move |id| bottom_capture.set(Some(id))),
-        );
-
-    let area = ScrollArea::default();
-    let area_id = tree.mount(tree.root(), area.vertical("Document", content)?)?;
-    assert_eq!(area.node(), Some(area_id));
-    let vp_id = area.viewport_node().ok_or("missing viewport node")?;
     let track = area
         .vertical_scrollbar()
         .node()
@@ -1650,6 +1662,74 @@ fn scroll_area_vertical_settles_on_frame_one_and_syncs_wheel_drag_keys_and_focus
         Some(NumericSemantics::new(440.).range(0., 440.))
     );
 
+    Ok(())
+}
+
+#[cfg(feature = "scrollbar")]
+struct VerticalScrollFixture {
+    area: ScrollArea,
+    viewport: NodeId,
+    bottom_target: Rc<Cell<Option<NodeId>>>,
+}
+
+#[cfg(feature = "scrollbar")]
+fn mount_vertical_scroll_fixture(
+    tree: &mut UiTree,
+) -> Result<VerticalScrollFixture, Box<dyn std::error::Error>> {
+    use oxiview_core::{FocusPolicy, node};
+    use oxiview_style::{FlexDirection, LayoutPatch, StylePatch};
+
+    let bottom_target: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let bottom_capture = Rc::clone(&bottom_target);
+
+    let content = node()
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                flex_direction: Some(FlexDirection::Column),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(node().style_patch(StylePatch {
+            layout: LayoutPatch {
+                height: Some(px(560.)),
+                flex_shrink: Some(0.),
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .child(
+            node()
+                .focusable(FocusPolicy::Tab)
+                .style_patch(StylePatch {
+                    layout: LayoutPatch {
+                        height: Some(px(40.)),
+                        flex_shrink: Some(0.),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .on_mount(move |id| bottom_capture.set(Some(id))),
+        );
+
+    let area = ScrollArea::default();
+    let area_id = tree.mount(tree.root(), area.vertical("Document", content)?)?;
+    assert_eq!(area.node(), Some(area_id));
+    let vp_id = area.viewport_node().ok_or("missing viewport node")?;
+    Ok(VerticalScrollFixture {
+        area,
+        viewport: vp_id,
+        bottom_target,
+    })
+}
+
+#[cfg(feature = "scrollbar")]
+#[test]
+fn scrollbar_mounted_before_viewport_sets_thumb_on_first_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::{ScrollAxes, node};
+    use oxiview_style::{LayoutPatch, StylePatch};
+
     // Also verify reverse mount order: Scrollbar mounted BEFORE ScrollViewport!
     let mut rev_tree = UiTree::with_text_system(system()?)?;
     let rev_vp = ScrollViewport::default();
@@ -1693,6 +1773,16 @@ fn scroll_area_vertical_settles_on_frame_one_and_syncs_wheel_drag_keys_and_focus
     rev_tree.layout(VIEWPORT)?;
     let rev_thumb = rev_bar.thumb_node().ok_or("missing reverse thumb")?;
     assert!(rev_tree.bounds(rev_thumb)?.size().height() > 0.);
+
+    Ok(())
+}
+
+#[cfg(feature = "scrollbar")]
+#[test]
+fn horizontal_and_two_axis_scroll_areas_set_thumbs_on_first_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::node;
+    use oxiview_style::{LayoutPatch, StylePatch};
 
     // Also verify ScrollArea::horizontal and ScrollArea::both settle both thumbs on Frame 1.
     let mut both_tree = UiTree::with_text_system(system()?)?;

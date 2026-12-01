@@ -1,3 +1,5 @@
+//! Samples deterministic drag motion in logical points from explicit elapsed time.
+
 use std::time::Duration;
 
 use super::{Motion, MotionError, MotionSample, MotionSpec, finite, in_range};
@@ -21,6 +23,9 @@ impl DragMotion {
     pub const VELOCITY_TIMEOUT: Duration = Duration::from_millis(100);
 
     /// Begin tracking a finite value at `at`, with zero velocity.
+    ///
+    /// # Errors
+    /// Returns an error for a non-finite value.
     pub fn new(value: f64, at: Duration) -> Result<Self, MotionError> {
         finite(value)?;
         Ok(Self {
@@ -33,6 +38,10 @@ impl DragMotion {
     /// Record a drag position. Updates at the latest timestamp replace that
     /// sample and reuse the previous distinct timestamp as their baseline.
     /// Older timestamps and unrepresentable velocities leave tracking intact.
+    ///
+    /// # Errors
+    /// Returns an error for a non-finite position, an older monotonic timestamp, or an
+    /// unrepresentable velocity.
     pub fn update(&mut self, value: f64, at: Duration) -> Result<(), MotionError> {
         finite(value)?;
         let previous = match at.cmp(&self.latest.at) {
@@ -79,6 +88,10 @@ impl DragMotion {
     /// Create independent motion from the latest drag position and its current
     /// velocity. A stationary or expired drag starts a fresh timed leg. The
     /// release timestamp must be at or after the latest update.
+    ///
+    /// # Errors
+    /// Returns an error for an older monotonic timestamp, invalid target or motion parameters,
+    /// or motion outside the representable range.
     pub fn release(
         &self,
         target: f64,

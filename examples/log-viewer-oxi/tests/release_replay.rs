@@ -29,44 +29,7 @@ fn headless_cli_writes_isolated_acceptance_evidence() -> Result<(), Box<dyn std:
 
     let executable = Path::new(env!("CARGO_BIN_EXE_log-viewer-oxi"));
     #[cfg(target_os = "macos")]
-    let executable = {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("package-macos.sh");
-        let stage = Command::new(script)
-            .arg("--from-build")
-            .arg(executable)
-            .arg(&output)
-            .output()?;
-        assert!(
-            stage.status.success(),
-            "{}",
-            String::from_utf8_lossy(&stage.stderr)
-        );
-        let contents = output.join("Oxiview Logs.app/Contents");
-        let identifier = Command::new("/usr/bin/plutil")
-            .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
-            .arg(contents.join("Info.plist"))
-            .output()?;
-        assert!(identifier.status.success());
-        assert_eq!(
-            String::from_utf8(identifier.stdout)?.trim(),
-            "dev.oxiview.log-viewer"
-        );
-        assert!(
-            contents
-                .join("Resources/licenses/NotoSans-OFL.txt")
-                .is_file()
-        );
-        let staged = contents.join("MacOS/log-viewer-oxi");
-        assert!(
-            Command::new("/usr/bin/cmp")
-                .arg("-s")
-                .arg(executable)
-                .arg(&staged)
-                .status()?
-                .success()
-        );
-        staged
-    };
+    let executable = { staged_executable(executable, &output)? };
     let mut child = Command::new(executable)
         .arg("--headless")
         .arg("--output")
@@ -151,4 +114,47 @@ fn headless_cli_writes_isolated_acceptance_evidence() -> Result<(), Box<dyn std:
     }
     fs::remove_dir_all(output)?;
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn staged_executable(
+    executable: &Path,
+    output: &Path,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("package-macos.sh");
+    let stage = Command::new(script)
+        .arg("--from-build")
+        .arg(executable)
+        .arg(output)
+        .output()?;
+    assert!(
+        stage.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stage.stderr)
+    );
+    let contents = output.join("Oxiview Logs.app/Contents");
+    let identifier = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
+        .arg(contents.join("Info.plist"))
+        .output()?;
+    assert!(identifier.status.success());
+    assert_eq!(
+        String::from_utf8(identifier.stdout)?.trim(),
+        "dev.oxiview.log-viewer"
+    );
+    assert!(
+        contents
+            .join("Resources/licenses/NotoSans-OFL.txt")
+            .is_file()
+    );
+    let staged = contents.join("MacOS/log-viewer-oxi");
+    assert!(
+        Command::new("/usr/bin/cmp")
+            .arg("-s")
+            .arg(executable)
+            .arg(&staged)
+            .status()?
+            .success()
+    );
+    Ok(staged)
 }

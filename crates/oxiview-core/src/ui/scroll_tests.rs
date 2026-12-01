@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use oxiview_base::{Color, Point, Rect};
 use oxiview_platform::{

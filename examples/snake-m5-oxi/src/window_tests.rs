@@ -461,92 +461,112 @@ fn preferences_and_keyboard_focus_drive_real_frames_then_go_idle() -> TestResult
         reduced_motion: Some(false),
         ..initial
     };
-    run_case(settings.file(), initial, move |window| {
-        let first = window.initial_frame()?;
-        assert_eq!(first.phase, Phase::Ready);
-        assert_eq!(first.focus, Some(Focus::Board));
-        assert_eq!(first.appearance, initial.appearance);
-        assert_eq!(first.reduced_motion, initial.reduced_motion);
-        let dark = LinearPalette::dark();
-        let light = LinearPalette::light();
-        assert_eq!(window.background()?, rgba8(dark.canvas));
-        assert!(window.menu_background(&first)?[0] < 40);
-        assert_eq!(window.menu_action(&first)?, rgba8(dark.accent));
-
-        let no_modifiers = KeyModifiers::default();
-        assert!(!window.press(KeyCode::Comma, no_modifiers)?.settings_open);
-        assert_eq!(
-            window.press(KeyCode::Enter, no_modifiers)?.phase,
-            Phase::Running
-        );
-        let opened = window.open_settings()?;
-        assert!(opened.settings_open);
-        assert_eq!(opened.phase, Phase::Paused);
-        assert_eq!(opened.focus, Some(Focus::Appearance));
-        assert_eq!(opened.settings_surface, Some(dark.elevated));
-        assert_eq!(
-            opened.appearance_button,
-            Some((dark.elevated, dark.border_subtle))
-        );
-        assert_eq!(
-            window.press(KeyCode::Tab, no_modifiers)?.focus,
-            Some(Focus::Selection)
-        );
-        let shift = KeyModifiers {
-            shift: true,
-            ..no_modifiers
-        };
-        let focused = window.press(KeyCode::Tab, shift)?;
-        assert_eq!(focused.focus, Some(Focus::Appearance));
-        window.present_requested_frame()?;
-        assert_eq!(window.focus_color(&focused)?, rgba8(dark.focus_ring));
-        assert!(window.menu_background(&focused)?[0] < 40);
-
-        window.driver.preferences_changed(window.id, changed)?;
-        let (event, updated) = window.event()?;
-        assert_eq!(
-            event,
-            WindowEvent::PreferencesChanged {
-                preferences: changed
-            }
-        );
-        assert_eq!(updated.appearance, changed.appearance);
-        assert_eq!(updated.reduced_motion, changed.reduced_motion);
-        assert_eq!(updated.focus, Some(Focus::Appearance));
-        assert_eq!(updated.settings_surface, Some(light.elevated));
-        assert_eq!(
-            updated.appearance_button,
-            Some((light.elevated, light.border_subtle))
-        );
-        window.present_requested_frame()?;
-        assert_eq!(window.background()?, rgba8(light.canvas));
-        assert_eq!(window.focus_color(&updated)?, rgba8(accent));
-        assert_eq!(updated.phase, Phase::Paused);
-        assert!(window.menu_background(&updated)?[0] > 200);
-        assert_eq!(window.menu_action(&updated)?, rgba8(light.accent));
-
-        let overridden = window.press(KeyCode::ArrowRight, no_modifiers)?;
-        assert_eq!(overridden.mode, AppearanceMode::Light);
-        let contrast = SystemPreferences {
-            appearance: Some(SystemAppearance::Dark),
-            increased_contrast: Some(true),
-            ..changed
-        };
-        window.driver.preferences_changed(window.id, contrast)?;
-        let (_, updated) = window.event()?;
-        assert_eq!(updated.appearance, contrast.appearance);
-        assert_eq!(updated.mode, AppearanceMode::Light);
-        assert_eq!(updated.focus, Some(Focus::Appearance));
-        assert_eq!(updated.settings_surface, Some(light.elevated));
-        assert_eq!(
-            updated.appearance_button,
-            Some((light.elevated, Color::from_rgba8(0x8e, 0x92, 0x7a, 0xff)))
-        );
-        window.present_requested_frame()?;
-        assert_eq!(window.background()?, rgba8(light.canvas));
-        assert_eq!(window.focus_color(&updated)?, [0xe7, 0x7e, 0x0e, 0xff]);
-        window.assert_idle()
+    run_case(settings.file(), initial, move |mut window| {
+        open_and_focus_settings(&mut window, initial)?;
+        assert_light_preferences(&mut window, changed, accent)?;
+        assert_override_retained(&mut window, changed)
     })
+}
+
+fn open_and_focus_settings(window: &mut Window, initial: SystemPreferences) -> TestResult {
+    let first = window.initial_frame()?;
+    assert_eq!(first.phase, Phase::Ready);
+    assert_eq!(first.focus, Some(Focus::Board));
+    assert_eq!(first.appearance, initial.appearance);
+    assert_eq!(first.reduced_motion, initial.reduced_motion);
+    let dark = LinearPalette::dark();
+    assert_eq!(window.background()?, rgba8(dark.canvas));
+    assert!(window.menu_background(&first)?[0] < 40);
+    assert_eq!(window.menu_action(&first)?, rgba8(dark.accent));
+
+    let no_modifiers = KeyModifiers::default();
+    assert!(!window.press(KeyCode::Comma, no_modifiers)?.settings_open);
+    assert_eq!(
+        window.press(KeyCode::Enter, no_modifiers)?.phase,
+        Phase::Running
+    );
+    let opened = window.open_settings()?;
+    assert!(opened.settings_open);
+    assert_eq!(opened.phase, Phase::Paused);
+    assert_eq!(opened.focus, Some(Focus::Appearance));
+    assert_eq!(opened.settings_surface, Some(dark.elevated));
+    assert_eq!(
+        opened.appearance_button,
+        Some((dark.elevated, dark.border_subtle))
+    );
+    assert_eq!(
+        window.press(KeyCode::Tab, no_modifiers)?.focus,
+        Some(Focus::Selection)
+    );
+    let shift = KeyModifiers {
+        shift: true,
+        ..no_modifiers
+    };
+    let focused = window.press(KeyCode::Tab, shift)?;
+    assert_eq!(focused.focus, Some(Focus::Appearance));
+    window.present_requested_frame()?;
+    assert_eq!(window.focus_color(&focused)?, rgba8(dark.focus_ring));
+    assert!(window.menu_background(&focused)?[0] < 40);
+
+    Ok(())
+}
+
+fn assert_light_preferences(
+    window: &mut Window,
+    changed: SystemPreferences,
+    accent: Color,
+) -> TestResult {
+    let light = LinearPalette::light();
+    window.driver.preferences_changed(window.id, changed)?;
+    let (event, updated) = window.event()?;
+    assert_eq!(
+        event,
+        WindowEvent::PreferencesChanged {
+            preferences: changed
+        }
+    );
+    assert_eq!(updated.appearance, changed.appearance);
+    assert_eq!(updated.reduced_motion, changed.reduced_motion);
+    assert_eq!(updated.focus, Some(Focus::Appearance));
+    assert_eq!(updated.settings_surface, Some(light.elevated));
+    assert_eq!(
+        updated.appearance_button,
+        Some((light.elevated, light.border_subtle))
+    );
+    window.present_requested_frame()?;
+    assert_eq!(window.background()?, rgba8(light.canvas));
+    assert_eq!(window.focus_color(&updated)?, rgba8(accent));
+    assert_eq!(updated.phase, Phase::Paused);
+    assert!(window.menu_background(&updated)?[0] > 200);
+    assert_eq!(window.menu_action(&updated)?, rgba8(light.accent));
+
+    Ok(())
+}
+
+fn assert_override_retained(window: &mut Window, changed: SystemPreferences) -> TestResult {
+    let light = LinearPalette::light();
+    let no_modifiers = KeyModifiers::default();
+    let overridden = window.press(KeyCode::ArrowRight, no_modifiers)?;
+    assert_eq!(overridden.mode, AppearanceMode::Light);
+    let contrast = SystemPreferences {
+        appearance: Some(SystemAppearance::Dark),
+        increased_contrast: Some(true),
+        ..changed
+    };
+    window.driver.preferences_changed(window.id, contrast)?;
+    let (_, updated) = window.event()?;
+    assert_eq!(updated.appearance, contrast.appearance);
+    assert_eq!(updated.mode, AppearanceMode::Light);
+    assert_eq!(updated.focus, Some(Focus::Appearance));
+    assert_eq!(updated.settings_surface, Some(light.elevated));
+    assert_eq!(
+        updated.appearance_button,
+        Some((light.elevated, Color::from_rgba8(0x8e, 0x92, 0x7a, 0xff)))
+    );
+    window.present_requested_frame()?;
+    assert_eq!(window.background()?, rgba8(light.canvas));
+    assert_eq!(window.focus_color(&updated)?, [0xe7, 0x7e, 0x0e, 0xff]);
+    window.assert_idle()
 }
 
 #[test]

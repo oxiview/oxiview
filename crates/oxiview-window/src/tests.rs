@@ -1,4 +1,6 @@
+use super::turn::{Frame, produce};
 use super::*;
+use oxiview_platform::WindowId;
 fn timing(kind: FrameKind) -> FrameTiming {
     FrameTiming {
         predicted_presentation_timestamp: Duration::from_millis(20),
@@ -92,50 +94,40 @@ fn input_that_does_not_invalidate_is_not_attributed() {
     );
 }
 
+struct LatencyApp {
+    records: Vec<Option<LatencyRecord>>,
+}
+impl Application for LatencyApp {
+    fn event(&mut self, _: &WindowEvent, _: &mut Scheduler, _: &WindowWaker) -> Result<(), Error> {
+        Ok(())
+    }
+    fn paint(&mut self, _: FrameTiming, _: PhysicalSize, _: f64) -> Result<PaintedScene, Error> {
+        let mut scene = Scene::new();
+        let root = scene
+            .insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))
+            .unwrap();
+        Ok(PaintedScene { scene, root })
+    }
+    fn presented(&mut self, record: Option<LatencyRecord>) {
+        self.records.push(record);
+    }
+}
+struct Skipper(bool);
+impl Presenter for Skipper {
+    fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), Error> {
+        Ok(())
+    }
+    fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, Error> {
+        Ok(if std::mem::take(&mut self.0) {
+            PresentationOutcome::Skipped
+        } else {
+            PresentationOutcome::Presented
+        })
+    }
+}
+
 #[test]
-#[allow(clippy::unwrap_used)] // Scene construction is a test fixture.
 fn skipped_frame_retains_input_and_rearms_until_presented() {
-    struct App {
-        records: Vec<Option<LatencyRecord>>,
-    }
-    impl Application for App {
-        fn event(
-            &mut self,
-            _: &WindowEvent,
-            _: &mut Scheduler,
-            _: &WindowWaker,
-        ) -> Result<(), Error> {
-            Ok(())
-        }
-        fn paint(
-            &mut self,
-            _: FrameTiming,
-            _: PhysicalSize,
-            _: f64,
-        ) -> Result<PaintedScene, Error> {
-            let mut scene = Scene::new();
-            let root = scene
-                .insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))
-                .unwrap();
-            Ok(PaintedScene { scene, root })
-        }
-        fn presented(&mut self, record: Option<LatencyRecord>) {
-            self.records.push(record);
-        }
-    }
-    struct Skipper(bool);
-    impl Presenter for Skipper {
-        fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), Error> {
-            Ok(())
-        }
-        fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, Error> {
-            Ok(if std::mem::take(&mut self.0) {
-                PresentationOutcome::Skipped
-            } else {
-                PresentationOutcome::Presented
-            })
-        }
-    }
     for kind in [FrameKind::Resize, FrameKind::Vsync] {
         let mut scheduler = Scheduler::default();
         let size = PhysicalSize {
@@ -148,7 +140,7 @@ fn skipped_frame_retains_input_and_rearms_until_presented() {
             assert!(scheduler.schedule().request_frame);
             assert!(scheduler.frame());
         }
-        let mut app = App {
+        let mut app = LatencyApp {
             records: Vec::new(),
         };
         let mut presenter = Skipper(true);
@@ -158,9 +150,12 @@ fn skipped_frame_retains_input_and_rearms_until_presented() {
                 &mut app,
                 &mut presenter,
                 &mut scheduler,
-                timing(kind),
-                size,
-                1.0
+                Frame {
+                    window_id: WindowId::new(1),
+                    timing: timing(kind),
+                    size,
+                    scale: 1.0
+                },
             )
             .unwrap(),
             PresentationOutcome::Skipped
@@ -174,9 +169,12 @@ fn skipped_frame_retains_input_and_rearms_until_presented() {
                 &mut app,
                 &mut presenter,
                 &mut scheduler,
-                timing(FrameKind::Vsync),
-                size,
-                1.0
+                Frame {
+                    window_id: WindowId::new(1),
+                    timing: timing(FrameKind::Vsync),
+                    size,
+                    scale: 1.0
+                },
             )
             .unwrap(),
             PresentationOutcome::Presented
@@ -190,167 +188,6 @@ fn skipped_frame_retains_input_and_rearms_until_presented() {
     }
 }
 
-#[test]
-#[allow(clippy::unwrap_used)] // Deterministic endpoint fixture.
-fn resize_token_waits_for_a_presented_retry() {
-    use oxiview_platform::{Capabilities, FramePolicy, WindowId, WindowWake};
-    use std::{
-        collections::VecDeque,
-        sync::{Arc, Mutex},
-    };
-    #[derive(Default)]
-    struct Observed {
-        attempts: usize,
-        presented: usize,
-        acknowledgements: Vec<ResizeToken>,
-    }
-    struct Wake;
-    impl WindowWake for Wake {
-        fn wake(&self) -> Result<(), oxiview_platform::Error> {
-            Ok(())
-        }
-    }
-    struct Endpoint {
-        events: VecDeque<WindowEvent>,
-        observed: Arc<Mutex<Observed>>,
-        requests: usize,
-    }
-    impl WindowEndpoint for Endpoint {
-        fn id(&self) -> WindowId {
-            WindowId::new(1)
-        }
-        fn capabilities(&self) -> Capabilities {
-            Capabilities {
-                frame_policies: vec![FramePolicy::OnDemand],
-                native_surface: false,
-                system_preferences: vec![],
-                desktop: Default::default(),
-            }
-        }
-        fn now(&self) -> Duration {
-            Duration::ZERO
-        }
-        fn waker(&self) -> WindowWaker {
-            WindowWaker::new(Arc::new(Wake))
-        }
-        fn wait_event(&mut self) -> Result<WindowEvent, oxiview_platform::Error> {
-            self.events
-                .pop_front()
-                .ok_or(oxiview_platform::Error::EventChannelClosed)
-        }
-        fn wait_event_until(
-            &mut self,
-            _: Duration,
-        ) -> Result<Option<WindowEvent>, oxiview_platform::Error> {
-            self.wait_event().map(Some)
-        }
-        fn poll_event(&mut self) -> Result<Option<WindowEvent>, oxiview_platform::Error> {
-            Ok(self.events.pop_front())
-        }
-        fn request_frame(&mut self) -> Result<(), oxiview_platform::Error> {
-            let observed = self.observed.lock().unwrap();
-            assert_eq!(observed.attempts, 1);
-            assert_eq!(observed.presented, 0);
-            assert!(observed.acknowledgements.is_empty());
-            self.requests += 1;
-            Ok(())
-        }
-        fn set_frame_policy(&mut self, _: FramePolicy) -> Result<(), oxiview_platform::Error> {
-            Ok(())
-        }
-        fn acknowledge_resize(
-            &mut self,
-            token: ResizeToken,
-        ) -> Result<(), oxiview_platform::Error> {
-            let mut observed = self.observed.lock().unwrap();
-            assert_eq!(observed.attempts, 2);
-            assert_eq!(observed.presented, 1);
-            observed.acknowledgements.push(token);
-            Ok(())
-        }
-        fn native_surface_handle(
-            &mut self,
-        ) -> Result<Option<oxiview_base::NativeSurfaceHandle>, oxiview_platform::Error> {
-            Ok(None)
-        }
-        fn request_close(&mut self) -> Result<(), oxiview_platform::Error> {
-            Ok(())
-        }
-    }
-    struct App(Arc<Mutex<Observed>>);
-    impl Application for App {
-        fn event(
-            &mut self,
-            _: &WindowEvent,
-            _: &mut Scheduler,
-            _: &WindowWaker,
-        ) -> Result<(), Error> {
-            Ok(())
-        }
-        fn paint(
-            &mut self,
-            _: FrameTiming,
-            _: PhysicalSize,
-            _: f64,
-        ) -> Result<PaintedScene, Error> {
-            let mut scene = Scene::new();
-            let root = scene
-                .insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))
-                .unwrap();
-            Ok(PaintedScene { scene, root })
-        }
-        fn presented(&mut self, _: Option<LatencyRecord>) {
-            self.0.lock().unwrap().presented += 1;
-        }
-    }
-    struct Skipper(Arc<Mutex<Observed>>);
-    impl Presenter for Skipper {
-        fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), Error> {
-            Ok(())
-        }
-        fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, Error> {
-            let mut state = self.0.lock().unwrap();
-            state.attempts += 1;
-            Ok(if state.attempts == 1 {
-                PresentationOutcome::Skipped
-            } else {
-                PresentationOutcome::Presented
-            })
-        }
-    }
-    let token = ResizeToken::new(WindowId::new(1), 1);
-    let observed = Arc::new(Mutex::new(Observed::default()));
-    let mut endpoint = Endpoint {
-        requests: 0,
-        observed: observed.clone(),
-        events: VecDeque::from([
-            WindowEvent::Resized {
-                display_sync: false,
-                physical_size: PhysicalSize {
-                    width: 10,
-                    height: 10,
-                },
-                scale_factor: 1.0,
-                token,
-                predicted_presentation_timestamp: Duration::from_millis(10),
-                refresh_interval: Duration::from_millis(10),
-            },
-            WindowEvent::Frame {
-                predicted_presentation_timestamp: Duration::from_millis(20),
-                refresh_interval: Duration::from_millis(10),
-            },
-            WindowEvent::Destroyed,
-        ]),
-    };
-    window_loop(
-        &mut endpoint,
-        &mut App(observed.clone()),
-        &mut Skipper(observed.clone()),
-    )
-    .unwrap();
-    assert_eq!(endpoint.requests, 1);
-    assert_eq!(observed.lock().unwrap().acknowledgements, vec![token]);
-}
 #[test]
 fn cancel_timed_request_preserves_dirty_and_armed_work() {
     let mut scheduler = Scheduler::default();

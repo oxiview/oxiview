@@ -1,3 +1,6 @@
+//! Collects glyph and decoration draws in logical coordinates, using raster caches on the
+//! owning text-system thread.
+
 use super::{
     EMBOLDEN_EM, Error, GlyphImage, GlyphKey, RasterSource, TextBrush, TextLayout, TextSystem,
     oblique_transform,
@@ -136,11 +139,25 @@ struct Placement {
     foreground: Option<Color>,
 }
 
+struct RunPaint<'a> {
+    font: &'a parley::FontData,
+    size: f32,
+    display_size: f64,
+    synthesis: Synthesis,
+    color: Color,
+    rgba: [u8; 4],
+    variations: Arc<[i16]>,
+}
+
 impl TextSystem {
     /// Configures the largest final device size, in pixels per em, that uses hinted outlines.
     ///
     /// The default is 64. Zero selects vectors even for small outlines. Complex transforms
     /// always select vectors for outlines. Color glyph selection is independent of this setting.
+    ///
+    /// # Errors
+    /// Returns an error when the threshold is outside the finite supported range of pixels per
+    /// em.
     pub fn with_vector_threshold(mut self, pixels_per_em: f64) -> Result<Self, Error> {
         if !(0.0..=MAX_RASTER_SIZE).contains(&pixels_per_em) {
             return Err(Error::InvalidInput);
@@ -156,6 +173,10 @@ impl TextSystem {
     /// display size. Positive uniform scale and translation preserve raster pixel phase.
     /// Embedded bitmaps use their strike resolution. Empty glyphs in bitmap-only
     /// faces keep their shaped advance without emitting a draw.
+    ///
+    /// # Errors
+    /// Returns an error for invalid local coordinates or transform, an unsupported font or
+    /// glyph, or a raster conversion failure.
     pub fn glyph_draws(
         &mut self,
         layout: &TextLayout,
@@ -210,11 +231,16 @@ impl TextSystem {
         )
     }
 
-    /// Produces owned glyph images using Swash's raster-only sources.
+    /// Produces owned glyph images from a local origin in logical points.
+    /// The scale is physical pixels per logical point.
     ///
     /// Glyphs use grayscale antialiasing with quarter-pixel phase caching, and
     /// embedded color bitmap strikes and simple COLRv0 layers are supported.
     /// Use [Self::glyph_draws] for the full COLR paint graph and vector outlines.
+    ///
+    /// # Errors
+    /// Returns an error for invalid local coordinates or display scale, bad font or raster
+    /// data, or a glyph exceeding the raster limit.
     pub fn glyph_images(
         &mut self,
         layout: &TextLayout,
@@ -252,204 +278,253 @@ impl TextSystem {
         placement: Placement,
         lines: impl Iterator<Item = Line<'a, TextBrush>>,
     ) -> Result<Vec<GlyphDraw>, Error> {
-        let Placement {
-            scale,
-            translation,
-            complex,
-            hybrid,
-            foreground,
-        } = placement;
         if ![
             origin.x(),
             origin.y(),
-            scale,
-            translation.x(),
-            translation.y(),
+            placement.scale,
+            placement.translation.x(),
+            placement.translation.y(),
         ]
         .into_iter()
         .all(f64::is_finite)
-            || scale <= 0.0
+            || placement.scale <= 0.0
         {
             return Err(Error::InvalidInput);
         }
-        let _span = tracing::info_span!("text_draw", glyphs, scale, hybrid).entered();
+        let _span = tracing::debug_span!("text.draw", glyphs, hybrid = placement.hybrid).entered();
         let mut output = Vec::new();
         for line in lines {
             for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
-                    continue;
-                };
-                let run = glyph_run.run();
-                let font = run.font();
-                let synthesis = run.synthesis();
-                let size = run.font_size();
-                let display_size = f64::from(size) * scale;
-                if !hybrid && display_size > MAX_RASTER_SIZE {
-                    return Err(Error::RasterLimit);
-                }
-                let color = foreground.unwrap_or(glyph_run.style().brush.0);
-                let srgb = color.to_srgb();
-                let rgba = srgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-                let variations: Arc<[i16]> = run
-                    .normalized_coords()
-                    .iter()
-                    .map(|coord| coord.to_bits())
-                    .collect();
-                let mut vector_font = None;
-                let face = hybrid
-                    .then(|| skrifa::FontRef::from_index(font.data.as_ref(), font.index))
-                    .transpose()
-                    .map_err(|_| Error::InvalidFont)?;
-                let color_font = face
-                    .as_ref()
-                    .and_then(|face| face.cpal().ok().map(|_| face.color_glyphs()));
-                let vector_outlines = hybrid && (complex || display_size > self.vector_threshold);
-                let bitmaps = face.as_ref().map(BitmapTables::new);
-                let outline_free = face.as_ref().filter(|face| !has_outline_tables(face));
-                let mut advance = f64::from(glyph_run.offset());
-                for glyph in glyph_run.glyphs() {
-                    let position = Point::new(
-                        origin.x() + advance + f64::from(glyph.x),
-                        origin.y() + f64::from(glyph_run.baseline()) + f64::from(glyph.y),
-                    );
-                    if !position.x().is_finite() || !position.y().is_finite() {
-                        return Err(Error::InvalidInput);
-                    }
-                    advance += f64::from(glyph.advance);
-                    let glyph_id = u16::try_from(glyph.id).map_err(|_| Error::InvalidFont)?;
-                    let color_glyph = color_font
-                        .as_ref()
-                        .is_some_and(|color_font| color_font.get(GlyphId::new(glyph.id)).is_some());
-                    let bitmap = match &bitmaps {
-                        Some(bitmaps) if !color_glyph => bitmaps.strike(
-                            GlyphId::new(glyph.id),
-                            display_size.ceil() as u16,
-                            outline_free.is_some(),
-                        )?,
-                        _ => None,
-                    };
-                    if !color_glyph
-                        && bitmap.is_none()
-                        && let (Some(face), Some(bitmaps)) = (outline_free, &bitmaps)
-                    {
-                        if !bitmaps.has_strikes()
-                            || face.head().map_err(|_| Error::InvalidFont)?.units_per_em() == 0
-                            || glyph_id >= face.maxp().map_err(|_| Error::InvalidFont)?.num_glyphs()
-                        {
-                            return Err(Error::InvalidFont);
-                        }
-                        // A valid glyph in a bitmap-only face with no strike
-                        // has no ink. Its shaped advance was applied above.
-                        continue;
-                    }
-                    if color_glyph || (vector_outlines && bitmap.is_none()) {
-                        if srgb[3] > 0.0 {
-                            if !color_glyph && (synthesis.embolden() || synthesis.skew().is_some())
-                            {
-                                if let Some(path) = self.synthesized_outline(
-                                    font,
-                                    glyph_id,
-                                    &variations,
-                                    synthesis,
-                                    size,
-                                    position,
-                                )? {
-                                    output.push(GlyphDraw::Path(path, color));
-                                }
-                            } else {
-                                let font_bytes = vector_font.get_or_insert_with(|| {
-                                    GlyphFont::from_shared(font.data.clone().into_raw_parts().0)
-                                });
-                                output.push(GlyphDraw::Vector(Glyph {
-                                    font: font_bytes.clone(),
-                                    face_index: font.index,
-                                    glyph_id,
-                                    size,
-                                    origin: position,
-                                    color,
-                                    variations: variations.clone(),
-                                    kind: if color_glyph {
-                                        GlyphKind::Color
-                                    } else {
-                                        GlyphKind::Outline
-                                    },
-                                }));
-                            }
-                        }
-                        continue;
-                    }
-                    // Keep the bitmap at its embedded resolution, even if the glyph will
-                    // cover less than one device pixel. The draw's affine scales the image.
-                    let (raster_size, source) = if let Some((ppem, source)) = bitmap {
-                        (f64::from(ppem), source)
-                    } else {
-                        (display_size, RasterSource::Auto)
-                    };
-                    let (sample_scale, x, y) = if bitmap.is_some() {
-                        // Bitmap strikes have their own sampling grid. Keep the shaped
-                        // baseline exact so a fractional strike pixel cannot trip a
-                        // large placement shift when the image is magnified.
-                        (raster_size / f64::from(size), 0.0, 0.0)
-                    } else {
-                        (
-                            scale,
-                            position.x() * scale + translation.x(),
-                            position.y() * scale + translation.y(),
-                        )
-                    };
-                    if !x.is_finite() || !y.is_finite() {
-                        return Err(Error::InvalidInput);
-                    }
-                    let key = GlyphKey {
-                        font: font.data.id(),
-                        index: font.index,
-                        glyph: glyph_id,
-                        size: (raster_size as f32).to_bits(),
-                        coords: variations.clone(),
-                        skew: synthesis.skew().map(f32::to_bits),
-                        embolden: synthesis.embolden(),
-                        x: ((x - x.floor()) * 4.0).round() as u8,
-                        y: ((y - y.floor()) * 4.0).round() as u8,
-                        color: rgba,
-                        source,
-                    };
-                    let cached = self.raster_glyph(key, font)?;
-                    if let Some(image) = cached.image {
-                        let (baseline_x, baseline_y) = if bitmap.is_some() {
-                            (position.x(), position.y())
-                        } else {
-                            (
-                                (x.floor() - translation.x()) / sample_scale,
-                                (y.floor() - translation.y()) / sample_scale,
-                            )
-                        };
-                        let left = baseline_x + f64::from(cached.left) / sample_scale;
-                        let top = baseline_y - f64::from(cached.top) / sample_scale;
-                        output.push(GlyphDraw::Image(GlyphImage {
-                            rect: Rect::new(
-                                left,
-                                top,
-                                left + f64::from(image.width()) / sample_scale,
-                                top + f64::from(image.height()) / sample_scale,
-                            ),
-                            image,
-                        }));
-                    }
+                if let PositionedLayoutItem::GlyphRun(run) = item {
+                    self.draw_run(run, origin, &placement, &mut output)?;
                 }
             }
         }
         Ok(output)
     }
 
+    fn draw_run(
+        &mut self,
+        glyph_run: GlyphRun<'_, TextBrush>,
+        origin: Point,
+        placement: &Placement,
+        output: &mut Vec<GlyphDraw>,
+    ) -> Result<(), Error> {
+        let Placement {
+            scale,
+            complex,
+            hybrid,
+            foreground,
+            ..
+        } = *placement;
+        let run = glyph_run.run();
+        let font = run.font();
+        let synthesis = run.synthesis();
+        let size = run.font_size();
+        let display_size = f64::from(size) * scale;
+        if !hybrid && display_size > MAX_RASTER_SIZE {
+            return Err(Error::RasterLimit);
+        }
+        let color = foreground.unwrap_or(glyph_run.style().brush.0);
+        let srgb = color.to_srgb();
+        let rgba = srgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let variations: Arc<[i16]> = run
+            .normalized_coords()
+            .iter()
+            .map(|coord| coord.to_bits())
+            .collect();
+        let paint = RunPaint {
+            color,
+            font,
+            size,
+            display_size,
+            synthesis,
+            rgba,
+            variations,
+        };
+        let mut vector_font = None;
+        let face = hybrid
+            .then(|| skrifa::FontRef::from_index(font.data.as_ref(), font.index))
+            .transpose()
+            .map_err(|_| Error::InvalidFont)?;
+        let color_font = face
+            .as_ref()
+            .and_then(|face| face.cpal().ok().map(|_| face.color_glyphs()));
+        let vector_outlines = hybrid && (complex || display_size > self.vector_threshold);
+        let bitmaps = face.as_ref().map(BitmapTables::new);
+        let outline_free = face.as_ref().filter(|face| !has_outline_tables(face));
+        let mut advance = f64::from(glyph_run.offset());
+        for glyph in glyph_run.glyphs() {
+            let position = Point::new(
+                origin.x() + advance + f64::from(glyph.x),
+                origin.y() + f64::from(glyph_run.baseline()) + f64::from(glyph.y),
+            );
+            if !position.x().is_finite() || !position.y().is_finite() {
+                return Err(Error::InvalidInput);
+            }
+            advance += f64::from(glyph.advance);
+            let glyph_id = u16::try_from(glyph.id).map_err(|_| Error::InvalidFont)?;
+            let color_glyph = color_font
+                .as_ref()
+                .is_some_and(|color_font| color_font.get(GlyphId::new(glyph.id)).is_some());
+            let bitmap = match &bitmaps {
+                Some(bitmaps) if !color_glyph => bitmaps.strike(
+                    GlyphId::new(glyph.id),
+                    display_size.ceil() as u16,
+                    outline_free.is_some(),
+                )?,
+                _ => None,
+            };
+            if !color_glyph
+                && bitmap.is_none()
+                && let (Some(face), Some(bitmaps)) = (outline_free, &bitmaps)
+            {
+                if !bitmaps.has_strikes()
+                    || face.head().map_err(|_| Error::InvalidFont)?.units_per_em() == 0
+                    || glyph_id >= face.maxp().map_err(|_| Error::InvalidFont)?.num_glyphs()
+                {
+                    return Err(Error::InvalidFont);
+                }
+                // A valid glyph in a bitmap-only face with no strike
+                // has no ink. Its shaped advance was applied above.
+                continue;
+            }
+            if color_glyph || (vector_outlines && bitmap.is_none()) {
+                if srgb[3] > 0.0 {
+                    let kind = if color_glyph {
+                        GlyphKind::Color
+                    } else {
+                        GlyphKind::Outline
+                    };
+                    if let Some(draw) =
+                        self.draw_vector(&paint, glyph_id, position, kind, &mut vector_font)?
+                    {
+                        output.push(draw);
+                    }
+                }
+                continue;
+            }
+            if let Some(draw) = self.draw_bitmap(&paint, glyph_id, position, placement, bitmap)? {
+                output.push(draw);
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_vector(
+        &mut self,
+        paint: &RunPaint<'_>,
+        glyph_id: u16,
+        position: Point,
+        kind: GlyphKind,
+        vector_font: &mut Option<GlyphFont>,
+    ) -> Result<Option<GlyphDraw>, Error> {
+        if kind == GlyphKind::Outline
+            && (paint.synthesis.embolden() || paint.synthesis.skew().is_some())
+        {
+            return Ok(self
+                .synthesized_outline(paint, glyph_id, position)?
+                .map(|path| GlyphDraw::Path(path, paint.color)));
+        }
+        let font = vector_font.get_or_insert_with(|| {
+            GlyphFont::from_shared(paint.font.data.clone().into_raw_parts().0)
+        });
+        Ok(Some(GlyphDraw::Vector(Glyph {
+            font: font.clone(),
+            face_index: paint.font.index,
+            glyph_id,
+            size: paint.size,
+            origin: position,
+            color: paint.color,
+            variations: Arc::clone(&paint.variations),
+            kind,
+        })))
+    }
+
+    fn draw_bitmap(
+        &mut self,
+        paint: &RunPaint<'_>,
+        glyph_id: u16,
+        position: Point,
+        placement: &Placement,
+        bitmap: Option<(u16, RasterSource)>,
+    ) -> Result<Option<GlyphDraw>, Error> {
+        let Placement {
+            scale, translation, ..
+        } = *placement;
+        // Keep the bitmap at its embedded resolution, even if the glyph will
+        // cover less than one device pixel. The draw's affine scales the image.
+        let (raster_size, source) = if let Some((ppem, source)) = bitmap {
+            (f64::from(ppem), source)
+        } else {
+            (paint.display_size, RasterSource::Auto)
+        };
+        let (sample_scale, x, y) = if bitmap.is_some() {
+            // Bitmap strikes have their own sampling grid. Keep the shaped
+            // baseline exact so a fractional strike pixel cannot trip a
+            // large placement shift when the image is magnified.
+            (raster_size / f64::from(paint.size), 0.0, 0.0)
+        } else {
+            (
+                scale,
+                position.x() * scale + translation.x(),
+                position.y() * scale + translation.y(),
+            )
+        };
+        if !x.is_finite() || !y.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        let key = GlyphKey {
+            font: paint.font.data.id(),
+            index: paint.font.index,
+            glyph: glyph_id,
+            size: (raster_size as f32).to_bits(),
+            coords: Arc::clone(&paint.variations),
+            skew: paint.synthesis.skew().map(f32::to_bits),
+            embolden: paint.synthesis.embolden(),
+            x: ((x - x.floor()) * 4.0).round() as u8,
+            y: ((y - y.floor()) * 4.0).round() as u8,
+            color: paint.rgba,
+            source,
+        };
+        let cached = self.raster_glyph(key, paint.font)?;
+        let Some(image) = cached.image else {
+            return Ok(None);
+        };
+        let (baseline_x, baseline_y) = if bitmap.is_some() {
+            (position.x(), position.y())
+        } else {
+            (
+                (x.floor() - translation.x()) / sample_scale,
+                (y.floor() - translation.y()) / sample_scale,
+            )
+        };
+        let left = baseline_x + f64::from(cached.left) / sample_scale;
+        let top = baseline_y - f64::from(cached.top) / sample_scale;
+        Ok(Some(GlyphDraw::Image(GlyphImage {
+            rect: Rect::new(
+                left,
+                top,
+                left + f64::from(image.width()) / sample_scale,
+                top + f64::from(image.height()) / sample_scale,
+            ),
+            image,
+        })))
+    }
+
     fn synthesized_outline(
         &mut self,
-        font: &parley::FontData,
+        paint: &RunPaint<'_>,
         glyph: u16,
-        variations: &[i16],
-        synthesis: Synthesis,
-        size: f32,
         baseline: Point,
     ) -> Result<Option<BezierPath>, Error> {
+        let RunPaint {
+            font,
+            variations,
+            synthesis,
+            size,
+            ..
+        } = paint;
         let font_ref = FontRef::from_index(font.data.as_ref(), font.index as usize)
             .ok_or(Error::InvalidFont)?;
         let units_per_em = font_ref.metrics(variations).units_per_em;
@@ -475,7 +550,7 @@ impl TextSystem {
         if let Some(skew) = synthesis.skew() {
             outline.transform(&oblique_transform(skew));
         }
-        let scale = f64::from(size) / f64::from(units_per_em);
+        let scale = f64::from(*size) / f64::from(units_per_em);
         let local = |point: swash::zeno::Point| {
             Point::new(
                 baseline.x() + f64::from(point.x) * scale,

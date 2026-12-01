@@ -1,5 +1,4 @@
 //! Keymap resolution and Action delivery through UiTree dispatch.
-#![allow(clippy::unwrap_used)]
 
 use oxiview_base::Size;
 use oxiview_core::{
@@ -45,6 +44,10 @@ fn transition(code: KeyCode, pressed: bool, repeat: bool, ms: u64) -> WindowEven
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "each synthetic action and key binding must be valid for the fixture"
+)]
 fn dispatch(tree: &mut UiTree, event: WindowEvent) -> UiDispatchResult {
     tree.dispatch(&event, VIEWPORT, |_, _, _| {}).unwrap()
 }
@@ -53,11 +56,19 @@ fn press(tree: &mut UiTree, key: KeyCode, ms: u64) -> UiDispatchResult {
     dispatch(tree, transition(key, true, false, ms))
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "each synthetic action and key binding must be valid for the fixture"
+)]
 fn map(tree: &mut UiTree, node: NodeId, bindings: impl IntoIterator<Item = KeyBinding>) {
     tree.set_keymap(node, Keymap::new(bindings).unwrap())
         .unwrap();
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "each synthetic action and key binding must be valid for the fixture"
+)]
 fn record(tree: &mut UiTree, target: NodeId, id: &str, trace: &Rc<RefCell<Vec<ActionEvent>>>) {
     let trace = Rc::clone(trace);
     tree.register_action(target, Action::new(id, id), move |event, _, _| {

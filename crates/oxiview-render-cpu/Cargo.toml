@@ -15,6 +15,7 @@ oxiview-base.workspace = true
 oxiview-scene.workspace = true
 skrifa.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 vello_cpu.workspace = true
 
 [dev-dependencies]

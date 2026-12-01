@@ -685,51 +685,42 @@ pub(crate) struct BenchCheck {
     pub record: bool,
 }
 
-impl BenchCheck {
-    fn process(
-        &self,
-        root: &Path,
-        log: &mut String,
-        probe_machine: impl FnOnce() -> Result<Machine>,
-        mut run_divan: impl FnMut(&mut Command) -> std::io::Result<std::process::Output>,
-        measure_native: impl FnOnce(&Path) -> Result<BTreeMap<String, native::Measurement>>,
-        measure_scroll: impl FnOnce(&Path, &str) -> Result<scroll::Capture>,
-    ) -> Result<Status> {
-        let artifacts = root.join("target/xtask");
-        let legacy = if self.scope == Scope::Full {
-            &["bench-latency.json", "bench-latency.log"][..]
-        } else {
-            &[]
-        };
-        for artifact in self.scope.artifacts().iter().chain(legacy) {
-            match fs::remove_file(artifacts.join(artifact)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
-            }
+struct BenchProbes<ProbeMachine, RunDivan, MeasureNative, MeasureScroll> {
+    machine: ProbeMachine,
+    divan: RunDivan,
+    native: MeasureNative,
+    scroll: MeasureScroll,
+}
+
+struct MachineBaseline {
+    machine: Machine,
+    id: String,
+    path: std::path::PathBuf,
+    original: Option<String>,
+    previous: Option<Baseline>,
+}
+
+struct NativeMetrics {
+    values: BTreeMap<&'static str, native::Measurement>,
+    errors: BTreeMap<&'static str, String>,
+}
+
+struct Comparison {
+    status: Status,
+    results: Vec<serde_json::Value>,
+}
+
+impl Default for Comparison {
+    fn default() -> Self {
+        Self {
+            status: Status::Pass,
+            results: Vec::new(),
         }
-        let selection = self.scope.selection();
-        match self.scope {
-            Scope::Full => {}
-            Scope::M2 => log.push_str("Scope: M2 layout and UI tree (8 metrics)\n"),
-            Scope::M3 => log.push_str("Scope: M3 reactivity and components (4 metrics)\n"),
-            Scope::M4 => {
-                log.push_str("Scope: M4 text shaping and glyph rasterization (4 metrics)\n")
-            }
-            Scope::M5 => {
-                log.push_str("Scope: M5 focus, Actions and theme resolution (3 metrics)\n")
-            }
-            Scope::M6 => {
-                log.push_str("Scope: M6 Unicode editing, geometry and preedit (3 metrics)\n")
-            }
-            Scope::M7 => log.push_str(
-                "Scope: M7 variable extents, virtual list and virtual table (3 metrics)\n",
-            ),
-            Scope::M7Native => log.push_str("Scope: M7 native 100,000-row list scroll\n"),
-            Scope::M8 => log.push_str("Scope: M8 motion, timelines and compositing (3 metrics)\n"),
-            Scope::M9 => log.push_str("Scope: M9 menu activation and file panels (2 metrics)\n"),
-        }
-        let machine = probe_machine()?;
+    }
+}
+
+impl MachineBaseline {
+    fn read(root: &Path, machine: Machine, log: &mut String) -> Result<Self> {
         let id = machine_id(&machine);
         log.push_str(&format!("Current machine: {id}, {machine:?}\n"));
         let directory = root.join("perf/baselines");
@@ -763,6 +754,33 @@ impl BenchCheck {
                 }
             }
         }
+        Ok(Self {
+            machine,
+            id,
+            path,
+            original,
+            previous,
+        })
+    }
+}
+
+impl BenchCheck {
+    fn process(
+        &self,
+        root: &Path,
+        log: &mut String,
+        probes: BenchProbes<
+            impl FnOnce() -> Result<Machine>,
+            impl FnMut(&mut Command) -> std::io::Result<std::process::Output>,
+            impl FnOnce(&Path) -> Result<BTreeMap<String, native::Measurement>>,
+            impl FnOnce(&Path, &str) -> Result<scroll::Capture>,
+        >,
+    ) -> Result<Status> {
+        let artifacts = root.join("target/xtask");
+        self.clear_artifacts(&artifacts)?;
+        self.log_scope(log);
+        let baseline = MachineBaseline::read(root, (probes.machine)()?, log)?;
+        let previous = baseline.previous.as_ref();
         let mut metrics = match self.scope {
             Scope::Full => pending(),
             Scope::M7Native => pending()
@@ -771,77 +789,181 @@ impl BenchCheck {
                 .collect(),
             _ => BTreeMap::new(),
         };
-        if let Some(args) = self.scope.divan_args() {
-            let mut rounds = Vec::new();
-            for round in 1..=3 {
-                let mut command =
-                    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-                command
-                    .args(args)
-                    .current_dir(root)
-                    .env("CARGO_TERM_COLOR", "never");
-                if let Some((_, names)) = selection {
-                    command
-                        .args(["--", "--exact"])
-                        .args(names.iter().map(|name| name.replace('/', "::")));
-                }
-                for (key, _) in std::env::vars_os() {
-                    if key.to_string_lossy().starts_with("DIVAN_") {
-                        command.env_remove(key);
-                    }
-                }
-                let output = run_divan(&mut command).map_err(|e| e.to_string())?;
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let raw = format!("{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
-                let raw_file = format!("{}-{round}.log", self.scope.check_name());
-                fs::write(artifacts.join(&raw_file), raw).map_err(|e| e.to_string())?;
-                if !output.status.success() {
-                    log.push_str(&format!(
-                        "Benchmark process failed: {}; see {raw_file}\n",
-                        output.status
-                    ));
-                    return Ok(if output.status.code().is_some() {
-                        Status::Fail
-                    } else {
-                        Status::Error
-                    });
-                }
-                rounds.push(parse_divan(&stdout)?);
-            }
-            if rounds
-                .iter()
-                .skip(1)
-                .any(|r| !r.keys().eq(rounds[0].keys()))
-            {
-                return Err("Metric sets differ across the three runs".into());
-            }
-            if let Some((milestone, names)) = selection
-                && let Some(name) = rounds[0]
-                    .keys()
-                    .find(|name| !names.contains(&name.as_str()))
-            {
-                return Err(format!("Unexpected {milestone} metric: {name}"));
-            }
-            for name in rounds[0].keys() {
-                let mut samples: Vec<_> = rounds.iter().map(|round| round[name]).collect();
-                samples.sort_by(f64::total_cmp);
-                let threshold = previous
-                    .as_ref()
-                    .and_then(|b| b.metrics.get(name))
-                    .map_or(default_threshold(), |m| m.regression_percent);
-                metrics.insert(
-                    name.clone(),
-                    Metric {
-                        value: Some(samples[1]),
-                        unit: "ns".into(),
-                        direction: Direction::Lower,
-                        regression_percent: threshold,
-                        target: None,
-                        refresh_interval_ms: None,
-                    },
-                );
+        if let Some(status) = self.measure_divan(root, previous, &mut metrics, log, probes.divan)? {
+            return Ok(status);
+        }
+        let mut native = self.measure_native(root, &mut metrics, probes.native, probes.scroll);
+        native.compare(&mut metrics, previous, self.record)?;
+        let mut comparison = self.compare_metrics(&metrics, previous, &native, log);
+        self.check_missing(&metrics, previous, &mut comparison, log);
+        let NativeMetrics {
+            values: native,
+            errors: environment_errors,
+        } = native;
+        if previous.is_none()
+            && !self.record
+            && environment_errors.is_empty()
+            && !native
+                .values()
+                .any(|measurement| measurement.hard_pass == Some(false))
+        {
+            log.push_str(&format!(
+                "No baseline for this machine; run {} after human confirmation.\n",
+                self.scope.record_command()
+            ));
+        }
+        let mut report = serde_json::json!({"machine_id":baseline.id,"metrics":comparison.results});
+        if let Some(scope) = self.scope.check_name().strip_prefix("bench-") {
+            report["scope"] = scope.into();
+        }
+        fs::write(
+            artifacts.join(self.scope.results_file()),
+            serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        if !environment_errors.is_empty() {
+            let summary = environment_errors
+                .into_iter()
+                .map(|(name, error)| format!("{name}: {error}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(summary);
+        }
+        if self.record && comparison.status == Status::Pass {
+            self.record_baseline(&artifacts, baseline, metrics, log)?;
+        }
+        Ok(comparison.status)
+    }
+
+    fn clear_artifacts(&self, artifacts: &Path) -> Result<()> {
+        let legacy = if self.scope == Scope::Full {
+            &["bench-latency.json", "bench-latency.log"][..]
+        } else {
+            &[]
+        };
+        for artifact in self.scope.artifacts().iter().chain(legacy) {
+            match fs::remove_file(artifacts.join(artifact)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
             }
         }
+        Ok(())
+    }
+
+    fn log_scope(&self, log: &mut String) {
+        match self.scope {
+            Scope::Full => {}
+            Scope::M2 => log.push_str("Scope: M2 layout and UI tree (8 metrics)\n"),
+            Scope::M3 => log.push_str("Scope: M3 reactivity and components (4 metrics)\n"),
+            Scope::M4 => {
+                log.push_str("Scope: M4 text shaping and glyph rasterization (4 metrics)\n");
+            }
+            Scope::M5 => {
+                log.push_str("Scope: M5 focus, Actions and theme resolution (3 metrics)\n");
+            }
+            Scope::M6 => {
+                log.push_str("Scope: M6 Unicode editing, geometry and preedit (3 metrics)\n");
+            }
+            Scope::M7 => log.push_str(
+                "Scope: M7 variable extents, virtual list and virtual table (3 metrics)\n",
+            ),
+            Scope::M7Native => log.push_str("Scope: M7 native 100,000-row list scroll\n"),
+            Scope::M8 => log.push_str("Scope: M8 motion, timelines and compositing (3 metrics)\n"),
+            Scope::M9 => log.push_str("Scope: M9 menu activation and file panels (2 metrics)\n"),
+        }
+    }
+
+    fn measure_divan(
+        &self,
+        root: &Path,
+        previous: Option<&Baseline>,
+        metrics: &mut BTreeMap<String, Metric>,
+        log: &mut String,
+        mut run_divan: impl FnMut(&mut Command) -> std::io::Result<std::process::Output>,
+    ) -> Result<Option<Status>> {
+        let Some(args) = self.scope.divan_args() else {
+            return Ok(None);
+        };
+        let selection = self.scope.selection();
+        let mut rounds = Vec::new();
+        for round in 1..=3 {
+            let mut command =
+                Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+            command
+                .args(args)
+                .current_dir(root)
+                .env("CARGO_TERM_COLOR", "never");
+            if let Some((_, names)) = selection {
+                command
+                    .args(["--", "--exact"])
+                    .args(names.iter().map(|name| name.replace('/', "::")));
+            }
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("DIVAN_") {
+                    command.env_remove(key);
+                }
+            }
+            let output = run_divan(&mut command).map_err(|e| e.to_string())?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let raw = format!("{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            let raw_file = format!("{}-{round}.log", self.scope.check_name());
+            fs::write(root.join("target/xtask").join(&raw_file), raw).map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                log.push_str(&format!(
+                    "Benchmark process failed: {}; see {raw_file}\n",
+                    output.status
+                ));
+                return Ok(Some(if output.status.code().is_some() {
+                    Status::Fail
+                } else {
+                    Status::Error
+                }));
+            }
+            rounds.push(parse_divan(&stdout)?);
+        }
+        if rounds
+            .iter()
+            .skip(1)
+            .any(|r| !r.keys().eq(rounds[0].keys()))
+        {
+            return Err("Metric sets differ across the three runs".into());
+        }
+        if let Some((milestone, names)) = selection
+            && let Some(name) = rounds[0]
+                .keys()
+                .find(|name| !names.contains(&name.as_str()))
+        {
+            return Err(format!("Unexpected {milestone} metric: {name}"));
+        }
+        for name in rounds[0].keys() {
+            let mut samples: Vec<_> = rounds.iter().map(|round| round[name]).collect();
+            samples.sort_by(f64::total_cmp);
+            let threshold = previous
+                .and_then(|b| b.metrics.get(name))
+                .map_or(default_threshold(), |m| m.regression_percent);
+            metrics.insert(
+                name.clone(),
+                Metric {
+                    value: Some(samples[1]),
+                    unit: "ns".into(),
+                    direction: Direction::Lower,
+                    regression_percent: threshold,
+                    target: None,
+                    refresh_interval_ms: None,
+                },
+            );
+        }
+        Ok(None)
+    }
+
+    fn measure_native(
+        &self,
+        root: &Path,
+        metrics: &mut BTreeMap<String, Metric>,
+        measure_native: impl FnOnce(&Path) -> Result<BTreeMap<String, native::Measurement>>,
+        measure_scroll: impl FnOnce(&Path, &str) -> Result<scroll::Capture>,
+    ) -> NativeMetrics {
         let mut native = BTreeMap::new();
         let mut environment_errors = BTreeMap::new();
         if self.scope == Scope::Full {
@@ -886,57 +1008,30 @@ impl BenchCheck {
                 }
             }
         }
-        // Pixel comparisons require the optimized baseline protocol, including
-        // the display interval. Legacy values are deliberately not reused.
-        if let Some(pixel) = native.get_mut("input_to_pixel_ms")
-            && let Some(old) = previous
-                .as_ref()
-                .and_then(|b| b.metrics.get("input_to_pixel_ms"))
-            && let (Some(value), Some(_)) = (old.value, old.refresh_interval_ms)
-        {
-            let target = value * 1.15;
-            pixel.target = Some(target);
-            pixel.hard_pass = Some(pixel.value <= target);
+        NativeMetrics {
+            values: native,
+            errors: environment_errors,
         }
-        for (&name, measurement) in &native {
-            let metric = metrics
-                .get_mut(name)
-                .ok_or("missing native metric definition")?;
-            metric.value = Some(measurement.value);
-            metric.target = measurement.target;
-            metric.refresh_interval_ms = measurement.refresh_interval_ms;
-            let old = previous.as_ref().and_then(|b| b.metrics.get(name));
-            metric.regression_percent = if name == "input_to_pixel_ms" {
-                15.0
-            } else {
-                old.map_or(default_threshold(), |m| m.regression_percent)
-            };
-            if !self.record
-                && (name == "input_to_pixel_ms"
-                    || (name == scroll::METRIC && measurement.hard_pass == Some(true)))
-                && let Some(old) = old
-                && (name == "input_to_pixel_ms" || old.value.is_some())
-                && let Err(error) =
-                    same_display(old.refresh_interval_ms, measurement.refresh_interval_ms)
-            {
-                environment_errors.insert(name, error);
-            }
-        }
-        let mut status = Status::Pass;
-        let mut results = Vec::new();
-        for (name, metric) in &metrics {
-            let old = previous
-                .as_ref()
-                .and_then(|b| b.metrics.get(name))
-                .and_then(|m| {
-                    if name == "input_to_pixel_ms" && m.refresh_interval_ms.is_none() {
-                        None
-                    } else {
-                        m.value
-                    }
-                });
-            let hard = native.get(name.as_str());
-            let environment_error = environment_errors.get(name.as_str());
+    }
+
+    fn compare_metrics(
+        &self,
+        metrics: &BTreeMap<String, Metric>,
+        previous: Option<&Baseline>,
+        native: &NativeMetrics,
+        log: &mut String,
+    ) -> Comparison {
+        let mut comparison = Comparison::default();
+        for (name, metric) in metrics {
+            let old = previous.and_then(|b| b.metrics.get(name)).and_then(|m| {
+                if name == "input_to_pixel_ms" && m.refresh_interval_ms.is_none() {
+                    None
+                } else {
+                    m.value
+                }
+            });
+            let hard = native.values.get(name.as_str());
+            let environment_error = native.errors.get(name.as_str());
             let state = if environment_error.is_some() {
                 "environment_error"
             } else if name == scroll::FPS_METRIC && hard.and_then(|m| m.hard_pass) == Some(true) {
@@ -948,7 +1043,7 @@ impl BenchCheck {
                 log.push_str(&format!("Unmeasured recorded metric or missing baseline: {name}; confirm with the owner, then run {} after human confirmation.\n", self.scope.record_command()));
             }
             if ["fail", "missing_baseline", "hard_fail"].contains(&state) {
-                status = Status::Fail;
+                comparison.status = Status::Fail;
             }
             log.push_str(&format!(
                 "{name}: {state}, current {:?} {}, baseline {old:?}, target {:?}, allowed regression {}%\n",
@@ -965,8 +1060,19 @@ impl BenchCheck {
             if let Some(error) = environment_error {
                 result["error"] = error.as_str().into();
             }
-            results.push(result);
+            comparison.results.push(result);
         }
+        comparison
+    }
+
+    fn check_missing(
+        &self,
+        metrics: &BTreeMap<String, Metric>,
+        previous: Option<&Baseline>,
+        comparison: &mut Comparison,
+        log: &mut String,
+    ) {
+        let selection = self.scope.selection();
         let expected: Vec<&str> = match selection {
             // Require M8 measurements even before the first M8 baseline recording.
             None => previous
@@ -979,88 +1085,120 @@ impl BenchCheck {
         };
         for name in expected {
             if !metrics.contains_key(name) {
-                status = Status::Fail;
+                comparison.status = Status::Fail;
                 match selection {
                     None if M8_METRICS.contains(&name) => {
-                        log.push_str(&format!("Missing M8 measurement: {name}\n"))
+                        log.push_str(&format!("Missing M8 measurement: {name}\n"));
                     }
                     None => log.push_str(&format!(
                         "Missing recorded metric: {name}; silent removal is prohibited\n"
                     )),
                     Some((milestone, _)) => {
-                        log.push_str(&format!("Missing {milestone} measurement: {name}\n"))
+                        log.push_str(&format!("Missing {milestone} measurement: {name}\n"));
                     }
                 }
                 let old = previous
-                    .as_ref()
                     .and_then(|baseline| baseline.metrics.get(name))
                     .and_then(|metric| metric.value);
-                results.push(serde_json::json!({
+                comparison.results.push(serde_json::json!({
                     "name": name, "status": "missing_measurement", "baseline_value": old
                 }));
             }
         }
-        if previous.is_none()
-            && !self.record
-            && environment_errors.is_empty()
-            && !native
-                .values()
-                .any(|measurement| measurement.hard_pass == Some(false))
-        {
-            log.push_str(&format!(
-                "No baseline for this machine; run {} after human confirmation.\n",
-                self.scope.record_command()
-            ));
-        }
-        let mut report = serde_json::json!({"machine_id":id,"metrics":results});
-        if let Some(scope) = self.scope.check_name().strip_prefix("bench-") {
-            report["scope"] = scope.into();
-        }
-        fs::write(
-            artifacts.join(self.scope.results_file()),
-            serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        if !environment_errors.is_empty() {
-            let summary = environment_errors
-                .into_iter()
-                .map(|(name, error)| format!("{name}: {error}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            return Err(summary);
-        }
-        if self.record && status == Status::Pass {
-            metrics.remove(scroll::FPS_METRIC);
-            let content = match (selection, original.as_deref()) {
-                (Some(_), Some(text)) => record::merge_measured(text, &metrics)?,
-                (scope, _) => {
-                    if scope.is_some() {
-                        for (name, metric) in pending() {
-                            metrics.entry(name).or_insert(metric);
-                        }
+    }
+
+    fn record_baseline(
+        &self,
+        artifacts: &Path,
+        baseline: MachineBaseline,
+        mut metrics: BTreeMap<String, Metric>,
+        log: &mut String,
+    ) -> Result<()> {
+        metrics.remove(scroll::FPS_METRIC);
+        let content = match (self.scope.selection(), baseline.original.as_deref()) {
+            (Some(_), Some(text)) => record::merge_measured(text, &metrics)?,
+            (scope, _) => {
+                if scope.is_some() {
+                    for (name, metric) in pending() {
+                        metrics.entry(name).or_insert(metric);
                     }
-                    let baseline = Baseline {
-                        schema_version: 1,
-                        machine_id: id,
-                        machine,
-                        recorded_at_unix_seconds: SystemTime::now()
-                            .duration_since(SystemTime::UNIX_EPOCH)
-                            .map_err(|e| e.to_string())?
-                            .as_secs(),
-                        metrics,
-                    };
-                    serde_json::to_string_pretty(&baseline).map_err(|e| e.to_string())?
                 }
-            };
-            record::write(&artifacts, &path, original.as_deref(), &content)?;
-            log.push_str(&format!(
-                "Created or overwritten repository baseline: {}; review and commit it.\n",
-                path.display()
-            ));
-        }
-        Ok(status)
+                let baseline = Baseline {
+                    schema_version: 1,
+                    machine_id: baseline.id,
+                    machine: baseline.machine,
+                    recorded_at_unix_seconds: SystemTime::now()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map_err(|e| e.to_string())?
+                        .as_secs(),
+                    metrics,
+                };
+                serde_json::to_string_pretty(&baseline).map_err(|e| e.to_string())?
+            }
+        };
+        record::write(
+            artifacts,
+            &baseline.path,
+            baseline.original.as_deref(),
+            &content,
+        )?;
+        log.push_str(&format!(
+            "Created or overwritten repository baseline: {}; review and commit it.\n",
+            baseline.path.display()
+        ));
+        Ok(())
     }
 }
+
+impl NativeMetrics {
+    fn compare(
+        &mut self,
+        metrics: &mut BTreeMap<String, Metric>,
+        previous: Option<&Baseline>,
+        record: bool,
+    ) -> Result<()> {
+        let Self {
+            values: native,
+            errors: environment_errors,
+        } = self;
+        // Pixel comparisons require the optimized baseline protocol, including
+        // the display interval. Legacy values are deliberately not reused.
+        if let Some(pixel) = native.get_mut("input_to_pixel_ms")
+            && let Some(old) = previous.and_then(|b| b.metrics.get("input_to_pixel_ms"))
+            && let (Some(value), Some(_)) = (old.value, old.refresh_interval_ms)
+        {
+            let target = value * 1.15;
+            pixel.target = Some(target);
+            pixel.hard_pass = Some(pixel.value <= target);
+        }
+        for (&name, measurement) in native.iter() {
+            let metric = metrics
+                .get_mut(name)
+                .ok_or("missing native metric definition")?;
+            metric.value = Some(measurement.value);
+            metric.target = measurement.target;
+            metric.refresh_interval_ms = measurement.refresh_interval_ms;
+            let old = previous.and_then(|b| b.metrics.get(name));
+            metric.regression_percent = if name == "input_to_pixel_ms" {
+                15.0
+            } else {
+                old.map_or(default_threshold(), |m| m.regression_percent)
+            };
+            if !record
+                && (name == "input_to_pixel_ms"
+                    || (name == scroll::METRIC && measurement.hard_pass == Some(true)))
+                && let Some(old) = old
+                && (name == "input_to_pixel_ms" || old.value.is_some())
+                && let Err(error) =
+                    same_display(old.refresh_interval_ms, measurement.refresh_interval_ms)
+            {
+                environment_errors.insert(name, error);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Check for BenchCheck {
     fn name(&self) -> &str {
         self.scope.check_name()
@@ -1073,10 +1211,12 @@ impl Check for BenchCheck {
         match self.process(
             root,
             &mut log,
-            machine,
-            Command::output,
-            native::measure,
-            scroll::measure,
+            BenchProbes {
+                machine,
+                divan: Command::output,
+                native: native::measure,
+                scroll: scroll::measure,
+            },
         ) {
             Ok(status) => (status, log),
             Err(error) => (Status::Error, format!("{log}{error}")),

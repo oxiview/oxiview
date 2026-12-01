@@ -1,3 +1,5 @@
+//! Validates and derives scrollable extents in logical layout coordinates.
+
 use std::ops::Range;
 
 const MAX_EXTENT: f64 = f32::MAX as f64;
@@ -98,6 +100,10 @@ pub struct FixedExtent {
 
 impl FixedExtent {
     /// Creates a fixed axis. Empty axes still require a valid representative item size.
+    ///
+    /// # Errors
+    /// Returns an error for a non-positive or non-finite item size in logical points or an
+    /// excessive total extent.
     pub fn new(len: usize, size: f64) -> Result<Self, ExtentError> {
         check_size(size)?;
         check_total(len as f64 * size)?;
@@ -105,6 +111,9 @@ impl FixedExtent {
     }
 
     /// Changes the item count while preserving the uniform size.
+    ///
+    /// # Errors
+    /// Returns an error if the new total extent exceeds the supported logical range.
     pub fn set_len(&mut self, len: usize) -> Result<(), ExtentError> {
         check_total(len as f64 * self.size)?;
         self.len = len;
@@ -156,6 +165,10 @@ pub struct VariableExtent {
 
 impl VariableExtent {
     /// Builds the index from positive sizes in display order.
+    ///
+    /// # Errors
+    /// Returns an error for a non-positive or non-finite size in logical points, excessive
+    /// total extent, or an index with unrepresentable storage requirements.
     pub fn new(sizes: impl IntoIterator<Item = f64>) -> Result<Self, ExtentError> {
         let sizes: Vec<_> = sizes.into_iter().collect();
         Self::from_sizes(&sizes)
@@ -191,6 +204,9 @@ impl VariableExtent {
     }
 
     /// Replaces one size, without changing the index if validation fails.
+    ///
+    /// # Errors
+    /// Returns an error for an absent index, invalid logical size, or excessive total extent.
     pub fn set_size(&mut self, index: usize, size: f64) -> Result<bool, ExtentError> {
         let previous = self.size(index).ok_or(ExtentError::InvalidIndex)?;
         check_size(size)?;
@@ -211,6 +227,10 @@ impl VariableExtent {
     }
 
     /// Appends `count` equally sized items in one update.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid logical size, excessive total extent, or exhausted index
+    /// capacity.
     pub fn append(&mut self, count: usize, size: f64) -> Result<(), ExtentError> {
         check_size(size)?;
         let len = self.len.checked_add(count).ok_or(ExtentError::TooLarge)?;

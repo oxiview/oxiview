@@ -1,5 +1,11 @@
 //! Shared oracles for coverage-guided fuzzing and deterministic stable regressions.
-#![allow(dead_code)]
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "each fuzz target exercises one of the shared oracles"
+    )
+)]
 use oxiview_text::{EditMode, Editor, NativeEdit, Selection};
 use std::time::Duration;
 
@@ -14,11 +20,11 @@ fn invariants(editor: &Editor) {
     let p = editor.presentation();
     assert!(p.text.get(p.selection.range()).is_some());
     if let Some(mark) = p.marked {
-        assert!(p.text.get(mark).is_some())
+        assert!(p.text.get(mark).is_some());
     }
 }
 
-pub fn editing(input: &[u8]) {
+pub(crate) fn editing(input: &[u8]) {
     let mut editor = Editor::new("A👩‍💻 文 e\u{301} مرحبا", EditMode::MultiLine);
     for (i, step) in input.chunks_exact(3).take(160).enumerate() {
         let [op, a, b] = [step[0], step[1], step[2]];
@@ -59,13 +65,13 @@ pub fn editing(input: &[u8]) {
                     editor.committed_revision()
                 ),
                 (before.0.as_str(), before.1, before.2)
-            )
+            );
         }
         invariants(&editor);
     }
 }
 
-pub fn input_session(input: &[u8]) {
+pub(crate) fn input_session(input: &[u8]) {
     let mut editor = Editor::new("A🎵文", EditMode::MultiLine);
     let mut session = 1;
     let _ = editor.begin_session(session);

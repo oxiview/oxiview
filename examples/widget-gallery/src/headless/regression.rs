@@ -158,18 +158,21 @@ fn captured_scrollbar_moves_at_limit_leave_scheduler_idle() -> Result {
 #[test]
 fn gallery_reflows_and_routes_nested_scrolling() -> Result {
     let mut replay = Replay::new()?;
-    let controls = &replay.window.host().controls;
-    let light = controls.appearance.node(0).ok_or("Missing Light segment")?;
-    let dark = controls.appearance.node(1).ok_or("Missing Dark segment")?;
-    let field = controls.name.node().ok_or("Missing field")?;
-    let numbers = controls.numbers.node().ok_or("Missing checkbox")?;
-    let apply = controls.apply.node().ok_or("Missing Apply button")?;
-    let reset = controls.reset.node().ok_or("Missing Reset button")?;
-    let finish = controls.finish.node().ok_or("Missing Finish button")?;
-    let scrollbar = controls.scrollbar.node().ok_or("Missing scrollbar")?;
     let page = replay.window.host().nodes.page;
     let list = replay.window.host().nodes.viewport;
+    let row = check_composition_at_breakpoint(&mut replay, page, list)?;
+    check_reflowed_actions(&mut replay)?;
+    check_nested_scrolling(&mut replay, page, list, row)?;
+    check_reflowed_appearance(&mut replay, page)
+}
 
+fn check_composition_at_breakpoint(
+    replay: &mut Replay,
+    page: NodeId,
+    list: NodeId,
+) -> Result<NodeId> {
+    let controls = &replay.window.host().controls;
+    let field = controls.name.node().ok_or("Missing field")?;
     // A short, wide window retains the two columns and exposes the form through page scrolling.
     replay.resize(view::WIDTH, 220, 1)?;
     assert!(replay.window.tree().scroll_max_offset(page)?.y() > 0.);
@@ -219,6 +222,15 @@ fn gallery_reflows_and_routes_nested_scrolling() -> Result {
     })?;
     assert_eq!(replay.value(field)?, "Design");
 
+    Ok(row)
+}
+
+fn check_reflowed_actions(replay: &mut Replay) -> Result {
+    let controls = &replay.window.host().controls;
+    let numbers = controls.numbers.node().ok_or("Missing checkbox")?;
+    let apply = controls.apply.node().ok_or("Missing Apply button")?;
+    let reset = controls.reset.node().ok_or("Missing Reset button")?;
+    let finish = controls.finish.node().ok_or("Missing Finish button")?;
     replay.key(KeyCode::Tab)?;
     assert_eq!(replay.window.tree().focused_node(), Some(numbers));
     replay.assert_visible(numbers)?;
@@ -240,6 +252,12 @@ fn gallery_reflows_and_routes_nested_scrolling() -> Result {
     replay.click(finish)?;
     assert!(replay.window.host().pending_name().is_none());
 
+    Ok(())
+}
+
+fn check_nested_scrolling(replay: &mut Replay, page: NodeId, list: NodeId, row: NodeId) -> Result {
+    let controls = &replay.window.host().controls;
+    let scrollbar = controls.scrollbar.node().ok_or("Missing scrollbar")?;
     let outer_before = replay.window.tree().scroll_offset(page)?.y();
     replay.wheel(Point::new(8., 100.), 1_000.)?;
     let outer_end = replay.window.tree().scroll_offset(page)?.y();
@@ -282,6 +300,14 @@ fn gallery_reflows_and_routes_nested_scrolling() -> Result {
     );
     replay.wheel(Point::new(8., 100.), -outer_end)?;
     assert_eq!(replay.window.tree().scroll_offset(page)?, Point::default());
+    Ok(())
+}
+
+fn check_reflowed_appearance(replay: &mut Replay, page: NodeId) -> Result {
+    let controls = &replay.window.host().controls;
+    let light = controls.appearance.node(0).ok_or("Missing Light segment")?;
+    let dark = controls.appearance.node(1).ok_or("Missing Dark segment")?;
+    let scrollbar = controls.scrollbar.node().ok_or("Missing scrollbar")?;
     replay.assert_visible(light)?;
     replay.assert_visible(dark)?;
     replay.click(dark)?;

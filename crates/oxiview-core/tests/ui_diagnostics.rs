@@ -1,6 +1,5 @@
 //! Owned UI diagnostic snapshots describe committed work without triggering it.
 // Assertions and unwraps are limited to deterministic test fixtures.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{NodeId, UiDiagnostics, UiTree};
@@ -74,6 +73,44 @@ fn snapshots_are_read_only_and_clean_or_paint_only_work_skips_layout() {
     assert_eq!(cached.paint_node_visits, first.paint_node_visits);
     assert_eq!(cached.painted_nodes, first.painted_nodes);
 
+    assert_paint_updates_reuse_layout(&mut tree, leaf, &calls, first, cached);
+
+    assert_measure_invalidation_updates_diagnostics(&mut tree, leaf, &calls, first.measured_nodes);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "the diagnostic assertions require a valid fixture node"
+)]
+fn assert_measure_invalidation_updates_diagnostics(
+    tree: &mut UiTree,
+    leaf: NodeId,
+    calls: &Cell<u64>,
+    measured_before: u64,
+) {
+    tree.invalidate_measure(leaf).unwrap();
+    tree.layout(viewport()).unwrap();
+    assert_eq!(tree.diagnostics().layout_passes, 2);
+    assert!(tree.diagnostics().measured_nodes > measured_before);
+    assert_eq!(tree.diagnostics().measured_nodes, calls.get());
+    let snapshot = tree.diagnostics();
+    for _ in 0..100 {
+        assert_eq!(tree.diagnostics(), snapshot);
+    }
+    assert_eq!(calls.get(), snapshot.measured_nodes);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "the diagnostic assertions require a successfully painted fixture"
+)]
+fn assert_paint_updates_reuse_layout(
+    tree: &mut UiTree,
+    leaf: NodeId,
+    calls: &Cell<u64>,
+    first: UiDiagnostics,
+    cached: UiDiagnostics,
+) {
     let mut style = tree.style(leaf).unwrap().clone();
     style.background = Color::from_rgba8(40, 90, 200, 255);
     tree.set_style(leaf, style).unwrap();
@@ -92,17 +129,6 @@ fn snapshots_are_read_only_and_clean_or_paint_only_work_skips_layout() {
     assert_eq!(repaint.scene_cache_hits, 1);
     assert_eq!(repaint.paint_node_visits, updated.paint_node_visits + 2);
     assert_eq!(repaint.painted_nodes, first.painted_nodes);
-
-    tree.invalidate_measure(leaf).unwrap();
-    tree.layout(viewport()).unwrap();
-    assert_eq!(tree.diagnostics().layout_passes, 2);
-    assert!(tree.diagnostics().measured_nodes > first.measured_nodes);
-    assert_eq!(tree.diagnostics().measured_nodes, calls.get());
-    let snapshot = tree.diagnostics();
-    for _ in 0..100 {
-        assert_eq!(tree.diagnostics(), snapshot);
-    }
-    assert_eq!(calls.get(), snapshot.measured_nodes);
 }
 
 #[test]
@@ -322,7 +348,7 @@ struct HandlerSpans(Arc<AtomicU64>);
 
 impl Subscriber for HandlerSpans {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.name() == "ui_pointer_handler"
+        metadata.name() == "ui.pointer_handler"
     }
 
     fn new_span(&self, _: &Attributes<'_>) -> Id {

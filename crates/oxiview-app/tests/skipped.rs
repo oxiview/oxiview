@@ -1,5 +1,5 @@
 //! Skip/retry and resize acknowledgement with the real deterministic endpoint.
-#![allow(clippy::unwrap_used, clippy::panic)] // Test fixtures and assertions.
+
 use oxiview_base::{Point, Size};
 use oxiview_platform::*;
 use oxiview_platform_headless::{HeadlessPlatform, ResizeOutcome, WaitKind};
@@ -19,6 +19,10 @@ fn ms(n: u64) -> Duration {
 }
 struct App(mpsc::Sender<Option<LatencyRecord>>, mpsc::Sender<()>);
 impl Application for App {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the skipped-frame test"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -31,6 +35,10 @@ impl Application for App {
         }
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the skipped-frame test"
+    )]
     fn paint(
         &mut self,
         _: FrameTiming,
@@ -41,6 +49,10 @@ impl Application for App {
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
         Ok(PaintedScene { scene, root })
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the skipped-frame test"
+    )]
     fn presented(&mut self, record: Option<LatencyRecord>) {
         self.0.send(record).unwrap();
     }
@@ -53,6 +65,10 @@ impl Presenter for Skipper {
     fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), oxiview_window::Error> {
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the skipped-frame test"
+    )]
     fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, oxiview_window::Error> {
         let outcome = if self.skip.load(Ordering::SeqCst) {
             PresentationOutcome::Skipped
@@ -63,6 +79,10 @@ impl Presenter for Skipper {
         Ok(outcome)
     }
 }
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed scripted operation invalidates the skipped-frame test"
+)]
 fn exercise(mode: u8) {
     let (platform, driver) = HeadlessPlatform::new(ms(10)).unwrap();
     let skip = Arc::new(AtomicBool::new(false));
@@ -94,54 +114,8 @@ fn exercise(mode: u8) {
                             .unwrap();
                         input_rx.recv().unwrap();
                         driver.wait_until_blocked(id, WaitKind::Event).unwrap();
-                        let pending = if mode != 0 {
-                            Some(
-                                driver
-                                    .resize(
-                                        id,
-                                        PhysicalSize {
-                                            width: 20,
-                                            height: 20,
-                                        },
-                                        1.0,
-                                    )
-                                    .unwrap(),
-                            )
-                        } else {
-                            None
-                        };
-                        if pending.is_none() {
-                            driver.advance_to(ms(10)).unwrap();
-                            assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Skipped);
-                        } else {
-                            assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Skipped);
-                        }
-                        driver.wait_until_blocked(id, WaitKind::Event).unwrap();
-                        assert!(present_rx.try_recv().is_err());
-                        if let Some(token) = pending {
-                            assert_eq!(driver.resize_outcome(id, token).unwrap(), None);
-                        }
-                        let replacement = if mode == 2 {
-                            let token = driver
-                                .resize(
-                                    id,
-                                    PhysicalSize {
-                                        width: 30,
-                                        height: 30,
-                                    },
-                                    1.0,
-                                )
-                                .unwrap();
-                            assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Skipped);
-                            driver.wait_until_blocked(id, WaitKind::Event).unwrap();
-                            assert_eq!(
-                                driver.resize_outcome(id, pending.unwrap()).unwrap(),
-                                Some(ResizeOutcome::Superseded)
-                            );
-                            Some(token)
-                        } else {
-                            pending
-                        };
+                        let replacement =
+                            pending_resize_after_skips(&driver, id, mode, &attempt_rx, &present_rx);
                         control.store(false, Ordering::SeqCst);
                         driver.advance_by(ms(10)).unwrap();
                         assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Presented);
@@ -188,6 +162,68 @@ fn exercise(mode: u8) {
         worker.unwrap().join().unwrap().unwrap();
     });
 }
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed scripted operation invalidates the skipped-frame test"
+)]
+fn pending_resize_after_skips(
+    driver: &oxiview_platform_headless::Driver,
+    id: oxiview_platform::WindowId,
+    mode: u8,
+    attempt_rx: &mpsc::Receiver<PresentationOutcome>,
+    present_rx: &mpsc::Receiver<Option<LatencyRecord>>,
+) -> Option<oxiview_platform::ResizeToken> {
+    let pending = if mode != 0 {
+        Some(
+            driver
+                .resize(
+                    id,
+                    PhysicalSize {
+                        width: 20,
+                        height: 20,
+                    },
+                    1.0,
+                )
+                .unwrap(),
+        )
+    } else {
+        None
+    };
+    if pending.is_none() {
+        driver.advance_to(ms(10)).unwrap();
+        assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Skipped);
+    } else {
+        assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Skipped);
+    }
+    driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+    assert!(present_rx.try_recv().is_err());
+    if let Some(token) = pending {
+        assert_eq!(driver.resize_outcome(id, token).unwrap(), None);
+    }
+    if mode == 2 {
+        let token = driver
+            .resize(
+                id,
+                PhysicalSize {
+                    width: 30,
+                    height: 30,
+                },
+                1.0,
+            )
+            .unwrap();
+        assert_eq!(attempt_rx.recv().unwrap(), PresentationOutcome::Skipped);
+        driver.wait_until_blocked(id, WaitKind::Event).unwrap();
+        assert_eq!(
+            driver.resize_outcome(id, pending.unwrap()).unwrap(),
+            Some(ResizeOutcome::Superseded)
+        );
+        Some(token)
+    } else {
+        pending
+    }
+}
+
 #[test]
 fn skipped_vsync_retains_input_and_retries() {
     exercise(0);

@@ -34,6 +34,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | Subcommand | Purpose |
 | --- | --- |
 | `fmt` / `fmt --check` | Format the workspace / check formatting only |
+| `style` / `style -p <pkg>` | Check structural, naming, architecture, observability, and .oxi style invariants |
 | `lint` | Run Clippy on all workspace targets with `-D warnings` |
 | `targets` | Run Clippy with `-D warnings` across non-host-only crates for Linux and Windows targets |
 | `test` | Run workspace tests, including pixel snapshot self-tests |
@@ -55,7 +56,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | `new-crate <name> --context <context>` | Create a registered crate with inherited workspace settings; refuse overwrites |
 | `install-hooks` / `install-hooks --uninstall` | Optionally install a pre-push verify hook; `--force` backs up before overwriting; uninstall removes only matching hooks |
 | `doctor` | Check Rust 1.97 stable, the required `rustup` targets for cross-target checks, and `cargo-deny`. Suggest installation commands for missing requirements. |
-| `verify` / `verify --full` | Run fmt, lint, targets, test, deps, and docs after doctor passes; full adds bench |
+| `verify` / `verify --full` | Run fmt, style, lint, targets, test, deps, and docs after doctor passes; full adds bench |
 | `help [subcommand]` / `--help` | Show help |
 
 Exit codes: `0` for success; `1` for failed checks; `2` for missing environment requirements, invalid arguments, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated.

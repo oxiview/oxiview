@@ -1,7 +1,7 @@
 //! Rendering snapshots; baselines are accepted only after human review.
 mod scenes;
 use oxiview_render_cpu::{CpuRenderer, PixelSize, Renderer};
-use oxiview_testing::{CompareConfig, RgbaImage, SnapshotHarness};
+use oxiview_testing::{CompareOptions, RgbaImage, SnapshotHarness};
 use scenes::TestResult;
 use std::path::Path;
 
@@ -21,7 +21,7 @@ fn snapshot(name: &str) -> TestResult {
     SnapshotHarness::new(&workspace, crate_root, env!("CARGO_PKG_NAME"))?.assert_snapshot(
         name,
         &image,
-        &CompareConfig::default(),
+        &CompareOptions::default(),
     )?;
     Ok(())
 }

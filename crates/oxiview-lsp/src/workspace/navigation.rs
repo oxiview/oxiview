@@ -1,3 +1,5 @@
+//! Resolves indexed declarations and references within the current workspace.
+
 use super::{Target, Workspace};
 use oxiview_syntax::{Binding, BoundUse, Kind, MemberUse, SourcePath, ValueSource};
 use std::{

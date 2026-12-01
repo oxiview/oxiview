@@ -1,5 +1,4 @@
 // The fixtures use assertions and unwraps to identify the failing contract.
-#![allow(clippy::unwrap_used)]
 
 use super::layout::TreeLayout;
 use super::*;
@@ -108,7 +107,6 @@ fn coalesced_style_edit_skips_the_clean_branches_descendants() {
     assert_eq!(tree.bounds(edited).unwrap().size().height(), 42.0);
     assert_eq!(tree.bounds(clean).unwrap().edges()[1], 42.0);
     assert_fresh(&tree);
-    eprintln!("204-node local edit: 1 input visit, 1 style projection, {visits} layout visits");
 }
 
 #[test]

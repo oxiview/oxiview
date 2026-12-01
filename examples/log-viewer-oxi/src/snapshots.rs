@@ -12,7 +12,7 @@ use oxiview_platform::{
 };
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
-use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_testing::{CompareOptions, SnapshotHarness};
 use oxiview_widgets::collection::CellKey;
 use oxiview_window::{Application, FrameKind, FrameTiming, Scheduler};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -209,7 +209,7 @@ fn live_log_viewer_at_three_scales() -> Result<()> {
                 assert_eq!(f.app.first_visible_key(), anchored);
             }
         }
-        if let Err(e) = snapshots.assert_snapshot(name, &f.image()?, &CompareConfig::default()) {
+        if let Err(e) = snapshots.assert_snapshot(name, &f.image()?, &CompareOptions::default()) {
             failures.push(e.to_string());
         }
     }

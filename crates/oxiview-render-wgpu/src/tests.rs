@@ -615,7 +615,6 @@ fn sparse_thousand_primitive_scene_keeps_tile_work_local() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn offscreen_readback_and_process_wide_recovery() -> TestResult {
     let first = RenderContext::new()?;
     let second = RenderContext::new()?;
@@ -638,7 +637,6 @@ fn offscreen_readback_and_process_wide_recovery() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn isolated_nested_opacity_order_and_straight_alpha() -> TestResult {
     let context = RenderContext::new()?;
     let mut scene = Scene::new();
@@ -659,7 +657,6 @@ fn isolated_nested_opacity_order_and_straight_alpha() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn transformed_intersecting_clips_and_state_restoration() -> TestResult {
     let context = RenderContext::new()?;
     let mut scene = Scene::new();
@@ -698,7 +695,6 @@ fn transformed_intersecting_clips_and_state_restoration() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn rounded_stroke_and_reused_subtrees() -> TestResult {
     let context = RenderContext::new()?;
     let mut scene = Scene::new();
@@ -728,7 +724,6 @@ fn rounded_stroke_and_reused_subtrees() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn gradient_linear_light_and_hard_stops() -> TestResult {
     let context = RenderContext::new()?;
     let mut scene = Scene::new();
@@ -789,7 +784,6 @@ fn gradient_linear_light_and_hard_stops() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn rejects_invalid_sizes_and_roots() -> TestResult {
     let context = RenderContext::new()?;
     let mut scene = Scene::new();
@@ -809,7 +803,6 @@ fn rejects_invalid_sizes_and_roots() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn unpremultiplication_rounds_clamps_and_clears() {
     assert_eq!(straight(64, 128), 128);
     assert_eq!(straight(129, 128), 255);
@@ -828,7 +821,6 @@ fn shader_validates_without_a_device() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn encoding_rejects_nonfinite_geometry_without_a_device() -> TestResult {
     let mut scene = Scene::new();
     let root = scene.insert(
@@ -844,7 +836,6 @@ fn encoding_rejects_nonfinite_geometry_without_a_device() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // No native pointer is fabricated to exercise rejection.
 fn surface_kind_and_configuration_validation() -> TestResult {
     use oxiview_base::NativeSurfaceKind;
     assert!(matches!(
@@ -880,7 +871,6 @@ fn surface_kind_and_configuration_validation() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Inspect the actual encoded shape tags, not only the predicate.
 fn sdf_and_polygon_path_selection() -> TestResult {
     for (affine, expected) in [
         (Affine::IDENTITY, true),
@@ -912,7 +902,6 @@ fn sdf_and_polygon_path_selection() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Compare real GPU bytes from the presentation copy path.
 fn surface_copy_matches_offscreen_and_recovers() -> TestResult {
     let context = RenderContext::new()?;
     let mut scene = Scene::new();

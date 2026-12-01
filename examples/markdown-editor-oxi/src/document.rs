@@ -180,7 +180,7 @@ fn write_atomic(path: &Path, text: &str, format: FileFormat) -> io::Result<()> {
     };
     let result = (|| {
         if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?
+            file.set_permissions(permissions)?;
         }
         {
             let mut writer = io::BufWriter::new(&mut file);

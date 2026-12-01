@@ -48,7 +48,6 @@ fn build_artifact(arguments: &[&str], test: bool) -> Result<PathBuf, Box<dyn std
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions compare real production and unit-test artifacts, including a positive control.
 fn system_adapters_exist_only_in_test_artifacts() -> Result<(), Box<dyn std::error::Error>> {
     let production_artifact = build_artifact(&["build"], false)?;
     let production = fs::read(&production_artifact)?;

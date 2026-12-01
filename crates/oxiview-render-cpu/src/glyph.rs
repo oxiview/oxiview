@@ -1,3 +1,5 @@
+//! Rasterizes owned glyph data in the CPU rendering context.
+
 use crate::{Error, solid};
 use oxiview_base::{Glyph, GlyphKind};
 use skrifa::{
@@ -51,9 +53,16 @@ impl GlyphPainter {
         let scale = f64::from(glyph.size) / f64::from(upem);
         let placement = placement * kurbo::Affine::scale_non_uniform(scale, -scale);
         if glyph.kind == GlyphKind::Color {
-            return self
-                .color
-                .paint(context, images, &face, glyph, location, placement);
+            return self.color.paint(
+                context,
+                images,
+                colr::ColorGlyph {
+                    face: &face,
+                    glyph,
+                    location,
+                    placement,
+                },
+            );
         }
 
         let outline = outline(&face, id, location)?;

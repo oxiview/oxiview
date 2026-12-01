@@ -105,27 +105,9 @@ fn gradient_font(
         }
     }
     if variable {
-        // The tip radius falls from 100 to zero at ALPH=0.5 and -100 at ALPH=1.
-        // The coincident fixture also moves its last stop and reduces its alpha.
-        let store_offset = u32::try_from(table.len())?.to_be_bytes();
-        table[30..34].copy_from_slice(&store_offset);
-        table.extend_from_slice(&[0, 1, 0, 0, 0, 12, 0, 1, 0, 0, 0, 22]);
-        table.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0x40, 0, 0x40, 0]);
-        let count = if coincident { 8 } else { 6 };
-        table.extend_from_slice(&[0, count, 0, 1, 0, 1, 0, 0]);
-        for index in 0..count {
-            let delta = if index == (if reverse { 2 } else { 5 }) {
-                -200_i16
-            } else if index == 6 {
-                -4096_i16
-            } else if index == 7 {
-                -8192_i16
-            } else {
-                0
-            };
-            table.extend_from_slice(&delta.to_be_bytes());
-        }
+        append_gradient_variations(&mut table, reverse, coincident)?;
     }
+
     let mut bytes = FIXTURE.to_vec();
     bytes.resize(bytes.len().next_multiple_of(4), 0);
     let offset = u32::try_from(bytes.len())?.to_be_bytes();
@@ -134,6 +116,30 @@ fn gradient_font(
     bytes[record_start + 12..record_start + 16].copy_from_slice(&len);
     bytes.extend(table);
     Ok(GlyphFont::new(bytes.into()))
+}
+
+fn append_gradient_variations(table: &mut Vec<u8>, reverse: bool, coincident: bool) -> TestResult {
+    // The tip radius falls from 100 to zero at ALPH=0.5 and -100 at ALPH=1.
+    // The coincident fixture also moves its last stop and reduces its alpha.
+    let store_offset = u32::try_from(table.len())?.to_be_bytes();
+    table[30..34].copy_from_slice(&store_offset);
+    table.extend_from_slice(&[0, 1, 0, 0, 0, 12, 0, 1, 0, 0, 0, 22]);
+    table.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0x40, 0, 0x40, 0]);
+    let count = if coincident { 8 } else { 6 };
+    table.extend_from_slice(&[0, count, 0, 1, 0, 1, 0, 0]);
+    for index in 0..count {
+        let delta = if index == (if reverse { 2 } else { 5 }) {
+            -200_i16
+        } else if index == 6 {
+            -4096_i16
+        } else if index == 7 {
+            -8192_i16
+        } else {
+            0
+        };
+        table.extend_from_slice(&delta.to_be_bytes());
+    }
+    Ok(())
 }
 
 fn replace_brush(table: &mut [u8], bases: usize, glyph_id: u16) -> TestResult {

@@ -125,7 +125,7 @@ impl Ui {
                     Mode::List
                 } else {
                     Mode::Table
-                }))
+                }));
             },
         )?;
         let queue = self.intents.clone();
@@ -216,13 +216,13 @@ fn toolbar(ui: &Ui) -> View {
     let open = ui
         .open
         .primary_view("Open…", typeface(TypeRole::LabelLg), move || {
-            queue.push(Intent::Open)
+            queue.push(Intent::Open);
         });
     let queue = ui.intents.clone();
     let copy = ui
         .copy
         .view("Copy", typeface(TypeRole::LabelLg), move || {
-            queue.push(Intent::Copy)
+            queue.push(Intent::Copy);
         })
         .disabled(true);
     surface(bar(56.), BASE)
@@ -297,31 +297,7 @@ fn filters(ui: &Ui, mode: View) -> View {
 }
 
 fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
-    let queue = ui.intents.clone();
-    let list = surface(
-        Style {
-            layout: LayoutStyle {
-                position: Position::Relative,
-                ..fill()
-            },
-            overflow: Overflow::Clip,
-            stationary_hover_updates: true,
-            ..Default::default()
-        },
-        "log-records",
-    )
-    .focusable(FocusPolicy::Tab)
-    .semantics(NodeSemantics::new(SemanticRole::List, "Log records"))
-    .on_pointer(move |event, _, commands| {
-        if pointer_interaction(event.kind, event.button, event.buttons) {
-            match event.kind {
-                PointerEventKind::Down => commands.capture(event.current_target),
-                PointerEventKind::Up => commands.release_capture(event.current_target),
-                _ => {}
-            }
-            queue.push(Intent::RecordPointer(*event));
-        }
-    });
+    let list = record_viewport(ui);
     let header_box = Style {
         layout: LayoutStyle {
             position: Position::Relative,
@@ -347,21 +323,7 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
     .child(caption("Time", px(80.), MUTED))
     .child(caption("Level", px(48.), MUTED))
     .child(caption("Message", Length::Auto, MUTED));
-    let empty = ui.empty.mount(label(
-        "No records match the current filters.",
-        typeface(TypeRole::LabelLg),
-        LayoutStyle {
-            position: Position::Absolute,
-            inset: Edges {
-                top: px(19.),
-                left: px(16.),
-                right: px(16.),
-                bottom: Length::Auto,
-            },
-            ..Default::default()
-        },
-        MUTED,
-    ));
+    let empty = empty_collection(ui);
     node()
         .style(Style {
             layout: LayoutStyle {
@@ -429,6 +391,52 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
                     .child(horizontal),
             ),
         )
+}
+
+fn record_viewport(ui: &Ui) -> View {
+    let queue = ui.intents.clone();
+    surface(
+        Style {
+            layout: LayoutStyle {
+                position: Position::Relative,
+                ..fill()
+            },
+            overflow: Overflow::Clip,
+            stationary_hover_updates: true,
+            ..Default::default()
+        },
+        "log-records",
+    )
+    .focusable(FocusPolicy::Tab)
+    .semantics(NodeSemantics::new(SemanticRole::List, "Log records"))
+    .on_pointer(move |event, _, commands| {
+        if pointer_interaction(event.kind, event.button, event.buttons) {
+            match event.kind {
+                PointerEventKind::Down => commands.capture(event.current_target),
+                PointerEventKind::Up => commands.release_capture(event.current_target),
+                _ => {}
+            }
+            queue.push(Intent::RecordPointer(*event));
+        }
+    })
+}
+
+fn empty_collection(ui: &Ui) -> View {
+    ui.empty.mount(label(
+        "No records match the current filters.",
+        typeface(TypeRole::LabelLg),
+        LayoutStyle {
+            position: Position::Absolute,
+            inset: Edges {
+                top: px(19.),
+                left: px(16.),
+                right: px(16.),
+                bottom: Length::Auto,
+            },
+            ..Default::default()
+        },
+        MUTED,
+    ))
 }
 
 fn vertical_rail(track: View) -> View {
@@ -511,7 +519,7 @@ fn footer(ui: &Ui) -> View {
     let resume = ui
         .resume
         .view("Resume follow", typeface(TypeRole::LabelLg), move || {
-            queue.push(Intent::Follow(true))
+            queue.push(Intent::Follow(true));
         });
     node()
         .style(Style {

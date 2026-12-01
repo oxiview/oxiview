@@ -28,6 +28,10 @@ mod regression;
 
 const TICK: Duration = Duration::from_millis(16);
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(crate) fn render(directory: &Path) -> Result {
     fs::create_dir_all(directory)?;
     let directory = directory.to_path_buf();
@@ -53,7 +57,12 @@ pub(crate) fn exercise() -> Result {
     run_hosted(exercise_script)
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn exercise_script(replay: &mut Replay) -> Result {
+    check_initial_row(replay)?;
     let field = replay
         .window
         .host()
@@ -68,35 +77,18 @@ fn exercise_script(replay: &mut Replay) -> Result {
         .apply
         .node()
         .ok_or("Missing primary button")?;
-    let finish = replay
-        .window
-        .host()
-        .controls
-        .finish
-        .node()
-        .ok_or("Missing finish button")?;
-    let reset = replay
-        .window
-        .host()
-        .controls
-        .reset
-        .node()
-        .ok_or("Missing reset button")?;
-    let numbers = replay
-        .window
-        .host()
-        .controls
-        .numbers
-        .node()
-        .ok_or("Missing row-number toggle")?;
-    let scrollbar = replay
-        .window
-        .host()
-        .controls
-        .scrollbar
-        .node()
-        .ok_or("Missing scrollbar")?;
+    let replacement = "Design Studio";
+    check_appearance_and_edit(replay, field, apply, replacement)?;
+    check_form_actions(replay, field, apply, replacement)?;
+    check_scrollbar(replay)?;
 
+    println!(
+        "Headless gallery passed: keyboard focus, both appearances, text validation, row-number toggle, busy/finish/reset, and virtual scrolling."
+    );
+    Ok(())
+}
+
+fn check_initial_row(replay: &mut Replay) -> Result {
     let viewport = replay.window.viewport();
     replay.window.tree_mut().layout(viewport)?;
     let row = replay
@@ -121,6 +113,15 @@ fn exercise_script(replay: &mut Replay) -> Result {
         "The first virtual row did not lay out inside the viewport",
     )?;
 
+    Ok(())
+}
+
+fn check_appearance_and_edit(
+    replay: &mut Replay,
+    field: NodeId,
+    apply: NodeId,
+    replacement: &str,
+) -> Result {
     replay.key(KeyCode::Tab)?;
     replay.key(KeyCode::ArrowRight)?;
     require(
@@ -154,7 +155,6 @@ fn exercise_script(replay: &mut Replay) -> Result {
         .tree_mut()
         .focused_text_input_snapshot(size)?
         .ok_or("Missing editor session")?;
-    let replacement = "Design Studio";
     replay.send(|timestamp| {
         WindowEvent::TextInput(TextInputEvent {
             session: snapshot.session,
@@ -173,6 +173,36 @@ fn exercise_script(replay: &mut Replay) -> Result {
         "Committed input did not clear validation or update semantics",
     )?;
 
+    Ok(())
+}
+
+fn check_form_actions(
+    replay: &mut Replay,
+    field: NodeId,
+    apply: NodeId,
+    replacement: &str,
+) -> Result {
+    let finish = replay
+        .window
+        .host()
+        .controls
+        .finish
+        .node()
+        .ok_or("Missing finish button")?;
+    let reset = replay
+        .window
+        .host()
+        .controls
+        .reset
+        .node()
+        .ok_or("Missing reset button")?;
+    let numbers = replay
+        .window
+        .host()
+        .controls
+        .numbers
+        .node()
+        .ok_or("Missing row-number toggle")?;
     replay.key(KeyCode::Tab)?;
     require(
         replay.window.tree().focused_node() == Some(numbers),
@@ -215,6 +245,18 @@ fn exercise_script(replay: &mut Replay) -> Result {
         "Reset did not restore the default name",
     )?;
 
+    Ok(())
+}
+
+fn check_scrollbar(replay: &mut Replay) -> Result {
+    let scrollbar = replay
+        .window
+        .host()
+        .controls
+        .scrollbar
+        .node()
+        .ok_or("Missing scrollbar")?;
+
     replay.click(scrollbar)?;
     replay.key(KeyCode::End)?;
     require(
@@ -243,9 +285,6 @@ fn exercise_script(replay: &mut Replay) -> Result {
         "Wheel scrolling did not move the scrollbar",
     )?;
 
-    println!(
-        "Headless gallery passed: keyboard focus, both appearances, text validation, row-number toggle, busy/finish/reset, and virtual scrolling."
-    );
     Ok(())
 }
 

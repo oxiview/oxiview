@@ -2,7 +2,7 @@ use crate::{
     Result,
     replay::{self, Scenario},
 };
-use oxiview_testing::{CompareConfig, RgbaImage, SnapshotHarness};
+use oxiview_testing::{CompareOptions, RgbaImage, SnapshotHarness};
 use std::path::Path;
 
 #[test]
@@ -14,7 +14,7 @@ fn m8_motion_midflight() -> Result<()> {
         crate_root,
         env!("CARGO_PKG_NAME"),
     )?;
-    harness.assert_snapshot("m8-motion-midflight", &image, &CompareConfig::default())?;
+    harness.assert_snapshot("m8-motion-midflight", &image, &CompareOptions::default())?;
     Ok(())
 }
 

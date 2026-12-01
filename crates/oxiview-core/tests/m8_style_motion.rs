@@ -1,7 +1,7 @@
 //! Retained transitions through window events and the on-demand scheduler.
 
 use oxiview_base::{Affine, Color, Point, Size};
-use oxiview_core::{ReducedMotionPolicy, UiTree, node, text};
+use oxiview_core::{NodeId, ReducedMotionPolicy, UiTree, node, text};
 use oxiview_platform::{SystemPreferences, WindowEvent};
 use oxiview_scene::{Brush, EncodedNode, Primitive};
 use oxiview_style::{
@@ -234,6 +234,10 @@ fn mounting_opt_out_and_reduced_motion_snap_at_the_correct_boundary() -> TestRes
     tree.dispatch(&leave(40), VIEW, |_, _, _| {})?;
     tree.paint(VIEW, 1.0)?;
 
+    assert_reduced_motion_snaps_pending_transition(&mut tree, id)
+}
+
+fn assert_reduced_motion_snaps_pending_transition(tree: &mut UiTree, id: NodeId) -> TestResult {
     let mut target = base();
     target.layout.width = Length::Points(160.0);
     assert!(tree.transition_style(id, target.clone(), TIMED)?);
@@ -259,7 +263,7 @@ fn mounting_opt_out_and_reduced_motion_snap_at_the_correct_boundary() -> TestRes
     assert!(tree.reduced_motion());
     assert!(tree.frame_demand().needs_paint);
     assert!(!tree.frame_demand().style_animation);
-    assert!(tick(&mut tree, &mut scheduler, 90)?);
+    assert!(tick(tree, &mut scheduler, 90)?);
     assert!(!scheduler.schedule().request_frame);
     assert!(!UiTree::new()?.reduced_motion());
     assert!(!tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)?);

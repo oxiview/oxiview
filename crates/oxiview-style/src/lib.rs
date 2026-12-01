@@ -22,6 +22,7 @@ pub enum Overflow {
 
 /// Typed style for one retained UI node.
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct Style {
     /// Layout-related properties.
     pub layout: LayoutStyle,

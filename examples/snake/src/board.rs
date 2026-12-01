@@ -46,29 +46,7 @@ pub fn draw(snapshot: &Snapshot, size: Size) -> Vec<Primitive> {
         primitives.push(fill(Rect::new(left, y, left + width, y + 0.5), 0.0, line));
     }
     if let Some(food) = snapshot.food {
-        let at = center(food);
-        let radius = cell * 0.29;
-        primitives.push(fill(
-            Rect::new(
-                at.x() - radius,
-                at.y() - radius,
-                at.x() + radius,
-                at.y() + radius,
-            ),
-            radius,
-            rgb(249, 125, 104),
-        ));
-        let glint = cell * 0.075;
-        primitives.push(fill(
-            Rect::new(
-                at.x() - glint * 1.8,
-                at.y() - glint * 1.9,
-                at.x() - glint * 0.2,
-                at.y() - glint * 0.3,
-            ),
-            glint,
-            rgb(255, 209, 173),
-        ));
+        draw_food(&mut primitives, center(food), cell);
     }
     let body_color = |index: usize| {
         let proportion = (index as f64 / snapshot.body.len().max(1) as f64).clamp(0.0, 1.0);
@@ -132,6 +110,31 @@ pub fn draw(snapshot: &Snapshot, size: Size) -> Vec<Primitive> {
         }
     }
     primitives
+}
+
+fn draw_food(primitives: &mut Vec<Primitive>, at: Point, cell: f64) {
+    let radius = cell * 0.29;
+    primitives.push(fill(
+        Rect::new(
+            at.x() - radius,
+            at.y() - radius,
+            at.x() + radius,
+            at.y() + radius,
+        ),
+        radius,
+        rgb(249, 125, 104),
+    ));
+    let glint = cell * 0.075;
+    primitives.push(fill(
+        Rect::new(
+            at.x() - glint * 1.8,
+            at.y() - glint * 1.9,
+            at.x() - glint * 0.2,
+            at.y() - glint * 0.3,
+        ),
+        glint,
+        rgb(255, 209, 173),
+    ));
 }
 
 #[cfg(test)]

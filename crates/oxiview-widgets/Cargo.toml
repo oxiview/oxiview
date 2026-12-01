@@ -19,6 +19,7 @@ scrollbar = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-platform", "de
 collection = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-layout", "dep:oxiview-style", "dep:thiserror"]
 
 [dependencies]
+tracing.workspace = true
 oxiview-base = { workspace = true, optional = true }
 oxiview-core = { workspace = true, optional = true }
 oxiview-layout = { workspace = true, optional = true }

@@ -1,3 +1,5 @@
+//! Samples duration-based motion using a caller-supplied elapsed time.
+
 use std::time::Duration;
 
 use super::{Curve, Easing, MotionError, MotionSample, in_range};

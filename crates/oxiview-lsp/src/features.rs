@@ -1,3 +1,5 @@
+//! Builds editor responses from the workspace index and its current document revisions.
+
 use crate::{
     document::{Document, Position, identifier},
     workspace::{Workspace, file_uri},
@@ -142,7 +144,7 @@ fn symbol(doc: &Document, d: &Declaration) -> Value {
         "range":doc.range(&d.extent), "selectionRange":doc.range(&d.selection)})
 }
 
-pub fn symbols(ws: &Workspace, path: &Path) -> Value {
+pub(crate) fn symbols(ws: &Workspace, path: &Path) -> Value {
     json!(
         ws.files
             .get(path)
@@ -158,7 +160,7 @@ pub fn symbols(ws: &Workspace, path: &Path) -> Value {
     )
 }
 
-pub fn workspace_symbols(ws: &Workspace, query: &str) -> Value {
+pub(crate) fn workspace_symbols(ws: &Workspace, query: &str) -> Value {
     let query = query.to_lowercase();
     let mut result = Vec::new();
     for (path, entry) in &ws.files {
@@ -175,13 +177,13 @@ pub fn workspace_symbols(ws: &Workspace, query: &str) -> Value {
     json!(result)
 }
 
-pub enum Navigation {
+pub(crate) enum Navigation {
     Definition,
     Implementation,
     Type,
 }
 
-pub fn navigate(
+pub(crate) fn navigate(
     ws: &Workspace,
     path: &Path,
     position: Position,
@@ -215,7 +217,7 @@ pub fn navigate(
     })
 }
 
-pub fn hover(ws: &Workspace, path: &Path, position: Position) -> Option<Value> {
+pub(crate) fn hover(ws: &Workspace, path: &Path, position: Position) -> Option<Value> {
     let doc = &ws.files.get(path)?.doc;
     let pos = doc.byte(position)?;
     let word = ws
@@ -258,7 +260,7 @@ pub fn hover(ws: &Workspace, path: &Path, position: Position) -> Option<Value> {
     Some(json!({"contents":{"kind":"markdown","value":value},"range":doc.range(&word)}))
 }
 
-pub fn completion(ws: &Workspace, path: &Path, position: Position) -> Option<Value> {
+pub(crate) fn completion(ws: &Workspace, path: &Path, position: Position) -> Option<Value> {
     let entry = ws.files.get(path)?;
     let doc = &entry.doc;
     let pos = doc.byte(position)?;
@@ -334,7 +336,7 @@ pub fn completion(ws: &Workspace, path: &Path, position: Position) -> Option<Val
     Some(json!({"isIncomplete":false,"items":items.into_values().collect::<Vec<_>>() }))
 }
 
-pub fn references(
+pub(crate) fn references(
     ws: &Workspace,
     path: &Path,
     position: Position,

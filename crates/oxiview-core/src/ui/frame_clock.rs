@@ -1,3 +1,5 @@
+//! Window-frame timing and scheduling state driven by supplied timestamps.
+
 use super::{NodeId, UiError, UiTree};
 use oxiview_platform::PointerCursor;
 use oxiview_window::{

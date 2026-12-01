@@ -1,4 +1,5 @@
-//! File URLs and plain text received through AppKit's dragging pasteboard.
+//! Decodes AppKit pasteboard drops on the main thread. Only the window's
+//! accepted file URLs and plain text cross the platform port.
 
 use super::{ContentView, Native, text_input::owned_string};
 use objc2::runtime::ProtocolObject;
@@ -73,7 +74,7 @@ impl Native {
         &self,
         sender: &ProtocolObject<dyn NSDraggingInfo>,
     ) -> NSDragOperation {
-        if !self.closed.get() && self.drop_acceptance.get().accepts(sender) {
+        if !self.is_closed() && self.drop_acceptance.get().accepts(sender) {
             NSDragOperation::Copy
         } else {
             NSDragOperation::None

@@ -1,3 +1,5 @@
+//! Defines owned layout inputs and box geometry in logical points.
+
 /// A typed length in logical coordinates; percentages are fractions of the reference size.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Length {
@@ -189,6 +191,7 @@ pub enum GridPlacement {
 
 /// Owned box, positioning, Flex, Grid, and Block inputs.
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct LayoutStyle {
     /// Layout family.
     pub display: Display,

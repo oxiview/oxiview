@@ -677,33 +677,7 @@ fn find_actions_keep_field_scope_and_replace_all_is_one_undo_step() -> Result {
     assert_eq!(window.source(), initial);
     assert_eq!(window.snapshot()?.text, "é");
 
-    window.key(KeyCode::Enter, KeyModifiers::default(), true, false)?;
-    assert_eq!(window.selection(), 0..2);
-    window.key(KeyCode::Enter, KeyModifiers::default(), true, true)?;
-    assert_eq!(window.selection(), 5..7);
-    window.key(KeyCode::Enter, KeyModifiers::default(), false, false)?;
-    window.key(KeyCode::KeyG, primary(true), true, false)?;
-    assert_eq!(window.selection(), 0..2);
-    window.key(KeyCode::KeyG, primary(true), true, true)?;
-    assert_eq!(window.selection(), 10..12);
-    window.key(KeyCode::KeyG, primary(true), false, false)?;
-    window.native(TextInputEdit::Command(TextEditingCommand::InsertNewline))?;
-    assert_eq!(window.selection(), 0..2);
-    assert_eq!(window.snapshot()?.text, "é");
-    assert_eq!(window.source(), initial);
-
-    window.native(TextInputEdit::SetMarked {
-        range: 0..2,
-        text: "pending".into(),
-        selection: 7..7,
-    })?;
-    window.stroke(KeyCode::Enter, KeyModifiers::default())?;
-    assert_eq!(window.selection(), 0..2);
-    assert!(window.snapshot()?.marked.is_some());
-    window.stroke(KeyCode::Escape, KeyModifiers::default())?;
-    assert!(window.app.find_open);
-    assert!(window.snapshot()?.marked.is_none());
-    assert_eq!(window.snapshot()?.text, "é");
+    check_find_activation_and_preedit(&mut window, initial)?;
 
     window.click(
         window
@@ -743,6 +717,38 @@ fn find_actions_keep_field_scope_and_replace_all_is_one_undo_step() -> Result {
     assert_eq!(window.source(), "\n x é x é");
     window.native(TextInputEdit::Command(TextEditingCommand::InsertNewline))?;
     assert_eq!(window.source(), "\n\n x é x é");
+    Ok(())
+}
+
+fn check_find_activation_and_preedit(window: &mut Session, initial: &str) -> Result {
+    window.key(KeyCode::Enter, KeyModifiers::default(), true, false)?;
+    assert_eq!(window.selection(), 0..2);
+    window.key(KeyCode::Enter, KeyModifiers::default(), true, true)?;
+    assert_eq!(window.selection(), 5..7);
+    window.key(KeyCode::Enter, KeyModifiers::default(), false, false)?;
+    window.key(KeyCode::KeyG, primary(true), true, false)?;
+    assert_eq!(window.selection(), 0..2);
+    window.key(KeyCode::KeyG, primary(true), true, true)?;
+    assert_eq!(window.selection(), 10..12);
+    window.key(KeyCode::KeyG, primary(true), false, false)?;
+    window.native(TextInputEdit::Command(TextEditingCommand::InsertNewline))?;
+    assert_eq!(window.selection(), 0..2);
+    assert_eq!(window.snapshot()?.text, "é");
+    assert_eq!(window.source(), initial);
+
+    window.native(TextInputEdit::SetMarked {
+        range: 0..2,
+        text: "pending".into(),
+        selection: 7..7,
+    })?;
+    window.stroke(KeyCode::Enter, KeyModifiers::default())?;
+    assert_eq!(window.selection(), 0..2);
+    assert!(window.snapshot()?.marked.is_some());
+    window.stroke(KeyCode::Escape, KeyModifiers::default())?;
+    assert!(window.app.find_open);
+    assert!(window.snapshot()?.marked.is_none());
+    assert_eq!(window.snapshot()?.text, "é");
+
     Ok(())
 }
 
@@ -838,33 +844,7 @@ fn input_publication_tracks_geometry_and_caret_clock_without_idle_refreshes() ->
         Some(deadline + Duration::from_millis(500))
     );
 
-    window.dispatch(WindowEvent::ScaleFactorChanged { scale_factor: 1.5 })?;
-    let resized = window.snapshot()?.clone();
-    assert_eq!(resized.session, first.session);
-    assert_ne!(resized.geometry, first.geometry);
-    let source = window.app.ui.source.node().ok_or("Missing source")?;
-    let origin = window.app.tree.bounds(source)?.origin();
-    let timestamp = window.tick();
-    window.dispatch(WindowEvent::Wheel {
-        position: Point::new(origin.x() + 20., origin.y() + 20.),
-        delta_x: 0.,
-        delta_y: 200.,
-        timestamp,
-    })?;
-    assert!(window.snapshot()?.caret.origin().y() < resized.caret.origin().y());
-    let after_wheel = window.snapshot()?.caret.origin().y();
-    let timestamp = window.tick();
-    window.dispatch(WindowEvent::Scroll {
-        position: Point::new(origin.x() + 20., origin.y() + 20.),
-        delta_x: 0.,
-        delta_y: -100.,
-        phase: oxiview_platform::ScrollPhase::Begin(oxiview_platform::ScrollMomentum::Native),
-        timestamp,
-    })?;
-    assert!(window.snapshot()?.caret.origin().y() > after_wheel);
-    assert!(window.scheduler.schedule().deadline.is_none());
-    assert!(window.flush()?.is_empty());
-
+    check_input_geometry_after_scroll(&mut window, &first)?;
     let timestamp = window.tick();
     assert_eq!(
         window.dispatch(WindowEvent::VisibilityChanged {
@@ -915,6 +895,36 @@ fn input_publication_tracks_geometry_and_caret_clock_without_idle_refreshes() ->
         assert!(!schedule.request_frame);
         assert!(schedule.deadline.is_none());
     }
+    Ok(())
+}
+fn check_input_geometry_after_scroll(window: &mut Session, first: &TextInputSnapshot) -> Result {
+    window.dispatch(WindowEvent::ScaleFactorChanged { scale_factor: 1.5 })?;
+    let resized = window.snapshot()?.clone();
+    assert_eq!(resized.session, first.session);
+    assert_ne!(resized.geometry, first.geometry);
+    let source = window.app.ui.source.node().ok_or("Missing source")?;
+    let origin = window.app.tree.bounds(source)?.origin();
+    let timestamp = window.tick();
+    window.dispatch(WindowEvent::Wheel {
+        position: Point::new(origin.x() + 20., origin.y() + 20.),
+        delta_x: 0.,
+        delta_y: 200.,
+        timestamp,
+    })?;
+    assert!(window.snapshot()?.caret.origin().y() < resized.caret.origin().y());
+    let after_wheel = window.snapshot()?.caret.origin().y();
+    let timestamp = window.tick();
+    window.dispatch(WindowEvent::Scroll {
+        position: Point::new(origin.x() + 20., origin.y() + 20.),
+        delta_x: 0.,
+        delta_y: -100.,
+        phase: oxiview_platform::ScrollPhase::Begin(oxiview_platform::ScrollMomentum::Native),
+        timestamp,
+    })?;
+    assert!(window.snapshot()?.caret.origin().y() > after_wheel);
+    assert!(window.scheduler.schedule().deadline.is_none());
+    assert!(window.flush()?.is_empty());
+
     Ok(())
 }
 
@@ -971,8 +981,7 @@ fn status_tracks_unicode_source_positions_and_published_diagnostics() -> Result 
 #[test]
 fn switching_system_appearance_keeps_find_focus_and_marked_text() -> Result {
     use oxiview_platform::SystemAppearance;
-    use oxiview_scene::{Brush, NodeKind, Primitive};
-    use oxiview_style::linear::{LinearMetrics as Metrics, LinearPalette};
+    use oxiview_style::linear::LinearPalette;
 
     let mut window = Session::new("Find this text.\n\n```\nA code block.\n```\n")?;
     window.wait_preview()?;
@@ -1035,32 +1044,7 @@ fn switching_system_appearance_keeps_find_focus_and_marked_text() -> Result {
         assert_eq!(window.app.tree.style(pane)?.background, palette.elevated);
         assert_eq!(window.app.tree.style(query)?.border_color, palette.error);
 
-        let frame = window.app.paint(
-            FrameTiming {
-                kind: FrameKind::Vsync,
-                predicted_presentation_timestamp: window.time,
-                refresh_interval: Duration::from_millis(16),
-            },
-            window.app.physical_size,
-            1.0,
-        )?;
-        let mut nodes = vec![frame.root];
-        let mut themed_code = false;
-        let mut error_focus = false;
-        while let Some(id) = nodes.pop() {
-            nodes.extend(frame.scene.children(Some(id))?);
-            match frame.scene.content(id)? {
-                NodeKind::Draw(Primitive::Fill(_, _, Brush::Solid(color))) => {
-                    themed_code |= *color == palette.container;
-                }
-                NodeKind::Draw(Primitive::Stroke(_, _, width, Brush::Solid(color))) => {
-                    error_focus |= *color == palette.error && *width == Metrics::FOCUS_WIDTH;
-                }
-                _ => {}
-            }
-        }
-        assert!(themed_code);
-        assert!(error_focus);
+        check_find_palette_scene(&mut window, palette)?;
     }
     window.native(TextInputEdit::Commit {
         range: marked.marked.ok_or("Missing preedit range")?,
@@ -1082,5 +1066,41 @@ fn switching_system_appearance_keeps_find_focus_and_marked_text() -> Result {
         LinearPalette::light().error
     );
     assert_eq!(window.app.preview.published, preview_revision);
+    Ok(())
+}
+
+fn check_find_palette_scene(
+    window: &mut Session,
+    palette: oxiview_style::linear::LinearPalette,
+) -> Result {
+    use oxiview_scene::{Brush, NodeKind, Primitive};
+    use oxiview_style::linear::LinearMetrics as Metrics;
+
+    let frame = window.app.paint(
+        FrameTiming {
+            kind: FrameKind::Vsync,
+            predicted_presentation_timestamp: window.time,
+            refresh_interval: Duration::from_millis(16),
+        },
+        window.app.physical_size,
+        1.0,
+    )?;
+    let mut nodes = vec![frame.root];
+    let mut themed_code = false;
+    let mut error_focus = false;
+    while let Some(id) = nodes.pop() {
+        nodes.extend(frame.scene.children(Some(id))?);
+        match frame.scene.content(id)? {
+            NodeKind::Draw(Primitive::Fill(_, _, Brush::Solid(color))) => {
+                themed_code |= *color == palette.container;
+            }
+            NodeKind::Draw(Primitive::Stroke(_, _, width, Brush::Solid(color))) => {
+                error_focus |= *color == palette.error && *width == Metrics::FOCUS_WIDTH;
+            }
+            _ => {}
+        }
+    }
+    assert!(themed_code);
+    assert!(error_focus);
     Ok(())
 }

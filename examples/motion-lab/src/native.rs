@@ -15,7 +15,11 @@ use std::{
 const LIMIT: Duration = Duration::from_millis(8_750);
 const POLL: Duration = Duration::from_millis(8);
 
-pub fn run() -> Result<()> {
+#[expect(
+    clippy::print_stderr,
+    reason = "this command reports its results and errors to the terminal"
+)]
+pub(crate) fn run() -> Result<()> {
     let _watchdog = Watchdog::start("Motion Lab native smoke", LIMIT)?;
     let platform = MacOsPlatform::default()
         .with_metal_drawables()
@@ -127,137 +131,177 @@ impl Smoke<'_> {
             state.submissions > 0 && !state.interval.is_zero()
         })?;
         let point = |x| initial.stage.to_window(Point::new(x, SPRING_Y));
-        let run = initial.stage.to_window(RUN_CENTER);
-        let reduce = initial.stage.to_window(REDUCE_CENTER);
-
         let first_callback = self.presented;
         let leg = self.click(point(765.))?;
         require(
             (leg.target - 765.).abs() < 0.01,
             "Native pointer click missed the spring track",
         )?;
-        if initial.system_reduced {
-            require(
-                leg.reduced
-                    && !leg.active
-                    && !leg.puck.active
-                    && leg.puck.value == leg.target
-                    && leg.refusals == initial.refusals + 1,
-                "System Reduce Motion did not refuse the initial native spring",
-            )?;
-            let step = self.click(run)?;
-            require(
-                !step.active && !step.style_active && step.demos.easing == [1.; 4],
-                "System Reduce Motion did not refuse native demo playback",
-            )?;
-            let state = self.click(reduce)?;
-            require(
-                state.system_reduced && state.explicit && state.reduced && !state.active,
-                "Explicit reduction did not coexist with the system preference",
-            )?;
-            self.until("a displayed reduced-motion update", |value, presented| {
-                value.frames > initial.frames
-                    && value.submissions > initial.submissions
-                    && presented > first_callback
-            })?;
-            println!(
-                "macOS Reduce Motion enabled. Spring and playback snapped to their targets. Explicit reduction verified. {} refused motions.",
-                state.refusals
-            );
+        if initial.policy.system_reduced {
+            self.exercise_system_reduced(initial, leg, first_callback)?;
         } else {
-            require(leg.puck.active, "First native spring did not start")?;
-            self.until("a displayed in-flight spring", |state, presented| {
-                state.puck.active
-                    && state.puck.value > SPRING_START + 200.
-                    && state.puck.velocity.abs() > 1.
-                    && state.submissions > initial.submissions
-                    && presented > first_callback
-            })?;
-            let retarget = self.click(point(260.))?;
-            let continuity = check_handoff(retarget.retarget, "Native mid-flight retarget")?;
-            require(
-                (retarget.target - 260.).abs() < 0.01,
-                "Native retarget missed the spring track",
-            )?;
-            let second_callback = self.presented;
-            self.until(
-                "a displayed update in the opposite direction",
-                |state, presented| {
-                    state.puck.active
-                        && state.puck.value < continuity.before.value - 15.
-                        && state.puck.velocity < -1.
-                        && state.submissions > retarget.submissions
-                        && presented > second_callback
-                },
-            )?;
-            let settled = self.until("the retarget to settle", |state, _| {
-                !state.active && (state.puck.value - 260.).abs() < 0.01
-            })?;
-            let grabbed = self
-                .port
-                .deliver(vec![self.button(point(settled.puck.value), true)])?;
-            require(grabbed.dragging, "Native pointer press missed the puck")?;
-            for x in [310., 370.] {
-                thread::sleep(Duration::from_millis(30));
-                let moved = self.port.deliver(vec![WindowEvent::PointerMoved {
-                    position: point(x),
-                    timestamp: self.control.diagnostic_now(),
-                }])?;
-                require(
-                    (moved.puck.value - x).abs() < 0.01,
-                    "Native puck did not track the drag",
-                )?;
-            }
-            let released = self.port.deliver(vec![self.button(point(370.), false)])?;
-            let release = check_handoff(released.release, "Native drag release")?;
-            require(
-                !released.dragging && released.target == ANCHORS[1] && release.after.velocity > 0.,
-                "Native release did not aim toward the right anchor",
-            )?;
-            let start = self.click(run)?;
-            require(
-                start.active && start.style_active,
-                "Native Run demos did not start playback",
-            )?;
-            let release_callback = self.presented;
-            self.until(
-                "a displayed drag release and advancing demos",
-                |state, presented| {
-                    state.puck.value > released.puck.value + 10.
-                        && state.demos.easing[0] > 0.
-                        && state.submissions > released.submissions
-                        && presented > release_callback
-                },
-            )?;
-            let explicit = self.click(reduce)?;
-            require(
-                explicit.explicit
-                    && explicit.reduced
-                    && !explicit.active
-                    && explicit.reduced_active > 0
-                    && explicit.puck.value == ANCHORS[1]
-                    && explicit.demos.easing == [1.; 4],
-                "Native Reduce Motion did not end active playback",
-            )?;
-            let refused = self.key(KeyCode::ArrowLeft)?;
-            require(
-                !refused.active
-                    && refused.puck.value == ANCHORS[0]
-                    && refused.refusals == explicit.refusals + 1,
-                "Native Reduce Motion did not refuse a new leg",
-            )?;
-            let reduced_callback = self.presented;
-            self.until("a displayed reduced-motion update", |state, presented| {
-                !state.active
-                    && state.submissions > explicit.submissions
-                    && presented > reduced_callback
-            })?;
-            println!(
-                "Mid-flight retarget velocity {:.1} pt/s. Drag release velocity {:.1} pt/s. Explicit reduction verified, {} refused motions.",
-                continuity.after.velocity, release.after.velocity, refused.refusals
-            );
+            self.exercise_active_motion(initial, leg, first_callback)?;
         }
+        self.check_idle()
+    }
 
+    #[expect(
+        clippy::print_stdout,
+        reason = "this command reports its results and errors to the terminal"
+    )]
+    fn exercise_system_reduced(
+        &mut self,
+        initial: Observation,
+        leg: Observation,
+        first_callback: u64,
+    ) -> Result<()> {
+        let run = initial.stage.to_window(RUN_CENTER);
+        let reduce = initial.stage.to_window(REDUCE_CENTER);
+        require(
+            leg.policy.reduced
+                && !leg.active
+                && !leg.puck.active
+                && leg.puck.value == leg.target
+                && leg.refusals == initial.refusals + 1,
+            "System Reduce Motion did not refuse the initial native spring",
+        )?;
+        let step = self.click(run)?;
+        require(
+            !step.active && !step.style_active && step.demos.easing == [1.; 4],
+            "System Reduce Motion did not refuse native demo playback",
+        )?;
+        let state = self.click(reduce)?;
+        require(
+            state.policy.system_reduced
+                && state.policy.explicit
+                && state.policy.reduced
+                && !state.active,
+            "Explicit reduction did not coexist with the system preference",
+        )?;
+        self.until("a displayed reduced-motion update", |value, presented| {
+            value.frames > initial.frames
+                && value.submissions > initial.submissions
+                && presented > first_callback
+        })?;
+        println!(
+            "macOS Reduce Motion enabled. Spring and playback snapped to their targets. Explicit reduction verified. {} refused motions.",
+            state.refusals
+        );
+        Ok(())
+    }
+
+    #[expect(
+        clippy::print_stdout,
+        reason = "this command reports its results and errors to the terminal"
+    )]
+    fn exercise_active_motion(
+        &mut self,
+        initial: Observation,
+        leg: Observation,
+        first_callback: u64,
+    ) -> Result<()> {
+        let point = |x| initial.stage.to_window(Point::new(x, SPRING_Y));
+        let run = initial.stage.to_window(RUN_CENTER);
+        let reduce = initial.stage.to_window(REDUCE_CENTER);
+        require(leg.puck.active, "First native spring did not start")?;
+        self.until("a displayed in-flight spring", |state, presented| {
+            state.puck.active
+                && state.puck.value > SPRING_START + 200.
+                && state.puck.velocity.abs() > 1.
+                && state.submissions > initial.submissions
+                && presented > first_callback
+        })?;
+        let retarget = self.click(point(260.))?;
+        let continuity = check_handoff(retarget.retarget, "Native mid-flight retarget")?;
+        require(
+            (retarget.target - 260.).abs() < 0.01,
+            "Native retarget missed the spring track",
+        )?;
+        let second_callback = self.presented;
+        self.until(
+            "a displayed update in the opposite direction",
+            |state, presented| {
+                state.puck.active
+                    && state.puck.value < continuity.before.value - 15.
+                    && state.puck.velocity < -1.
+                    && state.submissions > retarget.submissions
+                    && presented > second_callback
+            },
+        )?;
+        let settled = self.until("the retarget to settle", |state, _| {
+            !state.active && (state.puck.value - 260.).abs() < 0.01
+        })?;
+        let grabbed = self
+            .port
+            .deliver(vec![self.button(point(settled.puck.value), true)])?;
+        require(grabbed.dragging, "Native pointer press missed the puck")?;
+        for x in [310., 370.] {
+            thread::sleep(Duration::from_millis(30));
+            let moved = self.port.deliver(vec![WindowEvent::PointerMoved {
+                position: point(x),
+                timestamp: self.control.diagnostic_now(),
+            }])?;
+            require(
+                (moved.puck.value - x).abs() < 0.01,
+                "Native puck did not track the drag",
+            )?;
+        }
+        let released = self.port.deliver(vec![self.button(point(370.), false)])?;
+        let release = check_handoff(released.release, "Native drag release")?;
+        require(
+            !released.dragging && released.target == ANCHORS[1] && release.after.velocity > 0.,
+            "Native release did not aim toward the right anchor",
+        )?;
+        let start = self.click(run)?;
+        require(
+            start.active && start.style_active,
+            "Native Run demos did not start playback",
+        )?;
+        let release_callback = self.presented;
+        self.until(
+            "a displayed drag release and advancing demos",
+            |state, presented| {
+                state.puck.value > released.puck.value + 10.
+                    && state.demos.easing[0] > 0.
+                    && state.submissions > released.submissions
+                    && presented > release_callback
+            },
+        )?;
+        let explicit = self.click(reduce)?;
+        require(
+            explicit.policy.explicit
+                && explicit.policy.reduced
+                && !explicit.active
+                && explicit.reduced_active > 0
+                && explicit.puck.value == ANCHORS[1]
+                && explicit.demos.easing == [1.; 4],
+            "Native Reduce Motion did not end active playback",
+        )?;
+        let refused = self.key(KeyCode::ArrowLeft)?;
+        require(
+            !refused.active
+                && refused.puck.value == ANCHORS[0]
+                && refused.refusals == explicit.refusals + 1,
+            "Native Reduce Motion did not refuse a new leg",
+        )?;
+        let reduced_callback = self.presented;
+        self.until("a displayed reduced-motion update", |state, presented| {
+            !state.active
+                && state.submissions > explicit.submissions
+                && presented > reduced_callback
+        })?;
+        println!(
+            "Mid-flight retarget velocity {:.1} pt/s. Drag release velocity {:.1} pt/s. Explicit reduction verified, {} refused motions.",
+            continuity.after.velocity, release.after.velocity, refused.refusals
+        );
+        Ok(())
+    }
+
+    #[expect(
+        clippy::print_stdout,
+        reason = "this command reports its results and errors to the terminal"
+    )]
+    fn check_idle(&mut self) -> Result<()> {
         // Allow already scheduled presentation feedback to arrive before the idle interval.
         let pre_idle = self.port.inspect()?;
         thread::sleep(pre_idle.interval.saturating_mul(4));

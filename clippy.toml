@@ -2,3 +2,8 @@
 allow-expect-in-tests = true
 allow-unwrap-in-tests = true
 allow-panic-in-tests = true
+
+too-many-arguments-threshold = 6
+too-many-lines-threshold = 100
+cognitive-complexity-threshold = 25
+max-struct-bools = 3

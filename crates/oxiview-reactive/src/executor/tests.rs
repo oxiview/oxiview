@@ -178,7 +178,6 @@ fn recursively_polling_the_executor_is_a_checked_error() -> Result<()> {
 }
 
 #[test]
-#[allow(clippy::panic)]
 fn a_panicked_background_callback_returns_an_error_and_worker_survives()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let pool = BackgroundPool::new(1, 2)?;

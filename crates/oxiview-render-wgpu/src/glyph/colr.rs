@@ -21,15 +21,23 @@ use vello_gpu::{
     },
 };
 
+pub(super) struct GlyphColors<'a> {
+    pub(super) foreground: AlphaColor<Srgb>,
+    pub(super) palette: &'a [ColorRecord],
+}
+
 pub(super) fn paint(
     scene: &mut Scene,
     face: &FontRef<'_>,
     glyph: &Glyph,
     location: LocationRef<'_>,
     placement: Affine,
-    foreground: AlphaColor<Srgb>,
-    palette: &[ColorRecord],
+    colors: GlyphColors<'_>,
 ) -> Result<(), Error> {
+    let GlyphColors {
+        foreground,
+        palette,
+    } = colors;
     let color_glyph = face
         .color_glyphs()
         .get(GlyphId::from(glyph.glyph_id))

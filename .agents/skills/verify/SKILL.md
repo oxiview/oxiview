@@ -11,7 +11,7 @@ Run all commands from the repository root. Verify locally only.
 
 - During routine iteration, run `cargo xtask fmt`, `cargo xtask lint`, or `cargo xtask test` as needed; run `cargo xtask deps` for dependency changes.
 - For cross-platform dependency or portability changes, run `cargo xtask targets` to check Linux and Windows with Clippy. [ADR-0058](../../../docs/adr/0058-local-cross-target-gates-and-parallel-verification.md)
-- Before delivery, run `cargo xtask verify`, which includes `doctor`, `fmt`, `lint`, `targets`, `test`, `deps`, and `docs`. Run the internal `docs` check through `verify`.
+- Before delivery, run `cargo xtask verify`, which includes `doctor`, `fmt`, `style`, `lint`, `targets`, `test`, `deps`, and `docs`. Run the internal `docs` check through `verify`.
 - For rendering changes, run `cargo xtask test`, inspect relevant pixel snapshots, then run verify. M-1 has only harness self-tests with generated images; do not claim real rendering was verified.
 - For performance changes, run `cargo xtask bench` or `cargo xtask verify --full`; ordinary verify skips benchmarks. See the [benchmark conventions](../../../docs/conventions/testing-performance.md) for measurement requirements.
 - For window-free measurements use `cargo xtask bench --m2` for layout, `--m3` for reactivity and components, `--m4` for text, `--m5` for focus, Actions and themes, `--m6` for editing or `--m7` for virtual collections. The [M6 fuzz targets](../../../fuzz/README.md) share their regression seeds with stable tests.

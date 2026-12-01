@@ -277,6 +277,10 @@ impl TestBinary {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned queue or crashed worker invalidates the test run"
+)]
 fn run_parallel(
     mut binaries: Vec<&TestBinary>,
     cargo: &OsStr,

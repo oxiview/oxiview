@@ -63,7 +63,7 @@ impl Default for SourceMonitor {
     }
 }
 impl SourceMonitor {
-    pub fn open(&mut self, path: PathBuf, waker: &WindowWaker) -> io::Result<()> {
+    pub(crate) fn open(&mut self, path: PathBuf, waker: &WindowWaker) -> io::Result<()> {
         self.open_with(path, {
             let waker = waker.clone();
             move || waker.wake().is_ok()
@@ -171,7 +171,7 @@ impl SourceMonitor {
         self.pending = Some(subscription);
         Ok(())
     }
-    pub fn drain(&mut self, book: &mut LogBook) -> Vec<String> {
+    pub(crate) fn drain(&mut self, book: &mut LogBook) -> Vec<String> {
         let mut notices = Vec::new();
         for msg in self.receive.try_iter() {
             let pending = self

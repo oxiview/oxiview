@@ -1,5 +1,4 @@
 //! Public headless coverage for run-scoped interaction-state transitions.
-#![allow(clippy::unwrap_used, clippy::panic)] // Test assertions and channel failures.
 
 use oxiview_app::{
     AppRunOptions, AppWindow, run_headless, run_headless_multi_window_with_options,
@@ -35,6 +34,10 @@ fn attributes() -> WindowAttributes {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid run observations or setup fail the window options fixture"
+)]
 fn receive<T>(receiver: &Receiver<T>) -> T {
     receiver.recv_timeout(WAIT).unwrap()
 }
@@ -62,6 +65,10 @@ struct Probe {
 }
 
 impl Probe {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "invalid run observations or setup fail the window options fixture"
+    )]
     fn new(id: Option<WindowId>, observations: SyncSender<Observation>) -> Self {
         let tree = UiTree::new().unwrap();
         observations
@@ -79,6 +86,10 @@ impl Probe {
 }
 
 impl Application for Probe {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "invalid run observations or setup fail the window options fixture"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -97,6 +108,10 @@ impl Application for Probe {
         Ok(())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "invalid run observations or setup fail the window options fixture"
+    )]
     fn paint(&mut self, _: FrameTiming, _: PhysicalSize, _: f64) -> Result<PaintedScene, Error> {
         let tree = UiTree::new()?;
         self.observations
@@ -108,6 +123,10 @@ impl Application for Probe {
     }
 }
 
+#[expect(
+    clippy::panic,
+    reason = "invalid run observations or setup fail the window options fixture"
+)]
 fn initialized(
     observations: &Receiver<Observation>,
     expected: bool,
@@ -120,6 +139,10 @@ fn initialized(
     (id, thread)
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid run observations or setup fail the window options fixture"
+)]
 fn point(driver: &Driver, id: WindowId, observations: &Receiver<Observation>, expected: bool) {
     driver
         .pointer_moved(id, Point::new(1.0, 1.0), None)
@@ -127,6 +150,10 @@ fn point(driver: &Driver, id: WindowId, observations: &Receiver<Observation>, ex
     assert_eq!(receive(observations), Observation::Pointer(expected));
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid run observations or setup fail the window options fixture"
+)]
 fn check_single_window(options: Option<AppRunOptions>, expected: bool) {
     let (ready, started) = mpsc::sync_channel(1);
     let (observed, observations) = mpsc::sync_channel(3);

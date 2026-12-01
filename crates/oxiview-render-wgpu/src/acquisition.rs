@@ -20,7 +20,7 @@ pub(super) struct Acquisition<T> {
 }
 
 impl<T: Send + 'static> Acquisition<T> {
-    pub fn new() -> Result<Self, Error> {
+    pub(super) fn new() -> Result<Self, Error> {
         let (requests, jobs) = mpsc::sync_channel::<Request<T>>(1);
         let (done, results) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -51,10 +51,10 @@ impl<T: Send + 'static> Acquisition<T> {
             pending: false,
         })
     }
-    pub fn pending(&self) -> bool {
+    pub(super) fn pending(&self) -> bool {
         self.pending
     }
-    pub fn start(
+    pub(super) fn start(
         &mut self,
         acquire: impl FnOnce() -> Result<T, Error> + Send + 'static,
         notify: impl FnOnce() + Send + 'static,
@@ -74,7 +74,7 @@ impl<T: Send + 'static> Acquisition<T> {
         self.pending = true;
         Ok(())
     }
-    pub fn poll(&mut self) -> Result<Poll<T>, Error> {
+    pub(super) fn poll(&mut self) -> Result<Poll<T>, Error> {
         match self.results.as_ref().ok_or_else(stopped)?.try_recv() {
             Ok(result) => {
                 self.pending = false;
@@ -85,7 +85,7 @@ impl<T: Send + 'static> Acquisition<T> {
         }
     }
     /// A synchronous render can consume an acquisition already in progress.
-    pub fn take(&mut self) -> Result<Option<T>, Error> {
+    pub(super) fn take(&mut self) -> Result<Option<T>, Error> {
         if !self.pending {
             return Ok(None);
         }
@@ -106,7 +106,7 @@ fn stopped() -> Error {
 impl<T> Acquisition<T> {
     /// Stop accepting jobs. Closing the receiver immediately discards any
     /// published texture; a still-blocked acquisition releases its own result.
-    pub fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         self.requests.take();
         self.results.take();
         self.pending = false;

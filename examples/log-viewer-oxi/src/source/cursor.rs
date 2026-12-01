@@ -130,7 +130,7 @@ impl Checkpoint {
     ) -> io::Result<bool> {
         let mut fingerprint = Fingerprint::default();
         read_range(file, 0, length, cancelled, |bytes| {
-            fingerprint.extend(bytes)
+            fingerprint.extend(bytes);
         })?;
         Ok(fingerprint.digest() == self.fingerprint.digest())
     }

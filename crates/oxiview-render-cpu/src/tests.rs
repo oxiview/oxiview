@@ -1,7 +1,7 @@
 use super::*;
 use oxiview_base::{Affine, Point};
 use oxiview_scene::{ColorStop, NodeKind};
-use oxiview_testing::{CompareConfig, compare};
+use oxiview_testing::{CompareOptions, compare};
 #[path = "../tests/scenes/mod.rs"]
 mod scenes;
 use scenes::{TestResult, blue, fill, red};
@@ -61,7 +61,6 @@ fn image_draw_preserves_scale_alpha_clips_and_following_paint() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn straight_alpha_and_group_compositing() -> TestResult {
     let image = render("opacity")?;
     assert_eq!(pixel(&image, 12, 12), [255, 0, 0, 128]);
@@ -176,7 +175,6 @@ fn translucent_gradient_interpolates_premultiplied_linear_stops() -> TestResult 
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn order_reuse_clip_and_linear_interpolation() -> TestResult {
     assert_eq!(pixel(&render("overlap")?, 30, 30), [0, 0, 255, 255]);
     let reused = render("reused-subtree")?;
@@ -195,15 +193,14 @@ fn order_reuse_clip_and_linear_interpolation() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn one_changed_pixel_fails_comparison() -> TestResult {
     let rendered = render("rounded-rect")?;
     let expected = oxiview_testing::RgbaImage::new(64, 64, rendered.pixels().to_vec())?;
     let mut changed = rendered.pixels().to_vec();
     changed[0] ^= 1;
     let actual = oxiview_testing::RgbaImage::new(64, 64, changed)?;
-    let (equal, _) = compare(&expected, &expected, &CompareConfig::default())?;
-    let (different, _) = compare(&actual, &expected, &CompareConfig::default())?;
+    let (equal, _) = compare(&expected, &expected, &CompareOptions::default())?;
+    let (different, _) = compare(&actual, &expected, &CompareOptions::default())?;
     assert!(equal.passed);
     assert!(!different.passed);
     assert_eq!(different.diff_pixels, 1);
@@ -211,7 +208,6 @@ fn one_changed_pixel_fails_comparison() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn rejects_sizes_and_missing_roots() -> TestResult {
     let (mut scene, root) = scenes::scene("rounded-rect")?;
     for (width, height) in [
@@ -243,7 +239,6 @@ fn rejects_sizes_and_missing_roots() -> TestResult {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn transformed_intersecting_rounded_clips_restore_before_next_draw() -> TestResult {
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
@@ -280,7 +275,6 @@ fn transformed_intersecting_rounded_clips_restore_before_next_draw() -> TestResu
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions report test failures only.
 fn stroke_and_nested_opacity() -> TestResult {
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Opacity(0.5))?;

@@ -1,11 +1,10 @@
-#![allow(clippy::unwrap_used)]
-
 use super::*;
-use crate::ui::PointerEventKind;
+use crate::ui::{PointerEventKind, composition::place_transform};
+use oxiview_base::Color;
 use oxiview_platform::WindowEvent;
 use oxiview_scene::{EncodedNode, ResolvedClip};
 use oxiview_style::{
-    Length, Overflow, Style,
+    Length, Overflow, Position, Style,
     motion::{Easing, MotionSpec},
 };
 use std::time::Duration;
@@ -255,6 +254,21 @@ fn nested_affines_clips_scroll_and_z_order_share_paint_and_hit_geometry() {
         "rounded scroll corner"
     );
 
+    assert_composed_pointer_route(&mut tree, point, [child, parent, root]);
+
+    tree.set_composite(parent, scale(0.0), 1.0).unwrap();
+    tree.paint(VIEWPORT, 2.0).unwrap();
+    assert_eq!(tree.hit_test(point).unwrap(), None);
+    tree.set_composite(parent, parent_affine, 0.0).unwrap();
+    tree.paint(VIEWPORT, 2.0).unwrap();
+    assert_eq!(tree.hit_test(point).unwrap(), Some(child));
+}
+
+fn assert_composed_pointer_route(
+    tree: &mut UiTree,
+    point: Point,
+    [child, parent, root]: [NodeId; 3],
+) {
     let mut deliveries = Vec::new();
     tree.dispatch(
         &WindowEvent::PointerMoved {
@@ -277,13 +291,6 @@ fn nested_affines_clips_scroll_and_z_order_share_paint_and_hit_geometry() {
             (root, point, point),
         ]
     );
-
-    tree.set_composite(parent, scale(0.0), 1.0).unwrap();
-    tree.paint(VIEWPORT, 2.0).unwrap();
-    assert_eq!(tree.hit_test(point).unwrap(), None);
-    tree.set_composite(parent, parent_affine, 0.0).unwrap();
-    tree.paint(VIEWPORT, 2.0).unwrap();
-    assert_eq!(tree.hit_test(point).unwrap(), Some(child));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Generate records with the real harness and verify review/accept workflows in isolated directories.
 use super::*;
-use oxiview_testing::{CompareConfig, RgbaImage, SnapshotError, SnapshotHarness};
+use oxiview_testing::{CompareOptions, RgbaImage, SnapshotError, SnapshotHarness};
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -52,7 +52,7 @@ fn missing_review_accept_and_overwrite_round_trip() {
     let fixture = Fixture::new();
     let harness = fixture.harness("oxiview-example");
     let image = checkerboard();
-    let config = CompareConfig::default();
+    let config = CompareOptions::default();
     let baseline = fixture.0.join("oxiview-example/tests/snapshots/board.png");
     assert!(matches!(
         harness.assert_snapshot("board", &image, &config),
@@ -111,7 +111,7 @@ fn dimension_failure_and_stale_record_cleanup() {
     let fixture = Fixture::new();
     let harness = fixture.harness("oxiview-example");
     let image = checkerboard();
-    let config = CompareConfig::default();
+    let config = CompareOptions::default();
     assert!(harness.assert_snapshot("size", &image, &config).is_err());
     process(&fixture.0, Some("all")).expect("accept");
     let small = RgbaImage::new(1, 1, vec![0; 4]).expect("small image");
@@ -135,7 +135,7 @@ fn duplicate_names_require_qualification() {
         let harness = fixture.harness(name);
         assert!(
             harness
-                .assert_snapshot("board", &checkerboard(), &CompareConfig::default())
+                .assert_snapshot("board", &checkerboard(), &CompareOptions::default())
                 .is_err()
         );
     }
@@ -155,7 +155,7 @@ fn invalid_paths_and_corrupt_baselines_are_not_pending() {
     let harness = fixture.harness("oxiview-example");
     for name in ["../escape", "a/b", "all", ""] {
         assert!(matches!(
-            harness.assert_snapshot(name, &checkerboard(), &CompareConfig::default()),
+            harness.assert_snapshot(name, &checkerboard(), &CompareOptions::default()),
             Err(SnapshotError::InvalidInput(_))
         ));
     }
@@ -163,7 +163,7 @@ fn invalid_paths_and_corrupt_baselines_are_not_pending() {
     fs::create_dir_all(&directory).expect("baseline directory");
     fs::write(directory.join("broken.png"), b"invalid png").expect("corrupted baseline");
     assert!(matches!(
-        harness.assert_snapshot("broken", &checkerboard(), &CompareConfig::default()),
+        harness.assert_snapshot("broken", &checkerboard(), &CompareOptions::default()),
         Err(SnapshotError::Png(_))
     ));
     assert!(!has_pending(&fixture.0));
@@ -176,7 +176,7 @@ fn failed_test_summary_points_to_review() {
     let harness = fixture.harness("oxiview-example");
     assert!(
         harness
-            .assert_snapshot("board", &checkerboard(), &CompareConfig::default())
+            .assert_snapshot("board", &checkerboard(), &CompareOptions::default())
             .is_err()
     );
     struct Failure;
@@ -204,7 +204,7 @@ fn partial_accept_error_preserves_modified_file_log() {
     for name in ["first", "second"] {
         assert!(
             harness
-                .assert_snapshot(name, &checkerboard(), &CompareConfig::default())
+                .assert_snapshot(name, &checkerboard(), &CompareOptions::default())
                 .is_err()
         );
     }
@@ -229,7 +229,7 @@ fn tampered_pending_cannot_escape_workspace() {
     let harness = fixture.harness("oxiview-example");
     assert!(
         harness
-            .assert_snapshot("board", &checkerboard(), &CompareConfig::default())
+            .assert_snapshot("board", &checkerboard(), &CompareOptions::default())
             .is_err()
     );
     let pending = fixture

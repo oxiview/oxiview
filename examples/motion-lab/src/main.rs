@@ -27,6 +27,10 @@ fn app_error(error: impl std::fmt::Display) -> Error {
     Error::Application(error.to_string())
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next();

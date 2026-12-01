@@ -117,7 +117,7 @@ impl State {
         })
     }
 
-    pub fn current_preview(&self) -> bool {
+    pub(super) fn current_preview(&self) -> bool {
         self.published > 0 && self.published == self.submitted
     }
 }
@@ -245,7 +245,11 @@ impl Window {
         }
     }
 
-    pub fn until<T>(&self, label: &str, mut test: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+    pub(super) fn until<T>(
+        &self,
+        label: &str,
+        mut test: impl FnMut() -> Result<Option<T>>,
+    ) -> Result<T> {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             self.running()?;
@@ -259,7 +263,7 @@ impl Window {
         }
     }
 
-    pub fn state(&self, label: &str, predicate: impl Fn(&State) -> bool) -> Result<State> {
+    pub(super) fn state(&self, label: &str, predicate: impl Fn(&State) -> bool) -> Result<State> {
         self.until(label, || {
             let observation = self
                 .observation
@@ -291,7 +295,7 @@ impl Window {
         })
     }
 
-    pub fn snapshot(
+    pub(super) fn snapshot(
         &self,
         label: &str,
         predicate: impl Fn(&TextInputSnapshot) -> bool,
@@ -304,7 +308,7 @@ impl Window {
         })
     }
 
-    pub fn key(&self, code: KeyCode, modifiers: KeyModifiers) -> Result<()> {
+    pub(super) fn key(&self, code: KeyCode, modifiers: KeyModifiers) -> Result<()> {
         for pressed in [true, false] {
             self.driver.key_transition(
                 self.id,
@@ -321,7 +325,7 @@ impl Window {
         Ok(())
     }
 
-    pub fn shortcut(&self, code: KeyCode, shift: bool) -> Result<()> {
+    pub(super) fn shortcut(&self, code: KeyCode, shift: bool) -> Result<()> {
         self.key(
             code,
             KeyModifiers {
@@ -331,7 +335,7 @@ impl Window {
         )
     }
 
-    pub fn click(&self, label: &str) -> Result<()> {
+    pub(super) fn click(&self, label: &str) -> Result<()> {
         let state = self.state(label, |state| state.buttons.contains_key(label))?;
         let point = *state
             .buttons
@@ -344,7 +348,7 @@ impl Window {
         Ok(())
     }
 
-    pub fn drag(&self, start: Point, end: Point) -> Result<()> {
+    pub(super) fn drag(&self, start: Point, end: Point) -> Result<()> {
         self.driver
             .pointer_button(self.id, PointerButton::Primary, true, start, None)?;
         self.driver.pointer_moved(self.id, end, None)?;
@@ -353,7 +357,7 @@ impl Window {
         Ok(())
     }
 
-    pub fn input(&self, snapshot: &TextInputSnapshot, edit: TextInputEdit) -> Result<()> {
+    pub(super) fn input(&self, snapshot: &TextInputSnapshot, edit: TextInputEdit) -> Result<()> {
         self.driver.text_input(
             self.id,
             TextInputEvent {
@@ -367,7 +371,7 @@ impl Window {
         Ok(())
     }
 
-    pub fn resize(&self, width: u32, height: u32, scale: f64) -> Result<RgbaImage> {
+    pub(super) fn resize(&self, width: u32, height: u32, scale: f64) -> Result<RgbaImage> {
         let token = self
             .driver
             .resize(self.id, PhysicalSize { width, height }, scale)?;
@@ -388,7 +392,7 @@ impl Window {
         Ok(image)
     }
 
-    pub fn capture(&self, name: &str) -> Result<RgbaImage> {
+    pub(super) fn capture(&self, name: &str) -> Result<RgbaImage> {
         let target = self
             .observation
             .lock()
@@ -410,7 +414,7 @@ impl Window {
         })
     }
 
-    pub fn idle_presentations(&mut self) -> Result<u64> {
+    pub(super) fn idle_presentations(&mut self) -> Result<u64> {
         let barriers = self.idle_barriers.take().ok_or("Idle probe already ran")?;
         let driver = self.driver.clone();
         let output = self.output.clone();

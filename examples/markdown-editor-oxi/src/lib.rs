@@ -11,6 +11,10 @@ mod snapshots;
 mod view;
 
 /// Launches the editor, or runs the same application on the headless backend.
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use std::path::{Path, PathBuf};
     let mut args = std::env::args_os().skip(1);
@@ -25,7 +29,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Some("--output") => {
                 output = Some(PathBuf::from(
                     args.next().ok_or("--output needs a directory")?,
-                ))
+                ));
             }
             Some("--help" | "-h") => {
                 println!(
@@ -49,7 +53,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         });
         let report = replay::run(&directory)?;
         if json {
-            println!("{}", serde_json::to_string_pretty(&report)?)
+            println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
             println!(
                 "Passed {} checks. {}",

@@ -1,3 +1,4 @@
+// The button face stays mounted for the lifetime of its action button.
 <Node
     theme_type={kind}
     style_patch={face}

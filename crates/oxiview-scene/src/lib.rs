@@ -1,12 +1,6 @@
-//! Retained scene language for the rendering context (role: port).
-//!
-//! Roots can serve as reusable definitions. Encode a selected root to draw it;
-//! unrelated roots are not painted. Every node can own ordered children. Its
-//! content is visited before those children; scopes enclose all descendants.
-//! References visit their target before their own children, under the reference
-//! transform. A target's ownership ancestors are not inherited by an instance.
-//! Edits are atomic. Removing a referenced subtree is rejected until outside
-//! references are removed. Identity is local to a scene and is never recycled.
+//! Defines the retained scene port shared by painting and renderers.
+//! Scenes contain owned values and need no thread-local services.
+//! Edits preserve an acyclic forest with stable node identities and reusable subtree references.
 
 use oxiview_base::{Affine, Color, CornerRadii, Glyph, Point, Rect};
 use std::{
@@ -214,6 +208,10 @@ impl Children {
 
 /// An editable retained forest, including reusable subtree definitions.
 ///
+/// Each node's content is visited before its ordered children, with scopes enclosing
+/// all descendants. A reference visits its target before its own children, under the
+/// reference transform and without inheriting the target's ownership ancestors.
+///
 /// Equality compares ordered structure, content, and reference topology, ignoring
 /// allocated identity values and removed-node history. It does not compare pixels.
 /// Clones share nodes and child lists. Edits preserve already published scenes.
@@ -237,11 +235,17 @@ impl Scene {
     }
 
     /// Returns a node's content.
+    ///
+    /// # Errors
+    /// Returns an error when the node is absent.
     pub fn content(&self, id: NodeId) -> Result<&NodeKind, Error> {
         Ok(&self.node(id)?.kind)
     }
 
     /// Returns ordered children, or roots when `parent` is `None`.
+    ///
+    /// # Errors
+    /// Returns an error when the supplied parent is absent.
     pub fn children(&self, parent: Option<NodeId>) -> Result<&[NodeId], Error> {
         match parent {
             Some(id) => Ok(self.node(id)?.children()),
@@ -251,6 +255,10 @@ impl Scene {
 
     /// Inserts content at a child index, or at a root index for `None`.
     /// References must target nodes that exist before this edit.
+    ///
+    /// # Errors
+    /// Returns an error for an absent parent, an out-of-range index, invalid content or
+    /// references, a cycle, or exhausted node identities.
     pub fn insert(
         &mut self,
         parent: Option<NodeId>,
@@ -287,6 +295,10 @@ impl Scene {
     }
 
     /// Replaces content while preserving identity, parent, and children.
+    ///
+    /// # Errors
+    /// Returns an error if the node is absent, the new content is invalid, or a new reference
+    /// would create a cycle.
     pub fn replace(&mut self, id: NodeId, kind: NodeKind) -> Result<(), Error> {
         if let Err(error) = self.validate_kind(&kind) {
             self.node(id)?;
@@ -303,6 +315,10 @@ impl Scene {
     }
 
     /// Moves a subtree. The index addresses the destination after detaching it.
+    ///
+    /// # Errors
+    /// Returns an error for an absent node or parent, an out-of-range destination index, or a
+    /// cycle.
     pub fn reparent(
         &mut self,
         id: NodeId,
@@ -329,6 +345,10 @@ impl Scene {
 
     /// Changes only the order of an existing child list, preserving all node
     /// identities and edges. A parent of `None` reorders the roots.
+    ///
+    /// # Errors
+    /// Returns an error for an absent parent or an order that fails to preserve the existing
+    /// child set.
     pub fn reorder_children(
         &mut self,
         parent: Option<NodeId>,
@@ -338,6 +358,7 @@ impl Scene {
         if children == order {
             return Ok(());
         }
+        let _span = tracing::trace_span!("scene.retain_update", children = order.len()).entered();
         let mut seen = HashSet::with_capacity(order.len());
         if children.len() != order.len()
             || order.iter().any(|&id| {
@@ -353,6 +374,9 @@ impl Scene {
 
     /// Removes the ownership subtree, but not referenced definitions.
     /// Fails atomically if any surviving node references a removed node.
+    ///
+    /// # Errors
+    /// Returns an error for an absent node or a surviving reference into the subtree.
     pub fn remove(&mut self, id: NodeId) -> Result<(), Error> {
         self.node(id)?;
         let mut removed = BTreeSet::new();

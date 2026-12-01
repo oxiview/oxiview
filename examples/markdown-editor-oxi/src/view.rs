@@ -121,7 +121,7 @@ fn button(ui: &Ui, cmd: Command) -> View {
         .focusable(FocusPolicy::Tab)
         .semantics(NodeSemantics::new(SemanticRole::Button, cmd.label()))
         .on_action(Action::new(cmd.id(), cmd.label()), move |_, _, _| {
-            commands.push(cmd)
+            commands.push(cmd);
         })
         .activate_with(cmd.id())
         .child(label(cmd.label(), TypeRole::LabelLg, foreground))

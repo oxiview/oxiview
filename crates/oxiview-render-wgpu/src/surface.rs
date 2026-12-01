@@ -1,3 +1,6 @@
+//! Manages native surface acquisition and presentation. Surface access is bounded by the active
+//! frame lease.
+
 use crate::{Error, PixelSize, RenderContext, acquisition::Acquisition, device};
 use oxiview_base::{
     NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeSurfaceHandle, NativeSurfaceKind,
@@ -209,6 +212,10 @@ impl WindowSurface {
     /// Sets physical dimensions on the window thread; either zero suspends.
     /// Invalid dimensions leave the previous size intact. GPU loss is recoverable
     /// through the shared context; the next use configures the replacement device.
+    ///
+    /// # Errors
+    /// Returns an error for unsupported physical dimensions, a surface configuration failure,
+    /// or device loss.
     pub fn configure(&mut self, size: PixelSize, display_sync: bool) -> Result<(), Error> {
         self.leased_frame = None;
         if size.width == 0 || size.height == 0 || !self.lease.handle().is_valid() {
@@ -329,6 +336,10 @@ impl WindowSurface {
     /// window thread can dispatch input while Metal waits for a free drawable.
     /// The callback runs after the acquisition result is available. Synchronous
     /// resize and recovery retain their direct path.
+    ///
+    /// # Errors
+    /// Returns an error if the acquisition worker cannot start or fails to deliver a surface
+    /// result.
     pub fn prepare_frame(
         &mut self,
         notify: impl FnOnce() + Send + 'static,
@@ -366,7 +377,7 @@ impl WindowSurface {
         };
         worker.start(
             move || {
-                let _span = tracing::trace_span!("drawable_acquisition").entered();
+                let _span = tracing::trace_span!("render.acquire_drawable").entered();
                 with_surface_pool(|| {
                     device::scoped(&device, &lost, || {
                         AcquiredTexture(Some(surface.get_current_texture()))
@@ -378,11 +389,14 @@ impl WindowSurface {
         Ok(Poll::Pending)
     }
 
-    /// Prepares one ordinary frame for a specific predicted presentation timestamp.
+    /// Prepares an ordinary frame for a predicted presentation time on the backend's monotonic clock.
     ///
     /// Returns `Poll::Ready(false)` when a synchronized frame source declines or skips
     /// the opportunity before painting. Falls back to asynchronous surface acquisition
     /// when no synchronized source is active.
+    ///
+    /// # Errors
+    /// Returns an error if fallback acquisition fails to start or deliver a surface result.
     pub fn prepare_frame_for(
         &mut self,
         predicted_presentation_timestamp: Duration,
@@ -427,6 +441,10 @@ impl WindowSurface {
     /// Renders and presents on the window thread, or reports suspension/skipping.
     /// Outdated/lost surfaces are reconfigured and acquisition retried once.
     /// Loss also recreates the native surface, as required by wgpu 30.
+    ///
+    /// # Errors
+    /// Returns an error when scene encoding, native surface acquisition or configuration, or
+    /// GPU submission fails.
     pub fn render(&mut self, scene: &Scene, root: NodeId) -> Result<FrameOutcome, Error> {
         with_surface_pool(|| {
             if let Some(lease) = self.leased_frame.take() {

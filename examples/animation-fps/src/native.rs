@@ -36,6 +36,12 @@ struct TimedRun {
     done: Sender<Result<Report, String>>,
 }
 
+struct WindowActivity {
+    active: bool,
+    visible: bool,
+    paused: bool,
+}
+
 struct Demo {
     view: MotionView,
     clock: MotionClock,
@@ -45,9 +51,7 @@ struct Demo {
     closing: bool,
     conditions: Conditions,
     toggle_fullscreen: bool,
-    paused: bool,
-    active: bool,
-    visible: bool,
+    activity: WindowActivity,
     live: Timeline,
     live_since: Option<Duration>,
     label_at: Option<Duration>,
@@ -70,9 +74,11 @@ impl Demo {
             measurement,
             closing: false,
             toggle_fullscreen: fullscreen,
-            paused: false,
-            active: true,
-            visible: true,
+            activity: WindowActivity {
+                paused: false,
+                active: true,
+                visible: true,
+            },
             conditions: Conditions {
                 objects,
                 pixel_width: 0,
@@ -89,9 +95,9 @@ impl Demo {
     }
     fn running(&self) -> bool {
         !self.closing
-            && !self.paused
-            && self.active
-            && self.visible
+            && !self.activity.paused
+            && self.activity.active
+            && self.activity.visible
             && self.conditions.pixel_width > 0
             && self.conditions.pixel_height > 0
     }
@@ -203,20 +209,20 @@ impl Application for Demo {
                 self.conditions.scale = scale_factor;
                 self.conditions.fullscreen = display_sync;
             }
-            WindowEvent::ActivationChanged { active, .. } => self.active = active,
-            WindowEvent::VisibilityChanged { visible, .. } => self.visible = visible,
+            WindowEvent::ActivationChanged { active, .. } => self.activity.active = active,
+            WindowEvent::VisibilityChanged { visible, .. } => self.activity.visible = visible,
             WindowEvent::Key {
                 code,
                 pressed: true,
                 repeat: false,
                 ..
             } => match code {
-                KeyCode::Space => self.paused = !self.paused,
+                KeyCode::Space => self.activity.paused = !self.activity.paused,
                 KeyCode::ArrowUp => {
-                    self.conditions.objects = (self.conditions.objects * 2).min(MAX_OBJECTS)
+                    self.conditions.objects = (self.conditions.objects * 2).min(MAX_OBJECTS);
                 }
                 KeyCode::ArrowDown => {
-                    self.conditions.objects = (self.conditions.objects / 2).max(1)
+                    self.conditions.objects = (self.conditions.objects / 2).max(1);
                 }
                 _ => {}
             },
@@ -225,7 +231,7 @@ impl Application for Demo {
         }
         if before != (self.running(), self.conditions) {
             self.reset_sample()?;
-            if self.visible {
+            if self.activity.visible {
                 scheduler.invalidate();
             }
         }
@@ -378,6 +384,10 @@ impl Capture {
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn run(options: Options) -> Result<()> {
     let platform = MacOsPlatform::default().with_diagnostics();
     let control = platform.control();

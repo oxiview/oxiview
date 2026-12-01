@@ -81,7 +81,7 @@ pub(crate) struct Commands(Rc<RefCell<VecDeque<Command>>>);
 
 impl Commands {
     pub(crate) fn push(&self, command: Command) {
-        self.0.borrow_mut().push_back(command)
+        self.0.borrow_mut().push_back(command);
     }
     pub(crate) fn pop(&self) -> Option<Command> {
         self.0.borrow_mut().pop_front()

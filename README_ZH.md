@@ -194,9 +194,9 @@ cargo xtask verify
 
 `doctor` 检查 `rustc` 1.97 稳定版、`rustlib` 中用于 Linux 和 Windows 交叉目标检查的标准库（`x86_64-unknown-linux-musl` 和 `x86_64-pc-windows-msvc`），以及 `cargo-deny`。缺少必需项时，它会打印安装命令，由开发者自行安装。
 
-`doctor` 通过后，`verify` 会检查格式（`fmt --check`）、运行宿主平台的 Clippy（`lint`）和面向 Linux 与 Windows 的交叉目标 Clippy（`targets`）、并行运行工作区测试（`test`，含像素快照），并检查依赖方向和安全公告（`deps`）、文档与双语 README 一致性（`docs`）。各项检查的失败结果会汇总报告。Windows 和 Linux 原生移植分别安排在 M14 和 M15。[ADR-0058](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md) · [路线图](docs/roadmap.md)
+`doctor` 通过后，`verify` 会检查格式（`fmt --check`）、检查工作区风格（`style`）、运行宿主平台的 Clippy（`lint`）和面向 Linux 与 Windows 的交叉目标 Clippy（`targets`）、并行运行工作区测试（`test`，含像素快照），并检查依赖方向和安全公告（`deps`）、文档与双语 README 一致性（`docs`）。各项检查的失败结果会汇总报告。Windows 和 Linux 原生移植分别安排在 M14 和 M15。[ADR-0058](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md) · [路线图](docs/roadmap.md)
 
-可单独运行 `cargo xtask fmt [--check]`、`cargo xtask lint`、`cargo xtask targets`、`cargo xtask test`、`cargo xtask deps` 和 `cargo xtask doctor`。使用全局选项 `--json` 时，标准输出仅包含 JSON 报告。每次运行都会覆盖 `target/xtask/report.json`，子进程日志也保存在同一目录。各检查项报告 `name`、`status`（`pass`、`fail` 或 `error`）、`duration_ms`、`failure_summary` 和 `artifacts`（相对于仓库根目录的路径）。退出码 `0` 表示成功，`1` 表示检查失败，`2` 表示缺少必需项、参数无效或 xtask 发生错误。
+可单独运行 `cargo xtask fmt [--check]`、`cargo xtask style`、`cargo xtask lint`、`cargo xtask targets`、`cargo xtask test`、`cargo xtask deps` 和 `cargo xtask doctor`。使用全局选项 `--json` 时，标准输出仅包含 JSON 报告。每次运行都会覆盖 `target/xtask/report.json`，子进程日志也保存在同一目录。各检查项报告 `name`、`status`（`pass`、`fail` 或 `error`）、`duration_ms`、`failure_summary` 和 `artifacts`（相对于仓库根目录的路径）。退出码 `0` 表示成功，`1` 表示检查失败，`2` 表示缺少必需项、参数无效或 xtask 发生错误。
 
 `cargo xtask verify --full` 还会运行基准测试，测量原生窗口的延迟和空闲 CPU 占用，并与本机性能基线比较。运行时需要可见的 macOS 桌面会话，空闲测量期间请保持鼠标静止。缺少基线时检查会失败，记录基线前须经人工确认。[性能测试规范](docs/conventions/testing-performance.md)
 

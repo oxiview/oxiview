@@ -1,5 +1,4 @@
 //! Generated images verify comparison behavior without storing committed baselines.
-#![allow(clippy::expect_used)]
 
 use super::*;
 
@@ -13,7 +12,7 @@ fn gradient() -> RgbaImage {
 #[test]
 fn identical_gradient_passes() {
     let image = gradient();
-    let (result, diff) = compare(&image, &image, &CompareConfig::default()).expect("compare");
+    let (result, diff) = compare(&image, &image, &CompareOptions::default()).expect("compare");
     assert!(result.passed);
     assert_eq!(result.diff_pixels, 0);
     assert_eq!(result.max_channel_diff, 0);
@@ -25,7 +24,7 @@ fn tolerance_includes_alpha_and_ratio_boundary() {
     let expected = gradient();
     let mut actual = expected.clone();
     actual.pixels[3] -= 5;
-    let config = CompareConfig {
+    let config = CompareOptions {
         channel_tolerance: 5,
         allowed_diff_ratio: 0.0,
     };
@@ -33,12 +32,12 @@ fn tolerance_includes_alpha_and_ratio_boundary() {
     assert!(result.passed);
     assert_eq!(result.diff_pixels, 0);
     assert_eq!(result.max_channel_diff, 5);
-    let (result, diff) = compare(&actual, &expected, &CompareConfig::default()).expect("compare");
+    let (result, diff) = compare(&actual, &expected, &CompareOptions::default()).expect("compare");
     assert!(!result.passed);
     assert_eq!(result.diff_pixels, 1);
     assert_eq!(result.diff_ratio, 1.0 / 256.0);
     assert_eq!(&diff.pixels()[..4], &[255, 0, 255, 255]);
-    let config = CompareConfig {
+    let config = CompareOptions {
         channel_tolerance: 0,
         allowed_diff_ratio: 1.0 / 256.0,
     };
@@ -54,7 +53,7 @@ fn tolerance_includes_alpha_and_ratio_boundary() {
 fn dimensions_always_fail_even_with_full_tolerance() {
     let a = RgbaImage::new(2, 1, vec![0; 8]).expect("landscape image");
     let b = RgbaImage::new(1, 2, vec![0; 8]).expect("portrait image");
-    let config = CompareConfig {
+    let config = CompareOptions {
         channel_tolerance: 255,
         allowed_diff_ratio: 1.0,
     };
@@ -77,7 +76,7 @@ fn invalid_inputs_are_errors() {
             compare(
                 &image,
                 &image,
-                &CompareConfig {
+                &CompareOptions {
                     channel_tolerance: 0,
                     allowed_diff_ratio: ratio
                 }

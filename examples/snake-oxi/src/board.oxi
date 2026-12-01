@@ -1,3 +1,5 @@
+// The game board stays mounted for the screen lifetime. The status overlay mounts when visible.
+
 use crate::{controls::{ButtonProps, action_button}, messages::{overlay_message, overlay_title}};
 use oxiview_base::CornerRadii;
 use oxiview_core::show;
@@ -13,25 +15,20 @@ use oxiview_style::{
 };
 use snake::{
     application::Action,
-    chrome::{centered_label, overlay_backdrop},
-    presentation::{BOARD, Ui, color, column, draw_board, px, row},
+    chrome::{board_content, centered_label, overlay_backdrop},
+    presentation::{BOARD, Ui, color, column, px, row},
 };
-use std::{rc::Rc, sync::{Arc, atomic::Ordering}};
+use std::{rc::Rc, sync::atomic::Ordering};
 
+/// Mounts the retained game board and its conditional overlay.
 pub(crate) view game_panel(ui: Ui) {
-    let game = ui.state;
-    let board_size = ui.board_size;
-    let counters = Arc::clone(&ui.counters);
     let slot = Rc::clone(&ui.slots.board);
     let overlay_ui = ui.clone();
     let conditional = show(ui.overlay_visible, move || Ok(overlay_branch(overlay_ui.clone())))
         .style(overlay_position());
     <Node
         style={board_surface()}
-        bind_content={move || {
-            counters.board_updates.fetch_add(1, Ordering::SeqCst);
-            Ok(draw_board(&game.get()?, board_size.get()?))
-        }}
+        bind_content={board_content(&ui)}
         on_mount={move |id| slot.set(Some(id))}
     >
         {conditional}

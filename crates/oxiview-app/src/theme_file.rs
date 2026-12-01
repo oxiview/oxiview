@@ -1,3 +1,5 @@
+//! Asynchronous theme file loading and publication to the owning window thread.
+
 use crate::FileWatch;
 use oxiview_core::{UiError, UiTree};
 use oxiview_platform::WindowWaker;
@@ -233,14 +235,18 @@ fn run_worker(path: &Path, shared: &Arc<Shared>, waker: &WindowWaker) {
 fn start_watch(path: &Path, shared: &Arc<Shared>) -> Result<FileWatch, ThemeReloadError> {
     let shared = Arc::clone(shared);
     let display_path = path.to_owned();
-    FileWatch::start(path, move |event| match event {
-        Ok(()) => shared.request(Request::Load),
-        Err(error) => shared.request(Request::WatchError(watch_error(&display_path, error))),
+    FileWatch::start(path, move |event| {
+        let _span = tracing::debug_span!("app.watcher_event", success = event.is_ok()).entered();
+        match event {
+            Ok(()) => shared.request(Request::Load),
+            Err(error) => shared.request(Request::WatchError(watch_error(&display_path, error))),
+        }
     })
     .map_err(|error| watch_error(path, error))
 }
 
 fn load(target: &Path, path: &Path) -> Candidate {
+    let _span = tracing::debug_span!("app.theme_reload").entered();
     let result = fs::metadata(target).and_then(|metadata| {
         if metadata.is_file() {
             fs::read_to_string(target)

@@ -152,189 +152,75 @@ impl Fixture {
         let outcome = check.process(
             &self.0,
             &mut log,
-            || Ok(fixture_machine()),
-            |command| {
-                assert!(
-                    scope != Scope::M7Native,
-                    "native-only scope must never run Divan"
-                );
-                let expected: &[&str] = match scope {
-                    Scope::Full => &["bench", "--workspace", "--benches", "--locked"],
-                    Scope::M2 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-layout",
-                        "-p",
-                        "oxiview-core",
-                        "--bench",
-                        "layout",
-                        "--bench",
-                        "ui_tree",
-                        "--",
-                        "--exact",
-                        "layout::initial_layout::100",
-                        "layout::initial_layout::1000",
-                        "layout::initial_layout::10000",
-                        "ui_tree::arena_edits",
-                        "ui_tree::clean_preparation",
-                        "ui_tree::contained_layout_change",
-                        "ui_tree::hit_testing",
-                        "ui_tree::paint_only_update",
-                    ],
-                    Scope::M3 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-core",
-                        "--bench",
-                        "components",
-                        "--",
-                        "--exact",
-                        "components::batched_memo_diamond",
-                        "components::bound_style_update",
-                        "components::show_mount_and_dispose",
-                        "components::keyed_reorder_32",
-                    ],
-                    Scope::M4 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-text",
-                        "--bench",
-                        "text_pipeline",
-                        "--",
-                        "--exact",
-                        "text_pipeline::shape_wrapped_paragraph",
-                        "text_pipeline::shape_rich_paragraph",
-                        "text_pipeline::cold_label_glyphs_2x",
-                        "text_pipeline::warm_label_glyphs_2x",
-                    ],
-                    Scope::M5 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-core",
-                        "--bench",
-                        "interaction",
-                        "--",
-                        "--exact",
-                        "interaction::tab_256",
-                        "interaction::action_eight_contexts",
-                        "interaction::color_token_16_of_256",
-                    ],
-                    Scope::M6 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-text",
-                        "--bench",
-                        "text_editing",
-                        "--",
-                        "--exact",
-                        "text_editing::replace_and_undo_4k",
-                        "text_editing::cached_wrapped_geometry_32_lines",
-                        "text_editing::preedit_16_updates_then_commit",
-                    ],
-                    Scope::M7 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-widgets",
-                        "--bench",
-                        "m7",
-                        "--",
-                        "--exact",
-                        "m7::m7_variable_extent_update_lookup_ns",
-                        "m7::m7_virtual_list_100k_advance_ns",
-                        "m7::m7_virtual_table_diagonal_ns",
-                    ],
-                    Scope::M7Native => &[],
-                    Scope::M8 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-core",
-                        "--bench",
-                        "m8",
-                        "--",
-                        "--exact",
-                        "m8::composite_subtrees_64",
-                        "m8::interrupted_motion_256",
-                        "m8::mixed_timeline_64",
-                    ],
-                    Scope::M9 => &[
-                        "bench",
-                        "--locked",
-                        "-p",
-                        "oxiview-platform-headless",
-                        "--bench",
-                        "m9",
-                        "--",
-                        "--exact",
-                        "m9::file_panel_round_trip_pair",
-                        "m9::menu_activation_to_endpoint",
-                    ],
-                };
-                assert!(command.get_args().eq(expected.iter().copied()));
-                for (key, _) in std::env::vars_os() {
-                    if key.to_string_lossy().starts_with("DIVAN_") {
-                        assert!(command.get_envs().any(|(k, v)| k == key && v.is_none()));
+            BenchProbes {
+                machine: || Ok(fixture_machine()),
+                divan: |command: &mut Command| {
+                    assert!(
+                        scope != Scope::M7Native,
+                        "native-only scope must never run Divan"
+                    );
+                    let expected = fixture_bench_args(scope);
+                    assert!(command.get_args().eq(expected.iter().copied()));
+                    for (key, _) in std::env::vars_os() {
+                        if key.to_string_lossy().starts_with("DIVAN_") {
+                            assert!(command.get_envs().any(|(k, v)| k == key && v.is_none()));
+                        }
                     }
-                }
-                Ok(Output {
-                    status: ExitStatus::default(),
-                    stdout: rounds
-                        .next()
-                        .expect("one invocation per round")
-                        .as_bytes()
-                        .to_vec(),
-                    stderr: b"synthetic cargo stderr".to_vec(),
-                })
-            },
-            |_| {
-                assert!(
-                    scope == Scope::Full,
-                    "scoped comparisons must never call the native runner"
-                );
-                Ok([
-                    ("input_to_submit_ms", 4.0, 8.333333, Some(8.333333)),
-                    ("input_to_pixel_ms", 25.0, 0.0, Some(8.333333)),
-                    ("idle_cpu_percent", 0.02, 0.1, None),
-                ]
-                .into_iter()
-                .map(|(name, value, target, refresh_interval_ms)| {
-                    (
-                        name.into(),
-                        native::Measurement {
-                            value,
-                            target: Some(target),
-                            refresh_interval_ms,
-                            hard_pass: Some(true),
-                            details: Value::Null,
-                        },
-                    )
-                })
-                .collect())
-            },
-            |_, stem| {
-                assert!(scope == Scope::Full || scope == Scope::M7Native);
-                assert_eq!(
-                    stem,
-                    if scope == Scope::Full {
-                        "bench-scroll"
-                    } else {
-                        "bench-m7-native-scroll"
-                    }
-                );
-                let (text, exit) = raw.map_or_else(
-                    || (scroll::tests::fixture_120(None).to_string(), 0),
-                    |(report, exit)| (report.to_string(), exit),
-                );
-                fs::write(self.artifact(&format!("{stem}.json")), &text).expect("raw fixture JSON");
-                fs::write(self.artifact(&format!("{stem}.log")), "fixture stderr")
-                    .expect("raw fixture stderr");
-                scroll::parse(&text, Some(exit))
+                    Ok(Output {
+                        status: ExitStatus::default(),
+                        stdout: rounds
+                            .next()
+                            .expect("one invocation per round")
+                            .as_bytes()
+                            .to_vec(),
+                        stderr: b"synthetic cargo stderr".to_vec(),
+                    })
+                },
+                native: |_: &Path| {
+                    assert!(
+                        scope == Scope::Full,
+                        "scoped comparisons must never call the native runner"
+                    );
+                    Ok([
+                        ("input_to_submit_ms", 4.0, 8.333333, Some(8.333333)),
+                        ("input_to_pixel_ms", 25.0, 0.0, Some(8.333333)),
+                        ("idle_cpu_percent", 0.02, 0.1, None),
+                    ]
+                    .into_iter()
+                    .map(|(name, value, target, refresh_interval_ms)| {
+                        (
+                            name.into(),
+                            native::Measurement {
+                                value,
+                                target: Some(target),
+                                refresh_interval_ms,
+                                hard_pass: Some(true),
+                                details: Value::Null,
+                            },
+                        )
+                    })
+                    .collect())
+                },
+                scroll: |_: &Path, stem: &str| {
+                    assert!(scope == Scope::Full || scope == Scope::M7Native);
+                    assert_eq!(
+                        stem,
+                        if scope == Scope::Full {
+                            "bench-scroll"
+                        } else {
+                            "bench-m7-native-scroll"
+                        }
+                    );
+                    let (text, exit) = raw.map_or_else(
+                        || (scroll::tests::fixture_120(None).to_string(), 0),
+                        |(report, exit)| (report.to_string(), exit),
+                    );
+                    fs::write(self.artifact(&format!("{stem}.json")), &text)
+                        .expect("raw fixture JSON");
+                    fs::write(self.artifact(&format!("{stem}.log")), "fixture stderr")
+                        .expect("raw fixture stderr");
+                    scroll::parse(&text, Some(exit))
+                },
             },
         );
         (outcome, log)
@@ -349,6 +235,135 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture_bench_args(scope: Scope) -> &'static [&'static str] {
+    let expected: &[&str] = match scope {
+        Scope::Full => &["bench", "--workspace", "--benches", "--locked"],
+        Scope::M2 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-layout",
+            "-p",
+            "oxiview-core",
+            "--bench",
+            "layout",
+            "--bench",
+            "ui_tree",
+            "--",
+            "--exact",
+            "layout::initial_layout::100",
+            "layout::initial_layout::1000",
+            "layout::initial_layout::10000",
+            "ui_tree::arena_edits",
+            "ui_tree::clean_preparation",
+            "ui_tree::contained_layout_change",
+            "ui_tree::hit_testing",
+            "ui_tree::paint_only_update",
+        ],
+        Scope::M3 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-core",
+            "--bench",
+            "components",
+            "--",
+            "--exact",
+            "components::batched_memo_diamond",
+            "components::bound_style_update",
+            "components::show_mount_and_dispose",
+            "components::keyed_reorder_32",
+        ],
+        Scope::M4 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-text",
+            "--bench",
+            "text_pipeline",
+            "--",
+            "--exact",
+            "text_pipeline::shape_wrapped_paragraph",
+            "text_pipeline::shape_rich_paragraph",
+            "text_pipeline::cold_label_glyphs_2x",
+            "text_pipeline::warm_label_glyphs_2x",
+        ],
+        Scope::M5 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-core",
+            "--bench",
+            "interaction",
+            "--",
+            "--exact",
+            "interaction::tab_256",
+            "interaction::action_eight_contexts",
+            "interaction::color_token_16_of_256",
+        ],
+        _ => later_scope_args(scope),
+    };
+    expected
+}
+
+fn later_scope_args(scope: Scope) -> &'static [&'static str] {
+    match scope {
+        Scope::M6 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-text",
+            "--bench",
+            "text_editing",
+            "--",
+            "--exact",
+            "text_editing::replace_and_undo_4k",
+            "text_editing::cached_wrapped_geometry_32_lines",
+            "text_editing::preedit_16_updates_then_commit",
+        ],
+        Scope::M7 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-widgets",
+            "--bench",
+            "m7",
+            "--",
+            "--exact",
+            "m7::m7_variable_extent_update_lookup_ns",
+            "m7::m7_virtual_list_100k_advance_ns",
+            "m7::m7_virtual_table_diagonal_ns",
+        ],
+        Scope::M7Native => &[],
+        Scope::M8 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-core",
+            "--bench",
+            "m8",
+            "--",
+            "--exact",
+            "m8::composite_subtrees_64",
+            "m8::interrupted_motion_256",
+            "m8::mixed_timeline_64",
+        ],
+        Scope::M9 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-platform-headless",
+            "--bench",
+            "m9",
+            "--",
+            "--exact",
+            "m9::file_panel_round_trip_pair",
+            "m9::menu_activation_to_endpoint",
+        ],
+        _ => unreachable!("only later scopes use this fixture"),
     }
 }
 

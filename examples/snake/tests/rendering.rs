@@ -179,82 +179,98 @@ fn actual_ready_and_playing_scenes_match_cpu_and_gpu_at_both_scales() -> TestRes
                 assert_eq!(app.snapshot().phase, Phase::Ready);
             }
             for scale in [1u32, 2] {
-                let size = PixelSize {
-                    width: LOGICAL_WIDTH * scale,
-                    height: LOGICAL_HEIGHT * scale,
-                };
-                let frame = app.render(
-                    PhysicalSize {
-                        width: size.width,
-                        height: size.height,
-                    },
-                    f64::from(scale),
-                )?;
-                let encoded = frame.scene.encode(frame.root)?;
-                let (mut text_mask, raster_glyphs) = glyph_regions(&encoded.nodes, size);
-                let vector_glyphs = encoded
-                    .nodes
-                    .iter()
-                    .filter(|op| {
-                        matches!(
-                            op,
-                            EncodedNode::Draw {
-                                primitive: Primitive::Glyph(_) | Primitive::FillPath(..),
-                                ..
-                            }
-                        )
-                    })
-                    .count();
-                if vector_glyphs != 0 {
-                    include_vector_ink(&frame, size, &mut text_mask)?;
-                }
-                let glyphs = raster_glyphs + vector_glyphs;
-                assert!(glyphs > 80, "actual scene lost its real text");
-                assert!(
-                    encoded
-                        .nodes
-                        .iter()
-                        .any(|node| matches!(node, EncodedNode::BeginOpacity(_))),
-                    "scene must exercise group opacity"
-                );
-                assert!(
-                    encoded.nodes.iter().any(
-                        |node| matches!(node,EncodedNode::Draw { clips,.. } if !clips.is_empty())
-                    ),
-                    "scene must exercise clips"
-                );
-                let cpu = CpuRenderer.render(&frame.scene, frame.root, size)?;
-                let gpu_image = gpu.render(&frame.scene, frame.root, size)?;
-                assert_eq!(
-                    (cpu.width(), cpu.height()),
-                    (gpu_image.width(), gpu_image.height())
-                );
-                let whole = metrics(cpu.pixels(), gpu_image.pixels(), None);
-                let text = metrics(cpu.pixels(), gpu_image.pixels(), Some(&text_mask));
-                let state = if playing { "playing" } else { "ready" };
-                println!(
-                    "{state}@{scale}x debug={debug_overlay} glyphs={glyphs}, scene={whole:?}, glyph-regions={text:?}"
-                );
-                assert!(
-                    text.compared > 1000,
-                    "glyph region must contain actual rendered text"
-                );
-                assert!(
-                    within_existing_bounds(&whole),
-                    "{state}@{scale}x whole scene: {whole:?}"
-                );
-                assert!(
-                    within_existing_bounds(&text),
-                    "{state}@{scale}x glyph regions: {text:?}"
-                );
-                let shifted = shifted_one_pixel(&gpu_image);
-                let displaced_text = metrics(cpu.pixels(), &shifted, Some(&text_mask));
-                assert!(
-                    !within_existing_bounds(&displaced_text),
-                    "one-pixel text displacement escaped comparison: {displaced_text:?}"
-                );
+                compare_scene_at_scale(&mut app, &gpu, scale, playing, debug_overlay)?;
             }
         }
     }
+    Ok(())
+}
+
+#[expect(
+    clippy::print_stdout,
+    reason = "comparison metrics are reported for each tested scene and scale"
+)]
+fn compare_scene_at_scale(
+    app: &mut SnakeApp,
+    gpu: &RenderContext,
+    scale: u32,
+    playing: bool,
+    debug_overlay: bool,
+) -> TestResult {
+    let size = PixelSize {
+        width: LOGICAL_WIDTH * scale,
+        height: LOGICAL_HEIGHT * scale,
+    };
+    let frame = app.render(
+        PhysicalSize {
+            width: size.width,
+            height: size.height,
+        },
+        f64::from(scale),
+    )?;
+    let encoded = frame.scene.encode(frame.root)?;
+    let (mut text_mask, raster_glyphs) = glyph_regions(&encoded.nodes, size);
+    let vector_glyphs = encoded
+        .nodes
+        .iter()
+        .filter(|op| {
+            matches!(
+                op,
+                EncodedNode::Draw {
+                    primitive: Primitive::Glyph(_) | Primitive::FillPath(..),
+                    ..
+                }
+            )
+        })
+        .count();
+    if vector_glyphs != 0 {
+        include_vector_ink(&frame, size, &mut text_mask)?;
+    }
+    let glyphs = raster_glyphs + vector_glyphs;
+    assert!(glyphs > 80, "actual scene lost its real text");
+    assert!(
+        encoded
+            .nodes
+            .iter()
+            .any(|node| matches!(node, EncodedNode::BeginOpacity(_))),
+        "scene must exercise group opacity"
+    );
+    assert!(
+        encoded
+            .nodes
+            .iter()
+            .any(|node| matches!(node,EncodedNode::Draw { clips,.. } if !clips.is_empty())),
+        "scene must exercise clips"
+    );
+    let cpu = CpuRenderer.render(&frame.scene, frame.root, size)?;
+    let gpu_image = gpu.render(&frame.scene, frame.root, size)?;
+    assert_eq!(
+        (cpu.width(), cpu.height()),
+        (gpu_image.width(), gpu_image.height())
+    );
+    let whole = metrics(cpu.pixels(), gpu_image.pixels(), None);
+    let text = metrics(cpu.pixels(), gpu_image.pixels(), Some(&text_mask));
+    let state = if playing { "playing" } else { "ready" };
+    println!(
+        "{state}@{scale}x debug={debug_overlay} glyphs={glyphs}, scene={whole:?}, glyph-regions={text:?}"
+    );
+    assert!(
+        text.compared > 1000,
+        "glyph region must contain actual rendered text"
+    );
+    assert!(
+        within_existing_bounds(&whole),
+        "{state}@{scale}x whole scene: {whole:?}"
+    );
+    assert!(
+        within_existing_bounds(&text),
+        "{state}@{scale}x glyph regions: {text:?}"
+    );
+    let shifted = shifted_one_pixel(&gpu_image);
+    let displaced_text = metrics(cpu.pixels(), &shifted, Some(&text_mask));
+    assert!(
+        !within_existing_bounds(&displaced_text),
+        "one-pixel text displacement escaped comparison: {displaced_text:?}"
+    );
     Ok(())
 }

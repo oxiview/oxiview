@@ -1,9 +1,13 @@
+// Badge view and style mounted with the facade test tree.
+
+/// Creates a badge for the given mark.
 pub view badge(mark: u32) {
     <Node style={card(mark)}>
         <Node/>
     </Node>
 }
 
+/// Returns the badge style for the given mark.
 pub style card(mark: u32) {
     background: ::oxiview::Color::from_rgba8(18, 52, 86, 255),
     opacity: if mark == 0 { 0.5 } else { 1.0 },

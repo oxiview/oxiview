@@ -1,5 +1,4 @@
 //! S1 structure and identity contracts.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 use oxiview_base::Point;
@@ -368,16 +367,7 @@ fn queued_resources_transfer_or_drop_once_with_their_reservations() {
     assert!(trace.borrow().is_empty());
 
     let viewport = Size::new(200.0, 100.0);
-    let result = tree.flush_updates(viewport, |_, _, _| {}).unwrap();
-    let outcomes = &result.reports[0].outcomes;
-    assert_eq!(outcomes[0].result, Err(UiError::ForeignNode));
-    assert_eq!(outcomes[1].result, Err(UiError::StaleNode));
-    assert_eq!(tree.style(failed), Err(UiError::StaleNode));
-    assert_eq!(outcomes[2].node, Some(live));
-    assert!(outcomes[2..].iter().all(|outcome| outcome.result.is_ok()));
-    assert_eq!(tree.len(), 3);
-    assert_eq!(tree.children(root).unwrap()[0], live);
-    assert_eq!(tree.parent(live).unwrap(), Some(root));
+    assert_queued_resources_committed(&mut tree, viewport, failed, live);
     assert_eq!(*trace.borrow(), vec![1]);
 
     let canceled = sender.append(root, Style::default()).unwrap();
@@ -404,6 +394,25 @@ fn queued_resources_transfer_or_drop_once_with_their_reservations() {
     drop(tree);
     assert_eq!(*trace.borrow(), vec![1, 3, 2]);
     assert_eq!(sender.append(root, Style::default()), Err(UiError::Closed));
+}
+
+fn assert_queued_resources_committed(
+    tree: &mut UiTree,
+    viewport: Size,
+    failed: NodeId,
+    live: NodeId,
+) {
+    let root = tree.root();
+    let result = tree.flush_updates(viewport, |_, _, _| {}).unwrap();
+    let outcomes = &result.reports[0].outcomes;
+    assert_eq!(outcomes[0].result, Err(UiError::ForeignNode));
+    assert_eq!(outcomes[1].result, Err(UiError::StaleNode));
+    assert_eq!(tree.style(failed), Err(UiError::StaleNode));
+    assert_eq!(outcomes[2].node, Some(live));
+    assert!(outcomes[2..].iter().all(|outcome| outcome.result.is_ok()));
+    assert_eq!(tree.len(), 3);
+    assert_eq!(tree.children(root).unwrap()[0], live);
+    assert_eq!(tree.parent(live).unwrap(), Some(root));
 }
 
 #[test]

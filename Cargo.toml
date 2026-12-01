@@ -99,16 +99,35 @@ notify = { version = "=8.2.2", default-features = false, features = ["macos_fsev
 
 [workspace.lints.rust]
 unsafe_code = "deny"
-missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "deny"
+missing_docs = "deny"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
-# Enable the pedantic lossless-cast check plus redundant-clone and debug-macro checks, avoiding blanket pedantic noise.
-cast_lossless = "warn"
-redundant_clone = "warn"
-dbg_macro = "warn"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+return_self_not_must_use = "deny"
+cast_lossless = "deny"
+redundant_clone = "deny"
+cloned_instead_of_copied = "deny"
+explicit_iter_loop = "deny"
+manual_let_else = "deny"
+semicolon_if_nothing_returned = "deny"
+uninlined_format_args = "deny"
+too_many_arguments = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+struct_excessive_bools = "deny"
 
 [patch.crates-io]
 # Published Vello CPU 0.4.0, upstream b7e8f523b45c07a5edb806bb7241ef5afe34a882.

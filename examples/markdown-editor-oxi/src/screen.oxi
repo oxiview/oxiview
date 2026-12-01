@@ -1,3 +1,5 @@
+// The editor and preview panes stay mounted for the window lifetime.
+
 /// Mounts the two document panes once for the window lifetime.
 pub(crate) view screen(ui: Ui) {
     <Node theme_type={"canvas"} style_patch={shell_patch()}>

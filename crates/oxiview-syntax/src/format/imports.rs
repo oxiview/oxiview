@@ -214,7 +214,7 @@ fn add_root(tree: &UseTree, roots: &mut BTreeMap<String, Branch>) {
             }
         }
         UseTree::Path(path) => {
-            add_nested(&path.tree, roots.entry(path.ident.to_string()).or_default())
+            add_nested(&path.tree, roots.entry(path.ident.to_string()).or_default());
         }
         UseTree::Name(name) => {
             roots

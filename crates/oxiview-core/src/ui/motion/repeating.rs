@@ -1,3 +1,5 @@
+//! Sampling and lifetime management for repeating node motion.
+
 use super::{Duration, NodeId, UiError, UiTree};
 use crate::ui::{UiCommandSender, UiCommands, commands::Command};
 use oxiview_base::{Affine, Point};

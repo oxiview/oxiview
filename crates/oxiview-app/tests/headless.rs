@@ -1,5 +1,5 @@
 //! Deterministic end-to-end window-loop tests.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test assertions and channel failures.
+
 use oxiview_app::{HeadlessOutput, run_headless};
 use oxiview_base::{Color, Point, Size};
 use oxiview_core::*;
@@ -33,6 +33,10 @@ struct App {
     invalidate: bool,
 }
 impl Application for App {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -51,6 +55,10 @@ impl Application for App {
             .unwrap();
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn paint(
         &mut self,
         _: FrameTiming,
@@ -61,16 +69,30 @@ impl Application for App {
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
         Ok(PaintedScene { scene, root })
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn presented(&mut self, record: Option<LatencyRecord>) {
         self.tx.send(Notice::Presented(record)).unwrap();
     }
 }
+#[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "an invalid fixture event or disconnected channel fails the headless test"
+)]
 fn event(rx: &Receiver<Notice>) -> (WindowEvent, WindowWaker) {
     match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
         Notice::Event(event, waker) => (event, waker),
         _ => panic!("expected event"),
     }
 }
+#[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "an invalid fixture event or disconnected channel fails the headless test"
+)]
 fn presented(rx: &Receiver<Notice>) -> Option<LatencyRecord> {
     match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
         Notice::Presented(record) => record,
@@ -92,6 +114,11 @@ fn run(
     );
 }
 
+#[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "an invalid fixture event or disconnected channel fails the headless test"
+)]
 fn run_application<A: Application>(
     create: impl FnOnce(Sender<Notice>) -> A + Send + 'static,
     test: impl FnOnce(Driver, WindowId, HeadlessOutput, &Receiver<Notice>, WindowWaker) + Send,
@@ -156,6 +183,10 @@ impl InputPixelApp {
         Self::with_transition(notices, None)
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn with_transition(notices: Sender<Notice>, motion: Option<MotionSpec>) -> Self {
         let mut tree = UiTree::new().unwrap();
         let child = tree.append(tree.root(), Default::default()).unwrap();
@@ -184,6 +215,10 @@ impl InputPixelApp {
 }
 
 impl Application for InputPixelApp {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -200,6 +235,10 @@ impl Application for InputPixelApp {
         Ok(())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn paint(
         &mut self,
         _: FrameTiming,
@@ -209,6 +248,10 @@ impl Application for InputPixelApp {
         Ok(self.tree.paint(attributes().logical_size, scale).unwrap())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn presented(&mut self, record: Option<LatencyRecord>) {
         self.notices.send(Notice::Presented(record)).unwrap();
     }
@@ -314,6 +357,10 @@ struct TimelineApp {
 }
 
 impl Application for TimelineApp {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -349,6 +396,10 @@ impl Application for TimelineApp {
         Ok(())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn paint(
         &mut self,
         _: FrameTiming,
@@ -360,6 +411,10 @@ impl Application for TimelineApp {
         Ok(PaintedScene { scene, root })
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "an invalid fixture event or disconnected channel fails the headless test"
+    )]
     fn presented(&mut self, record: Option<LatencyRecord>) {
         self.notices.send(Notice::Presented(record)).unwrap();
     }

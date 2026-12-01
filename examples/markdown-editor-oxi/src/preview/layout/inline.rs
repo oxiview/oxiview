@@ -9,7 +9,7 @@ use unicode_bidi::{BidiInfo, ParagraphInfo};
 use unicode_linebreak::linebreaks;
 
 use super::{Paint, shaping};
-use crate::preview::{Diagnostic, Graphic, Inline, InlineKind, Marks};
+use crate::preview::{Diagnostic, Graphic, Inline, InlineKind, Mark, Marks};
 use crate::view::typography;
 
 pub(super) struct Paragraph {
@@ -74,15 +74,23 @@ fn fit_graphic(graphic: &Graphic, em: f64, width: f64) -> f64 {
     }
 }
 
+pub(super) struct ParagraphStyle<'a> {
+    pub(super) text: &'a TextStyle,
+    pub(super) shaping: TextShaping,
+}
+
 pub(super) fn paragraph(
     text: &mut TextSystem,
     input: &[Inline],
     diagnostics: &[Diagnostic],
-    style: &TextStyle,
-    shaping: TextShaping,
+    style: ParagraphStyle<'_>,
     palette: LinearPalette,
     width: f64,
 ) -> Result<Paragraph, Error> {
+    let ParagraphStyle {
+        text: style,
+        shaping,
+    } = style;
     let mut flow = Flow {
         shaping,
         ..Flow::default()
@@ -136,7 +144,7 @@ impl Flow {
     ) -> Result<(), Error> {
         for run in input {
             match &run.kind {
-                InlineKind::Text(text) if run.marks.code && !text.is_empty() => {
+                InlineKind::Text(text) if run.marks.contains(Mark::Code) && !text.is_empty() => {
                     let role = TypeRole::CodeSm;
                     let x_pad = (width * 0.12).min(Metrics::SPACE_1);
                     let rich = RichText::new(
@@ -303,7 +311,7 @@ impl Flow {
         Ok(lines)
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "visual line construction needs the native and bidi contexts"
     )]
@@ -468,11 +476,11 @@ impl Flow {
 
 fn style_for_marks(marks: Marks, palette: LinearPalette) -> TextSpanStyle {
     TextSpanStyle {
-        weight: marks.strong.then_some(700),
-        color: marks.link.then_some(palette.accent_hover),
-        italic: marks.italic,
-        underline: marks.link,
-        strikethrough: marks.strike,
+        weight: marks.contains(Mark::Strong).then_some(700),
+        color: marks.contains(Mark::Link).then_some(palette.accent_hover),
+        italic: marks.contains(Mark::Italic),
+        underline: marks.contains(Mark::Link),
+        strikethrough: marks.contains(Mark::Strike),
         ..TextSpanStyle::default()
     }
 }

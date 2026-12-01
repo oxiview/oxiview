@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+tracing.workspace = true
 oxiview-core.workspace = true
 oxiview-window.workspace = true
 oxiview-base.workspace = true

@@ -47,16 +47,19 @@ allow = [
 [crates.oxiview-base]
 context = "shared-foundation"
 role = "foundation"
+pure-domain = true
 allow = []
 
 [crates.oxiview-reactive]
 context = "reactivity"
 role = "context"
+pure-domain = true
 allow = ["oxiview-base"]
 
 [crates.oxiview-scene]
 context = "rendering"
 role = "port"
+pure-domain = true
 allow = ["oxiview-base"]
 
 [crates.oxiview-text]
@@ -67,6 +70,7 @@ allow = ["oxiview-base"]
 [crates.oxiview-layout]
 context = "layout"
 role = "port"
+pure-domain = true
 allow = ["oxiview-base"]
 
 [crates.oxiview-platform]
@@ -77,6 +81,7 @@ allow = ["oxiview-base"]
 [crates.oxiview-style]
 context = "styling"
 role = "port"
+pure-domain = true
 # Use scene only for color/geometry types; type boundaries still require code review.
 allow = ["oxiview-base", "oxiview-scene"]
 
@@ -109,11 +114,13 @@ allow = ["oxiview-base", "oxiview-platform", "oxiview-reactive", "oxiview-scene"
 [crates.oxiview-core]
 context = "ui-core"
 role = "context"
+pure-domain = true
 allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-window"]
 
 [crates.oxiview-widgets]
 context = "widgets"
 role = "context"
+pure-domain = true
 allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core"]
 
 [crates.oxiview-app]

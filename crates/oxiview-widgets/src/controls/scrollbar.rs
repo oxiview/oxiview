@@ -143,7 +143,7 @@ impl Scrollbar {
             ScrollbarAxis::Horizontal => (Length::Auto, px(TRACK_THICKNESS)),
             ScrollbarAxis::Vertical => (px(TRACK_THICKNESS), Length::Auto),
         };
-        let mut track = node()
+        let track = node()
             .theme_type("scrollbar")
             .focusable(FocusPolicy::Tab)
             .semantics(
@@ -225,6 +225,22 @@ impl Scrollbar {
                     _ => {}
                 }
             });
+        let track = self.with_keyboard_actions(track, axis, callback)?;
+        let rendered = self.rendered.clone();
+        Ok(ensure_theme(self.track.mount(
+            track.disabled(true).on_setup(move |_, _| {
+                rendered.set(None);
+                Ok(())
+            }),
+        )))
+    }
+
+    fn with_keyboard_actions(
+        &self,
+        mut track: View,
+        axis: ScrollbarAxis,
+        callback: Rc<impl Fn(f64) + 'static>,
+    ) -> Result<View, UiError> {
         let (back_arrow, forward_arrow) = match axis {
             ScrollbarAxis::Horizontal => (KeyCode::ArrowLeft, KeyCode::ArrowRight),
             ScrollbarAxis::Vertical => (KeyCode::ArrowUp, KeyCode::ArrowDown),
@@ -282,13 +298,7 @@ impl Scrollbar {
             });
         }
         let keys = Keymap::new(bindings).map_err(|error| UiError::View(error.to_string()))?;
-        let rendered = self.rendered.clone();
-        Ok(ensure_theme(self.track.mount(
-            track.keymap(keys).disabled(true).on_setup(move |_, _| {
-                rendered.set(None);
-                Ok(())
-            }),
-        )))
+        Ok(track.keymap(keys))
     }
 
     /// Builds a scrollbar paired with `viewport`, synchronizing thumb geometry and scroll input automatically.

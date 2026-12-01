@@ -8,6 +8,7 @@ use crate::{check::Check, report::Status};
 
 #[path = "patches.rs"]
 mod patches;
+mod roles;
 
 use patches::{PatchRule, patch_violations, validate_patch_rules};
 
@@ -31,6 +32,8 @@ pub(crate) struct Layer {
     pub(crate) role: String,
     #[serde(default)]
     pub(crate) host_only: bool,
+    #[serde(default)]
+    pub(crate) pure_domain: bool,
     allow: Vec<String>,
 }
 
@@ -103,8 +106,8 @@ pub(crate) fn read_rules(root: &Path) -> Result<Rules, String> {
         );
     }
     for (name, layer) in &rules.crates {
-        if layer.context.is_empty() || layer.role.is_empty() {
-            return Err(format!("layers.toml: {name} is missing context or role"));
+        if layer.context.is_empty() {
+            return Err(format!("layers.toml: {name} is missing context"));
         }
         for dependency in &layer.allow {
             if !rules.crates.contains_key(dependency) {
@@ -114,6 +117,7 @@ pub(crate) fn read_rules(root: &Path) -> Result<Rules, String> {
             }
         }
     }
+    roles::validate(&rules.crates)?;
     validate_patch_rules(&rules.patches)?;
     Ok(rules)
 }

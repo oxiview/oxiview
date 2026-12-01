@@ -6,7 +6,7 @@ use oxiview_core::{UiTree, node};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{EncodedNode, PixelSize, Primitive};
 use oxiview_style::{Alignment, Edges, FlexDirection, Length, Style};
-use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_testing::{CompareOptions, SnapshotHarness};
 use oxiview_window::PaintedScene;
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
@@ -116,7 +116,7 @@ fn snapshot(name: &str, scale: f64) -> TestResult {
         crate_root,
         env!("CARGO_PKG_NAME"),
     )?
-    .assert_snapshot(name, &actual, &CompareConfig::default())?;
+    .assert_snapshot(name, &actual, &CompareOptions::default())?;
     Ok(())
 }
 

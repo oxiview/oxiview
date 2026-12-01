@@ -1,3 +1,6 @@
+//! Orders startup windows after AppKit activation on the main thread. Deferred
+//! callbacks resolve windows by identity and skip windows already closing.
+
 use super::{Native, boundary, find};
 use block2::RcBlock;
 use objc2::{MainThreadOnly, rc::Retained, runtime::ProtocolObject};
@@ -111,8 +114,11 @@ fn order_once(app: &NSApplication, pending: &RefCell<Option<Vec<WindowId>>>) {
 }
 
 pub(super) fn can_order_window(window: &Native) -> bool {
-    !window.closed.get()
-        && window.shared.lock().is_ok_and(|q| q.alive && !q.close)
+    !window.is_closed()
+        && window
+            .shared
+            .lock()
+            .is_ok_and(|q| q.is_live() && !q.close_requested())
         && window.window.isVisible()
         && !window.window.isMiniaturized()
         && !NSApplication::sharedApplication(window.view.mtm()).isHidden()

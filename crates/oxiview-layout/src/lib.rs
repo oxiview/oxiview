@@ -19,14 +19,14 @@ pub type LayoutInput = LayoutStyle;
 /// Available space on one axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AvailableSpace {
-    /// A finite, nonnegative logical size.
+    /// A finite, nonnegative size in logical points.
     Definite(f64),
     /// The smallest intrinsic contribution.
     MinContent,
     /// The largest intrinsic contribution.
     MaxContent,
 }
-/// Committed geometry relative to the structural parent.
+/// Committed geometry in logical points, relative to the structural parent.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutBox {
     /// Border-box origin relative to the structural parent.
@@ -118,12 +118,13 @@ pub trait LayoutTree {
     fn content_revision(&self, _node: Self::NodeId) -> u64 {
         0
     }
-    /// Returns a leaf's first baseline relative to its content top at its final content width.
+    /// Returns a leaf's first baseline in logical points relative to the content top.
+    /// The final content width is in logical points.
     /// The adapter adds border and padding. The default lets containers synthesize a baseline.
     fn first_baseline(&mut self, _node: Self::NodeId, _content_width: f64) -> Option<f64> {
         None
     }
-    /// Measures a leaf's intrinsic content under the supplied constraints.
+    /// Measures a leaf's intrinsic content. All dimensions are in logical points.
     fn measure(
         &mut self,
         _node: Self::NodeId,
@@ -139,7 +140,11 @@ pub trait LayoutTree {
 
 /// Replaceable layout computation over caller-owned topology and identities.
 pub trait LayoutEngine<I: Copy + Eq + Hash> {
-    /// Computes a complete layout, publishing geometry only on success.
+    /// Computes layout within the viewport in logical points and publishes geometry on success.
+    ///
+    /// # Errors
+    /// Returns an error if viewport constraints, tree topology, layout inputs, or
+    /// measured dimensions are invalid, or the engine exhausts its cache identities.
     fn compute<T: LayoutTree<NodeId = I>>(
         &mut self,
         tree: &mut T,

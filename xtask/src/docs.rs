@@ -216,6 +216,10 @@ fn check_directory(
     Ok(())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the documentation walker supplies repository-relative file paths"
+)]
 fn check_file(root: &Path, file: &Path, failures: &mut Vec<String>) -> io::Result<()> {
     let source = fs::read_to_string(file)?;
     let parent = file.parent().expect("document has a parent directory");

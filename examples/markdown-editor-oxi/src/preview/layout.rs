@@ -190,7 +190,7 @@ impl PreviewLayout {
                     }
                 },
                 Paint::Primitive(primitive) => {
-                    primitives.push(map_primitive(primitive, offset, 1.0, None)?)
+                    primitives.push(map_primitive(primitive, offset, 1.0, None)?);
                 }
             }
         }
@@ -277,8 +277,7 @@ impl Measure<'_> {
                 line,
                 &style,
                 role,
-                x + inset,
-                bottom,
+                Point::new(x + inset, bottom),
                 (width - inset * 2.0).max(1.0),
             )?;
             bottom += height.max(style.font_size * style.line_height);
@@ -349,7 +348,13 @@ impl Measure<'_> {
                     || "•".into(),
                     |start| format!("{}.", start.saturating_add(index as u64)),
                 );
-                self.text(&label, &style, role, x + 1.0, bottom, indent.max(1.0))?;
+                self.text(
+                    &label,
+                    &style,
+                    role,
+                    Point::new(x + 1.0, bottom),
+                    indent.max(1.0),
+                )?;
             }
             let next = self.blocks(&item.blocks, x + indent, bottom, (width - indent).max(1.0))?;
             bottom = next.max(bottom + role.metrics().line_height);
@@ -472,8 +477,7 @@ impl Measure<'_> {
             &format!("Preview error: {diagnostic}"),
             &style,
             role,
-            x + inset,
-            y + Metrics::SPACE_2,
+            Point::new(x + inset, y + Metrics::SPACE_2),
             (width - inset * 2.0).max(1.0),
         )?;
         let bottom = y + height + Metrics::SPACE_4;
@@ -509,8 +513,10 @@ impl Measure<'_> {
             self.text,
             runs,
             self.diagnostics,
-            style,
-            shaping(role),
+            inline::ParagraphStyle {
+                text: style,
+                shaping: shaping(role),
+            },
             self.palette,
             width,
         )
@@ -541,8 +547,7 @@ impl Measure<'_> {
         value: &str,
         style: &TextStyle,
         role: TypeRole,
-        x: f64,
-        y: f64,
+        origin: Point,
         width: f64,
     ) -> Result<f64, Error> {
         let layout = self.text.layout_rich_with_shaping(
@@ -553,7 +558,7 @@ impl Measure<'_> {
         )?;
         let size = layout.size();
         self.items.push(Item {
-            bounds: Rect::from_origin_size(Point::new(x, y), size),
+            bounds: Rect::from_origin_size(origin, size),
             paint: Paint::Text(layout),
         });
         Ok(size.height())

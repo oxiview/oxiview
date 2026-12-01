@@ -1,5 +1,4 @@
 //! Initial layout benchmarks over a fresh caller-owned retained topology.
-#![allow(clippy::expect_used)]
 
 use oxiview_base::Size;
 use oxiview_layout::{
@@ -75,6 +74,10 @@ impl LayoutTree for Tree {
 }
 
 #[divan::bench(args = [100, 1000, 10000], sample_count = 40, sample_size = 1)]
+#[expect(
+    clippy::expect_used,
+    reason = "an invalid layout fixture must fail the benchmark"
+)]
 fn initial_layout(bencher: divan::Bencher, nodes: usize) {
     let viewport = Size::new(800.0, 600.0);
     bencher

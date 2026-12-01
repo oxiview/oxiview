@@ -13,7 +13,7 @@ pub use ui::{
     Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, CheckedState,
     DismissReason, Editable, EditorInputError, EditorWindowState, FocusEvent, FocusEventKind,
     FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap, KeymapError, NodeId,
-    NodeMeasure, NodeSemantics, NumericSemantics, OverlayConfig, OverlayLayer, OverlayPlacement,
+    NodeMeasure, NodeSemantics, NumericSemantics, OverlayLayer, OverlayOptions, OverlayPlacement,
     PointPlacement, PointerEventKind, PreferenceSignals, ReducedMotionPolicy, ScrollAxes,
     ScrollState, SemanticRole, ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender,
     UiCommands, UiDiagnostics, UiDispatchResult, UiError, UiPointerEvent, UiTree, View,

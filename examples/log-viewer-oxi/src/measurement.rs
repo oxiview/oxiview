@@ -140,7 +140,7 @@ impl Application for Probe {
                 None => {
                     self.fail = Some(Error::Application(
                         "Submitted drawable has no painted row".into(),
-                    ))
+                    ));
                 }
             }
         }

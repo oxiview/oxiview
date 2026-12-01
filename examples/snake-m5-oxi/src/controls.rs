@@ -80,7 +80,7 @@ pub(crate) fn action_button(props: ButtonProps) -> View {
     let mut title = centered_label(&ui, caption, TypeRole::LabelLg, label_type);
     match action {
         Action::Primary => {
-            title = title.bind_text(move || Ok(primary_caption(phase.get()?).into()))
+            title = title.bind_text(move || Ok(primary_caption(phase.get()?).into()));
         }
         Action::Difficulty(choice) => {
             let selected = ui.difficulty;

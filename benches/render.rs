@@ -1,5 +1,4 @@
 //! Sparse UI rendering, including encoding, GPU completion and pixel readback.
-#![allow(clippy::expect_used)] // Benchmark setup and failures are test-only.
 
 use oxiview_base::{Affine, Color, CornerRadii, Rect};
 use oxiview_render_wgpu::{PixelSize, RenderContext};
@@ -10,6 +9,10 @@ fn main() {
 }
 
 #[divan::bench(args = [1, 128, 1000], sample_count = 20, sample_size = 1)]
+#[expect(
+    clippy::expect_used,
+    reason = "GPU setup and readback failures invalidate benchmark samples"
+)]
 fn sparse_ui(bencher: divan::Bencher, count: usize) {
     let context = RenderContext::new().expect("native GPU required");
     let mut scene = Scene::new();

@@ -1,3 +1,5 @@
+//! Linear Precision theme resolution for official controls.
+
 use oxiview_core::{UiError, UiTree, View};
 use oxiview_style::Theme;
 use std::cell::OnceCell;

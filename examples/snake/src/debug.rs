@@ -105,7 +105,7 @@ pub(crate) struct DebugOverlay {
     suspended: bool,
 }
 impl DebugOverlay {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             epoch: Instant::now(),
             meter: FrameMeter::default(),
@@ -125,26 +125,26 @@ impl DebugOverlay {
             suspended: false,
         }
     }
-    pub fn set_waker(&mut self, waker: &WindowWaker) {
+    pub(crate) fn set_waker(&mut self, waker: &WindowWaker) {
         self.waker = Some(waker.clone());
     }
-    pub fn deadline(&self) -> Option<Duration> {
+    pub(crate) fn deadline(&self) -> Option<Duration> {
         self.meter.deadline
     }
-    pub fn fps(&self) -> f64 {
+    pub(crate) fn fps(&self) -> f64 {
         self.meter.fps(self.last_submission)
     }
-    pub fn suspend(&mut self) {
+    pub(crate) fn suspend(&mut self) {
         self.suspended = true;
         self.meter.deadline = None;
         self.meter.submissions.clear();
         self.meter.idle = true;
         self.force_label = true;
     }
-    pub fn resume(&mut self) {
+    pub(crate) fn resume(&mut self) {
         self.suspended = false;
     }
-    pub fn event_finished(
+    pub(crate) fn event_finished(
         &mut self,
         backend_now: Duration,
         app_work: bool,
@@ -167,7 +167,7 @@ impl DebugOverlay {
         }
         expired
     }
-    pub fn begin_paint(&mut self, timing: FrameTiming) {
+    pub(crate) fn begin_paint(&mut self, timing: FrameTiming) {
         self.paint_started = Some(Instant::now());
         self.refresh_hz = if timing.refresh_interval.is_zero() {
             None
@@ -175,7 +175,7 @@ impl DebugOverlay {
             Some(1.0 / timing.refresh_interval.as_secs_f64())
         };
     }
-    pub fn presented(&mut self, submitted_at: Duration) {
+    pub(crate) fn presented(&mut self, submitted_at: Duration) {
         let Some(started) = self.paint_started.take() else {
             return;
         };
@@ -195,17 +195,12 @@ impl DebugOverlay {
             }
         }
     }
-    pub fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.meter.deadline = None;
         self.paint_started = None;
         self.waker = None;
     }
-    pub fn draw(&mut self, painted: &mut PaintedScene, info: SceneInfo) -> Result<(), String> {
-        if info.viewport.width() < 56.0 || info.viewport.height() < 40.0 {
-            return Ok(());
-        }
-        let width = (info.viewport.width() - 24.0).min(320.0);
-        let inner_width = width - 24.0;
+    fn refresh_label(&mut self, info: SceneInfo, inner_width: f64) -> Result<(), String> {
         let now = self.epoch.elapsed();
         let view_changed = self.last_viewport != Some((info.viewport, info.scale));
         if self.force_label
@@ -257,6 +252,19 @@ impl DebugOverlay {
             self.last_viewport = Some((info.viewport, info.scale));
             self.force_label = false;
         }
+        Ok(())
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        painted: &mut PaintedScene,
+        info: SceneInfo,
+    ) -> Result<(), String> {
+        if info.viewport.width() < 56.0 || info.viewport.height() < 40.0 {
+            return Ok(());
+        }
+        let width = (info.viewport.width() - 24.0).min(320.0);
+        self.refresh_label(info, width - 24.0)?;
         let Some(layout) = &self.layout else {
             return Ok(());
         };

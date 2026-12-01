@@ -8,7 +8,7 @@ use oxiview_platform::{
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{PixelSize, RgbaImage};
 use oxiview_style::{AppearanceMode, LayoutPatch, Length, StateVariant, StylePatch, Theme};
-use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_testing::{CompareOptions, SnapshotHarness};
 use std::{path::Path, time::Duration};
 
 const VIEWPORT: Size = Size::new(96.0, 56.0);
@@ -99,39 +99,8 @@ fn combined_pressed_and_keyboard_focused_states_paint_separate_pixels_at_three_s
     let state = tree.interaction_state(control)?;
     assert!(state.focused && state.pressed);
     let layout_passes = tree.diagnostics().layout_passes;
-    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let harness = SnapshotHarness::new(
-        &crate_root.join("../..").canonicalize()?,
-        crate_root,
-        env!("CARGO_PKG_NAME"),
-    )?;
-    let mut differences = Vec::new();
-    for (name, scale) in [("1x", 1.0), ("1_5x", 1.5), ("2x", 2.0)] {
-        let image = paint(&mut tree, scale)?;
-        let y = (22.0 * scale) as usize;
-        assert_eq!(
-            pixel(&image, (1.0 * scale) as usize, y),
-            RING,
-            "ring at scale {scale}"
-        );
-        let actual = oxiview_testing::RgbaImage::new(
-            image.width(),
-            image.height(),
-            image.pixels().to_vec(),
-        )?;
-        if let Err(error) = harness.assert_snapshot(
-            &format!("m5-focused-pressed-{name}"),
-            &actual,
-            &CompareConfig::default(),
-        ) {
-            differences.push(error.to_string());
-        }
-        assert_eq!(
-            pixel(&image, (30.0 * scale) as usize, y),
-            LOCAL_PRESSED,
-            "fill at scale {scale}"
-        );
-    }
+    let differences = assert_focused_pressed_snapshots(&mut tree)?;
+
     assert_eq!(tree.diagnostics().layout_passes, layout_passes);
 
     assert!(!tree.set_appearance_mode(AppearanceMode::Light)?);
@@ -167,4 +136,43 @@ fn combined_pressed_and_keyboard_focused_states_paint_separate_pixels_at_three_s
         return Err(differences.join("\n").into());
     }
     Ok(())
+}
+
+fn assert_focused_pressed_snapshots(
+    tree: &mut UiTree,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let harness = SnapshotHarness::new(
+        &crate_root.join("../..").canonicalize()?,
+        crate_root,
+        env!("CARGO_PKG_NAME"),
+    )?;
+    let mut differences = Vec::new();
+    for (name, scale) in [("1x", 1.0), ("1_5x", 1.5), ("2x", 2.0)] {
+        let image = paint(tree, scale)?;
+        let y = (22.0 * scale) as usize;
+        assert_eq!(
+            pixel(&image, (1.0 * scale) as usize, y),
+            RING,
+            "ring at scale {scale}"
+        );
+        let actual = oxiview_testing::RgbaImage::new(
+            image.width(),
+            image.height(),
+            image.pixels().to_vec(),
+        )?;
+        if let Err(error) = harness.assert_snapshot(
+            &format!("m5-focused-pressed-{name}"),
+            &actual,
+            &CompareOptions::default(),
+        ) {
+            differences.push(error.to_string());
+        }
+        assert_eq!(
+            pixel(&image, (30.0 * scale) as usize, y),
+            LOCAL_PRESSED,
+            "fill at scale {scale}"
+        );
+    }
+    Ok(differences)
 }

@@ -224,63 +224,25 @@ fn reduced_motion_and_window_visibility_control_the_registered_frame_clock() {
         let period = Duration::from_millis(400);
         tree.set_repeating_rotation(spin, center, period)?;
 
-        let paint = |tree: &mut UiTree, millis| {
-            WindowFrameContext::with_frame_timing(
-                FrameTiming {
-                    predicted_presentation_timestamp: Duration::from_millis(millis),
-                    refresh_interval: Duration::from_millis(16),
-                    kind: FrameKind::Vsync,
-                },
-                || color_draws(&tree.paint(VIEWPORT, 1.0).unwrap())[0].1,
-            )
-        };
-        let visibility = |tree: &mut UiTree, visible, millis| {
-            tree.dispatch(
-                &WindowEvent::VisibilityChanged {
-                    visible,
-                    timestamp: Duration::from_millis(millis),
-                },
-                VIEWPORT,
-                |_, _, _| {},
-            )
-        };
-        assert_eq!(paint(&mut tree, 0), Affine::IDENTITY);
-        assert_eq!(paint(&mut tree, 100), Affine::IDENTITY);
+        assert_eq!(paint_rotation(&mut tree, 0), Affine::IDENTITY);
+        assert_eq!(paint_rotation(&mut tree, 100), Affine::IDENTITY);
         assert_eq!(context.demand(), FrameDemand::default());
         tree.set_reduced_motion_policy(ReducedMotionPolicy::System)?;
         assert!(context.demand().style_animation);
-        assert_eq!(paint(&mut tree, 1_003), Affine::IDENTITY);
-        assert_ne!(paint(&mut tree, 1_103), Affine::IDENTITY);
+        assert_eq!(paint_rotation(&mut tree, 1_003), Affine::IDENTITY);
+        assert_ne!(paint_rotation(&mut tree, 1_103), Affine::IDENTITY);
 
-        visibility(&mut tree, false, 1_104)?;
+        set_window_visibility(&mut tree, false, 1_104)?;
         assert!(!context.demand().style_animation);
-        assert_eq!(paint(&mut tree, 1_303), Affine::IDENTITY);
+        assert_eq!(paint_rotation(&mut tree, 1_303), Affine::IDENTITY);
         assert_eq!(context.demand(), FrameDemand::default());
-        visibility(&mut tree, true, 1_304)?;
+        set_window_visibility(&mut tree, true, 1_304)?;
         assert!(context.demand().style_animation);
-        assert_eq!(paint(&mut tree, 1_503), Affine::IDENTITY);
-        assert_ne!(paint(&mut tree, 1_603), Affine::IDENTITY);
+        assert_eq!(paint_rotation(&mut tree, 1_503), Affine::IDENTITY);
+        assert_ne!(paint_rotation(&mut tree, 1_603), Affine::IDENTITY);
 
-        tree.dispatch(
-            &WindowEvent::PreferencesChanged {
-                preferences: SystemPreferences {
-                    reduced_motion: Some(true),
-                    ..Default::default()
-                },
-            },
-            VIEWPORT,
-            |_, _, _| {},
-        )?;
-        assert!(!context.demand().style_animation);
-        assert_eq!(paint(&mut tree, 1_703), Affine::IDENTITY);
-        tree.set_system_preferences(SystemPreferences::default())?;
-        assert!(context.demand().style_animation);
-        assert_eq!(paint(&mut tree, 1_703), Affine::IDENTITY);
-        assert_ne!(paint(&mut tree, 1_803), Affine::IDENTITY);
-        assert!(tree.clear_repeating_rotation(spin)?);
-        assert!(!context.demand().style_animation);
-        assert_eq!(paint(&mut tree, 2_003), Affine::IDENTITY);
-        assert_eq!(context.demand(), FrameDemand::default());
+        assert_rotation_restarts_after_reduced_motion(&mut tree, context, spin)?;
+
         tree.set_repeating_rotation(spin, center, period)?;
         assert!(context.demand().style_animation);
         tree.dispatch(&WindowEvent::Destroyed, VIEWPORT, |_, _, _| {})?;
@@ -290,6 +252,60 @@ fn reduced_motion_and_window_visibility_control_the_registered_frame_clock() {
         Ok(())
     })
     .unwrap();
+}
+
+fn assert_rotation_restarts_after_reduced_motion(
+    tree: &mut UiTree,
+    context: &WindowFrameContext,
+    spin: NodeId,
+) -> Result<(), UiError> {
+    tree.dispatch(
+        &WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                reduced_motion: Some(true),
+                ..Default::default()
+            },
+        },
+        VIEWPORT,
+        |_, _, _| {},
+    )?;
+    assert!(!context.demand().style_animation);
+    assert_eq!(paint_rotation(tree, 1_703), Affine::IDENTITY);
+    tree.set_system_preferences(SystemPreferences::default())?;
+    assert!(context.demand().style_animation);
+    assert_eq!(paint_rotation(tree, 1_703), Affine::IDENTITY);
+    assert_ne!(paint_rotation(tree, 1_803), Affine::IDENTITY);
+    assert!(tree.clear_repeating_rotation(spin)?);
+    assert!(!context.demand().style_animation);
+    assert_eq!(paint_rotation(tree, 2_003), Affine::IDENTITY);
+    assert_eq!(context.demand(), FrameDemand::default());
+    Ok(())
+}
+
+fn paint_rotation(tree: &mut UiTree, millis: u64) -> Affine {
+    WindowFrameContext::with_frame_timing(
+        FrameTiming {
+            predicted_presentation_timestamp: Duration::from_millis(millis),
+            refresh_interval: Duration::from_millis(16),
+            kind: FrameKind::Vsync,
+        },
+        || color_draws(&tree.paint(VIEWPORT, 1.0).unwrap())[0].1,
+    )
+}
+
+fn set_window_visibility(
+    tree: &mut UiTree,
+    visible: bool,
+    millis: u64,
+) -> Result<crate::UiDispatchResult, UiError> {
+    tree.dispatch(
+        &WindowEvent::VisibilityChanged {
+            visible,
+            timestamp: Duration::from_millis(millis),
+        },
+        VIEWPORT,
+        |_, _, _| {},
+    )
 }
 
 #[test]

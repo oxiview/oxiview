@@ -1,6 +1,5 @@
 //! Public Builder, reactive lifetime, keyed reconciliation, and callback contracts.
 // Integration fixtures use assertions and unwraps to identify broken contracts.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use oxiview_base::{Color, Point, Size};
 use oxiview_core::{PointerEventKind, UiError, UiTree, component, keyed_for, node, show};

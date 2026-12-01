@@ -20,7 +20,7 @@ pub(crate) struct CheckResult {
 }
 
 impl CheckResult {
-    pub fn error(name: &str, message: String) -> Self {
+    pub(crate) fn error(name: &str, message: String) -> Self {
         Self {
             name: name.into(),
             status: Status::Error,
@@ -39,7 +39,7 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    pub fn exit_code(&self) -> u8 {
+    pub(crate) fn exit_code(&self) -> u8 {
         if self.checks.iter().any(|item| item.status == Status::Error) {
             2
         } else if self.checks.iter().any(|item| item.status == Status::Fail) {

@@ -1,3 +1,5 @@
+//! Defines owned vector path commands in logical coordinates and validates their geometry.
+
 use crate::{Error, Point};
 use std::sync::Arc;
 
@@ -23,6 +25,10 @@ pub struct BezierPath(Arc<[PathCommand]>);
 impl BezierPath {
     /// Validates finite coordinates and requires each contour to begin with a move.
     /// Empty paths are allowed. Fill operations implicitly close open contours.
+    ///
+    /// # Errors
+    /// Returns an error when the path has non-finite coordinates or violates contour command
+    /// ordering.
     pub fn new(commands: Vec<PathCommand>) -> Result<Self, Error> {
         let mut open = false;
         let finite = |point: Point| point.x().is_finite() && point.y().is_finite();

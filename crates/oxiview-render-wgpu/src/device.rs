@@ -1,3 +1,5 @@
+//! Owns GPU device initialization, recovery, and rendering resources behind the process lock.
+
 use crate::{Error, PixelSize, RgbaImage, copy, encoding::Commands, straight, vector};
 use oxiview_scene::EncodedScene;
 use std::{
@@ -167,6 +169,8 @@ impl Gpu {
         mut output: Output<'_>,
         read: bool,
     ) -> Result<Option<RgbaImage>, Error> {
+        let _span = tracing::debug_span!("render.submit", width = size.width, height = size.height)
+            .entered();
         let limits = self.device.limits();
         if !crate::surface::validate_size(size, limits.max_texture_dimension_2d)? {
             return Err(Error::InvalidSize(size));
@@ -198,7 +202,13 @@ impl Gpu {
             let backend =
                 vector.get_or_insert_with(|| vector::Backend::new(&self.device, &self.queue));
             let view = linear.create_view(&Default::default());
-            backend.encode(&self.device, &self.queue, &mut encoder, scene, &view, size)?;
+            backend.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                scene,
+                vector::Target { view: &view, size },
+            )?;
 
             let target = match output {
                 Output::Offscreen => None,
@@ -208,9 +218,11 @@ impl Gpu {
                     target.submit_scene(
                         &self.metal_blitter,
                         &self.queue,
-                        encoder,
-                        &linear,
-                        copy::Alpha::Premultiplied,
+                        crate::metal_output::SceneSubmission {
+                            encoder,
+                            source: &linear,
+                            alpha: copy::Alpha::Premultiplied,
+                        },
                         checks,
                     )?;
                     return Ok(None);
@@ -360,9 +372,11 @@ impl Gpu {
                 target.submit_scene(
                     &self.metal_blitter,
                     &self.queue,
-                    encoder,
-                    &texture,
-                    copy::Alpha::Encoded,
+                    crate::metal_output::SceneSubmission {
+                        encoder,
+                        source: &texture,
+                        alpha: copy::Alpha::Encoded,
+                    },
                     checks,
                 )?;
                 return Ok(None);

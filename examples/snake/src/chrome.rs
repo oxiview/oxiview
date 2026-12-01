@@ -3,7 +3,7 @@
 use crate::{
     application::Action,
     game::Phase,
-    presentation::{Ui, blank, button_enabled, column, primary_caption, px, row},
+    presentation::{Ui, blank, button_enabled, column, draw_board, primary_caption, px, row},
 };
 use oxiview_base::{Color, CornerRadii};
 use oxiview_core::{
@@ -27,6 +27,47 @@ pub fn label(_ui: &Ui, source: impl Into<String>, role: TypeRole, theme: &str) -
 /// `ui` remains so existing screens can pass their handle. Shaping uses the tree-owned text system.
 pub fn centered_label(_ui: &Ui, source: impl Into<String>, role: TypeRole, theme: &str) -> View {
     chrome_text(source, role, theme, TextAlign::Center)
+}
+
+/// Binds the board's drawing to the game state and logical board size.
+pub fn board_content(
+    ui: &Ui,
+) -> impl FnMut() -> Result<Vec<oxiview_scene::Primitive>, ReactiveError> + 'static {
+    let game = ui.state;
+    let board_size = ui.board_size;
+    let counters = ui.counters.clone();
+    move || {
+        counters
+            .board_updates
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(draw_board(&game.get()?, board_size.get()?))
+    }
+}
+
+/// Binds the footer to the current notice, with the level and pace as its fallback.
+pub fn game_notice(ui: &Ui) -> View {
+    let state = ui.state;
+    let notice = ui.notice;
+    label(
+        ui,
+        "Press Enter or choose Start game.",
+        TypeRole::BodySm,
+        "muted",
+    )
+    .bind_text(move || {
+        let game = state.get()?;
+        let note = notice.get()?;
+        Ok(if note.is_empty() {
+            format!("Level {}  ·  {} pace", game.level, game.difficulty.name())
+        } else {
+            note
+        })
+    })
+    .style(blank(LayoutStyle {
+        flex_grow: 1.0,
+        min_width: px(0.0),
+        ..Default::default()
+    }))
 }
 
 /// Builds the face caption for either of the pointer-driven M4 screen sources.

@@ -8,7 +8,6 @@ use std::{
 };
 
 #[test]
-#[allow(clippy::panic)] // Assertions report geometry contract failures only in this test.
 fn geometry_and_affine_contracts() -> Result<(), Error> {
     let point = Point::new(2.0, 3.0);
     let size = Size::new(4.0, 5.0);
@@ -39,7 +38,6 @@ fn geometry_and_affine_contracts() -> Result<(), Error> {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions check reference color values and round trips.
 fn color_conversion() {
     let gray = Color::from_rgba8(128, 128, 128, 64);
     let linear = gray.to_linear();
@@ -57,7 +55,6 @@ fn color_conversion() {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions check that manual services advance only on caller input.
 fn deterministic_services() -> Result<(), Error> {
     let mut clock = ManualClock::new(Duration::from_secs(3));
     assert_eq!(clock.now(), clock.now());
@@ -90,7 +87,6 @@ fn deterministic_services() -> Result<(), Error> {
 }
 
 #[test]
-#[allow(clippy::panic)] // Smoke-test the explicitly selected, test-only system adapters.
 fn system_adapters_are_available_to_unit_tests() -> Result<(), Box<dyn std::error::Error>> {
     let clock = system::SystemClock::new();
     let before = clock.now();
@@ -122,7 +118,6 @@ impl tracing::Subscriber for CountingSubscriber {
 }
 
 #[test]
-#[allow(clippy::panic)] // Assertions verify event delivery, nested installation, and restoration.
 fn tracing_initialization_nests_and_restores() {
     let outer_count = Arc::new(AtomicUsize::new(0));
     let inner_count = Arc::new(AtomicUsize::new(0));

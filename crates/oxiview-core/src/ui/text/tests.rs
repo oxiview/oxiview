@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use super::super::{UiError, UiTree, component, editable_text, node};
 use super::{rich_text, text};
 use crate::{EditMode, Editable, TextStyle};

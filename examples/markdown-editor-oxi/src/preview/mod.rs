@@ -309,12 +309,25 @@ struct Inline {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Marks {
-    strong: bool,
-    italic: bool,
-    code: bool,
-    link: bool,
-    strike: bool,
+struct Marks(u8);
+
+#[derive(Clone, Copy)]
+enum Mark {
+    Strong,
+    Italic,
+    Code,
+    Link,
+    Strike,
+}
+
+impl Marks {
+    fn insert(&mut self, mark: Mark) {
+        self.0 |= 1 << mark as u8;
+    }
+
+    fn contains(self, mark: Mark) -> bool {
+        self.0 & (1 << mark as u8) != 0
+    }
 }
 
 #[derive(Debug)]

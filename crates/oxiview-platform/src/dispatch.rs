@@ -1,3 +1,6 @@
+//! Main-thread event-loop dispatch and its cross-thread sender. Pending operations are
+//! detached from the queue before invocation so callbacks can enqueue more work.
+
 use crate::{Error, EventLoopContext};
 use std::{
     collections::VecDeque,

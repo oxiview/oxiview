@@ -120,7 +120,7 @@ fn install(
     for (intent, id, name, binding) in entries {
         let queue = intents.clone();
         tree.register_action(node, Action::new(id, name), move |_, _, _| {
-            queue.push(intent)
+            queue.push(intent);
         })?;
         bindings.push(binding);
     }

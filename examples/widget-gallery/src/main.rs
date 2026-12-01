@@ -30,6 +30,10 @@ pub(crate) type AppResult<T = ()> = std::result::Result<T, Error>;
 const USAGE: &str = "Usage: widget-gallery [--headless | --render <directory> | --help]";
 pub(crate) const DEFAULT_NAME: &str = "Studio";
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> Result {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next(), args.next()) {

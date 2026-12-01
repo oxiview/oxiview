@@ -1,3 +1,5 @@
+//! Defines owned glyph data exchanged between text shaping and rendering.
+
 use crate::{Color, Point};
 use std::{fmt, sync::Arc};
 

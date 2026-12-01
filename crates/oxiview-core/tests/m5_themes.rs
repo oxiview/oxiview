@@ -1,7 +1,7 @@
 //! Retained theme precedence, sparse invalidation, text, and system preferences.
 
 use oxiview_base::{Color, Point, Rect, Size};
-use oxiview_core::{Action, FocusPolicy, TextStyle, TextSystem, UiTree, View, node, text};
+use oxiview_core::{Action, FocusPolicy, NodeId, TextStyle, TextSystem, UiTree, View, node, text};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, SystemAppearance, SystemPreferences, WindowEvent,
 };
@@ -354,6 +354,15 @@ fn themed_text_remeasures_for_logical_sizes_and_observes_atomic_preferences() ->
     let larger = tree.text_size(label)?;
     assert!(larger.width() > original.width() && larger.height() > original.height());
 
+    assert_atomic_preferences(&mut tree, panel, label, larger)
+}
+
+fn assert_atomic_preferences(
+    tree: &mut UiTree,
+    panel: NodeId,
+    label: NodeId,
+    larger: Size,
+) -> TestResult {
     let signals = tree.preference_signals();
     let scope = Scope::new()?;
     let observed = Rc::new(RefCell::new(Vec::new()));

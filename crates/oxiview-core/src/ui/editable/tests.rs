@@ -1,10 +1,12 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use super::*;
 use oxiview_base::Color;
-use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, TextEditingCommand, WindowEvent};
+use oxiview_platform::{
+    KeyCode, KeyModifiers, LogicalKey, TextCommitKind, TextEditingCommand, TextInputEdit,
+    TextInputEvent, TextInputSession, WindowEvent,
+};
 use oxiview_scene::{Brush, Clip, EncodedNode, NodeKind, Primitive};
 use oxiview_style::{AppearanceMode, Length, Position, Style, Theme};
+use oxiview_text::Selection;
 
 fn fixture() -> (Rc<RefCell<TextSystem>>, TextStyle) {
     let mut system = TextSystem::without_system_fonts();
@@ -107,7 +109,7 @@ fn preedit_owns_enter_and_escape_before_window_shortcuts() {
     for (_, action) in keys {
         let count = invoked.clone();
         tree.register_action(root, Action::new(action, action), move |_, _, _| {
-            count.set(count.get() + 1)
+            count.set(count.get() + 1);
         })
         .unwrap();
     }
@@ -480,24 +482,7 @@ fn retained_paint_and_window_queries_share_the_clipped_viewport_and_caret() {
             .any(|fragment| fragment.range.start == source.len())
     );
 
-    let painted = tree.paint(viewport(), 1.5).unwrap();
-    let editor_clip = walk(&painted)
-        .into_iter()
-        .find(|&node| {
-            painted.scene.content(node).unwrap() == &NodeKind::Clip(Clip::Rect(live.viewport))
-        })
-        .unwrap();
-    let draws = painted.scene.children(Some(editor_clip)).unwrap();
-    assert_eq!(draws.len(), 4);
-    assert!(!painted.scene.children(Some(draws[1])).unwrap().is_empty());
-    let underline = painted.scene.children(Some(draws[2])).unwrap();
-    assert!(!underline.is_empty());
-    assert!(matches!(painted.scene.content(underline[0]).unwrap(),
-        NodeKind::Draw(Primitive::Fill(rect, _, Brush::Solid(color)))
-        if rect.size().height() == 1.0 && *color == style.color));
-    assert!(matches!(painted.scene.content(draws[3]).unwrap(),
-        NodeKind::Draw(Primitive::Fill(rect, _, Brush::Solid(color)))
-        if *rect == live.caret && *color == style.color));
+    let caret_draw = assert_editor_paint(&mut tree, &live, style.color);
 
     let cache_before = fonts.borrow().cache_stats();
     assert_eq!(
@@ -506,7 +491,7 @@ fn retained_paint_and_window_queries_share_the_clipped_viewport_and_caret() {
     );
     assert!(tree.advance_editor_caret(BLINK_INTERVAL).unwrap().0);
     let blink = tree.paint(viewport(), 1.5).unwrap();
-    assert!(matches!(blink.scene.content(draws[3]).unwrap(),
+    assert!(matches!(blink.scene.content(caret_draw).unwrap(),
         NodeKind::Draw(Primitive::Fill(rect, _, _)) if *rect == Rect::default()));
     assert_eq!(fonts.borrow().cache_stats(), cache_before);
 
@@ -534,6 +519,33 @@ fn retained_paint_and_window_queries_share_the_clipped_viewport_and_caret() {
     }
     tree.remove(id).unwrap();
     assert_eq!(control.node(), None);
+}
+
+fn assert_editor_paint(
+    tree: &mut UiTree,
+    live: &EditorWindowState,
+    color: Color,
+) -> oxiview_scene::NodeId {
+    let painted = tree.paint(viewport(), 1.5).unwrap();
+    let editor_clip = walk(&painted)
+        .into_iter()
+        .find(|&node| {
+            painted.scene.content(node).unwrap() == &NodeKind::Clip(Clip::Rect(live.viewport))
+        })
+        .unwrap();
+    let draws = painted.scene.children(Some(editor_clip)).unwrap();
+    assert_eq!(draws.len(), 4);
+    assert!(!painted.scene.children(Some(draws[1])).unwrap().is_empty());
+    let underline = painted.scene.children(Some(draws[2])).unwrap();
+    assert!(!underline.is_empty());
+    assert!(matches!(painted.scene.content(underline[0]).unwrap(),
+        NodeKind::Draw(Primitive::Fill(rect, _, Brush::Solid(draw_color)))
+        if rect.size().height() == 1.0 && *draw_color == color));
+    assert!(matches!(painted.scene.content(draws[3]).unwrap(),
+        NodeKind::Draw(Primitive::Fill(rect, _, Brush::Solid(draw_color)))
+        if *rect == live.caret && *draw_color == color));
+
+    draws[3]
 }
 
 #[test]

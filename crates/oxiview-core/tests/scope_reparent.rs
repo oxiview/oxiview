@@ -1,6 +1,5 @@
 //! Mounted and imperative node ownership survives checked subtree reparenting.
 // Test-only assertions unwrap deterministic fixtures and callbacks.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use oxiview_base::{Point, Size};
 use oxiview_core::{PointerEventKind, UiError, UiTree, component, node};

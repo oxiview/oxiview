@@ -1,3 +1,5 @@
+//! Samples deterministic spring motion from explicit elapsed time and initial conditions.
+
 use std::time::Duration;
 
 use super::{Curve, MotionError, MotionSample, Spring, in_range, positive};

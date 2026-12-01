@@ -1,8 +1,6 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use crate::{
     Action, AnchorPlacement, AnchoredPlacement, DismissReason, EditMode, Editable, FocusPolicy,
-    KeyBinding, KeyChord, Keymap, NodeId, OverlayConfig, OverlayLayer, OverlayPlacement,
+    KeyBinding, KeyChord, Keymap, NodeId, OverlayLayer, OverlayOptions, OverlayPlacement,
     PointPlacement, TextStyle, TextSystem, UiError, UiTree, ViewportAlign, ViewportPlacement,
     component, editable_text, node,
 };
@@ -231,7 +229,7 @@ fn overlay_escapes_parent_clip_opacity_button_hover_and_scroll_bleed() {
     tree.set_overlay(
         popup,
         Some(
-            OverlayConfig::popover(parent_btn, AnchorPlacement::BottomStart)
+            OverlayOptions::popover(parent_btn, AnchorPlacement::BottomStart)
                 .dismiss_on_outside_press(false),
         ),
     )
@@ -315,7 +313,7 @@ fn same_pass_anchor_flip_shift_match_width_scroll_sync_and_tiny_viewport() {
     tree.append(popover, fixed_box(180.0, 140.0)).unwrap();
     tree.set_overlay(
         popover,
-        Some(OverlayConfig::popover(
+        Some(OverlayOptions::popover(
             trigger,
             AnchorPlacement::BottomStart,
         )),
@@ -327,7 +325,7 @@ fn same_pass_anchor_flip_shift_match_width_scroll_sync_and_tiny_viewport() {
     tree.append(select_list, fixed_box(40.0, 90.0)).unwrap();
     tree.set_overlay(
         select_list,
-        Some(OverlayConfig::new(
+        Some(OverlayOptions::new(
             OverlayLayer::Overlay,
             OverlayPlacement::Anchored(
                 AnchoredPlacement::new(trigger, AnchorPlacement::BottomStart)
@@ -372,7 +370,10 @@ fn same_pass_anchor_flip_shift_match_width_scroll_sync_and_tiny_viewport() {
     // Test horizontal flip (RightStart -> LeftStart) near right edge.
     tree.set_overlay(
         popover,
-        Some(OverlayConfig::popover(trigger, AnchorPlacement::RightStart)),
+        Some(OverlayOptions::popover(
+            trigger,
+            AnchorPlacement::RightStart,
+        )),
     )
     .unwrap();
     tree.layout(VP).unwrap();
@@ -402,7 +403,7 @@ fn context_menu_at_point_flips_clamps_and_dismisses_on_outside_press() {
             tree.root(),
             node()
                 .style(fixed_box(150.0, 120.0))
-                .overlay(OverlayConfig::context_menu(Point::new(720.0, 530.0)))
+                .overlay(OverlayOptions::context_menu(Point::new(720.0, 530.0)))
                 .on_dismiss(move |reason, _, _cmds| {
                     reasons_clone.borrow_mut().push(reason);
                 }),
@@ -425,7 +426,7 @@ fn context_menu_at_point_flips_clamps_and_dismisses_on_outside_press() {
         .mount(
             tree.root(),
             node().style(fixed_box(900.0, 700.0)).overlay(
-                OverlayConfig::new(
+                OverlayOptions::new(
                     OverlayLayer::Overlay,
                     OverlayPlacement::AtPoint(
                         PointPlacement::new(Point::new(50.0, 50.0)).padding(12.0),
@@ -496,7 +497,7 @@ fn modal_paints_scrim_blocks_background_hit_hover_scroll_focus_and_traps_tab() {
             tree.root(),
             node()
                 .style(modal_style)
-                .overlay(OverlayConfig::modal().scrim(Some(scrim_color)))
+                .overlay(OverlayOptions::modal().scrim(Some(scrim_color)))
                 .child(
                     node()
                         .style(fixed_box(80.0, 28.0))
@@ -519,22 +520,7 @@ fn modal_paints_scrim_blocks_background_hit_hover_scroll_focus_and_traps_tab() {
     assert_eq!(tree.focused_node(), Some(m_btn_1));
 
     // Scrim paints full viewport before modal background.
-    let fills = collect_fills(&mut tree, VP);
-    let scrim_pos = fills
-        .iter()
-        .position(|(r, c, _, _)| {
-            *r == Rect::from_origin_size(Point::default(), VP) && *c == scrim_color
-        })
-        .expect("modal scrim must paint");
-    let modal_pos = fills
-        .iter()
-        .position(|(_, c, _, _)| *c == modal_bg)
-        .expect("modal surface must paint");
-    assert!(scrim_pos < modal_pos);
-    assert_eq!(
-        tree.bounds(modal).unwrap(),
-        Rect::new(250.0, 200.0, 550.0, 400.0)
-    );
+    assert_modal_scrim(&mut tree, modal, scrim_color, modal_bg);
 
     // Background hit_test, hover, wheel scroll, and programmatic focus are all blocked!
     assert_eq!(tree.hit_test(Point::new(40.0, 30.0)).unwrap(), None);
@@ -569,6 +555,25 @@ fn modal_paints_scrim_blocks_background_hit_hover_scroll_focus_and_traps_tab() {
     assert_eq!(tree.focused_node(), Some(m_btn_2));
 }
 
+fn assert_modal_scrim(tree: &mut UiTree, modal: NodeId, scrim_color: Color, modal_bg: Color) {
+    let fills = collect_fills(tree, VP);
+    let scrim_pos = fills
+        .iter()
+        .position(|(r, c, _, _)| {
+            *r == Rect::from_origin_size(Point::default(), VP) && *c == scrim_color
+        })
+        .expect("modal scrim must paint");
+    let modal_pos = fills
+        .iter()
+        .position(|(_, c, _, _)| *c == modal_bg)
+        .expect("modal surface must paint");
+    assert!(scrim_pos < modal_pos);
+    assert_eq!(
+        tree.bounds(modal).unwrap(),
+        Rect::new(250.0, 200.0, 550.0, 400.0)
+    );
+}
+
 // 5. Nested Overlay Inside Modal + Toast Above Modal
 #[test]
 fn nested_popover_inside_modal_and_toast_above_modal_stack_focus_and_dismiss_lifo() {
@@ -590,9 +595,10 @@ fn nested_popover_inside_modal_and_toast_above_modal_stack_focus_and_dismiss_lif
     let toast = tree
         .mount(
             tree.root(),
-            node()
-                .style(toast_style)
-                .overlay(OverlayConfig::toast(ViewportAlign::End, ViewportAlign::End)),
+            node().style(toast_style).overlay(OverlayOptions::toast(
+                ViewportAlign::End,
+                ViewportAlign::End,
+            )),
         )
         .unwrap();
     // Toast does NOT steal focus from workspace_btn.
@@ -613,7 +619,7 @@ fn nested_popover_inside_modal_and_toast_above_modal_stack_focus_and_dismiss_lif
             tree.root(),
             node()
                 .style(modal_style)
-                .overlay(OverlayConfig::modal())
+                .overlay(OverlayOptions::modal())
                 .child(
                     node()
                         .style(fixed_box(120.0, 32.0))
@@ -638,60 +644,13 @@ fn nested_popover_inside_modal_and_toast_above_modal_stack_focus_and_dismiss_lif
     let modal_ok = modal_ok_slot.get();
     assert_eq!(tree.focused_node(), Some(select_trigger));
 
-    let opt_1_slot = IdSlot::new();
-    let opt_2_slot = IdSlot::new();
-    let pop_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
-    let pop_slot_dismiss = Rc::clone(&pop_slot);
-    let child_popover = tree
-        .mount(
-            modal,
-            node()
-                .style(pop_style)
-                .overlay(
-                    OverlayConfig::popover(select_trigger, AnchorPlacement::BottomStart)
-                        .auto_focus(true),
-                )
-                .on_dismiss(move |_, _, cmds| {
-                    if let Some(id) = pop_slot_dismiss.get() {
-                        cmds.remove(id);
-                    }
-                })
-                .child(
-                    node()
-                        .style(fixed_box(120.0, 28.0))
-                        .focusable(FocusPolicy::Tab)
-                        .on_mount(opt_1_slot.capture()),
-                )
-                .child(
-                    node()
-                        .style(fixed_box(120.0, 28.0))
-                        .focusable(FocusPolicy::Tab)
-                        .on_mount(opt_2_slot.capture()),
-                ),
-        )
-        .unwrap();
-    pop_slot.set(Some(child_popover));
-    let opt_1 = opt_1_slot.get();
-    let opt_2 = opt_2_slot.get();
+    let (child_popover, opt_1, opt_2) =
+        mount_modal_popover(&mut tree, modal, select_trigger, pop_style);
 
     assert_eq!(tree.active_overlays(), vec![modal, child_popover, toast]);
     assert_eq!(tree.focused_node(), Some(opt_1));
 
-    // Paint order: Modal -> Child Popover -> Toast.
-    let fills = collect_fills(&mut tree, VP);
-    let m_idx = fills
-        .iter()
-        .position(|(_, c, _, _)| *c == modal_color)
-        .unwrap();
-    let p_idx = fills
-        .iter()
-        .position(|(_, c, _, _)| *c == pop_color)
-        .unwrap();
-    let t_idx = fills
-        .iter()
-        .position(|(_, c, _, _)| *c == toast_color)
-        .unwrap();
-    assert!(m_idx < p_idx && p_idx < t_idx);
+    assert_nested_overlay_paint_order(&mut tree, [modal_color, pop_color, toast_color]);
 
     // Clicking inside Toast hits Toast and does NOT trigger OutsidePress dismissal on child_popover!
     let toast_center = Point::new(
@@ -730,6 +689,72 @@ fn nested_popover_inside_modal_and_toast_above_modal_stack_focus_and_dismiss_lif
     ));
     assert!(!tree.contains(modal));
     assert_eq!(tree.focused_node(), Some(workspace_btn));
+}
+
+fn assert_nested_overlay_paint_order(
+    tree: &mut UiTree,
+    [modal_color, pop_color, toast_color]: [Color; 3],
+) {
+    // Paint order: Modal -> Child Popover -> Toast.
+    let fills = collect_fills(tree, VP);
+    let m_idx = fills
+        .iter()
+        .position(|(_, c, _, _)| *c == modal_color)
+        .unwrap();
+    let p_idx = fills
+        .iter()
+        .position(|(_, c, _, _)| *c == pop_color)
+        .unwrap();
+    let t_idx = fills
+        .iter()
+        .position(|(_, c, _, _)| *c == toast_color)
+        .unwrap();
+    assert!(m_idx < p_idx && p_idx < t_idx);
+}
+
+fn mount_modal_popover(
+    tree: &mut UiTree,
+    modal: NodeId,
+    select_trigger: NodeId,
+    pop_style: Style,
+) -> (NodeId, NodeId, NodeId) {
+    let opt_1_slot = IdSlot::new();
+    let opt_2_slot = IdSlot::new();
+    let pop_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let pop_slot_dismiss = Rc::clone(&pop_slot);
+    let child_popover = tree
+        .mount(
+            modal,
+            node()
+                .style(pop_style)
+                .overlay(
+                    OverlayOptions::popover(select_trigger, AnchorPlacement::BottomStart)
+                        .auto_focus(true),
+                )
+                .on_dismiss(move |_, _, cmds| {
+                    if let Some(id) = pop_slot_dismiss.get() {
+                        cmds.remove(id);
+                    }
+                })
+                .child(
+                    node()
+                        .style(fixed_box(120.0, 28.0))
+                        .focusable(FocusPolicy::Tab)
+                        .on_mount(opt_1_slot.capture()),
+                )
+                .child(
+                    node()
+                        .style(fixed_box(120.0, 28.0))
+                        .focusable(FocusPolicy::Tab)
+                        .on_mount(opt_2_slot.capture()),
+                ),
+        )
+        .unwrap();
+    pop_slot.set(Some(child_popover));
+    let opt_1 = opt_1_slot.get();
+    let opt_2 = opt_2_slot.get();
+
+    (child_popover, opt_1, opt_2)
 }
 
 // 6. Option 4A-1 Keymap Boundary
@@ -782,7 +807,7 @@ fn keymap_bubbles_through_non_modal_overlay_and_stops_at_modal_boundary() {
             panel,
             node()
                 .overlay(
-                    OverlayConfig::new(OverlayLayer::Overlay, OverlayPlacement::center())
+                    OverlayOptions::new(OverlayLayer::Overlay, OverlayPlacement::center())
                         .auto_focus(true),
                 )
                 .child(
@@ -806,7 +831,7 @@ fn keymap_bubbles_through_non_modal_overlay_and_stops_at_modal_boundary() {
         .mount(
             panel,
             node()
-                .overlay(OverlayConfig::modal())
+                .overlay(OverlayOptions::modal())
                 .keymap(bind("s", "modal.save"))
                 .on_action(Action::new("modal.save", "Save"), move |_, _, _| {
                     f_modal.borrow_mut().push("modal.save");
@@ -814,7 +839,7 @@ fn keymap_bubbles_through_non_modal_overlay_and_stops_at_modal_boundary() {
                 .child(
                     node()
                         .overlay(
-                            OverlayConfig::new(OverlayLayer::Overlay, OverlayPlacement::center())
+                            OverlayOptions::new(OverlayLayer::Overlay, OverlayPlacement::center())
                                 .auto_focus(true),
                         )
                         .child(
@@ -871,7 +896,7 @@ fn ime_preedit_consumes_escape_before_dismiss_and_keeps_candidate_rect_unclipped
                 .text_system(fonts)
                 .style(fixed_box(220.0, 48.0))
                 .overlay(
-                    OverlayConfig::popover(clip_parent, AnchorPlacement::BottomStart)
+                    OverlayOptions::popover(clip_parent, AnchorPlacement::BottomStart)
                         .auto_focus(true),
                 )
                 .on_dismiss(move |reason, _, _| {
@@ -952,7 +977,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
 
     // Validation rules:
     assert_eq!(
-        tree.set_overlay(tree.root(), Some(OverlayConfig::modal())),
+        tree.set_overlay(tree.root(), Some(OverlayOptions::modal())),
         Err(UiError::RootOperation)
     );
     let box_a = tree.append(tree.root(), fixed_box(40.0, 20.0)).unwrap();
@@ -961,7 +986,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
     assert!(matches!(
         tree.set_overlay(
             box_a,
-            Some(OverlayConfig::new(
+            Some(OverlayOptions::new(
                 OverlayLayer::Overlay,
                 OverlayPlacement::Viewport(ViewportPlacement::center().padding(-1.0)),
             )),
@@ -971,14 +996,14 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
     assert!(matches!(
         tree.set_overlay(
             box_a,
-            Some(OverlayConfig::context_menu(Point::new(f64::NAN, 0.0))),
+            Some(OverlayOptions::context_menu(Point::new(f64::NAN, 0.0))),
         ),
         Err(UiError::Style(_))
     ));
     assert_eq!(
         tree.set_overlay(
             box_a,
-            Some(OverlayConfig::popover(
+            Some(OverlayOptions::popover(
                 other_tree.root(),
                 AnchorPlacement::Bottom
             )),
@@ -988,14 +1013,14 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
     assert_eq!(
         tree.set_overlay(
             box_a,
-            Some(OverlayConfig::popover(box_a, AnchorPlacement::Bottom)),
+            Some(OverlayOptions::popover(box_a, AnchorPlacement::Bottom)),
         ),
         Err(UiError::Cycle)
     );
     assert_eq!(
         tree.set_overlay(
             box_a,
-            Some(OverlayConfig::popover(child_of_a, AnchorPlacement::Bottom)),
+            Some(OverlayOptions::popover(child_of_a, AnchorPlacement::Bottom)),
         ),
         Err(UiError::Cycle)
     );
@@ -1005,7 +1030,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
     assert_eq!(
         tree.set_overlay(
             box_a,
-            Some(OverlayConfig::popover(stale, AnchorPlacement::Bottom)),
+            Some(OverlayOptions::popover(stale, AnchorPlacement::Bottom)),
         ),
         Err(UiError::StaleNode)
     );
@@ -1014,7 +1039,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
     let anchor = tree.append(tree.root(), fixed_box(50.0, 24.0)).unwrap();
     tree.set_overlay(
         box_a,
-        Some(OverlayConfig::tooltip(anchor, AnchorPlacement::Top)),
+        Some(OverlayOptions::tooltip(anchor, AnchorPlacement::Top)),
     )
     .unwrap();
     assert_eq!(tree.reparent(anchor, box_a, 0), Err(UiError::Cycle));
@@ -1027,7 +1052,11 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
     assert_eq!(tree.bounds(box_a).unwrap().size(), Size::new(40.0, 20.0));
     tree.remove(box_a).unwrap();
     tree.remove(anchor).unwrap();
+}
 
+#[test]
+fn modal_focus_recovery_honors_return_target_and_falls_back_after_invoker_loss() {
+    let mut tree = UiTree::new().unwrap();
     // Focus recovery cases:
     let tab_before = tree
         .mount(tree.root(), node().focusable(FocusPolicy::Tab))
@@ -1053,7 +1082,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
                     .focus_return_target(explicit_return)
                     .child(node().focusable(FocusPolicy::Tab)))
             })
-            .overlay(OverlayConfig::modal()),
+            .overlay(OverlayOptions::modal()),
         )
         .unwrap();
     assert_eq!(tree.active_overlays(), vec![modal_a]);
@@ -1068,7 +1097,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
         .mount(
             tree.root(),
             node()
-                .overlay(OverlayConfig::modal())
+                .overlay(OverlayOptions::modal())
                 .child(node().focusable(FocusPolicy::Tab)),
         )
         .unwrap();
@@ -1084,7 +1113,7 @@ fn lifecycle_cleanup_validation_and_invoker_removal_recovery() {
         .mount(
             tree.root(),
             node()
-                .overlay(OverlayConfig::modal())
+                .overlay(OverlayOptions::modal())
                 .child(node().focusable(FocusPolicy::Tab)),
         )
         .unwrap();

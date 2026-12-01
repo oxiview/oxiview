@@ -1,5 +1,4 @@
 //! M6 fixed window-free workloads for the editing model and its cached geometry.
-#![allow(clippy::expect_used)] // Invalid fixtures must fail the benchmark.
 
 use oxiview_base::Point;
 use oxiview_text::{EditMode, Editor, NativeEdit, Selection, TextStyle, TextSystem};
@@ -31,6 +30,10 @@ fn main() {
 }
 
 #[divan::bench(sample_count = 80, sample_size = 128)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed edit or undo invalidates the benchmark sample"
+)]
 fn replace_and_undo_4k(bencher: divan::Bencher) {
     let mut source = MIXED.repeat(4096 / MIXED.len());
     source.extend(std::iter::repeat_n(' ', 4096 - source.len()));
@@ -55,6 +58,10 @@ fn replace_and_undo_4k(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 80, sample_size = 128)]
+#[expect(
+    clippy::expect_used,
+    reason = "font or layout setup failure invalidates the benchmark sample"
+)]
 fn cached_wrapped_geometry_32_lines(bencher: divan::Bencher) {
     let mut fonts = TextSystem::without_system_fonts();
     for bytes in [
@@ -89,6 +96,10 @@ fn cached_wrapped_geometry_32_lines(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 80, sample_size = 64)]
+#[expect(
+    clippy::expect_used,
+    reason = "native edit failure invalidates the benchmark sample"
+)]
 fn preedit_16_updates_then_commit(bencher: divan::Bencher) {
     bencher
         .with_inputs(|| {

@@ -230,6 +230,33 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
     let ready = "ready.png";
     d.image(config, 1.0, &output.join(ready))?;
     images.push(ready.into());
+    let score = run_game_actions(&mut d, &mut checks)?;
+    check_appearance(&mut d, config, output, theme, &mut checks, &mut images)?;
+    record_binding(&mut d, &settings)?;
+    checks.push("shortcut recording consumes the key, rejects conflicts and saves the replacement");
+    close_settings(&mut d)?;
+    checks
+        .push("Tab enters and leaves inline settings and closing restores only an in-panel focus");
+    let (mounts, idle_frames) = check_idle(&mut d, config)?;
+    checks.push("1,000 idle opportunities produce zero frame requests and zero board updates");
+    drop(d);
+
+    let restored_shortcut = check_restored(config, &settings, theme, builder, output, &mut images)?;
+    checks.push(
+        "a fresh instance restores actual bindings, collision ends the run and history mounts",
+    );
+    Ok(Report {
+        passed: true,
+        checks,
+        images,
+        score,
+        screen_mounts: mounts,
+        idle_frames,
+        restored_shortcut,
+    })
+}
+
+fn run_game_actions(d: &mut Driver, checks: &mut Vec<&'static str>) -> Result<u32> {
     d.key(KeyCode::Enter)?;
     require(
         d.app.game.snapshot().phase == Phase::Running,
@@ -270,6 +297,18 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
     )?;
     checks.push("the board resolves a two-stroke shortcut once at its final stroke");
 
+    Ok(score)
+}
+
+fn check_appearance(
+    d: &mut Driver,
+    config: Config,
+    output: &Path,
+    theme: Option<&Path>,
+    checks: &mut Vec<&'static str>,
+    images: &mut Vec<String>,
+) -> Result<()> {
+    let primary = oxiview_platform::ShortcutPlatform::current().primary_modifier();
     let root = d.app.game.tree().root();
     require(
         d.app
@@ -312,6 +351,12 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
         images.push(name.into());
     }
     checks.push("nested arrow bindings switch the visible palette without changing game state");
+    Ok(())
+}
+
+fn record_binding(d: &mut Driver, settings: &Path) -> Result<()> {
+    let controls = d.app.settings.controls.clone();
+    let primary = oxiview_platform::ShortcutPlatform::current().primary_modifier();
     d.tab_to(controls.record.get())?;
     d.key(KeyCode::Enter)?;
     require(
@@ -336,8 +381,12 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
         !d.app.settings.recording.get()? && !d.app.dirty_save && settings.is_file(),
         "valid shortcut was not saved",
     )?;
-    checks.push("shortcut recording consumes the key, rejects conflicts and saves the replacement");
 
+    Ok(())
+}
+
+fn close_settings(d: &mut Driver) -> Result<()> {
+    let controls = d.app.settings.controls.clone();
     let board = d.app.board()?;
     d.tab_to(Some(board))?;
     require(
@@ -361,9 +410,11 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
         !d.app.settings.open.get()? && d.app.game.tree().focused_node() == controls.opener.get(),
         "Escape did not restore the opener",
     )?;
-    checks
-        .push("Tab enters and leaves inline settings and closing restores only an in-panel focus");
 
+    Ok(())
+}
+
+fn check_idle(d: &mut Driver, config: Config) -> Result<(u64, u64)> {
     d.settle(config)?;
     let board_updates = d.app.game.counters().board_updates.load(Ordering::SeqCst);
     let mut idle_frames = 0;
@@ -393,10 +444,18 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
                 == 0,
         "replay remounted or rejected mutations",
     )?;
-    checks.push("1,000 idle opportunities produce zero frame requests and zero board updates");
-    drop(d);
+    Ok((mounts, idle_frames))
+}
 
-    let mut restarted = Driver::new(config, &settings, theme, builder)?;
+fn check_restored(
+    config: Config,
+    settings: &Path,
+    theme: Option<&Path>,
+    builder: bool,
+    output: &Path,
+    images: &mut Vec<String>,
+) -> Result<String> {
+    let mut restarted = Driver::new(config, settings, theme, builder)?;
     let restored_shortcut = shortcut_label(&restarted.app.map, "snake.turn.up");
     require(
         restored_shortcut == "I"
@@ -431,18 +490,7 @@ fn checks(config: Config, output: &Path, theme: Option<&Path>, builder: bool) ->
             && !restarted.app.game.history_ids()?.is_empty(),
         "collision or keyed history failed",
     )?;
-    checks.push(
-        "a fresh instance restores actual bindings, collision ends the run and history mounts",
-    );
-    Ok(Report {
-        passed: true,
-        checks,
-        images,
-        score,
-        screen_mounts: mounts,
-        idle_frames,
-        restored_shortcut,
-    })
+    Ok(restored_shortcut)
 }
 
 /// Runs the precompiled settings screen. The output contains images and a pass/fail manifest.

@@ -1,3 +1,6 @@
+//! Reads AppKit preferences on the main thread and publishes owned snapshots.
+//! Native notification observers live for the duration of the event loop.
+
 use block2::{RcBlock, StackBlock};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -118,7 +121,6 @@ pub(super) fn observe(_mtm: MainThreadMarker) -> [Observer; 2] {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use objc2_app_kit::{

@@ -2,6 +2,10 @@
 
 use std::process::ExitCode;
 
+#[expect(
+    clippy::print_stderr,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next()) {
@@ -29,6 +33,10 @@ fn main() -> ExitCode {
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn print_help() {
     println!(
         "Use --run for the unattended two-window AppKit probe with an 8-second process limit."
@@ -52,6 +60,11 @@ use oxiview_platform::{
 };
 
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::{sync::mpsc, thread, time::Duration};
 
@@ -106,6 +119,10 @@ fn run_manual() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn monitor(
     mut window: Box<dyn WindowEndpoint>,
     label: &str,
@@ -122,32 +139,7 @@ fn monitor(
     };
     let mut drag_request = None;
     let deadline = window.now() + Duration::from_secs(90);
-    let menus = vec![Menu {
-        title: label.into(),
-        items: vec![
-            MenuItem::Action {
-                id: MenuItemId(1),
-                title: "Toggle Title Bar and Sidebar".into(),
-                enabled: true,
-            },
-            MenuItem::Action {
-                id: MenuItemId(2),
-                title: "Toggle Text Drop".into(),
-                enabled: true,
-            },
-            MenuItem::Separator,
-            MenuItem::Action {
-                id: MenuItemId(3),
-                title: "Disabled Item".into(),
-                enabled: false,
-            },
-            MenuItem::Action {
-                id: MenuItemId(4),
-                title: "Close This Window".into(),
-                enabled: true,
-            },
-        ],
-    }];
+    let menus = monitor_menus(label);
     window.flush_platform(vec![
         request(&mut id, DesktopCommand::SetMenu(menus)),
         request(&mut id, drops(text)),
@@ -195,7 +187,7 @@ fn monitor(
                 match event {
                     DesktopEvent::Dropped { payload, .. } => last_drop = payload,
                     DesktopEvent::Response { id, .. } if drag_request == Some(id) => {
-                        drag_request = None
+                        drag_request = None;
                     }
                     DesktopEvent::MenuActivated(MenuItemId(1)) => {
                         extended = !extended;
@@ -206,7 +198,7 @@ fn monitor(
                         commands.push(request(&mut id, drops(text)));
                     }
                     DesktopEvent::MenuActivated(MenuItemId(4)) => {
-                        commands.push(PlatformCommand::Close)
+                        commands.push(PlatformCommand::Close);
                     }
                     DesktopEvent::Response {
                         result: Err(error), ..
@@ -221,6 +213,36 @@ fn monitor(
         window.flush_platform(commands)?;
     }
     window.request_close()
+}
+
+#[cfg(target_os = "macos")]
+fn monitor_menus(label: &str) -> Vec<Menu> {
+    vec![Menu {
+        title: label.into(),
+        items: vec![
+            MenuItem::Action {
+                id: MenuItemId(1),
+                title: "Toggle Title Bar and Sidebar".into(),
+                enabled: true,
+            },
+            MenuItem::Action {
+                id: MenuItemId(2),
+                title: "Toggle Text Drop".into(),
+                enabled: true,
+            },
+            MenuItem::Separator,
+            MenuItem::Action {
+                id: MenuItemId(3),
+                title: "Disabled Item".into(),
+                enabled: false,
+            },
+            MenuItem::Action {
+                id: MenuItemId(4),
+                title: "Close This Window".into(),
+                enabled: true,
+            },
+        ],
+    }]
 }
 
 #[cfg(target_os = "macos")]

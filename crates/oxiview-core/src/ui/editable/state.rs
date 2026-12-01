@@ -255,7 +255,8 @@ impl UiTree {
             let mut commands = UiCommands::new(self);
             {
                 let _active = self.commands.mailbox.activate(&commands)?;
-                let _span = tracing::trace_span!("ui_editor_commit_handler", ?id).entered();
+                let _span = tracing::trace_span!("ui.editor_commit_handler", target_slot = id.slot)
+                    .entered();
                 match owner.run(|| {
                     callback(&current_source, self, &mut commands);
                     Ok(())

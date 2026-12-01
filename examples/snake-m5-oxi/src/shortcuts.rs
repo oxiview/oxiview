@@ -239,7 +239,7 @@ mod tests {
             let root = tree.root();
             tree.set_keymap(root, window_keymap_for(profile)?)?;
             tree.register_action(root, UiAction::new(OPEN, "Settings"), move |_, _, _| {
-                observed.set(observed.get() + 1)
+                observed.set(observed.get() + 1);
             })?;
             for (modifiers, code, expected) in strokes {
                 let before = calls.get();

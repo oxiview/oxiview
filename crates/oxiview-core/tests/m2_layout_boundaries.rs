@@ -1,5 +1,4 @@
 //! Public geometry and invalidation fixtures for M2 layout.
-#![allow(clippy::unwrap_used)]
 
 use oxiview_base::{Point, Rect, Size};
 use oxiview_core::{NodeId, UiTree};
@@ -18,6 +17,10 @@ fn block(width: oxiview_style::Length, height: oxiview_style::Length) -> Style {
     style
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture nodes or layout fail the bounds comparison"
+)]
 fn absolute_fixture() -> (UiTree, [NodeId; 4]) {
     let mut tree = UiTree::new().unwrap();
     let root = tree.root();
@@ -49,6 +52,10 @@ fn absolute_fixture() -> (UiTree, [NodeId; 4]) {
     (tree, [root, wrapper, absolute, nested])
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture nodes or layout fail the bounds comparison"
+)]
 fn bounds(tree: &UiTree, nodes: [NodeId; 4]) -> [Rect; 4] {
     nodes.map(|node| tree.bounds(node).unwrap())
 }

@@ -1,3 +1,6 @@
+//! Defines owned straight sRGB colors and linear-light conversions. Values are independent of
+//! platform and renderer state.
+
 use peniko::color::{AlphaColor, LinearSrgb, Srgb};
 
 /// Straight-alpha color carrying both sRGB and linear-sRGB representations.

@@ -1,3 +1,5 @@
+//! Resolves compiled theme rules into owned styles from explicit widget and appearance inputs.
+
 use crate::{Edges, FocusRing, InteractionState, Length, StateVariant, Style};
 use oxiview_base::{Color, CornerRadii};
 use std::collections::BTreeMap;
@@ -51,6 +53,7 @@ impl ThemeError {
 
 /// Resolved declarations offered by the matching theme rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[must_use]
 pub struct ThemeStyle {
     /// Solid background color.
     pub background: Option<Color>,
@@ -111,11 +114,19 @@ impl Theme {
     /// assert!(style.background.is_some());
     /// # Ok::<(), oxiview_style::ThemeError>(())
     /// ```
+    ///
+    /// # Errors
+    /// Returns an error for invalid TOML, an unsupported theme version, or invalid tokens,
+    /// references, or rules.
     pub fn from_toml(source: &str) -> Result<Self, ThemeError> {
         file::parse(source, false)
     }
 
     /// Parses a version 1 theme with the Linear Precision color tokens preloaded.
+    ///
+    /// # Errors
+    /// Returns an error for invalid TOML, an unsupported theme version, or invalid tokens,
+    /// references, or rules.
     pub fn from_linear_toml(source: &str) -> Result<Self, ThemeError> {
         file::parse(source, true)
     }

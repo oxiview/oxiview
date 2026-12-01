@@ -31,11 +31,11 @@ pub(super) struct Rates {
 }
 
 impl Timeline {
-    pub fn submit(&mut self, frame: Submission) {
+    pub(crate) fn submit(&mut self, frame: Submission) {
         self.0.push_back((frame, Display::Pending));
     }
 
-    pub fn feedback(&mut self, records: &[(u64, Duration)]) {
+    pub(crate) fn feedback(&mut self, records: &[(u64, Duration)]) {
         for &(id, time) in records {
             // Metal callbacks can arrive out of order. An unknown ID can belong
             // to a previous segment or a drawable without a successful submission.
@@ -51,19 +51,19 @@ impl Timeline {
         }
     }
 
-    pub fn trim_before(&mut self, earliest: Duration) {
+    pub(crate) fn trim_before(&mut self, earliest: Duration) {
         while self.0.front().is_some_and(|(frame, _)| frame.at < earliest) {
             self.0.pop_front();
         }
     }
 
-    pub fn has_pending_before(&self, end: Duration) -> bool {
+    pub(crate) fn has_pending_before(&self, end: Duration) -> bool {
         self.0
             .iter()
             .any(|(frame, state)| frame.at < end && matches!(state, Display::Pending))
     }
 
-    pub fn rates(&self, start: Duration, end: Duration) -> Option<Rates> {
+    pub(crate) fn rates(&self, start: Duration, end: Duration) -> Option<Rates> {
         let seconds = end.checked_sub(start)?.as_secs_f64();
         if seconds == 0.0 {
             return None;

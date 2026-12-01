@@ -1,3 +1,5 @@
+//! Encodes vector fallback draws in painter order for the shared GPU device.
+
 use crate::{
     Error, PixelSize,
     atlas::{Atlas, Frame, Source},
@@ -34,6 +36,11 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
     })
 }
 
+pub(crate) struct Target<'a> {
+    pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) size: PixelSize,
+}
+
 pub(crate) struct Backend {
     renderer: vello_gpu::Renderer,
     resources: vello_gpu::Resources,
@@ -68,9 +75,9 @@ impl Backend {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         input: &EncodedScene,
-        target: &wgpu::TextureView,
-        size: PixelSize,
+        target: Target<'_>,
     ) -> Result<(), Error> {
+        let Target { view, size } = target;
         let width = u16::try_from(size.width).map_err(|_| Error::InvalidSize(size))?;
         let height = u16::try_from(size.height).map_err(|_| Error::InvalidSize(size))?;
         self.scene.reset_and_resize(width, height);
@@ -136,7 +143,7 @@ impl Backend {
                 &mut self.resources,
                 encoder,
                 RenderTarget {
-                    view: target,
+                    view,
                     depth_view: None,
                 },
                 &frame.bindings,

@@ -1,8 +1,5 @@
 //! Local engineering task entry point for oxiview.
 
-// Engineering tools may use expect for internal invariants; library crates do not inherit this exception.
-#![allow(clippy::expect_used)]
-
 mod bench;
 mod check;
 mod deps;
@@ -15,6 +12,7 @@ mod perf_report;
 mod report;
 mod scaffold;
 mod snapshot;
+mod style;
 mod targets;
 mod test_runner;
 
@@ -50,6 +48,12 @@ enum Task {
     Test,
     /// Check dependency direction, licenses, advisories, and sources.
     Deps,
+    /// Check structural, naming, architecture, observability, and .oxi style invariants.
+    Style {
+        /// Restrict checks to these workspace packages. Defaults to the whole workspace.
+        #[arg(short, long = "package", value_name = "NAME")]
+        packages: Vec<String>,
+    },
     /// Review or explicitly accept pixel snapshots (modifies baseline files).
     Snapshot {
         /// List pending snapshots.
@@ -250,13 +254,17 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             .push(execute(&bench::BenchCheck { scope, record }, root));
         return;
     }
-    let full = matches!(task, Task::Verify { full: true });
     if let Task::Snapshot { accept, .. } = task {
         report
             .checks
             .push(execute(&snapshot::SnapshotCheck { accept }, root));
         return;
     }
+    run_checks(task, root, report);
+}
+
+fn run_checks(task: Task, root: &Path, report: &mut Report) {
+    let full = matches!(task, Task::Verify { full: true });
     if matches!(task, Task::Doctor | Task::Targets | Task::Verify { .. }) {
         doctor(root, report);
         if matches!(task, Task::Doctor) || report.exit_code() != 0 {
@@ -284,10 +292,19 @@ fn run(task: Task, root: &Path, report: &mut Report) {
     let checks: &[&dyn Check] = match task {
         Task::Fmt { .. } => &[&format_check],
         Task::Lint => &[&lint_check],
+        Task::Style { packages } => {
+            report
+                .checks
+                .push(execute(&style::StyleCheck { packages }, root));
+            return;
+        }
         Task::Targets => &[&targets::TargetsCheck],
         Task::Test => &[&test_runner::TestCheck],
         Task::Verify { .. } => &[
             &format_check,
+            &style::StyleCheck {
+                packages: Vec::new(),
+            },
             &lint_check,
             &targets::TargetsCheck,
             &test_runner::TestCheck,
@@ -320,6 +337,15 @@ fn run(task: Task, root: &Path, report: &mut Report) {
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
+#[expect(
+    clippy::expect_used,
+    reason = "repository and report serialization invariants must hold for this command"
+)]
 fn main() -> ExitCode {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -461,6 +487,10 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn bench_rejects_invalid_or_conflicting_flags() {
         for (flags, kind) in [
             (&["--m2", "--m2"][..], ErrorKind::ArgumentConflict),
             (&["--record", "--record"][..], ErrorKind::ArgumentConflict),

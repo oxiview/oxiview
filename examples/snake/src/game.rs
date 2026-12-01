@@ -69,6 +69,7 @@ pub enum Direction {
 }
 impl Direction {
     /// Returns the reverse direction.
+    #[must_use]
     pub fn opposite(self) -> Self {
         match self {
             Self::Up => Self::Down,

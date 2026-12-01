@@ -1,4 +1,8 @@
-use super::{EditorNode, Rect, UiError, translate_rect, ui_layout_error};
+//! Editor text, selection, and caret drawing in the retained scene.
+
+use super::{
+    EditorAppearance, EditorNode, PreparedGeometry, Rect, UiError, translate_rect, ui_layout_error,
+};
 use oxiview_base::{Affine, Color, CornerRadii, Point};
 use oxiview_scene::{Brush, Clip, FillRule, NodeId, NodeKind, Primitive, Scene};
 use oxiview_style::linear::LinearMetrics;
@@ -78,15 +82,54 @@ impl EditorDraws {
             origin: geometry.origin,
             viewport,
         };
-        let [_, top, _, bottom] = viewport.edges();
-        let visible_y = top - geometry.origin.y()..bottom - geometry.origin.y();
+        self.update_glyphs(scene, editor, &geometry, (key, appearance.color), scale)?;
+        let selection_color = match (appearance.decorations, focused) {
+            (Some(colors), true) => colors.selection,
+            (Some(colors), false) => colors.inactive_selection,
+            (None, true) => Color::from_rgba8(76, 136, 252, 120),
+            (None, false) => Color::from_rgba8(132, 140, 156, 86),
+        };
+        self.update_selection(
+            scene,
+            &geometry,
+            (key, presentation.selection.range(), selection_color),
+        )?;
+        self.update_underline(scene, &geometry, key, presentation.marked, appearance)?;
+        let caret = if focused && presentation.selection.is_empty() && editor.blink.get().visible {
+            geometry
+                .layout
+                .caret_rect(presentation.selection.active)
+                .map(|rect| (translate_rect(rect, geometry.origin), appearance.color))
+        } else {
+            None
+        };
+        if self.caret_key != caret {
+            scene.replace(
+                self.caret,
+                NodeKind::Draw(caret.map_or_else(hidden_caret, |(rect, color)| fill(rect, color))),
+            )?;
+            self.caret_key = caret;
+        }
+        Ok(())
+    }
+
+    fn update_glyphs(
+        &mut self,
+        scene: &mut Scene,
+        editor: &EditorNode,
+        geometry: &PreparedGeometry,
+        glyph_key: (DrawKey, Color),
+        scale: f64,
+    ) -> Result<(), UiError> {
+        let (key, color) = glyph_key;
+        let viewport = key.viewport;
+        let visible_y = visible_y(geometry);
         if self
             .glyph_key
             .is_none_or(|(old, _)| old.viewport != viewport)
         {
             scene.replace(self.clip, NodeKind::Clip(Clip::Rect(viewport)))?;
         }
-        let glyph_key = (key, appearance.color);
         if self.glyph_key != Some(glyph_key) {
             let glyphs = editor
                 .system
@@ -96,8 +139,8 @@ impl EditorDraws {
                     &geometry.layout,
                     geometry.origin,
                     Affine::new([scale, 0.0, 0.0, scale, 0.0, 0.0]),
-                    visible_y.clone(),
-                    Some(appearance.color),
+                    visible_y,
+                    Some(color),
                 )
                 .map_err(ui_layout_error)?;
             self.glyphs.update(
@@ -112,17 +155,21 @@ impl EditorDraws {
             )?;
             self.glyph_key = Some(glyph_key);
         }
-        let selection_color = match (appearance.decorations, focused) {
-            (Some(colors), true) => colors.selection,
-            (Some(colors), false) => colors.inactive_selection,
-            (None, true) => Color::from_rgba8(76, 136, 252, 120),
-            (None, false) => Color::from_rgba8(132, 140, 156, 86),
-        };
-        let selection_key = (key, presentation.selection.range(), selection_color);
+        Ok(())
+    }
+
+    fn update_selection(
+        &mut self,
+        scene: &mut Scene,
+        geometry: &PreparedGeometry,
+        selection_key: (DrawKey, Range<usize>, Color),
+    ) -> Result<(), UiError> {
+        let visible_y = visible_y(geometry);
+        let selection_color = selection_key.2;
         if self.selection_key.as_ref() != Some(&selection_key) {
             let selection = geometry
                 .layout
-                .visible_selection_rects(selection_key.1.clone(), visible_y.clone());
+                .visible_selection_rects(selection_key.1.clone(), visible_y);
             self.selection.update(
                 scene,
                 selection
@@ -131,6 +178,18 @@ impl EditorDraws {
             )?;
             self.selection_key = Some(selection_key);
         }
+        Ok(())
+    }
+
+    fn update_underline(
+        &mut self,
+        scene: &mut Scene,
+        geometry: &PreparedGeometry,
+        key: DrawKey,
+        marked: Option<Range<usize>>,
+        appearance: EditorAppearance,
+    ) -> Result<(), UiError> {
+        let visible_y = visible_y(geometry);
         let (color, width, bottom_gap) =
             appearance
                 .decorations
@@ -143,7 +202,7 @@ impl EditorDraws {
                 });
         let underline_key = UnderlineKey {
             draw: key,
-            marked: presentation.marked,
+            marked,
             color,
             width,
             bottom_gap,
@@ -174,23 +233,13 @@ impl EditorDraws {
             )?;
             self.underline_key = Some(underline_key);
         }
-        let caret = if focused && presentation.selection.is_empty() && editor.blink.get().visible {
-            geometry
-                .layout
-                .caret_rect(presentation.selection.active)
-                .map(|rect| (translate_rect(rect, geometry.origin), appearance.color))
-        } else {
-            None
-        };
-        if self.caret_key != caret {
-            scene.replace(
-                self.caret,
-                NodeKind::Draw(caret.map_or_else(hidden_caret, |(rect, color)| fill(rect, color))),
-            )?;
-            self.caret_key = caret;
-        }
         Ok(())
     }
+}
+
+fn visible_y(geometry: &PreparedGeometry) -> Range<f64> {
+    let [_, top, _, bottom] = geometry.viewport.edges();
+    top - geometry.origin.y()..bottom - geometry.origin.y()
 }
 
 struct DrawGroup {

@@ -35,6 +35,10 @@ pub enum Error {
 /// Renders a caller-selected retained subtree to straight RGBA8 pixels.
 pub trait Renderer {
     /// Encodes `root` and paints its nodes in order on a transparent image.
+    ///
+    /// # Errors
+    /// Returns an error for unsupported physical dimensions, invalid scene content, or a glyph
+    /// rasterization failure.
     fn render(&mut self, scene: &Scene, root: NodeId, size: PixelSize) -> Result<RgbaImage, Error>;
 }
 
@@ -44,6 +48,7 @@ pub struct CpuRenderer;
 
 impl Renderer for CpuRenderer {
     fn render(&mut self, scene: &Scene, root: NodeId, size: PixelSize) -> Result<RgbaImage, Error> {
+        let _span = tracing::debug_span!("render.rasterize").entered();
         let (width, height) = dimensions(size)?;
         let length = usize::from(width)
             .checked_mul(usize::from(height))

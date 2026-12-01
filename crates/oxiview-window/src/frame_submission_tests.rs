@@ -1,7 +1,6 @@
-// Test-only Scene setup and callback assertions use fixture unwraps.
-#![allow(clippy::unwrap_used)]
-
+use super::turn::{Frame, produce};
 use super::*;
+use oxiview_platform::WindowId;
 use std::{cell::Cell, rc::Rc};
 
 fn timing() -> FrameTiming {
@@ -82,9 +81,12 @@ fn successful_submission_uses_one_post_presenter_sample_even_without_input() {
             &mut app,
             &mut presenter,
             &mut scheduler,
-            timing(),
-            size(),
-            1.0,
+            Frame {
+                window_id: WindowId::new(1),
+                timing: timing(),
+                size: size(),
+                scale: 1.0,
+            },
         )
         .unwrap();
         assert_eq!(outcome, PresentationOutcome::Presented);
@@ -125,9 +127,12 @@ fn skipped_attempts_do_not_sample_or_notify_and_retry_keeps_input() {
         &mut app,
         &mut presenter,
         &mut scheduler,
-        timing(),
-        size(),
-        1.0,
+        Frame {
+            window_id: WindowId::new(1),
+            timing: timing(),
+            size: size(),
+            scale: 1.0,
+        },
     )
     .unwrap();
     assert_eq!(skipped, PresentationOutcome::Skipped);
@@ -145,9 +150,12 @@ fn skipped_attempts_do_not_sample_or_notify_and_retry_keeps_input() {
         &mut app,
         &mut presenter,
         &mut scheduler,
-        timing(),
-        size(),
-        1.0,
+        Frame {
+            window_id: WindowId::new(1),
+            timing: timing(),
+            size: size(),
+            scale: 1.0,
+        },
     )
     .unwrap();
     assert_eq!(samples.get(), 1);
@@ -196,9 +204,12 @@ fn default_submission_hook_forwards_once_to_legacy_presented() {
         &mut app,
         &mut presenter,
         &mut scheduler,
-        timing(),
-        size(),
-        1.0,
+        Frame {
+            window_id: WindowId::new(1),
+            timing: timing(),
+            size: size(),
+            scale: 1.0,
+        },
     )
     .unwrap();
     scheduler.invalidate();
@@ -208,9 +219,12 @@ fn default_submission_hook_forwards_once_to_legacy_presented() {
         &mut app,
         &mut presenter,
         &mut scheduler,
-        timing(),
-        size(),
-        1.0,
+        Frame {
+            window_id: WindowId::new(1),
+            timing: timing(),
+            size: size(),
+            scale: 1.0,
+        },
     )
     .unwrap();
     assert_eq!(

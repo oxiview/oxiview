@@ -1,7 +1,11 @@
-//! Overlay placement value types, geometry validation, and same-pass collision solver.
+//! Window-space overlay options, placement rules, and geometry validation.
+
+mod solver;
+
+pub(in crate::ui) use solver::resolve_placement;
 
 use crate::ui::{NodeId, UiError};
-use oxiview_base::{Color, Point, Rect, Size};
+use oxiview_base::{Color, Point};
 
 /// Stacking and modality band for a window-level overlay surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,6 +22,7 @@ pub enum OverlayLayer {
 
 /// Twelve-way placement around an anchor rectangle or point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[must_use]
 pub enum AnchorPlacement {
     /// Above the anchor, aligned to its start (left) edge.
     TopStart,
@@ -107,6 +112,7 @@ pub enum ViewportAlign {
 
 /// Placement relative to the window viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct ViewportPlacement {
     /// Horizontal viewport alignment.
     pub horizontal: ViewportAlign,
@@ -155,6 +161,7 @@ impl ViewportPlacement {
 
 /// Placement anchored to a retained trigger node's committed border box.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct AnchoredPlacement {
     /// Retained anchor node identity.
     pub anchor: NodeId,
@@ -228,6 +235,7 @@ impl AnchoredPlacement {
 
 /// Placement anchored to an explicit window-space point (such as a context menu).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct PointPlacement {
     /// Target point in logical window coordinates.
     pub point: Point,
@@ -289,6 +297,7 @@ impl PointPlacement {
 
 /// Window-space placement strategy for an overlay surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub enum OverlayPlacement {
     /// Aligned within the window viewport.
     Viewport(ViewportPlacement),
@@ -345,7 +354,12 @@ pub enum DismissReason {
 
 /// Retained configuration for a window-level overlay surface.
 #[derive(Clone, Debug, PartialEq)]
-pub struct OverlayConfig {
+#[must_use]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "initial focus, focus restoration, and the two dismissal triggers are independently configurable"
+)]
+pub struct OverlayOptions {
     /// Stacking and modality band.
     pub layer: OverlayLayer,
     /// Window-space placement rule.
@@ -362,13 +376,13 @@ pub struct OverlayConfig {
     pub dismiss_on_outside_press: bool,
 }
 
-impl Default for OverlayConfig {
+impl Default for OverlayOptions {
     fn default() -> Self {
         Self::new(OverlayLayer::Overlay, OverlayPlacement::default())
     }
 }
 
-impl OverlayConfig {
+impl OverlayOptions {
     /// Creates an overlay configuration with standard defaults for `layer`.
     pub fn new(layer: OverlayLayer, placement: OverlayPlacement) -> Self {
         match layer {
@@ -518,7 +532,7 @@ fn valid_padding(padding: f64) -> bool {
     padding.is_finite() && padding >= 0.0 && padding <= f64::from(f32::MAX)
 }
 
-pub(in crate::ui) fn validate_config_geometry(config: &OverlayConfig) -> Result<(), UiError> {
+pub(in crate::ui) fn validate_config_geometry(config: &OverlayOptions) -> Result<(), UiError> {
     if let Some(color) = config.scrim {
         let [r, g, b, a] = color.to_srgb();
         if ![r, g, b, a].into_iter().all(f32::is_finite) || !(0.0..=1.0).contains(&a) {
@@ -546,286 +560,6 @@ pub(in crate::ui) fn validate_config_geometry(config: &OverlayConfig) -> Result<
     Ok(())
 }
 
-/// Clamps `value` into `[lo, hi.max(lo)]` without calling `f64::clamp`.
-#[inline]
-fn clamp_safe(value: f64, lo: f64, hi: f64) -> f64 {
-    let hi = hi.max(lo);
-    value.min(hi).max(lo)
-}
-
-pub(in crate::ui) fn resolve_placement(
-    placement: OverlayPlacement,
-    viewport: Size,
-    size: Size,
-    anchor_rect: Rect,
-) -> (Point, Option<AnchorPlacement>) {
-    match placement {
-        OverlayPlacement::Viewport(cfg) => (resolve_viewport(&cfg, viewport, size), None),
-        OverlayPlacement::Anchored(cfg) => {
-            let (origin, effective) = resolve_anchored(&cfg, viewport, size, anchor_rect);
-            (origin, Some(effective))
-        }
-        OverlayPlacement::AtPoint(cfg) => {
-            let (origin, effective) = resolve_point(&cfg, viewport, size);
-            (origin, Some(effective))
-        }
-    }
-}
-
-fn resolve_viewport(cfg: &ViewportPlacement, viewport: Size, size: Size) -> Point {
-    let pad = cfg.padding;
-    let x = match cfg.horizontal {
-        ViewportAlign::Start => pad + cfg.offset.x(),
-        ViewportAlign::Center => (viewport.width() - size.width()) * 0.5 + cfg.offset.x(),
-        ViewportAlign::End => viewport.width() - pad - size.width() + cfg.offset.x(),
-    };
-    let y = match cfg.vertical {
-        ViewportAlign::Start => pad + cfg.offset.y(),
-        ViewportAlign::Center => (viewport.height() - size.height()) * 0.5 + cfg.offset.y(),
-        ViewportAlign::End => viewport.height() - pad - size.height() + cfg.offset.y(),
-    };
-    Point::new(
-        clamp_safe(x, pad, viewport.width() - pad - size.width()),
-        clamp_safe(y, pad, viewport.height() - pad - size.height()),
-    )
-}
-
-fn primary_coord(placement: AnchorPlacement, anchor: Rect, size: Size, offset: f64) -> f64 {
-    let [ax0, ay0, ax1, ay1] = anchor.edges();
-    match placement {
-        AnchorPlacement::TopStart | AnchorPlacement::Top | AnchorPlacement::TopEnd => {
-            ay0 - offset - size.height()
-        }
-        AnchorPlacement::BottomStart | AnchorPlacement::Bottom | AnchorPlacement::BottomEnd => {
-            ay1 + offset
-        }
-        AnchorPlacement::LeftStart | AnchorPlacement::Left | AnchorPlacement::LeftEnd => {
-            ax0 - offset - size.width()
-        }
-        AnchorPlacement::RightStart | AnchorPlacement::Right | AnchorPlacement::RightEnd => {
-            ax1 + offset
-        }
-    }
-}
-
-fn available_primary(
-    placement: AnchorPlacement,
-    anchor: Rect,
-    viewport: Size,
-    offset: f64,
-    pad: f64,
-) -> f64 {
-    let [ax0, ay0, ax1, ay1] = anchor.edges();
-    match placement {
-        AnchorPlacement::TopStart | AnchorPlacement::Top | AnchorPlacement::TopEnd => {
-            (ay0 - offset) - pad
-        }
-        AnchorPlacement::BottomStart | AnchorPlacement::Bottom | AnchorPlacement::BottomEnd => {
-            (viewport.height() - pad) - (ay1 + offset)
-        }
-        AnchorPlacement::LeftStart | AnchorPlacement::Left | AnchorPlacement::LeftEnd => {
-            (ax0 - offset) - pad
-        }
-        AnchorPlacement::RightStart | AnchorPlacement::Right | AnchorPlacement::RightEnd => {
-            (viewport.width() - pad) - (ax1 + offset)
-        }
-    }
-}
-
-fn cross_coord(placement: AnchorPlacement, anchor: Rect, size: Size, cross_offset: f64) -> f64 {
-    let [ax0, ay0, ax1, ay1] = anchor.edges();
-    let aw = anchor.size().width();
-    let ah = anchor.size().height();
-    match placement {
-        AnchorPlacement::TopStart | AnchorPlacement::BottomStart => ax0 + cross_offset,
-        AnchorPlacement::Top | AnchorPlacement::Bottom => {
-            ax0 + (aw - size.width()) * 0.5 + cross_offset
-        }
-        AnchorPlacement::TopEnd | AnchorPlacement::BottomEnd => ax1 - size.width() + cross_offset,
-        AnchorPlacement::LeftStart | AnchorPlacement::RightStart => ay0 + cross_offset,
-        AnchorPlacement::Left | AnchorPlacement::Right => {
-            ay0 + (ah - size.height()) * 0.5 + cross_offset
-        }
-        AnchorPlacement::LeftEnd | AnchorPlacement::RightEnd => ay1 - size.height() + cross_offset,
-    }
-}
-
-fn resolve_anchored(
-    cfg: &AnchoredPlacement,
-    viewport: Size,
-    size: Size,
-    anchor: Rect,
-) -> (Point, AnchorPlacement) {
-    let pad = cfg.padding;
-    let (vp_primary, item_primary, vp_cross, item_cross) = if cfg.placement.is_vertical() {
-        (
-            viewport.height(),
-            size.height(),
-            viewport.width(),
-            size.width(),
-        )
-    } else {
-        (
-            viewport.width(),
-            size.width(),
-            viewport.height(),
-            size.height(),
-        )
-    };
-    let fits_primary = |pos: f64| pos >= pad && pos + item_primary <= vp_primary - pad;
-    let pref_pos = primary_coord(cfg.placement, anchor, size, cfg.offset);
-    let mut effective = cfg.placement;
-    if cfg.flip && !fits_primary(pref_pos) {
-        let opp = cfg.placement.opposite();
-        let opp_pos = primary_coord(opp, anchor, size, cfg.offset);
-        let pref_avail = available_primary(cfg.placement, anchor, viewport, cfg.offset, pad);
-        let opp_avail = available_primary(opp, anchor, viewport, cfg.offset, pad);
-        if fits_primary(opp_pos) || opp_avail > pref_avail {
-            effective = opp;
-        }
-    }
-    let mut primary = primary_coord(effective, anchor, size, cfg.offset);
-    if cfg.shift {
-        primary = clamp_safe(primary, pad, vp_primary - pad - item_primary);
-    }
-    let mut cross = cross_coord(effective, anchor, size, cfg.cross_offset);
-    if cfg.shift {
-        cross = clamp_safe(cross, pad, vp_cross - pad - item_cross);
-    }
-    let origin = if effective.is_vertical() {
-        Point::new(cross, primary)
-    } else {
-        Point::new(primary, cross)
-    };
-    (origin, effective)
-}
-
-fn resolve_point(cfg: &PointPlacement, viewport: Size, size: Size) -> (Point, AnchorPlacement) {
-    let pad = cfg.padding;
-    let px = cfg.point.x() + cfg.offset.x();
-    let py = cfg.point.y() + cfg.offset.y();
-    let pt_rect = Rect::new(px, py, px, py);
-    let (vp_primary, item_primary, vp_cross, item_cross) = if cfg.placement.is_vertical() {
-        (
-            viewport.height(),
-            size.height(),
-            viewport.width(),
-            size.width(),
-        )
-    } else {
-        (
-            viewport.width(),
-            size.width(),
-            viewport.height(),
-            size.height(),
-        )
-    };
-    let fits_primary = |pos: f64| pos >= pad && pos + item_primary <= vp_primary - pad;
-    let fits_cross = |pos: f64| pos >= pad && pos + item_cross <= vp_cross - pad;
-
-    let mut effective = cfg.placement;
-    if cfg.flip {
-        let pref_p = primary_coord(effective, pt_rect, size, 0.0);
-        if !fits_primary(pref_p) {
-            let opp = effective.opposite();
-            let opp_p = primary_coord(opp, pt_rect, size, 0.0);
-            if fits_primary(opp_p) {
-                effective = opp;
-            }
-        }
-        let pref_c = cross_coord(effective, pt_rect, size, 0.0);
-        if !fits_cross(pref_c) {
-            let flipped_c = effective.flip_cross();
-            if flipped_c != effective {
-                let opp_c = cross_coord(flipped_c, pt_rect, size, 0.0);
-                if fits_cross(opp_c) {
-                    effective = flipped_c;
-                }
-            }
-        }
-    }
-    let mut primary = primary_coord(effective, pt_rect, size, 0.0);
-    let mut cross = cross_coord(effective, pt_rect, size, 0.0);
-    if cfg.shift {
-        primary = clamp_safe(primary, pad, vp_primary - pad - item_primary);
-        cross = clamp_safe(cross, pad, vp_cross - pad - item_cross);
-    }
-    let origin = if effective.is_vertical() {
-        Point::new(cross, primary)
-    } else {
-        Point::new(primary, cross)
-    };
-    (origin, effective)
-}
-
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use super::*;
-    use crate::ui::UiTree;
-
-    fn dummy_node() -> NodeId {
-        let tree = UiTree::new().unwrap();
-        tree.root()
-    }
-
-    #[test]
-    fn twelve_way_anchor_opposites_and_axes() {
-        let vertical = [
-            (AnchorPlacement::TopStart, AnchorPlacement::BottomStart),
-            (AnchorPlacement::Top, AnchorPlacement::Bottom),
-            (AnchorPlacement::TopEnd, AnchorPlacement::BottomEnd),
-        ];
-        for (a, b) in vertical {
-            assert!(a.is_vertical());
-            assert!(b.is_vertical());
-            assert_eq!(a.opposite(), b);
-            assert_eq!(b.opposite(), a);
-        }
-        let horizontal = [
-            (AnchorPlacement::LeftStart, AnchorPlacement::RightStart),
-            (AnchorPlacement::Left, AnchorPlacement::Right),
-            (AnchorPlacement::LeftEnd, AnchorPlacement::RightEnd),
-        ];
-        for (a, b) in horizontal {
-            assert!(!a.is_vertical());
-            assert!(!b.is_vertical());
-            assert_eq!(a.opposite(), b);
-            assert_eq!(b.opposite(), a);
-        }
-    }
-
-    #[test]
-    fn solver_flips_and_shifts_anchored_and_handles_zero_viewport() {
-        let id = dummy_node();
-        let vp = Size::new(800.0, 600.0);
-        let size = Size::new(160.0, 140.0);
-        let corner_btn = Rect::new(700.0, 500.0, 780.0, 540.0);
-        let cfg = AnchoredPlacement::new(id, AnchorPlacement::BottomStart);
-        let (origin, resolved) =
-            resolve_placement(OverlayPlacement::Anchored(cfg), vp, size, corner_btn);
-        assert_eq!(resolved, Some(AnchorPlacement::TopStart));
-        assert_eq!(origin, Point::new(800.0 - 8.0 - 160.0, 500.0 - 4.0 - 140.0));
-
-        // Tiny 0x0 viewport must never panic even when padding + size > viewport.
-        let (tiny_origin, _) = resolve_placement(
-            OverlayPlacement::Anchored(cfg),
-            Size::new(0.0, 0.0),
-            size,
-            corner_btn,
-        );
-        assert_eq!(tiny_origin, Point::new(8.0, 8.0));
-    }
-
-    #[test]
-    fn solver_flips_context_menu_at_point_on_both_axes() {
-        let vp = Size::new(400.0, 300.0);
-        let size = Size::new(120.0, 100.0);
-        let cfg = PointPlacement::new(Point::new(350.0, 260.0));
-        let (origin, resolved) =
-            resolve_placement(OverlayPlacement::AtPoint(cfg), vp, size, Rect::default());
-        assert_eq!(resolved, Some(AnchorPlacement::TopEnd));
-        assert_eq!(origin, Point::new(230.0, 160.0));
-    }
-}
+#[path = "placement_tests.rs"]
+mod tests;

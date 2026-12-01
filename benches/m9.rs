@@ -1,5 +1,4 @@
 //! Window-free M9 workloads against the headless desktop adapter.
-#![allow(clippy::expect_used)] // An invalid fixture invalidates its measurement.
 
 use oxiview_base::Size;
 use oxiview_platform::{
@@ -19,6 +18,10 @@ fn main() {
     divan::main();
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn with_two_windows(measure: impl FnOnce(Driver, Endpoints)) {
     thread::scope(|scope| {
         let (send, receive) = mpsc::sync_channel(0);
@@ -69,6 +72,10 @@ fn response(id: RequestId, response: DesktopResponse) -> WindowEvent {
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn next_event(endpoint: &mut dyn WindowEndpoint) -> WindowEvent {
     endpoint
         .poll_event()
@@ -103,6 +110,10 @@ fn workbench_menu() -> Vec<Menu> {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 128)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn menu_activation_to_endpoint(bencher: divan::Bencher) {
     with_two_windows(|driver, mut endpoints| {
         let request = RequestId(0);
@@ -157,6 +168,10 @@ fn panel_exchange(request: RequestId, selections: &[Vec<PathBuf>; 2]) -> PanelEx
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn dispatch_panels(
     driver: &Driver,
     endpoints: &mut Endpoints,
@@ -183,6 +198,10 @@ fn dispatch_panels(
 }
 
 #[divan::bench(sample_count = 100, sample_size = PANEL_SAMPLE_SIZE)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn file_panel_round_trip_pair(bencher: divan::Bencher) {
     with_two_windows(|driver, mut endpoints| {
         let selections = [

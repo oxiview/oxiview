@@ -49,12 +49,13 @@ pub enum TextAlign {
     End,
 }
 
-/// Owned static paragraph properties, measured in logical units.
+/// Owned paragraph style with geometric dimensions in logical points.
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct TextStyle {
     /// Logical font size.
     pub font_size: f64,
-    /// Monochrome glyph foreground; color glyphs retain their own RGB.
+    /// Straight sRGB foreground for monochrome glyphs. Color glyphs retain their RGB.
     pub color: Color,
     /// Preferred family or ordered family list. None selects the system UI family.
     pub family: Option<String>,
@@ -81,7 +82,7 @@ impl Default for TextStyle {
 /// Additional paragraph shaping options.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextShaping {
-    /// Extra spacing between letters in logical pixels. May be negative.
+    /// Extra spacing between letters in logical points. May be negative.
     pub tracking: f64,
     /// Requests the OpenType `tnum` feature from fonts that provide it.
     pub tabular_nums: bool,
@@ -152,6 +153,10 @@ pub struct GlyphImage {
 }
 impl TextLayout {
     /// Reuses shaped glyphs and styles to lay out the paragraph at a new width.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid width in logical points or unrepresentable layout
+    /// dimensions.
     pub fn rewrap(&self, max_width: Option<f64>) -> Result<Self, Error> {
         if !valid_width(max_width) {
             return Err(Error::InvalidInput);
@@ -301,6 +306,9 @@ impl TextSystem {
         }
     }
     /// Registers owned font bytes and returns the number of registered faces.
+    ///
+    /// # Errors
+    /// Returns an error if the supplied bytes contain no usable faces.
     pub fn register_font(&mut self, bytes: Vec<u8>) -> Result<usize, Error> {
         let count = self
             .fonts
@@ -326,6 +334,9 @@ impl TextSystem {
     }
 
     /// Shapes Unicode, performs font fallback, and wraps in logical units.
+    ///
+    /// # Errors
+    /// Returns an error for invalid style or width, unusable shaped geometry, or missing fonts.
     pub fn layout(
         &mut self,
         text: &str,
@@ -336,6 +347,9 @@ impl TextSystem {
     }
 
     /// Shapes and wraps a paragraph with validated per-span overrides.
+    ///
+    /// # Errors
+    /// Returns an error for invalid style or width, unusable shaped geometry, or missing fonts.
     pub fn layout_rich(
         &mut self,
         text: &RichText,
@@ -346,6 +360,10 @@ impl TextSystem {
     }
 
     /// Shapes a rich paragraph with explicit tracking and numeric features.
+    ///
+    /// # Errors
+    /// Returns an error for invalid style, width, or tracking, unusable shaped geometry, or
+    /// missing fonts.
     pub fn layout_rich_with_shaping(
         &mut self,
         text: &RichText,
@@ -373,7 +391,7 @@ impl TextSystem {
         {
             return Err(Error::InvalidInput);
         }
-        let _span = tracing::info_span!("text_layout", bytes = text.len()).entered();
+        let _span = tracing::debug_span!("text.shape", bytes = text.len()).entered();
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, false);
@@ -514,93 +532,7 @@ impl TextSystem {
                     .ok_or(Error::InvalidGlyphImage)?,
             ),
         };
-        let value = if let Some(image) = image {
-            let pixels = u64::from(image.placement.width) * u64::from(image.placement.height);
-            if pixels > 4 * 1024 * 1024 {
-                return Err(Error::RasterLimit);
-            }
-            let mut rgba = Vec::new();
-            match image.content {
-                Content::Mask => {
-                    if image.data.len() as u64 != pixels {
-                        return Err(Error::InvalidGlyphImage);
-                    }
-                    for alpha in image.data {
-                        rgba.extend([
-                            key.color[0],
-                            key.color[1],
-                            key.color[2],
-                            alpha_product(alpha, key.color[3]),
-                        ]);
-                    }
-                }
-                Content::Color | Content::SubpixelMask => {
-                    if image.data.len() as u64 != pixels * 4 {
-                        return Err(Error::InvalidGlyphImage);
-                    }
-                    for pixel in image.data.chunks_exact(4) {
-                        let [r, g, b, a] = *pixel else {
-                            return Err(Error::InvalidGlyphImage);
-                        };
-                        if image.content == Content::Color {
-                            // Swash composites COLR outline layers into premultiplied
-                            // RGBA; bitmap PNG strikes are straight RGBA. The Scene
-                            // boundary always owns straight-sRGB pixels.
-                            let [r, g, b] = if matches!(image.source, Source::ColorOutline(_)) {
-                                [
-                                    unpremultiply(r, a),
-                                    unpremultiply(g, a),
-                                    unpremultiply(b, a),
-                                ]
-                            } else {
-                                [r, g, b]
-                            };
-                            rgba.extend([r, g, b, alpha_product(a, key.color[3])]);
-                        } else {
-                            rgba.extend([
-                                key.color[0],
-                                key.color[1],
-                                key.color[2],
-                                alpha_product(r.max(g).max(b), key.color[3]),
-                            ]);
-                        }
-                    }
-                }
-            }
-            // Empty outlines such as spaces can acquire a nonzero bounding box
-            // from a fractional raster phase. Keep their logical advance, but
-            // do not emit a transparent draw or vary draw count with DPI.
-            let has_ink = rgba
-                .chunks_exact(4)
-                .any(|pixel| matches!(pixel, [_, _, _, alpha] if *alpha != 0));
-            let glyph = if pixels == 0 || !has_ink {
-                None
-            } else {
-                Some(
-                    RgbaImage::new(
-                        PixelSize {
-                            width: image.placement.width,
-                            height: image.placement.height,
-                        },
-                        rgba,
-                    )
-                    .map_err(|error| Error::Image(error.to_string()))?,
-                )
-            };
-            CachedGlyph {
-                image: glyph,
-                left: image.placement.left,
-                top: image.placement.top,
-                last_used: self.tick,
-            }
-        } else {
-            CachedGlyph {
-                image: None,
-                left: 0,
-                top: 0,
-                last_used: self.tick,
-            }
-        };
+        let value = rgba_glyph(image, key.color, self.tick)?;
         self.stats.bytes = self
             .stats
             .bytes
@@ -629,6 +561,94 @@ impl TextSystem {
         self.stats.entries = self.glyphs.len();
     }
 }
+fn rgba_glyph(
+    image: Option<swash::scale::image::Image>,
+    color: [u8; 4],
+    last_used: u64,
+) -> Result<CachedGlyph, Error> {
+    let Some(image) = image else {
+        return Ok(CachedGlyph {
+            image: None,
+            left: 0,
+            top: 0,
+            last_used,
+        });
+    };
+    let pixels = u64::from(image.placement.width) * u64::from(image.placement.height);
+    if pixels > 4 * 1024 * 1024 {
+        return Err(Error::RasterLimit);
+    }
+    let mut rgba = Vec::new();
+    match image.content {
+        Content::Mask => {
+            if image.data.len() as u64 != pixels {
+                return Err(Error::InvalidGlyphImage);
+            }
+            for alpha in image.data {
+                rgba.extend([color[0], color[1], color[2], alpha_product(alpha, color[3])]);
+            }
+        }
+        Content::Color | Content::SubpixelMask => {
+            if image.data.len() as u64 != pixels * 4 {
+                return Err(Error::InvalidGlyphImage);
+            }
+            for pixel in image.data.chunks_exact(4) {
+                let [r, g, b, a] = *pixel else {
+                    return Err(Error::InvalidGlyphImage);
+                };
+                if image.content == Content::Color {
+                    // Swash composites COLR outline layers into premultiplied
+                    // RGBA; bitmap PNG strikes are straight RGBA. The Scene
+                    // boundary always owns straight-sRGB pixels.
+                    let [r, g, b] = if matches!(image.source, Source::ColorOutline(_)) {
+                        [
+                            unpremultiply(r, a),
+                            unpremultiply(g, a),
+                            unpremultiply(b, a),
+                        ]
+                    } else {
+                        [r, g, b]
+                    };
+                    rgba.extend([r, g, b, alpha_product(a, color[3])]);
+                } else {
+                    rgba.extend([
+                        color[0],
+                        color[1],
+                        color[2],
+                        alpha_product(r.max(g).max(b), color[3]),
+                    ]);
+                }
+            }
+        }
+    }
+    // Empty outlines such as spaces can acquire a nonzero bounding box
+    // from a fractional raster phase. Keep their logical advance, but
+    // do not emit a transparent draw or vary draw count with DPI.
+    let has_ink = rgba
+        .chunks_exact(4)
+        .any(|pixel| matches!(pixel, [_, _, _, alpha] if *alpha != 0));
+    let glyph = if pixels == 0 || !has_ink {
+        None
+    } else {
+        Some(
+            RgbaImage::new(
+                PixelSize {
+                    width: image.placement.width,
+                    height: image.placement.height,
+                },
+                rgba,
+            )
+            .map_err(|error| Error::Image(error.to_string()))?,
+        )
+    };
+    Ok(CachedGlyph {
+        image: glyph,
+        left: image.placement.left,
+        top: image.placement.top,
+        last_used,
+    })
+}
+
 fn alpha_product(a: u8, b: u8) -> u8 {
     ((u16::from(a) * u16::from(b) + 127) / 255) as u8
 }

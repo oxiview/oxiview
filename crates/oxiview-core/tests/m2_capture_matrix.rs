@@ -159,16 +159,16 @@ fn cross_edge(outside: Point, release: Point, returns: bool) -> Result<(), UiErr
 #[test]
 fn captured_motion_and_release_outside_each_edge() {
     for (edge, outside, release) in EDGES {
-        eprintln!("Outside release across the {edge} edge");
-        cross_edge(outside, release, false).unwrap();
+        cross_edge(outside, release, false)
+            .unwrap_or_else(|error| panic!("Outside release across the {edge} edge: {error}"));
     }
 }
 
 #[test]
 fn captured_motion_returns_across_each_edge_before_release() {
     for (edge, outside, release) in EDGES {
-        eprintln!("Return across the {edge} edge");
-        cross_edge(outside, release, true).unwrap();
+        cross_edge(outside, release, true)
+            .unwrap_or_else(|error| panic!("Return across the {edge} edge: {error}"));
     }
 }
 
@@ -267,19 +267,27 @@ fn lifecycle_cleans_up_once_even_when_cancel_bubbling_stops() -> Result<(), UiEr
                 assert_eq!(event.kind, Leave);
             })?;
         }
-        assert!(!tree.contains(holder));
-        assert!(!tree.contains(sibling));
-        assert!(!tree.contains(root));
-        for late in [WindowEvent::Destroyed, moved(SIBLING, 8)] {
-            assert!(matches!(
-                tree.dispatch(&late, VIEWPORT, |event, _, _| {
-                    panic!("closed tree delivered {event:?}");
-                }),
-                Err(UiError::Closed)
-            ));
-        }
+        assert_destroyed_tree_is_closed(&mut tree, [holder, sibling, root]);
     }
     Ok(())
+}
+
+#[expect(
+    clippy::panic,
+    reason = "any delivery after destruction fails the fixture"
+)]
+fn assert_destroyed_tree_is_closed(tree: &mut UiTree, [holder, sibling, root]: [NodeId; 3]) {
+    assert!(!tree.contains(holder));
+    assert!(!tree.contains(sibling));
+    assert!(!tree.contains(root));
+    for late in [WindowEvent::Destroyed, moved(SIBLING, 8)] {
+        assert!(matches!(
+            tree.dispatch(&late, VIEWPORT, |event, _, _| {
+                panic!("closed tree delivered {event:?}");
+            }),
+            Err(UiError::Closed)
+        ));
+    }
 }
 
 #[test]

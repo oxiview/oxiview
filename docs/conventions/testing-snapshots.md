@@ -4,14 +4,14 @@
 
 ```rust
 use std::path::Path;
-use oxiview_testing::{CompareConfig, RgbaImage, SnapshotHarness};
+use oxiview_testing::{CompareOptions, RgbaImage, SnapshotHarness};
 
 // This example assumes <workspace>/crates/<crate>; pass the workspace root explicitly for other layouts.
 let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
 let workspace_root = crate_root.parent().expect("crates").parent().expect("workspace");
 let harness = SnapshotHarness::new(workspace_root, crate_root, env!("CARGO_PKG_NAME"))?;
 let image = RgbaImage::new(1, 1, vec![255, 0, 0, 255])?;
-harness.assert_snapshot("red", &image, &CompareConfig::default())?;
+harness.assert_snapshot("red", &image, &CompareOptions::default())?;
 # Ok::<(), oxiview_testing::SnapshotError>(())
 ```
 

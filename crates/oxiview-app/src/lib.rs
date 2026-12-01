@@ -8,9 +8,8 @@ mod theme_file;
 pub use file_watch::FileWatch;
 pub use host::{HostTurn, ManagedWindow, WindowHost, ui_error};
 pub use multi_window::{
-    AppConfig, AppContext, AppError, AppWindow, WindowOpen, WindowOpenError,
-    run_headless_multi_window, run_headless_multi_window_with_options, run_multi_window,
-    run_multi_window_with_options,
+    AppContext, AppError, AppWindow, WindowOpen, WindowOpenError, run_headless_multi_window,
+    run_headless_multi_window_with_options, run_multi_window, run_multi_window_with_options,
 };
 #[cfg(target_os = "macos")]
 pub use multi_window::{run_macos_multi_window, run_macos_multi_window_with_options};
@@ -27,12 +26,42 @@ pub use oxiview_platform_headless::Driver as HeadlessControl;
 pub use oxiview_platform_headless::HeadlessPlatform;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 pub use oxiview_scene::{PixelSize, RgbaImage};
-pub use oxiview_window::WindowRunOptions as AppRunOptions;
 use oxiview_window::{Application, PaintedScene, PresentationOutcome, Presenter};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread,
+    time::Duration,
 };
+
+/// Options inherited by all windows and newly constructed UI trees in an application run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct AppRunOptions {
+    /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
+    pub state_transitions_enabled: bool,
+}
+
+impl Default for AppRunOptions {
+    fn default() -> Self {
+        oxiview_window::WindowRunOptions::default().into()
+    }
+}
+
+impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
+    fn from(options: oxiview_window::WindowRunOptions) -> Self {
+        Self {
+            state_transitions_enabled: options.state_transitions_enabled,
+        }
+    }
+}
+
+impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
+    fn from(options: AppRunOptions) -> Self {
+        Self {
+            state_transitions_enabled: options.state_transitions_enabled,
+        }
+    }
+}
 
 /// Composition failures.
 #[derive(Debug, thiserror::Error)]
@@ -57,14 +86,46 @@ pub struct Output {
 }
 /// Cloneable observation handle. Does not keep the window alive.
 #[derive(Clone, Default)]
-pub struct HeadlessOutput(Arc<Mutex<Output>>);
+pub struct HeadlessOutput(Arc<HeadlessFrames>);
+
+#[derive(Default)]
+struct HeadlessFrames {
+    output: Mutex<Output>,
+    published: Condvar,
+}
+
+fn output_lock_error<T>(_: std::sync::PoisonError<T>) -> Error {
+    Error::Operation("output lock poisoned".into())
+}
+
 impl HeadlessOutput {
     /// Copies the current image and count; poisoned state is an explicit error.
     pub fn snapshot(&self) -> Result<Output, Error> {
         self.0
+            .output
             .lock()
             .map(|state| state.clone())
-            .map_err(|_| Error::Operation("output lock poisoned".into()))
+            .map_err(output_lock_error)
+    }
+
+    /// Waits for a snapshot with a presentation count greater than `after`.
+    /// Returns `None` when the elapsed timeout expires before a newer frame.
+    /// Call from an observation thread or the headless event loop thread.
+    ///
+    /// # Errors
+    /// Returns an application error if the output lock is poisoned.
+    pub fn wait_frame_timeout(
+        &self,
+        after: u64,
+        timeout: Duration,
+    ) -> Result<Option<Output>, Error> {
+        let output = self.0.output.lock().map_err(output_lock_error)?;
+        let (output, _) = self
+            .0
+            .published
+            .wait_timeout_while(output, timeout, |output| output.presents <= after)
+            .map_err(output_lock_error)?;
+        Ok((output.presents > after).then(|| output.clone()))
     }
 }
 struct CpuPresenter {
@@ -112,6 +173,7 @@ impl Presenter for CpuPresenter {
         let mut output = self
             .output
             .0
+            .output
             .lock()
             .map_err(|_| oxiview_window::Error::Present("output lock poisoned".into()))?;
         output.presents = output
@@ -119,6 +181,8 @@ impl Presenter for CpuPresenter {
             .checked_add(1)
             .ok_or_else(|| oxiview_window::Error::Present("present counter exhausted".into()))?;
         output.image = Some(image);
+        drop(output);
+        self.output.0.published.notify_all();
         Ok(PresentationOutcome::Presented)
     }
 }
@@ -162,7 +226,8 @@ pub fn run_headless_with_options<A: Application>(
 ) -> Result<(), Error> {
     let mut worker = None;
     let result = platform.run(|context| {
-        let window = context.create_window(attributes)?;
+        let window = tracing::debug_span!("app.window_open", shared = false)
+            .in_scope(|| context.create_window(attributes))?;
         let id = window.main.id();
         let output = HeadlessOutput::default();
         let observed = output.clone();
@@ -170,9 +235,11 @@ pub fn run_headless_with_options<A: Application>(
             thread::Builder::new()
                 .name("oxiview-window".into())
                 .spawn(move || {
-                    oxiview_window::run_window_with_options(window.endpoint, options, move |_| {
-                        Ok((application()?, CpuPresenter::new(output)))
-                    })
+                    oxiview_window::run_window_with_options(
+                        window.endpoint,
+                        options.into(),
+                        move |_| Ok((application()?, CpuPresenter::new(output))),
+                    )
                 })
                 .map_err(|error| oxiview_platform::Error::OperationFailed(error.to_string()))?,
         );
@@ -191,7 +258,7 @@ pub fn run_headless_with_options<A: Application>(
 
 /// Opens one declarative view and runs until its window closes.
 pub fn run_view(
-    config: AppConfig,
+    config: WindowAttributes,
     build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), AppError> {
     run_view_with_options(AppRunOptions::default(), config, build)
@@ -200,7 +267,7 @@ pub fn run_view(
 /// Opens one declarative view with options inherited by trees created during the run.
 pub fn run_view_with_options(
     options: AppRunOptions,
-    config: AppConfig,
+    config: WindowAttributes,
     build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), AppError> {
     run_multi_window_with_options(options, vec![AppWindow::try_view(config, build)])
@@ -208,7 +275,7 @@ pub fn run_view_with_options(
 
 /// Opens one hosted window and runs until it closes.
 pub fn run_hosted<H: WindowHost + 'static>(
-    config: AppConfig,
+    config: WindowAttributes,
     build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), AppError> {
     run_hosted_with_options(AppRunOptions::default(), config, build)
@@ -217,7 +284,7 @@ pub fn run_hosted<H: WindowHost + 'static>(
 /// Opens one hosted window with options inherited by trees created during the run.
 pub fn run_hosted_with_options<H: WindowHost + 'static>(
     options: AppRunOptions,
-    config: AppConfig,
+    config: WindowAttributes,
     build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), AppError> {
     run_multi_window_with_options(options, vec![AppWindow::try_hosted(config, build)])
@@ -225,7 +292,7 @@ pub fn run_hosted_with_options<H: WindowHost + 'static>(
 
 /// Opens one application window and runs until it closes.
 pub fn run_app<A: Application + 'static>(
-    config: AppConfig,
+    config: WindowAttributes,
     factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), AppError> {
     run_app_with_options(AppRunOptions::default(), config, factory)
@@ -234,7 +301,7 @@ pub fn run_app<A: Application + 'static>(
 /// Opens one application window with options inherited by trees created during the run.
 pub fn run_app_with_options<A: Application + 'static>(
     options: AppRunOptions,
-    config: AppConfig,
+    config: WindowAttributes,
     factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), AppError> {
     run_multi_window_with_options(options, vec![AppWindow::try_new(config, factory)])
@@ -382,15 +449,20 @@ fn run_macos_window<A: Application>(
 ) -> Result<(), Error> {
     let mut worker = None;
     let result = platform.run(|context| {
-        let window = context.create_window(attributes)?;
+        let window = tracing::debug_span!("app.window_open", shared = false)
+            .in_scope(|| context.create_window(attributes))?;
         worker = Some(
             thread::Builder::new()
                 .name("oxiview-window".into())
                 .spawn(move || {
-                    oxiview_window::run_window_with_options(window.endpoint, options, |endpoint| {
-                        let presenter = SurfacePresenter::new(endpoint, sync_windowed)?;
-                        Ok((application()?, presenter))
-                    })
+                    oxiview_window::run_window_with_options(
+                        window.endpoint,
+                        options.into(),
+                        |endpoint| {
+                            let presenter = SurfacePresenter::new(endpoint, sync_windowed)?;
+                            Ok((application()?, presenter))
+                        },
+                    )
                 })
                 .map_err(|e| oxiview_platform::Error::OperationFailed(e.to_string()))?,
         );

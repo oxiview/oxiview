@@ -28,6 +28,10 @@ fn run_native_viewer<A: oxiview_window::Application>(
     )
 }
 /// Opens the viewer, optionally following a local text file, or measures scrolling.
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub fn run() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + Sync>> {
     use std::{path::PathBuf, process::ExitCode};
     let mut args = std::env::args_os().skip(1);
@@ -43,7 +47,7 @@ pub fn run() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send 
             Some("--output") => {
                 output = Some(PathBuf::from(
                     args.next().ok_or("--output needs a directory")?,
-                ))
+                ));
             }
             Some("--json") => json = true,
             Some("-h" | "--help") => {

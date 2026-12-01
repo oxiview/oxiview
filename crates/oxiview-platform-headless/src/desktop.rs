@@ -1,4 +1,5 @@
-//! Deterministic desktop requests and test-driver fixtures.
+//! Applies deterministic desktop requests from the window thread and driver.
+//! Clipboard contents are shared across windows; pending panels and drags are per window.
 
 use super::{Driver, DriverError, Result, Window, live, window};
 use oxiview_base::{Point, Rect};
@@ -27,6 +28,8 @@ pub(super) fn apply(w: &mut Window, clipboard: &mut ClipboardContents, request: 
     let DesktopRequest { id, command } = request;
     let result = match command {
         DesktopCommand::SetMenu(menus) => {
+            let _span =
+                tracing::debug_span!("platform.menu_sync", window_id = w.id.as_u64()).entered();
             w.desktop.menus = menus;
             Ok(DesktopResponse::Applied)
         }
@@ -49,8 +52,14 @@ pub(super) fn apply(w: &mut Window, clipboard: &mut ClipboardContents, request: 
                 ))
             }
         }
-        DesktopCommand::ReadClipboard => Ok(DesktopResponse::Clipboard(clipboard.clone())),
+        DesktopCommand::ReadClipboard => {
+            let _span =
+                tracing::debug_span!("platform.clipboard", window_id = w.id.as_u64()).entered();
+            Ok(DesktopResponse::Clipboard(clipboard.clone()))
+        }
         DesktopCommand::WriteClipboard(contents) => {
+            let _span =
+                tracing::debug_span!("platform.clipboard", window_id = w.id.as_u64()).entered();
             *clipboard = contents;
             Ok(DesktopResponse::Applied)
         }
@@ -238,7 +247,7 @@ impl Driver {
 
         let dropped = target.is_some_and(|(target_index, position)| {
             let w = &mut state.windows[target_index];
-            w.alive && enqueue_drop(w, position, payload)
+            w.is_live() && enqueue_drop(w, position, payload)
         });
         state.windows[source_index].enqueue(WindowEvent::Desktop(DesktopEvent::DragEnded {
             id,

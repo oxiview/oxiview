@@ -1,0 +1,420 @@
+//! Executes one window thread's input, resize, and presentation pipeline. Only
+//! successful submissions clear dirty work and acknowledge the pending resize.
+
+use crate::{
+    Application, Error, FrameKind, FrameSubmission, FrameTiming, PresentationOutcome, Presenter,
+    Scheduler, WindowRunOptions, window_runtime,
+};
+use oxiview_platform::{
+    PhysicalSize, PlatformCommand, ResizeToken, WindowEndpoint, WindowEvent, WindowId, WindowWaker,
+};
+use std::{task::Poll, time::Duration};
+
+pub(super) struct Turn<'a> {
+    pub(super) endpoint: &'a mut dyn WindowEndpoint,
+    pub(super) application: &'a mut dyn Application,
+    pub(super) presenter: &'a mut dyn Presenter,
+    pub(super) runtime: &'a window_runtime::WindowRuntime,
+    pub(super) waker: &'a WindowWaker,
+}
+
+#[cfg(test)]
+pub(super) fn window_loop(
+    endpoint: &mut dyn WindowEndpoint,
+    application: &mut impl Application,
+    presenter: &mut impl Presenter,
+) -> Result<(), Error> {
+    let runtime = window_runtime::WindowRuntime::new(endpoint.waker())?;
+    let waker = endpoint.waker();
+    runtime.enter(|| {
+        let mut state = WindowLoop::new(endpoint, application, &runtime)?;
+        runtime.finish(state.run_blocking(
+            &mut Turn {
+                endpoint,
+                application,
+                presenter,
+                runtime: &runtime,
+                waker: &waker,
+            },
+            WindowRunOptions::default(),
+        ))
+    })
+}
+
+pub(super) struct WindowLoop {
+    id: WindowId,
+    scheduler: Scheduler,
+    size: PhysicalSize,
+    scale: f64,
+    pending_resize: Option<ResizeToken>,
+    waiting_frame: Option<FrameTiming>,
+    closing: bool,
+}
+
+impl WindowLoop {
+    pub(super) fn new(
+        endpoint: &mut dyn WindowEndpoint,
+        application: &mut dyn Application,
+        runtime: &window_runtime::WindowRuntime,
+    ) -> Result<Self, Error> {
+        let mut scheduler = Scheduler::default();
+        let size = PhysicalSize {
+            width: 0,
+            height: 0,
+        };
+        scheduler.resize(size);
+        if endpoint.capabilities().desktop.pointer_cursor {
+            runtime.enable_pointer_cursor();
+        }
+        application.initialize_preferences(endpoint.preferences())?;
+        runtime.poll_ready()?;
+        let closing = flush_platform(endpoint, application, runtime, false)?;
+        Ok(Self {
+            id: endpoint.id(),
+            scheduler,
+            size,
+            scale: 1.0,
+            pending_resize: None,
+            waiting_frame: None,
+            closing,
+        })
+    }
+
+    pub(super) fn schedule(
+        &mut self,
+        endpoint: &mut dyn WindowEndpoint,
+        runtime: &window_runtime::WindowRuntime,
+    ) -> Result<Option<Duration>, Error> {
+        let output = self.scheduler.schedule_if_available(
+            self.waiting_frame.is_none() && !self.closing,
+            runtime.refresh_frame_demand().needs_frame(),
+        );
+        if output.request_frame {
+            match endpoint.request_frame() {
+                Err(oxiview_platform::Error::WindowDestroyed) => {
+                    self.closing = true;
+                    self.scheduler.cancel_timed_request();
+                    return Ok(None);
+                }
+                result => result?,
+            }
+        }
+        Ok(output.deadline)
+    }
+
+    pub(super) fn deadline_reached(&mut self, deadline: Duration) {
+        self.scheduler.deadline_reached(deadline);
+    }
+
+    pub(super) fn run_blocking(
+        &mut self,
+        turn: &mut Turn<'_>,
+        options: WindowRunOptions,
+    ) -> Result<(), Error> {
+        loop {
+            let event = if let Some(deadline) = self.schedule(turn.endpoint, turn.runtime)? {
+                match turn.endpoint.wait_event_until(deadline)? {
+                    Some(event) => event,
+                    None => {
+                        self.scheduler.deadline_reached(deadline);
+                        continue;
+                    }
+                }
+            } else {
+                turn.endpoint.wait_event()?
+            };
+            if !options.scope(|| self.event(turn, event))? {
+                return Ok(());
+            }
+        }
+    }
+
+    pub(super) fn event(&mut self, turn: &mut Turn<'_>, event: WindowEvent) -> Result<bool, Error> {
+        let _turn = tracing::debug_span!("window.turn", window_id = self.id.as_u64()).entered();
+        if event == WindowEvent::Destroyed {
+            turn.application
+                .event(&event, &mut self.scheduler, turn.waker)?;
+            return Ok(false);
+        }
+        if self.closing {
+            return Ok(true);
+        }
+
+        self.dispatch_event(turn, &event)?;
+        let close_requested =
+            event == WindowEvent::CloseRequested && turn.application.should_close();
+        if flush_platform(
+            turn.endpoint,
+            turn.application,
+            turn.runtime,
+            close_requested,
+        )? {
+            self.waiting_frame = None;
+            self.begin_close();
+            return Ok(true);
+        }
+
+        if self.paint_for_event(turn, event)?
+            && flush_platform(turn.endpoint, turn.application, turn.runtime, false)?
+        {
+            self.begin_close();
+        }
+        Ok(true)
+    }
+
+    fn begin_close(&mut self) {
+        self.closing = true;
+        self.scheduler.cancel_timed_request();
+    }
+
+    fn dispatch_event(&mut self, turn: &mut Turn<'_>, event: &WindowEvent) -> Result<(), Error> {
+        turn.runtime.observe_pointer(event);
+        if *event == WindowEvent::Wake {
+            // Bindings must be ready for application Wake handling and its UI flush.
+            turn.runtime.poll_ready()?;
+        }
+        match event {
+            WindowEvent::RedrawRequested => self.scheduler.redraw(),
+            WindowEvent::ScaleFactorChanged { scale_factor } => self.scale = *scale_factor,
+            _ => {}
+        }
+        if *event != WindowEvent::PresentationReady {
+            turn.application
+                .event(event, &mut self.scheduler, turn.waker)?;
+        }
+        let demand = turn.runtime.refresh_frame_demand();
+        if demand.needs_paint
+            || (matches!(event, WindowEvent::Frame { .. }) && demand.needs_frame())
+        {
+            // Retain the work even if painting settles the motion and presentation skips.
+            self.scheduler.invalidate();
+        }
+        if let Some(timestamp) = input_timestamp(event) {
+            self.scheduler.input(timestamp);
+        }
+        Ok(())
+    }
+
+    fn paint_for_event(&mut self, turn: &mut Turn<'_>, event: WindowEvent) -> Result<bool, Error> {
+        match event {
+            WindowEvent::Resized {
+                display_sync,
+                physical_size,
+                scale_factor,
+                token,
+                predicted_presentation_timestamp,
+                refresh_interval,
+            } => self.resize(
+                turn,
+                ResizeFrame {
+                    display_sync,
+                    size: physical_size,
+                    scale: scale_factor,
+                    token,
+                    timing: FrameTiming {
+                        predicted_presentation_timestamp,
+                        refresh_interval,
+                        kind: FrameKind::Resize,
+                    },
+                },
+            ),
+            WindowEvent::Frame {
+                predicted_presentation_timestamp,
+                refresh_interval,
+            } if self.scheduler.frame() => {
+                self.waiting_frame = Some(FrameTiming {
+                    predicted_presentation_timestamp,
+                    refresh_interval,
+                    kind: FrameKind::Vsync,
+                });
+                self.paint_waiting(turn, FrameAttempt::New)
+            }
+            WindowEvent::PresentationReady | WindowEvent::Wake => {
+                self.paint_waiting(turn, FrameAttempt::Resumed)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn resize(&mut self, turn: &mut Turn<'_>, resize: ResizeFrame) -> Result<bool, Error> {
+        let _span = tracing::debug_span!("window.resize", window_id = self.id.as_u64()).entered();
+        // Configure retires the old acquisition before changing the surface.
+        self.waiting_frame = None;
+        self.size = resize.size;
+        self.scale = resize.scale;
+        turn.presenter
+            .configure(self.size, self.scale, resize.display_sync)?;
+        self.pending_resize = Some(resize.token);
+        let painted = self.scheduler.resize(self.size);
+        // Zero size suspends without requiring a drawable.
+        if !painted || self.produce(turn, resize.timing)? == PresentationOutcome::Presented {
+            acknowledge_pending(turn.endpoint, &mut self.pending_resize)?;
+        }
+        Ok(painted)
+    }
+
+    fn paint_waiting(&mut self, turn: &mut Turn<'_>, attempt: FrameAttempt) -> Result<bool, Error> {
+        let Some(timing) = self.waiting_frame else {
+            return Ok(false);
+        };
+        let Poll::Ready(accepted) = turn.presenter.prepare_frame_for(turn.waker, timing)? else {
+            return Ok(false);
+        };
+        self.waiting_frame = None;
+        if !accepted {
+            return Ok(false);
+        }
+        if matches!(attempt, FrameAttempt::Resumed)
+            && !timing.refresh_interval.is_zero()
+            && turn
+                .endpoint
+                .now()
+                .saturating_sub(timing.predicted_presentation_timestamp)
+                >= timing.refresh_interval
+        {
+            // A drawable delayed past an entire interval can serve the next slot.
+            // Preserve the invalidation and original input time.
+            return Ok(false);
+        }
+        if self.produce(turn, timing)? == PresentationOutcome::Presented {
+            acknowledge_pending(turn.endpoint, &mut self.pending_resize)?;
+        }
+        Ok(true)
+    }
+
+    fn produce(
+        &mut self,
+        turn: &mut Turn<'_>,
+        timing: FrameTiming,
+    ) -> Result<PresentationOutcome, Error> {
+        produce(
+            || turn.endpoint.now(),
+            turn.application,
+            turn.presenter,
+            &mut self.scheduler,
+            Frame {
+                window_id: self.id,
+                timing,
+                size: self.size,
+                scale: self.scale,
+            },
+        )
+    }
+}
+
+enum FrameAttempt {
+    New,
+    Resumed,
+}
+
+struct ResizeFrame {
+    display_sync: bool,
+    size: PhysicalSize,
+    scale: f64,
+    token: ResizeToken,
+    timing: FrameTiming,
+}
+
+fn input_timestamp(event: &WindowEvent) -> Option<Duration> {
+    match event {
+        WindowEvent::PointerMoved { timestamp, .. }
+        | WindowEvent::PointerButton { timestamp, .. }
+        | WindowEvent::PointerLeft { timestamp }
+        | WindowEvent::Wheel { timestamp, .. }
+        | WindowEvent::Scroll { timestamp, .. }
+        | WindowEvent::ActivationChanged { timestamp, .. }
+        | WindowEvent::VisibilityChanged { timestamp, .. }
+        | WindowEvent::PointerInterrupted { timestamp }
+        | WindowEvent::Key { timestamp, .. } => Some(*timestamp),
+        WindowEvent::TextInput(input) => Some(input.timestamp),
+        _ => None,
+    }
+}
+
+fn flush_platform(
+    endpoint: &mut dyn WindowEndpoint,
+    application: &mut dyn Application,
+    runtime: &window_runtime::WindowRuntime,
+    mut close: bool,
+) -> Result<bool, Error> {
+    let mut commands = Vec::new();
+    application.flush_platform(&mut commands)?;
+    if let Some(index) = commands
+        .iter()
+        .position(|command| matches!(command, PlatformCommand::Close))
+    {
+        commands.truncate(index);
+        close = true;
+    }
+    commands.extend(runtime.take_cursor_command(close));
+    match endpoint.flush_platform(commands) {
+        Err(oxiview_platform::Error::WindowDestroyed) => return Ok(true),
+        result => result?,
+    }
+    if close {
+        endpoint.request_close()?;
+    }
+    Ok(close)
+}
+fn acknowledge_pending(
+    endpoint: &mut dyn WindowEndpoint,
+    pending: &mut Option<ResizeToken>,
+) -> Result<(), Error> {
+    if let Some(token) = pending.take() {
+        match endpoint.acknowledge_resize(token) {
+            Err(oxiview_platform::Error::InvalidResizeToken) => {
+                tracing::warn!(?token, "resize token expired before acknowledgement");
+            }
+            result => result?,
+        }
+    }
+    Ok(())
+}
+pub(super) struct Frame {
+    pub(super) window_id: WindowId,
+    pub(super) timing: FrameTiming,
+    pub(super) size: PhysicalSize,
+    pub(super) scale: f64,
+}
+
+pub(super) fn produce(
+    now: impl FnOnce() -> Duration,
+    application: &mut dyn Application,
+    presenter: &mut dyn Presenter,
+    scheduler: &mut Scheduler,
+    frame: Frame,
+) -> Result<PresentationOutcome, Error> {
+    let Frame {
+        window_id,
+        timing,
+        size,
+        scale,
+    } = frame;
+    let window_id = window_id.as_u64();
+    let _frame = tracing::debug_span!("window.frame", window_id).entered();
+    let scene =
+        window_runtime::with_frame_timing(timing, || application.paint(timing, size, scale))?;
+    let present = tracing::debug_span!(
+        "window.present",
+        window_id,
+        present_outcome = tracing::field::Empty
+    );
+    let outcome = present.in_scope(|| presenter.present(&scene))?;
+    let submission_timestamp = (outcome == PresentationOutcome::Presented).then(now);
+    present.record(
+        "present_outcome",
+        match outcome {
+            PresentationOutcome::Presented => "presented",
+            PresentationOutcome::Skipped => "skipped",
+        },
+    );
+    if let Some(submission_timestamp) = submission_timestamp {
+        let latency = scheduler.produced(timing, submission_timestamp);
+        application.frame_submitted(FrameSubmission {
+            timing,
+            submission_timestamp,
+            latency,
+        });
+    }
+    Ok(outcome)
+}

@@ -99,33 +99,48 @@ mod ui {
             })
     );
 
-    let field = declaration(&result, "字段", Kind::Field)?;
+    check_scoped_declarations(text, &result)?;
+    check_receiver_bindings(text, &result)
+}
+
+fn check_scoped_declarations(
+    text: &str,
+    result: &Analysis,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let field = declaration(result, "字段", Kind::Field)?;
     assert!(matches!(&field.owner, Some(path)
         if path.segments == ["Model"] && text.get(path.at..).is_some_and(|s| s.starts_with("Model {"))));
     assert_eq!(text.get(field.selection.clone()), Some("字段"));
     assert_eq!(text.get(field.extent.clone()), Some("字段: Props"));
-    let method = declaration(&result, "next", Kind::Method)?;
+    let method = declaration(result, "next", Kind::Method)?;
     assert_eq!(method.detail, "fn next(&self, 参数: Props) -> Model");
     assert_eq!(method.input.clone().and_then(|r| text.get(r)), Some("参数"));
     assert!(matches!(&method.value, Some(ValueSource::Type(path)) if path.segments == ["Model"]));
     assert!(matches!(&method.owner, Some(path)
         if path.segments == ["Model"] && text.get(path.at..).is_some_and(|s| s.starts_with("Model {"))));
-    let parameter = declaration(&result, "参数", Kind::Local)?;
+    let parameter = declaration(result, "参数", Kind::Local)?;
     assert_eq!(text.get(parameter.scope.clone()), Some(""));
 
-    let local = declaration(&result, "中文", Kind::Local)?;
+    let local = declaration(result, "中文", Kind::Local)?;
     assert!(matches!(&local.value, Some(ValueSource::Type(p))
         if p.segments == ["Model"] && text.get(p.at..).is_some_and(|s| s.starts_with("Model ="))));
     assert!(
         text.get(local.scope.clone())
             .is_some_and(|s| s.trim_start().starts_with("let handler"))
     );
-    let closure_arg = declaration(&result, "item", Kind::Local)?;
+    let closure_arg = declaration(result, "item", Kind::Local)?;
     assert_eq!(
         text.get(closure_arg.scope.clone()),
         Some("{ 中文.next(item).字段 }")
     );
 
+    Ok(())
+}
+
+fn check_receiver_bindings(
+    text: &str,
+    result: &Analysis,
+) -> Result<(), Box<dyn std::error::Error>> {
     let method_at = text.find("next(item)").ok_or("missing call")?;
     let field_at = text.find("字段 }").ok_or("missing field access")?;
     assert!(matches!(result.bindings.get(&method_at), Some(bound)

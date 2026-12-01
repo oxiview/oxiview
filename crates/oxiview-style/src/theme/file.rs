@@ -1,3 +1,5 @@
+//! Compiles theme TOML supplied by the caller into validated rules and tokens.
+
 use super::{RingRule, Rule, StateVariant, Theme, ThemeError, Tokens, Value, WidgetRules};
 use crate::{
     linear::LinearPalette,
@@ -8,6 +10,7 @@ use std::collections::BTreeMap;
 use toml::{Table, Value as Toml};
 
 pub(super) fn parse(source: &str, linear: bool) -> Result<Theme, ThemeError> {
+    let _span = tracing::debug_span!("style.theme_compile", linear).entered();
     let mut document = source
         .parse::<Table>()
         .map_err(|error| ThemeError::new("theme", error.to_string()))?;
@@ -159,16 +162,16 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
         let key = format!("{prefix}.{property}");
         match property.as_str() {
             "background" => {
-                rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?)
+                rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
             "border_color" => {
-                rule.border_color = Some(reference(value, &key, &tokens.colors, "color", color)?)
+                rule.border_color = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
             "border_radii" => {
-                rule.border_radii = Some(reference(value, &key, &tokens.radii, "radius", length)?)
+                rule.border_radii = Some(reference(value, &key, &tokens.radii, "radius", length)?);
             }
             "padding" => {
-                rule.padding = Some(reference(value, &key, &tokens.spacing, "spacing", length)?)
+                rule.padding = Some(reference(value, &key, &tokens.spacing, "spacing", length)?);
             }
             "opacity" => {
                 rule.opacity = Some(number(
@@ -176,7 +179,7 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
                     &key,
                     |opacity| (0.0..=1.0).contains(&opacity),
                     "expected an opacity between zero and one",
-                )?)
+                )?);
             }
             "focus_ring" => rule.focus_ring = Some(focus_ring(value, &key, tokens)?),
             "text_size" => {
@@ -186,10 +189,10 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
                     &tokens.font_sizes,
                     "font size",
                     font_size,
-                )?)
+                )?);
             }
             "text_color" => {
-                rule.text_color = Some(reference(value, &key, &tokens.colors, "color", color)?)
+                rule.text_color = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
             _ => return Err(ThemeError::new(key, "unknown theme rule property")),
         }

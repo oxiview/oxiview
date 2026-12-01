@@ -16,15 +16,15 @@ use std::{
     time::Duration,
 };
 
-pub const SIZE: Size = Size::new(900., 640.);
-pub const SPRING_START: f64 = 150.;
-pub const SPRING_Y: f64 = 222.;
-pub const SPRING_LIMITS: [f64; 2] = [80., 820.];
-pub const ANCHORS: [f64; 2] = [112., 788.];
-pub const RUN_CENTER: Point = Point::new(619., 60.);
-pub const REDUCE_CENTER: Point = Point::new(786., 60.);
-pub const EASING_TRAVEL: f64 = 228.;
-pub const CLIP_TRAVEL: f64 = 60.;
+pub(crate) const SIZE: Size = Size::new(900., 640.);
+pub(crate) const SPRING_START: f64 = 150.;
+pub(crate) const SPRING_Y: f64 = 222.;
+pub(crate) const SPRING_LIMITS: [f64; 2] = [80., 820.];
+pub(crate) const ANCHORS: [f64; 2] = [112., 788.];
+pub(crate) const RUN_CENTER: Point = Point::new(619., 60.);
+pub(crate) const REDUCE_CENTER: Point = Point::new(786., 60.);
+pub(crate) const EASING_TRAVEL: f64 = 228.;
+pub(crate) const CLIP_TRAVEL: f64 = 60.;
 
 const INK: &str = "lab-text";
 const MUTED: &str = "lab-text-secondary";
@@ -35,12 +35,12 @@ const TRACK: &str = "lab-track";
 const ON_ACCENT: &str = "lab-on-accent";
 
 #[derive(Clone, Copy)]
-pub enum Control {
+pub(crate) enum Control {
     Run,
     Reduce,
 }
 
-pub fn attributes() -> WindowAttributes {
+pub(crate) fn attributes() -> WindowAttributes {
     WindowAttributes {
         title: "Motion Lab".into(),
         logical_size: SIZE,
@@ -49,14 +49,14 @@ pub fn attributes() -> WindowAttributes {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Stage {
+pub(crate) struct Stage {
     scale: f64,
     x: f64,
     y: f64,
 }
 
 impl Stage {
-    pub fn new(viewport: Size) -> Self {
+    pub(crate) fn new(viewport: Size) -> Self {
         let scale = (viewport.width() / SIZE.width())
             .min(viewport.height() / SIZE.height())
             .min(1.);
@@ -67,14 +67,14 @@ impl Stage {
         }
     }
 
-    pub fn to_window(self, point: Point) -> Point {
+    pub(crate) fn to_window(self, point: Point) -> Point {
         Point::new(
             point.x() * self.scale + self.x,
             point.y() * self.scale + self.y,
         )
     }
 
-    pub fn design_x(self, x: f64) -> f64 {
+    pub(crate) fn design_x(self, x: f64) -> f64 {
         (x - self.x) / self.scale
     }
 
@@ -83,7 +83,7 @@ impl Stage {
     }
 }
 
-pub struct LabView {
+pub(crate) struct LabView {
     pub tree: UiTree,
     pub track: NodeId,
     pub puck: NodeId,
@@ -98,7 +98,7 @@ pub struct LabView {
 }
 
 impl LabView {
-    pub fn new() -> Result<Self, Error> {
+    pub(crate) fn new() -> Result<Self, Error> {
         let mut fonts = if cfg!(test) {
             TextSystem::without_system_fonts()
         } else {
@@ -134,6 +134,54 @@ impl LabView {
             .mount(root, node().style(placed(0., 0., 900., 640.)))
             .map_err(app_error)?;
 
+        Self::mount_scaffold(&mut tree, stage)?;
+        let (run, reduce, policy_label) = Self::mount_controls(&mut tree, stage, palette, &action)?;
+        let (track, target, puck) = Self::mount_spring(&mut tree, stage)?;
+        let easing = tree
+            .mount_many((0..4).map(|index| {
+                (
+                    stage,
+                    shape(166., easing_y(index) - 7., 14., 14., 7., ACCENT),
+                )
+            }))
+            .map_err(app_error)?
+            .try_into()
+            .map_err(|_| app_error("Expected four easing markers"))?;
+        let slots = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (2, 2)];
+        let clips = tree
+            .mount_many(slots.into_iter().map(|(row, column)| {
+                (
+                    stage,
+                    shape(
+                        570. + f64::from(column) * 93.,
+                        clip_y(row) - 8.,
+                        16.,
+                        16.,
+                        4.,
+                        ACCENT,
+                    ),
+                )
+            }))
+            .map_err(app_error)?
+            .try_into()
+            .map_err(|_| app_error("Expected seven timeline markers"))?;
+
+        Ok(Self {
+            tree,
+            track,
+            puck,
+            run,
+            reduce,
+            stage,
+            target,
+            easing,
+            clips,
+            policy_label,
+            action,
+        })
+    }
+
+    fn mount_scaffold(tree: &mut UiTree, stage: NodeId) -> Result<(), Error> {
         let mut views = vec![
             label("Motion Lab", 28., 22., TypeRole::DisplayLg, INK),
             label(
@@ -203,6 +251,15 @@ impl LabView {
         tree.mount_many(views.into_iter().map(|view| (stage, view)))
             .map_err(app_error)?;
 
+        Ok(())
+    }
+
+    fn mount_controls(
+        tree: &mut UiTree,
+        stage: NodeId,
+        palette: LinearPalette,
+        action: &Rc<Cell<Option<Control>>>,
+    ) -> Result<(NodeId, NodeId, NodeId), Error> {
         let run = tree
             .mount(
                 stage,
@@ -210,7 +267,7 @@ impl LabView {
                     run_style(false, palette),
                     Control::Run,
                     "Run demos",
-                    Rc::clone(&action),
+                    Rc::clone(action),
                 )
                 .child(control_label("Run demos", 124., ON_ACCENT)),
             )
@@ -222,13 +279,17 @@ impl LabView {
                     reduce_style(false, palette),
                     Control::Reduce,
                     "Reduce motion",
-                    Rc::clone(&action),
+                    Rc::clone(action),
                 ),
             )
             .map_err(app_error)?;
         let policy_label = tree
             .mount(reduce, control_label("Motion follows system", 172., INK))
             .map_err(app_error)?;
+        Ok((run, reduce, policy_label))
+    }
+
+    fn mount_spring(tree: &mut UiTree, stage: NodeId) -> Result<(NodeId, NodeId, NodeId), Error> {
         let track = tree
             .mount(
                 stage,
@@ -277,63 +338,22 @@ impl LabView {
                     .child(shape(12., 12., 10., 10., 5., "lab-accent-center")),
             )
             .map_err(app_error)?;
-        let easing = tree
-            .mount_many((0..4).map(|index| {
-                (
-                    stage,
-                    shape(166., easing_y(index) - 7., 14., 14., 7., ACCENT),
-                )
-            }))
-            .map_err(app_error)?
-            .try_into()
-            .map_err(|_| app_error("Expected four easing markers"))?;
-        let slots = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (2, 2)];
-        let clips = tree
-            .mount_many(slots.into_iter().map(|(row, column)| {
-                (
-                    stage,
-                    shape(
-                        570. + f64::from(column) * 93.,
-                        clip_y(row) - 8.,
-                        16.,
-                        16.,
-                        4.,
-                        ACCENT,
-                    ),
-                )
-            }))
-            .map_err(app_error)?
-            .try_into()
-            .map_err(|_| app_error("Expected seven timeline markers"))?;
-
-        Ok(Self {
-            tree,
-            track,
-            puck,
-            run,
-            reduce,
-            stage,
-            target,
-            easing,
-            clips,
-            policy_label,
-            action,
-        })
+        Ok((track, target, puck))
     }
 
-    pub fn place(&mut self, stage: Stage) -> Result<(), Error> {
+    pub(crate) fn place(&mut self, stage: Stage) -> Result<(), Error> {
         self.tree
             .set_composite(self.stage, stage.transform(), 1.)
             .map_err(app_error)
     }
 
-    pub fn spring(&mut self, value: f64, target: f64) -> Result<(), Error> {
+    pub(crate) fn spring(&mut self, value: f64, target: f64) -> Result<(), Error> {
         let [left, right] = SPRING_LIMITS;
         self.translate(self.puck, value.clamp(left, right) - SPRING_START, 1.)?;
         self.translate(self.target, target - SPRING_START, 0.8)
     }
 
-    pub fn samples(&mut self, easing: [f64; 4], clips: [f64; 7]) -> Result<(), Error> {
+    pub(crate) fn samples(&mut self, easing: [f64; 4], clips: [f64; 7]) -> Result<(), Error> {
         for (id, progress) in self.easing.into_iter().zip(easing) {
             self.translate(id, progress * EASING_TRAVEL, 1.)?;
         }
@@ -343,11 +363,15 @@ impl LabView {
         Ok(())
     }
 
-    pub fn take_action(&self) -> Option<Control> {
+    pub(crate) fn take_action(&self) -> Option<Control> {
         self.action.take()
     }
 
-    pub fn repaint_controls(&mut self, alternate: bool, explicit: bool) -> Result<(), Error> {
+    pub(crate) fn repaint_controls(
+        &mut self,
+        alternate: bool,
+        explicit: bool,
+    ) -> Result<(), Error> {
         let palette = self.tree.linear_palette();
         self.tree
             .set_style(self.run, run_style(alternate, palette))
@@ -358,7 +382,7 @@ impl LabView {
         Ok(())
     }
 
-    pub fn label_policy(&mut self, explicit: bool, reduced: bool) -> Result<(), Error> {
+    pub(crate) fn label_policy(&mut self, explicit: bool, reduced: bool) -> Result<(), Error> {
         let label = match (explicit, reduced) {
             (true, _) => "Reduce motion is on",
             (_, true) => "System reduces motion",
@@ -382,7 +406,7 @@ impl LabView {
     }
 }
 
-pub fn run_style(alternate: bool, palette: LinearPalette) -> Style {
+pub(crate) fn run_style(alternate: bool, palette: LinearPalette) -> Style {
     let mut style = button_style(557., 124.);
     style.background = palette.accent;
     style.border_color = if alternate {
@@ -394,7 +418,7 @@ pub fn run_style(alternate: bool, palette: LinearPalette) -> Style {
     style
 }
 
-pub fn reduce_style(explicit: bool, palette: LinearPalette) -> Style {
+pub(crate) fn reduce_style(explicit: bool, palette: LinearPalette) -> Style {
     let mut style = button_style(700., 172.);
     style.background = if explicit {
         palette.accent_container
@@ -440,7 +464,7 @@ fn control(style: Style, control: Control, name: &str, action: Rc<Cell<Option<Co
         .focusable(FocusPolicy::Tab)
         .semantics(NodeSemantics::new(SemanticRole::Button, name))
         .on_action(Action::new(ACTIVATE, name), move |_, _, _| {
-            action.set(Some(control))
+            action.set(Some(control));
         })
         .activate_with(ACTIVATE)
 }

@@ -271,59 +271,78 @@ fn rich_italic_and_synthetic_bold_paint_as_vectors_at_fractional_dpi() -> TestRe
             }
         )));
 
-        let size = PixelSize {
-            width: 420,
-            height: 192,
+        assert_vector_ink(
+            &gpu,
+            &reference,
+            &styled,
+            first_baseline,
+            dpi,
+            (family, bold),
+        )?;
+    }
+    Ok(())
+}
+
+fn assert_vector_ink(
+    gpu: &RenderContext,
+    reference: &PaintedScene,
+    styled: &PaintedScene,
+    first_baseline: Point,
+    dpi: f64,
+    (family, bold): (&str, bool),
+) -> TestResult {
+    let size = PixelSize {
+        width: 420,
+        height: 192,
+    };
+    for (adapter, plain, styled) in [
+        (
+            "CPU",
+            CpuRenderer.render(&reference.scene, reference.root, size)?,
+            CpuRenderer.render(&styled.scene, styled.root, size)?,
+        ),
+        (
+            "GPU",
+            gpu.render(&reference.scene, reference.root, size)?,
+            gpu.render(&styled.scene, styled.root, size)?,
+        ),
+    ] {
+        let changed = plain
+            .pixels()
+            .chunks_exact(4)
+            .zip(styled.pixels().chunks_exact(4))
+            .filter(|(before, after)| before[3].abs_diff(after[3]) > 128)
+            .count();
+        assert!(
+            changed > 200,
+            "{adapter} {family}: only {changed} changed pixels"
+        );
+        assert!(alpha(&styled) > 500_000, "{adapter} {family} painted ink");
+        let at_em = |x: f64, y: f64| {
+            sample(
+                &styled,
+                Point::new(
+                    first_baseline.x() + x * 48.0 * dpi,
+                    first_baseline.y() + y * 48.0 * dpi,
+                ),
+            )
         };
-        for (adapter, plain, styled) in [
-            (
-                "CPU",
-                CpuRenderer.render(&reference.scene, reference.root, size)?,
-                CpuRenderer.render(&styled.scene, styled.root, size)?,
-            ),
-            (
-                "GPU",
-                gpu.render(&reference.scene, reference.root, size)?,
-                gpu.render(&styled.scene, styled.root, size)?,
-            ),
-        ] {
-            let changed = plain
-                .pixels()
-                .chunks_exact(4)
-                .zip(styled.pixels().chunks_exact(4))
-                .filter(|(before, after)| before[3].abs_diff(after[3]) > 128)
-                .count();
+        assert_eq!(
+            at_em(0.9, -0.45),
+            [0; 4],
+            "{adapter} preserved space advance"
+        );
+        if bold {
             assert!(
-                changed > 200,
-                "{adapter} {family}: only {changed} changed pixels"
+                alpha(&styled) > alpha(&plain),
+                "{adapter} synthetic bold expands the glyph"
             );
-            assert!(alpha(&styled) > 500_000, "{adapter} {family} painted ink");
-            let at_em = |x: f64, y: f64| {
-                sample(
-                    &styled,
-                    Point::new(
-                        first_baseline.x() + x * 48.0 * dpi,
-                        first_baseline.y() + y * 48.0 * dpi,
-                    ),
-                )
-            };
+        } else {
             assert_eq!(
-                at_em(0.9, -0.45),
+                at_em(0.45, -0.35),
                 [0; 4],
-                "{adapter} preserved space advance"
+                "{adapter} preserved the counter"
             );
-            if bold {
-                assert!(
-                    alpha(&styled) > alpha(&plain),
-                    "{adapter} synthetic bold expands the glyph"
-                );
-            } else {
-                assert_eq!(
-                    at_em(0.45, -0.35),
-                    [0; 4],
-                    "{adapter} preserved the counter"
-                );
-            }
         }
     }
     Ok(())

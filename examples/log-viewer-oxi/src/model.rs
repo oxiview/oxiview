@@ -304,7 +304,7 @@ impl LogBook {
         self.unseen = 0;
         self.pause_watermark = self.next.saturating_sub(1);
         if self.sort.take().is_some() {
-            self.reorder()
+            self.reorder();
         } else {
             self.revision += 1;
         }

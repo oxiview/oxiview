@@ -365,222 +365,33 @@ fn run_checks(config: Config, output: &Path, screen: Screen) -> Result<Report, B
     let mut scheduler = Scheduler::default();
     let mut checks = Vec::new();
     let mut images = Vec::new();
-    require(
-        app.snapshot().phase == Phase::Ready && app.next_deadline().is_none(),
-        "initial game is not idle and ready",
-    )?;
-    let ready = draw(
-        &mut app,
-        output,
-        "ready.png",
-        config.width,
-        config.height,
-        1,
-    )?;
-    let ready_hidpi = draw(
-        &mut app,
-        output,
-        "ready@2x.png",
-        config.width,
-        config.height,
-        2,
-    )?;
-    if ready.glyph_images + ready.vector_glyphs
-        != ready_hidpi.glyph_images + ready_hidpi.vector_glyphs
-        || ready_hidpi.vector_glyphs < ready.vector_glyphs
-        || ready_hidpi.glyph_pixels <= ready.glyph_pixels * 2
-    {
-        return Err(format!(
-            "DPI mismatch: 1x has {} raster / {} vector glyphs / {} raster pixels, 2x has {} raster / {} vector glyphs / {} raster pixels",
-            ready.glyph_images,
-            ready.vector_glyphs,
-            ready.glyph_pixels,
-            ready_hidpi.glyph_images,
-            ready_hidpi.vector_glyphs,
-            ready_hidpi.glyph_pixels
-        )
-        .into());
-    }
-    images.extend([ready, ready_hidpi]);
+    images.extend(check_ready_images(&mut app, config, output)?);
     checks.push("real-font shaping and DPI-aware raster and vector glyph selection");
     let mut now = Duration::from_millis(1);
-    click(
-        &mut app,
-        &mut scheduler,
-        Action::Difficulty(Difficulty::Chill),
-        &mut now,
-    )?;
-    require(
-        app.snapshot().difficulty == Difficulty::Chill,
-        "mouse pace selection failed",
-    )?;
-    click(
-        &mut app,
-        &mut scheduler,
-        Action::Difficulty(Difficulty::Classic),
-        &mut now,
-    )?;
-    click(&mut app, &mut scheduler, Action::Primary, &mut now)?;
-    require(
-        app.snapshot().phase == Phase::Running && app.next_deadline().is_some(),
-        "mouse start did not start the game clock",
-    )?;
-    click(
-        &mut app,
-        &mut scheduler,
-        Action::Difficulty(Difficulty::Swift),
-        &mut now,
-    )?;
-    require(
-        app.snapshot().difficulty == Difficulty::Classic,
-        "disabled pace control changed a running game",
-    )?;
+    check_pointer_start(&mut app, &mut scheduler, &mut now)?;
     checks.push("native-style pointer buttons, conditional overlay, and disabled controls");
-
-    key(
+    images.push(check_growth(
         &mut app,
         &mut scheduler,
-        KeyCode::ArrowLeft,
-        now.saturating_add(Duration::from_millis(1)),
-    )?;
-    require(
-        app.snapshot().direction == Direction::Right,
-        "opposite-direction key reversed the snake",
-    )?;
-    collect_food(&mut app, &mut scheduler, 30, &mut now)?;
-    require(
-        app.snapshot().body.len() == 7 && app.snapshot().best >= 30,
-        "food did not update real game state",
-    )?;
-    images.push(draw(
-        &mut app,
+        &mut now,
+        config,
         output,
-        "playing@2x.png",
-        config.width,
-        config.height,
-        2,
     )?);
     checks.push("keyboard turns, deterministic food collection, growth, and reactive score");
-
-    now = now.saturating_add(Duration::from_millis(1));
-    key(&mut app, &mut scheduler, KeyCode::Space, now)?;
-    require(
-        app.snapshot().phase == Phase::Paused && app.next_deadline().is_none(),
-        "pause retained a periodic game deadline",
-    )?;
-    images.push(draw(
+    images.push(check_pause_and_gap(
         &mut app,
+        &mut scheduler,
+        &mut now,
+        &counters,
+        config,
         output,
-        "paused.png",
-        config.width,
-        config.height,
-        1,
     )?);
-    let paused = app.snapshot();
-    let computations = counters.board_updates.load(Ordering::SeqCst);
-    for _ in 0..1000 {
-        now = now.saturating_add(Duration::from_millis(16));
-        frame(&mut app, &mut scheduler, now)?;
-    }
-    require(
-        app.snapshot() == paused && counters.board_updates.load(Ordering::SeqCst) == computations,
-        "paused virtual time changed the model or its board binding",
-    )?;
     checks.push("paused game remains unchanged through 1000 virtual frame opportunities");
-    now = now.saturating_add(Duration::from_millis(1));
-    key(&mut app, &mut scheduler, KeyCode::Space, now)?;
-    require(
-        app.snapshot().phase == Phase::Running
-            && app.next_deadline().is_some_and(|deadline| deadline > now),
-        "resume did not schedule a fresh future tick",
-    )?;
-    let before = app.snapshot().body;
-    let far_future = now.saturating_add(Duration::from_secs(20));
-    frame(&mut app, &mut scheduler, far_future)?;
-    now = far_future;
-    require(
-        app.snapshot().phase == Phase::Paused && app.snapshot().body == before,
-        "display interruption fast-forwarded the game",
-    )?;
     checks.push("large display-clock gaps pause instead of fast-forwarding");
-
-    now = now.saturating_add(Duration::from_millis(1));
-    key(&mut app, &mut scheduler, KeyCode::Space, now)?;
-    now = now.saturating_add(Duration::from_millis(1));
-    app.process(
-        &WindowEvent::ActivationChanged {
-            active: false,
-            timestamp: now,
-        },
-        &mut scheduler,
-    )?;
-    require(
-        app.snapshot().phase == Phase::Paused && app.next_deadline().is_none(),
-        "activation loss did not pause the game",
-    )?;
-    now = now.saturating_add(Duration::from_secs(5));
-    app.process(
-        &WindowEvent::ActivationChanged {
-            active: true,
-            timestamp: now,
-        },
-        &mut scheduler,
-    )?;
-    require(
-        app.snapshot().phase == Phase::Paused,
-        "activation restoration resumed without player intent",
-    )?;
-    key(
-        &mut app,
-        &mut scheduler,
-        KeyCode::Space,
-        now.saturating_add(Duration::from_millis(1)),
-    )?;
+    let (best, final_images) = check_history(&mut app, &mut scheduler, &mut now, config, output)?;
+    images.extend(final_images);
     checks.push("activation loss cancels ticks and restoration waits for explicit resume");
-    finish_run(&mut app, &mut scheduler, &mut now)?;
-    require(
-        app.next_deadline().is_none(),
-        "game-over retained a tick deadline",
-    )?;
-    let first_history = app.history_ids()?;
-    require(
-        first_history.len() == 1,
-        "finished run did not create a keyed history row",
-    )?;
-    images.push(draw(
-        &mut app,
-        output,
-        "game-over.png",
-        config.width,
-        config.height,
-        1,
-    )?);
-    images.push(draw(&mut app, output, "compact.png", 900, 760, 1)?);
     checks.push("collision, game-over overlay, keyed run history, and responsive text layout");
-
-    let best = app.snapshot().best;
-    for run in 0..3 {
-        now = now.saturating_add(Duration::from_millis(1));
-        key(&mut app, &mut scheduler, KeyCode::Enter, now)?;
-        require(
-            app.snapshot().score == 0
-                && app.snapshot().body.len() == 4
-                && app.snapshot().best == best,
-            "new game failed to reset score/body or preserve session best",
-        )?;
-        finish_run(&mut app, &mut scheduler, &mut now)?;
-        let rows = app.history_ids()?;
-        if run == 0 {
-            require(
-                rows.get(1) == first_history.first(),
-                "keyed history remounted a retained row",
-            )?;
-        }
-    }
-    require(
-        app.history_ids()?.len() == 3,
-        "recent history was not bounded to three rows",
-    )?;
     require(
         counters.screen_mounts.load(Ordering::SeqCst) == 1,
         "state updates re-executed the screen component",
@@ -606,6 +417,214 @@ fn run_checks(config: Config, output: &Path, screen: Screen) -> Result<Report, B
         best_score: best,
     };
     Ok(report)
+}
+
+fn check_ready_images(
+    app: &mut SnakeApp,
+    config: Config,
+    output: &Path,
+) -> Result<[ImageEvidence; 2], Box<dyn Error>> {
+    require(
+        app.snapshot().phase == Phase::Ready && app.next_deadline().is_none(),
+        "initial game is not idle and ready",
+    )?;
+    let ready = draw(app, output, "ready.png", config.width, config.height, 1)?;
+    let ready_hidpi = draw(app, output, "ready@2x.png", config.width, config.height, 2)?;
+    if ready.glyph_images + ready.vector_glyphs
+        != ready_hidpi.glyph_images + ready_hidpi.vector_glyphs
+        || ready_hidpi.vector_glyphs < ready.vector_glyphs
+        || ready_hidpi.glyph_pixels <= ready.glyph_pixels * 2
+    {
+        return Err(format!(
+            "DPI mismatch: 1x has {} raster / {} vector glyphs / {} raster pixels, 2x has {} raster / {} vector glyphs / {} raster pixels",
+            ready.glyph_images,
+            ready.vector_glyphs,
+            ready.glyph_pixels,
+            ready_hidpi.glyph_images,
+            ready_hidpi.vector_glyphs,
+            ready_hidpi.glyph_pixels
+        )
+        .into());
+    }
+    Ok([ready, ready_hidpi])
+}
+
+fn check_pointer_start(
+    app: &mut SnakeApp,
+    scheduler: &mut Scheduler,
+    now: &mut Duration,
+) -> Result<(), Box<dyn Error>> {
+    click(app, scheduler, Action::Difficulty(Difficulty::Chill), now)?;
+    require(
+        app.snapshot().difficulty == Difficulty::Chill,
+        "mouse pace selection failed",
+    )?;
+    click(app, scheduler, Action::Difficulty(Difficulty::Classic), now)?;
+    click(app, scheduler, Action::Primary, now)?;
+    require(
+        app.snapshot().phase == Phase::Running && app.next_deadline().is_some(),
+        "mouse start did not start the game clock",
+    )?;
+    click(app, scheduler, Action::Difficulty(Difficulty::Swift), now)?;
+    require(
+        app.snapshot().difficulty == Difficulty::Classic,
+        "disabled pace control changed a running game",
+    )?;
+    Ok(())
+}
+
+fn check_growth(
+    app: &mut SnakeApp,
+    scheduler: &mut Scheduler,
+    now: &mut Duration,
+    config: Config,
+    output: &Path,
+) -> Result<ImageEvidence, Box<dyn Error>> {
+    key(
+        app,
+        scheduler,
+        KeyCode::ArrowLeft,
+        now.saturating_add(Duration::from_millis(1)),
+    )?;
+    require(
+        app.snapshot().direction == Direction::Right,
+        "opposite-direction key reversed the snake",
+    )?;
+    collect_food(app, scheduler, 30, now)?;
+    require(
+        app.snapshot().body.len() == 7 && app.snapshot().best >= 30,
+        "food did not update real game state",
+    )?;
+    draw(
+        app,
+        output,
+        "playing@2x.png",
+        config.width,
+        config.height,
+        2,
+    )
+}
+
+fn check_pause_and_gap(
+    app: &mut SnakeApp,
+    scheduler: &mut Scheduler,
+    now: &mut Duration,
+    counters: &Counters,
+    config: Config,
+    output: &Path,
+) -> Result<ImageEvidence, Box<dyn Error>> {
+    *now = now.saturating_add(Duration::from_millis(1));
+    key(app, scheduler, KeyCode::Space, *now)?;
+    require(
+        app.snapshot().phase == Phase::Paused && app.next_deadline().is_none(),
+        "pause retained a periodic game deadline",
+    )?;
+    let paused_image = draw(app, output, "paused.png", config.width, config.height, 1)?;
+    let paused = app.snapshot();
+    let computations = counters.board_updates.load(Ordering::SeqCst);
+    for _ in 0..1000 {
+        *now = now.saturating_add(Duration::from_millis(16));
+        frame(app, scheduler, *now)?;
+    }
+    require(
+        app.snapshot() == paused && counters.board_updates.load(Ordering::SeqCst) == computations,
+        "paused virtual time changed the model or its board binding",
+    )?;
+    *now = now.saturating_add(Duration::from_millis(1));
+    key(app, scheduler, KeyCode::Space, *now)?;
+    require(
+        app.snapshot().phase == Phase::Running
+            && app.next_deadline().is_some_and(|deadline| deadline > *now),
+        "resume did not schedule a fresh future tick",
+    )?;
+    let before = app.snapshot().body;
+    let far_future = now.saturating_add(Duration::from_secs(20));
+    frame(app, scheduler, far_future)?;
+    *now = far_future;
+    require(
+        app.snapshot().phase == Phase::Paused && app.snapshot().body == before,
+        "display interruption fast-forwarded the game",
+    )?;
+
+    Ok(paused_image)
+}
+
+fn check_history(
+    app: &mut SnakeApp,
+    scheduler: &mut Scheduler,
+    now: &mut Duration,
+    config: Config,
+    output: &Path,
+) -> Result<(u32, [ImageEvidence; 2]), Box<dyn Error>> {
+    *now = now.saturating_add(Duration::from_millis(1));
+    key(app, scheduler, KeyCode::Space, *now)?;
+    *now = now.saturating_add(Duration::from_millis(1));
+    app.process(
+        &WindowEvent::ActivationChanged {
+            active: false,
+            timestamp: *now,
+        },
+        scheduler,
+    )?;
+    require(
+        app.snapshot().phase == Phase::Paused && app.next_deadline().is_none(),
+        "activation loss did not pause the game",
+    )?;
+    *now = now.saturating_add(Duration::from_secs(5));
+    app.process(
+        &WindowEvent::ActivationChanged {
+            active: true,
+            timestamp: *now,
+        },
+        scheduler,
+    )?;
+    require(
+        app.snapshot().phase == Phase::Paused,
+        "activation restoration resumed without player intent",
+    )?;
+    key(
+        app,
+        scheduler,
+        KeyCode::Space,
+        now.saturating_add(Duration::from_millis(1)),
+    )?;
+    finish_run(app, scheduler, now)?;
+    require(
+        app.next_deadline().is_none(),
+        "game-over retained a tick deadline",
+    )?;
+    let first_history = app.history_ids()?;
+    require(
+        first_history.len() == 1,
+        "finished run did not create a keyed history row",
+    )?;
+    let game_over = draw(app, output, "game-over.png", config.width, config.height, 1)?;
+    let compact = draw(app, output, "compact.png", 900, 760, 1)?;
+
+    let best = app.snapshot().best;
+    for run in 0..3 {
+        *now = now.saturating_add(Duration::from_millis(1));
+        key(app, scheduler, KeyCode::Enter, *now)?;
+        require(
+            app.snapshot().score == 0
+                && app.snapshot().body.len() == 4
+                && app.snapshot().best == best,
+            "new game failed to reset score/body or preserve session best",
+        )?;
+        finish_run(app, scheduler, now)?;
+        let rows = app.history_ids()?;
+        if run == 0 {
+            require(
+                rows.get(1) == first_history.first(),
+                "keyed history remounted a retained row",
+            )?;
+        }
+    }
+    require(
+        app.history_ids()?.len() == 3,
+        "recent history was not bounded to three rows",
+    )?;
+    Ok((best, [game_over, compact]))
 }
 
 #[cfg(test)]

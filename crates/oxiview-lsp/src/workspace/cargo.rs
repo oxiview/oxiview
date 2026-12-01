@@ -1,3 +1,5 @@
+//! Finds Cargo targets and their source roots for workspace indexing.
+
 use super::{collect, manifest, normalize};
 use std::{
     collections::{BTreeMap, BTreeSet},

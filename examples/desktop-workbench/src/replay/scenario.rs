@@ -54,7 +54,18 @@ pub(super) fn exercise(
     outbound_drag(driver, &b, &a)?;
     idle(driver, &[&a, &b], &mut report)?;
 
-    let pending = menu_panel(driver, &a, Action::ChooseFolder, OpenPanelKind::Folder)?;
+    window_lifecycle(driver, windows, &a, &b, &mut report)?;
+    Ok(report)
+}
+
+fn window_lifecycle(
+    driver: &Driver,
+    windows: &Receiver<WindowReady>,
+    a: &WindowReady,
+    b: &WindowReady,
+    report: &mut Report,
+) -> Result<()> {
+    let pending = menu_panel(driver, a, Action::ChooseFolder, OpenPanelKind::Folder)?;
     let a_marks = a.marks(driver)?;
     a.close(driver, 1)?;
     require(
@@ -66,13 +77,13 @@ pub(super) fn exercise(
     report.totals.add(a_marks);
 
     let before = b.settled()?;
-    menu(driver, &b, Action::NewWindow)?;
+    menu(driver, b, Action::NewWindow)?;
     let c = next_window(windows)?;
     require(
         c.project.0 == 3 && c.id != a.id && c.id != b.id,
         "New Window reused a project or window identity",
     )?;
-    threads(mode, &b, &c)?;
+    threads(report.mode, b, &c)?;
     start(driver, &c)?;
     let new = c.settled()?;
     require(
@@ -91,7 +102,7 @@ pub(super) fn exercise(
             && survivor.chrome == before.chrome,
         "Survivor lost its project state after closing a window",
     )?;
-    settle_frames(driver, &[(&b, true), (&c, false)])?;
+    settle_frames(driver, &[(b, true), (&c, false)])?;
 
     menu(driver, &c, Action::Paste)?;
     let pasted = c.settled()?;
@@ -99,18 +110,18 @@ pub(super) fn exercise(
         pasted.pasted_png == before.pasted_png && pasted.pasted_png.is_some(),
         "Clipboard did not outlive its source window",
     )?;
-    settle_frames(driver, &[(&b, false), (&c, true)])?;
+    settle_frames(driver, &[(b, false), (&c, true)])?;
     report.totals.add(c.marks(driver)?);
     c.close(driver, 0)?;
 
-    menu(driver, &b, Action::ToggleTitleBar)?;
+    menu(driver, b, Action::ToggleTitleBar)?;
     let survivor = b.settled()?;
     require(
         survivor.chrome == WindowChrome::default(),
         "Survivor could no longer switch its title bar",
     )?;
-    settle_frames(driver, &[(&b, true)])?;
-    idle(driver, &[&b], &mut report)?;
+    settle_frames(driver, &[(b, true)])?;
+    idle(driver, &[b], report)?;
     report.totals.add(b.marks(driver)?);
     require(
         observed_counters(driver, a.id)? == a_marks.counters
@@ -124,7 +135,7 @@ pub(super) fn exercise(
         "Lifecycle resize counts did not match the three windows",
     )?;
     b.close(driver, 0)?;
-    Ok(report)
+    Ok(())
 }
 
 fn panels(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Result<()> {
@@ -258,6 +269,16 @@ fn clipboard_and_drop(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Resu
     )?;
     settle_frames(driver, &[(a, true), (b, true)])?;
 
+    let pasted = round_trip_png(driver, a, b, text.text)?;
+    verify_mixed_drop(driver, a, b, &pasted)
+}
+
+fn round_trip_png(
+    driver: &Driver,
+    a: &WindowReady,
+    b: &WindowReady,
+    original_text: Option<String>,
+) -> Result<Snapshot> {
     menu(driver, a, Action::CopyPng)?;
     let DesktopCommand::WriteClipboard(contents) = desktop_request(driver, a)?.command else {
         return Err("Copy PNG did not write the system clipboard".into());
@@ -280,7 +301,7 @@ fn clipboard_and_drop(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Resu
     let pasted = b.settled()?;
     require(
         pasted.pasted_png.as_ref() == Some(&image)
-            && pasted.pasted_text == text.text
+            && pasted.pasted_text == original_text
             && a.settled()?.pasted_png.is_none(),
         "PNG pixels or receiver state did not survive the clipboard round trip",
     )?;
@@ -294,6 +315,15 @@ fn clipboard_and_drop(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Resu
     )?;
     settle_frames(driver, &[(a, true), (b, true)])?;
 
+    Ok(pasted)
+}
+
+fn verify_mixed_drop(
+    driver: &Driver,
+    a: &WindowReady,
+    b: &WindowReady,
+    pasted: &Snapshot,
+) -> Result<()> {
     let received = "/Projects/Harbor Notes/dispatch.txt";
     let text = "Dock access confirmed for Friday.";
     driver.drop_payload(
@@ -326,18 +356,13 @@ fn clipboard_and_drop(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Resu
     Ok(())
 }
 
-fn outbound_drag(driver: &Driver, source: &WindowReady, target: &WindowReady) -> Result<()> {
-    let initial = source.settled()?;
-    let origin = initial.first_file.ok_or("Missing attachment row bounds")?;
-    let path = initial
-        .attachments
-        .first()
-        .ok_or("No attachment to drag")?
-        .path
-        .clone();
-    let outside_row = Point::new(180., origin.y());
+fn reject_incomplete_drag(
+    driver: &Driver,
+    source: &WindowReady,
+    origin: Point,
+    outside_row: Point,
+) -> Result<()> {
     let near = Point::new(origin.x() + 2., origin.y() + 2.);
-    let target_before = target.settled()?;
 
     // Neither a stroke beginning elsewhere nor a click on the row starts a drag.
     driver.pointer_button(source.id, PointerButton::Primary, true, outside_row, None)?;
@@ -367,6 +392,21 @@ fn outbound_drag(driver: &Driver, source: &WindowReady, target: &WindowReady) ->
         "Interrupted gesture retained capture or started a drag",
     )?;
 
+    Ok(())
+}
+
+fn outbound_drag(driver: &Driver, source: &WindowReady, target: &WindowReady) -> Result<()> {
+    let initial = source.settled()?;
+    let origin = initial.first_file.ok_or("Missing attachment row bounds")?;
+    let path = initial
+        .attachments
+        .first()
+        .ok_or("No attachment to drag")?
+        .path
+        .clone();
+    let outside_row = Point::new(180., origin.y());
+    let target_before = target.settled()?;
+    reject_incomplete_drag(driver, source, origin, outside_row)?;
     let start = || -> Result<RequestId> {
         driver.pointer_button(source.id, PointerButton::Primary, true, origin, None)?;
         driver.pointer_moved(source.id, outside_row, None)?;

@@ -1,23 +1,23 @@
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
 use oxiview_scene::{Brush, Clip, ColorStop, NodeId, NodeKind, Primitive, Scene};
 
-pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-pub fn fill(rect: Rect, color: Color) -> NodeKind {
+pub(crate) fn fill(rect: Rect, color: Color) -> NodeKind {
     NodeKind::Draw(Primitive::Fill(
         rect,
         CornerRadii::uniform(0.0),
         Brush::Solid(color),
     ))
 }
-pub fn red() -> Color {
+pub(crate) fn red() -> Color {
     Color::from_rgba8(255, 0, 0, 255)
 }
-pub fn blue() -> Color {
+pub(crate) fn blue() -> Color {
     Color::from_rgba8(0, 0, 255, 255)
 }
 
-pub fn scene(name: &str) -> TestResult<(Scene, NodeId)> {
+pub(crate) fn scene(name: &str) -> TestResult<(Scene, NodeId)> {
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
     match name {

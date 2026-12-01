@@ -2,6 +2,10 @@
 
 use std::process::ExitCode;
 
+#[expect(
+    clippy::print_stderr,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match (arguments.next(), arguments.next()) {
@@ -27,6 +31,10 @@ fn main() -> ExitCode {
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn print_help() {
     println!(
         "Run m5_input_probe --run on macOS 14 or later to open one window for up to 8 seconds."
@@ -34,6 +42,11 @@ fn print_help() {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::{
         sync::mpsc::{self, RecvTimeoutError},

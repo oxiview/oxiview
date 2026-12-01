@@ -1,10 +1,10 @@
 //! Window-level overlay surfaces, stacking order, modal inertness, and dismissal.
 
 mod layout;
-pub mod placement;
+mod placement;
 
 pub use placement::{
-    AnchorPlacement, AnchoredPlacement, DismissReason, OverlayConfig, OverlayLayer,
+    AnchorPlacement, AnchoredPlacement, DismissReason, OverlayLayer, OverlayOptions,
     OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
 };
 
@@ -12,7 +12,7 @@ use super::{
     FocusPolicy, NodeId, PointerEventKind, UiCommands, UiError, UiTree, View,
     commands::{Command, Work},
     focus::FocusScope,
-    pointer::Handler,
+    pointer::{Handler, PointerDelivery},
     sparse::SparseColumn,
 };
 use oxiview_base::{Color, Point};
@@ -24,7 +24,7 @@ pub(in crate::ui) type DismissHandler = dyn FnMut(DismissReason, &UiTree, &mut U
 
 pub(in crate::ui) struct OverlayEntry {
     pub(in crate::ui) id: NodeId,
-    pub(in crate::ui) config: OverlayConfig,
+    pub(in crate::ui) config: OverlayOptions,
     pub(in crate::ui) open_seq: u64,
     pub(in crate::ui) active: bool,
     pub(in crate::ui) resolved_placement: Option<AnchorPlacement>,
@@ -58,7 +58,7 @@ impl View {
     ///
     /// Applied during mount after children and `on_setup` callbacks have run so
     /// child focus policies exist when `auto_focus` executes.
-    pub fn overlay(mut self, config: OverlayConfig) -> Self {
+    pub fn overlay(mut self, config: OverlayOptions) -> Self {
         self.overlay = Some(config);
         self
     }
@@ -75,7 +75,7 @@ impl View {
 
 impl UiCommands {
     /// Queues installing, updating, or removing an overlay configuration on `id`.
-    pub fn set_overlay(&mut self, id: NodeId, config: Option<OverlayConfig>) {
+    pub fn set_overlay(&mut self, id: NodeId, config: Option<OverlayOptions>) {
         self.push(Command::SetOverlay(id, config));
     }
 
@@ -99,13 +99,13 @@ impl UiTree {
     pub fn set_overlay(
         &mut self,
         id: NodeId,
-        config: Option<OverlayConfig>,
+        config: Option<OverlayOptions>,
     ) -> Result<(), UiError> {
         self.direct_command(Command::SetOverlay(id, config))
     }
 
     /// Reads the retained overlay configuration on `id`, if configured.
-    pub fn overlay(&self, id: NodeId) -> Result<Option<&OverlayConfig>, UiError> {
+    pub fn overlay(&self, id: NodeId) -> Result<Option<&OverlayOptions>, UiError> {
         self.node(id)?;
         Ok(self
             .spatial
@@ -323,7 +323,7 @@ impl UiTree {
         Ok(!active.iter().skip(modal_idx).any(|&ov| ov == root))
     }
 
-    fn validate_overlay_config(&self, id: NodeId, config: &OverlayConfig) -> Result<(), UiError> {
+    fn validate_overlay_config(&self, id: NodeId, config: &OverlayOptions) -> Result<(), UiError> {
         if id == self.arena.root {
             return Err(UiError::RootOperation);
         }
@@ -340,7 +340,7 @@ impl UiTree {
     pub(in crate::ui) fn set_overlay_inner(
         &mut self,
         id: NodeId,
-        config: Option<OverlayConfig>,
+        config: Option<OverlayOptions>,
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<(), UiError> {
@@ -590,10 +590,12 @@ impl UiTree {
             self.check_budget(work, route.len() + self.hover_cost(&next_hover))?;
             if let Some(holder) = cancel_holder {
                 self.emit(
-                    PointerEventKind::Cancel,
-                    holder,
+                    PointerDelivery {
+                        kind: PointerEventKind::Cancel,
+                        target: holder,
+                        button: None,
+                    },
                     &route,
-                    None,
                     handler,
                     work,
                 )?;
@@ -752,7 +754,12 @@ impl UiTree {
         let mut commands = UiCommands::new(self);
         {
             let _active = self.commands.mailbox.activate(&commands)?;
-            let _span = tracing::trace_span!("ui_dismiss_handler", ?ov_id, ?reason).entered();
+            let _span = tracing::trace_span!(
+                "ui.dismiss_handler",
+                target_slot = ov_id.slot,
+                reason = reason as u8
+            )
+            .entered();
             match owner.run(|| {
                 callback(reason, self, &mut commands);
                 Ok(())

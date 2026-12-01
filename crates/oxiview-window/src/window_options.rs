@@ -1,7 +1,11 @@
+//! Scoped application options on the window thread. Nested callbacks restore the
+//! preceding options on exit, including when a callback unwinds.
+
 use std::cell::Cell;
 
 /// Options applied to a window's application and newly created UI trees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
 pub struct WindowRunOptions {
     /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
     pub state_transitions_enabled: bool,
@@ -33,6 +37,7 @@ impl WindowRunOptions {
     }
 }
 
+#[must_use]
 struct RestoreOptions(Option<WindowRunOptions>);
 
 impl Drop for RestoreOptions {

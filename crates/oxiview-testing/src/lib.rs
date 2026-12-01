@@ -1,8 +1,6 @@
-//! Pixel snapshot test harness for native desktop platforms.
-//!
-//! Uses owned RGBA8 images without a renderer. Callers explicitly provide absolute
-//! crate and workspace paths; tests only read baselines. Update with `cargo xtask snapshot --accept`.
-//! See `docs/conventions/testing-snapshots.md` in the repository for usage.
+//! Compares owned RGBA8 images with pixel snapshot baselines at explicit workspace paths.
+//! Snapshot assertions read baselines and write review artifacts on mismatch.
+//! Each caller supplies its own paths and can compare independent images from any thread.
 
 use serde::Serialize;
 use std::{
@@ -39,7 +37,7 @@ pub enum SnapshotError {
     },
 }
 
-/// Row-major RGBA8 image with non-premultiplied alpha.
+/// Row-major straight sRGB RGBA8 image with dimensions in physical pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RgbaImage {
     width: u32,
@@ -49,6 +47,9 @@ pub struct RgbaImage {
 
 impl RgbaImage {
     /// Create a nonempty image; buffer length must equal width × height × 4.
+    ///
+    /// # Errors
+    /// Returns an error for zero dimensions or a byte count other than four per physical pixel.
     pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, SnapshotError> {
         let size = u64::from(width)
             .checked_mul(u64::from(height))
@@ -79,6 +80,9 @@ impl RgbaImage {
     }
 
     /// Write an RGBA8 PNG; the parent directory must exist.
+    ///
+    /// # Errors
+    /// Returns a file I/O or PNG encoding failure.
     pub fn write_png(&self, path: &Path) -> Result<(), SnapshotError> {
         let mut encoder = png::Encoder::new(
             BufWriter::new(fs::File::create(path)?),
@@ -99,6 +103,10 @@ impl RgbaImage {
     }
 
     /// Read an RGBA8 PNG; reject other color types and bit depths explicitly.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable or malformed PNG data, unsupported pixel formats, or
+    /// invalid image dimensions.
     pub fn read_png(path: &Path) -> Result<Self, SnapshotError> {
         let decoder = png::Decoder::new(BufReader::new(fs::File::open(path)?));
         let mut reader = decoder
@@ -128,9 +136,10 @@ impl RgbaImage {
     }
 }
 
-/// Pixel comparison configuration, requiring exact equality by default.
+/// Pixel comparison options, requiring exact equality by default.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CompareConfig {
+#[must_use]
+pub struct CompareOptions {
     /// Inclusive absolute difference allowed per channel, including alpha.
     pub channel_tolerance: u8,
     /// Allowed ratio of pixels exceeding channel tolerance; must be finite and within 0–1.
@@ -155,12 +164,16 @@ pub struct Comparison {
 /// Compare images and generate a diff: fade matching pixels within tolerance; highlight differences in opaque magenta.
 ///
 /// Different dimensions always fail; the diff spans both images' bounding rectangle, with areas absent from both transparent.
+///
+/// # Errors
+/// Returns an error for an invalid difference ratio or an unrepresentable diff image.
 pub fn compare(
     actual: &RgbaImage,
     expected: &RgbaImage,
-    config: &CompareConfig,
+    options: &CompareOptions,
 ) -> Result<(Comparison, RgbaImage), SnapshotError> {
-    if !config.allowed_diff_ratio.is_finite() || !(0.0..=1.0).contains(&config.allowed_diff_ratio) {
+    if !options.allowed_diff_ratio.is_finite() || !(0.0..=1.0).contains(&options.allowed_diff_ratio)
+    {
         return Err(SnapshotError::InvalidInput(
             "Allowed difference ratio must be between 0 and 1".into(),
         ));
@@ -185,7 +198,7 @@ pub fn compare(
                 _ => 255,
             };
             max_channel_diff = max_channel_diff.max(delta);
-            if a.is_some() != b.is_some() || delta > config.channel_tolerance {
+            if a.is_some() != b.is_some() || delta > options.channel_tolerance {
                 diff_pixels += 1;
                 diff.extend_from_slice(&[255, 0, 255, 255]);
             } else if let Some(pixel) = a {
@@ -203,7 +216,7 @@ pub fn compare(
     let dimensions_match = actual.width == expected.width && actual.height == expected.height;
     let diff_ratio = diff_pixels as f64 / (u64::from(width) * u64::from(height)) as f64;
     let comparison = Comparison {
-        passed: dimensions_match && diff_ratio <= config.allowed_diff_ratio,
+        passed: dimensions_match && diff_ratio <= options.allowed_diff_ratio,
         dimensions_match,
         diff_pixels,
         diff_ratio,
@@ -238,6 +251,10 @@ struct Pending<'a> {
 impl SnapshotHarness {
     /// Create a harness using existing absolute directories. The crate must be inside the workspace.
     /// Crate and snapshot names allow only ASCII letters, digits, hyphens, and underscores.
+    ///
+    /// # Errors
+    /// Returns an error for invalid names or paths, a crate outside the workspace, or a path
+    /// canonicalization failure.
     pub fn new(
         workspace_root: &Path,
         crate_root: &Path,
@@ -264,11 +281,15 @@ impl SnapshotHarness {
 
     /// Assert a snapshot; failures write actual.png, diff.png, and pending.json, but never the baseline.
     /// On success, remove stale pending records to prevent accepting obsolete failure images.
+    ///
+    /// # Errors
+    /// Returns an error for invalid input, failed baseline or artifact I/O, or a missing or
+    /// mismatched baseline.
     pub fn assert_snapshot(
         &self,
         name: &str,
         image: &RgbaImage,
-        config: &CompareConfig,
+        options: &CompareOptions,
     ) -> Result<(), SnapshotError> {
         if !valid_name(name) || name == "all" {
             return Err(SnapshotError::InvalidInput(
@@ -276,8 +297,8 @@ impl SnapshotHarness {
             ));
         }
         // Validate comparison settings first, even when the baseline is missing.
-        if !config.allowed_diff_ratio.is_finite()
-            || !(0.0..=1.0).contains(&config.allowed_diff_ratio)
+        if !options.allowed_diff_ratio.is_finite()
+            || !(0.0..=1.0).contains(&options.allowed_diff_ratio)
         {
             return Err(SnapshotError::InvalidInput(
                 "Allowed difference ratio must be between 0 and 1".into(),
@@ -295,7 +316,7 @@ impl SnapshotHarness {
         let pending_path = artifacts.join("pending.json");
         let (reason, comparison, diff) = match RgbaImage::read_png(&baseline) {
             Ok(expected) => {
-                let (result, diff) = compare(image, &expected, config)?;
+                let (result, diff) = compare(image, &expected, options)?;
                 if result.passed {
                     match fs::remove_file(&pending_path) {
                         Ok(()) => {}

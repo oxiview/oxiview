@@ -1,5 +1,4 @@
 //! M5 window-free workloads. Construction and theme parsing precede each timed run.
-#![allow(clippy::expect_used)] // A rejected workload invalidates the measurement.
 
 use oxiview_base::Size;
 use oxiview_core::{Action, FocusPolicy, KeyBinding, KeyChord, Keymap, UiTree, node};
@@ -23,6 +22,10 @@ fn key(code: KeyCode, pressed: bool) -> WindowEvent {
         timestamp: Duration::ZERO,
     }
 }
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn press(tree: &mut UiTree, events: &[WindowEvent; 2]) {
     for event in events {
         tree.dispatch(event, VIEWPORT, |_, _, _| {})
@@ -30,6 +33,10 @@ fn press(tree: &mut UiTree, events: &[WindowEvent; 2]) {
     }
 }
 #[divan::bench(sample_count = 80, sample_size = 16)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn tab_256(bencher: divan::Bencher) {
     let mut tree = UiTree::new().expect("tree");
     let root = tree.root();
@@ -47,6 +54,10 @@ fn tab_256(bencher: divan::Bencher) {
     assert!(tree.focused_node().is_some());
 }
 #[divan::bench(sample_count = 80, sample_size = 32)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn action_eight_contexts(bencher: divan::Bencher) {
     let mut tree = UiTree::new().expect("tree");
     let root = tree.root();
@@ -66,11 +77,12 @@ fn action_eight_contexts(bencher: divan::Bencher) {
     let mut target = tree
         .mount(
             parent,
-            node()
-                .keymap(map(KeyCode::F6))
-                .on_action(Action::new("bench.select", "Select"), move |_, _, _| {
-                    hit.set(hit.get() + 1)
-                }),
+            node().keymap(map(KeyCode::F6)).on_action(
+                Action::new("bench.select", "Select"),
+                move |_, _, _| {
+                    hit.set(hit.get() + 1);
+                },
+            ),
         )
         .expect("outer context");
     for _ in 1..8 {
@@ -92,6 +104,10 @@ fn action_eight_contexts(bencher: divan::Bencher) {
     assert!(count.get() > 0);
 }
 #[divan::bench(sample_count = 80, sample_size = 16)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn color_token_16_of_256(bencher: divan::Bencher) {
     let theme = Theme::from_toml(
         r##"

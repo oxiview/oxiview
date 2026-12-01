@@ -1,4 +1,5 @@
-//! Native title-bar geometry and the effect view behind the Metal canvas.
+//! Main-thread title-bar geometry and the effect view behind the Metal canvas.
+//! The content view remains the hit-test and drawing surface.
 
 use super::{ContentView, Native};
 use objc2::MainThreadOnly;

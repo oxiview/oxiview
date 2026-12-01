@@ -1,3 +1,5 @@
+//! Named action dispatch and handler registration on the owning window thread.
+
 use super::{NodeId, NodeSemantics, UiCommands, UiError, UiTree, View};
 use oxiview_reactive::ReactiveError;
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -308,8 +310,14 @@ impl UiTree {
         let mut commands = UiCommands::new(self);
         {
             let _active = self.commands.mailbox.activate(&commands)?;
-            let _span =
-                tracing::trace_span!("ui_action_handler", ?target, action, ?source).entered();
+            let _span = tracing::trace_span!(
+                "ui.action_handler",
+                target_slot = target.slot,
+                target_generation = target.generation,
+                action,
+                source = source as u8
+            )
+            .entered();
             match owner.run(|| {
                 callback(&event, self, &mut commands);
                 Ok(())

@@ -1,3 +1,5 @@
+//! Retained button behavior and reactive state bindings.
+
 use super::theme::ensure_theme;
 use super::{
     Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,

@@ -1,9 +1,11 @@
-use super::{EditorNode, NodeId, Rect, Selection, UiError, UiTree, ui_edit_error};
+//! Editor keyboard shortcuts and caret movement on the owning window thread.
+
+use super::{EditorNode, NodeId, Rect, UiError, UiTree, ui_edit_error};
 use crate::{Action, KeyBinding, KeyChord, Keymap};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform, TextEditingCommand as Command,
 };
-use oxiview_text::{Caret, EditCommand, EditMode};
+use oxiview_text::{Caret, EditCommand, EditMode, Selection};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -64,74 +66,113 @@ pub(super) fn install(tree: &mut UiTree, id: NodeId, mode: EditMode) -> Result<(
         )
     };
 
-    let mut movement = |name: &str,
-                        description: &'static str,
-                        extend_name: &str,
-                        command: fn(bool) -> Command,
-                        keys: &[(KeyCode, KeyModifiers)]| {
-        register(
-            name,
-            description,
-            EditorAction::Command(command(false)),
-            keys.iter()
-                .map(|&(key, modifiers)| (LogicalKey::Named(key), modifiers))
-                .collect(),
-            true,
-        )?;
-        register(
-            extend_name,
-            description,
-            EditorAction::Command(command(true)),
-            keys.iter()
-                .map(|&(key, modifiers)| (LogicalKey::Named(key), shifted(modifiers)))
-                .collect(),
-            true,
-        )
-    };
+    register_directions(&mut register, normal, word)?;
+    register_edges(&mut register, platform, normal, primary)?;
+    register_deletion(&mut register, platform, mode, normal, word, primary)?;
+    register_history(&mut register, platform, primary)?;
+    let keymap = Keymap::new(bindings).map_err(|error| UiError::View(error.to_string()))?;
+    tree.set_keymap(id, keymap)
+}
 
-    movement(
+type Register<'a> = dyn FnMut(
+        &str,
+        &'static str,
+        EditorAction,
+        Vec<(LogicalKey, KeyModifiers)>,
+        bool,
+    ) -> Result<(), UiError>
+    + 'a;
+
+fn register_movement(
+    register: &mut Register<'_>,
+    name: &str,
+    description: &'static str,
+    extend_name: &str,
+    command: fn(bool) -> Command,
+    keys: &[(KeyCode, KeyModifiers)],
+) -> Result<(), UiError> {
+    register(
+        name,
+        description,
+        EditorAction::Command(command(false)),
+        keys.iter()
+            .map(|&(key, modifiers)| (LogicalKey::Named(key), modifiers))
+            .collect(),
+        true,
+    )?;
+    register(
+        extend_name,
+        description,
+        EditorAction::Command(command(true)),
+        keys.iter()
+            .map(|&(key, modifiers)| (LogicalKey::Named(key), shifted(modifiers)))
+            .collect(),
+        true,
+    )
+}
+
+fn register_directions(
+    register: &mut Register<'_>,
+    normal: KeyModifiers,
+    word: KeyModifiers,
+) -> Result<(), UiError> {
+    register_movement(
+        register,
         "left",
         "Move caret left",
         "select-left",
         |select| Command::MoveLeft { select },
         &[(KeyCode::ArrowLeft, normal)],
     )?;
-    movement(
+    register_movement(
+        register,
         "right",
         "Move caret right",
         "select-right",
         |select| Command::MoveRight { select },
         &[(KeyCode::ArrowRight, normal)],
     )?;
-    movement(
+    register_movement(
+        register,
         "up",
         "Move caret up",
         "select-up",
         |select| Command::MoveUp { select },
         &[(KeyCode::ArrowUp, normal)],
     )?;
-    movement(
+    register_movement(
+        register,
         "down",
         "Move caret down",
         "select-down",
         |select| Command::MoveDown { select },
         &[(KeyCode::ArrowDown, normal)],
     )?;
-    movement(
+    register_movement(
+        register,
         "word-left",
         "Move caret left by word",
         "select-word-left",
         |select| Command::MoveWordLeft { select },
         &[(KeyCode::ArrowLeft, word)],
     )?;
-    movement(
+    register_movement(
+        register,
         "word-right",
         "Move caret right by word",
         "select-word-right",
         |select| Command::MoveWordRight { select },
         &[(KeyCode::ArrowRight, word)],
     )?;
+    Ok(())
+}
 
+fn register_edges(
+    register: &mut Register<'_>,
+    platform: ShortcutPlatform,
+    normal: KeyModifiers,
+    primary: KeyModifiers,
+) -> Result<(), UiError> {
     let mut line_start = vec![(KeyCode::Home, normal)];
     let mut line_end = vec![(KeyCode::End, normal)];
     let mut document_start = vec![(KeyCode::Home, primary)];
@@ -142,35 +183,49 @@ pub(super) fn install(tree: &mut UiTree, id: NodeId, mode: EditMode) -> Result<(
         document_start.push((KeyCode::ArrowUp, primary));
         document_end.push((KeyCode::ArrowDown, primary));
     }
-    movement(
+    register_movement(
+        register,
         "line-start",
         "Move caret to line start",
         "select-to-line-start",
         |select| Command::MoveLineStart { select },
         &line_start,
     )?;
-    movement(
+    register_movement(
+        register,
         "line-end",
         "Move caret to line end",
         "select-to-line-end",
         |select| Command::MoveLineEnd { select },
         &line_end,
     )?;
-    movement(
+    register_movement(
+        register,
         "document-start",
         "Move caret to document start",
         "select-to-document-start",
         |select| Command::MoveDocumentStart { select },
         &document_start,
     )?;
-    movement(
+    register_movement(
+        register,
         "document-end",
         "Move caret to document end",
         "select-to-document-end",
         |select| Command::MoveDocumentEnd { select },
         &document_end,
     )?;
+    Ok(())
+}
 
+fn register_deletion(
+    register: &mut Register<'_>,
+    platform: ShortcutPlatform,
+    mode: EditMode,
+    normal: KeyModifiers,
+    word: KeyModifiers,
+    primary: KeyModifiers,
+) -> Result<(), UiError> {
     for (name, description, command, key, modifiers) in [
         (
             "delete-backward",
@@ -242,7 +297,14 @@ pub(super) fn install(tree: &mut UiTree, id: NodeId, mode: EditMode) -> Result<(
             true,
         )?;
     }
+    Ok(())
+}
 
+fn register_history(
+    register: &mut Register<'_>,
+    platform: ShortcutPlatform,
+    primary: KeyModifiers,
+) -> Result<(), UiError> {
     let character = |letter: &str| LogicalKey::Character(letter.into());
     register(
         "select-all",
@@ -262,9 +324,7 @@ pub(super) fn install(tree: &mut UiTree, id: NodeId, mode: EditMode) -> Result<(
     if platform != ShortcutPlatform::MacOs {
         redo.push((character("y"), primary));
     }
-    register("redo", "Redo text edit", EditorAction::Redo, redo, false)?;
-    let keymap = Keymap::new(bindings).map_err(|error| UiError::View(error.to_string()))?;
-    tree.set_keymap(id, keymap)
+    register("redo", "Redo text edit", EditorAction::Redo, redo, false)
 }
 
 fn shifted(modifiers: KeyModifiers) -> KeyModifiers {

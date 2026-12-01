@@ -1,3 +1,6 @@
+//! Exercises AppKit input through the main-thread event loop and observes it from
+//! a window thread. The diagnostic uses the backend monotonic clock throughout.
+
 use super::{MacOsPlatform, Native, boundary, failure, find, native_time, seconds};
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -85,7 +88,7 @@ fn schedule_playback(
             let Ok(mut playback) = playback.try_lock() else {
                 return;
             };
-            if let Some(window) = find(window_id).filter(|window| !window.closed.get())
+            if let Some(window) = find(window_id).filter(|window| !window.is_closed())
                 && let Err(error) = playback.advance(&window, mtm, &send)
             {
                 *playback = Playback::Finished;
@@ -337,7 +340,6 @@ fn next_event(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use oxiview_base::Color;

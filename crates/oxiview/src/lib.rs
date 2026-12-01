@@ -7,14 +7,14 @@
 //! platform or GPU rendering adapters.
 
 pub use oxiview_app::{
-    AppConfig, AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
+    AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
     WindowOpen, WindowOpenError, run_app, run_app_with_options, run_hosted,
     run_hosted_with_options, run_multi_window, run_multi_window_with_options, run_view,
     run_view as run, run_view_with_options, run_view_with_options as run_with_options, ui_error,
 };
 pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 pub use oxiview_core::{
-    AnchorPlacement, DismissReason, NodeId, OverlayConfig, OverlayLayer, OverlayPlacement,
+    AnchorPlacement, DismissReason, NodeId, OverlayLayer, OverlayOptions, OverlayPlacement,
     ScrollAxes, UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for,
     node, rich_text, show, text,
 };
@@ -86,7 +86,7 @@ pub mod text {
 /// Layout constraints, custom intrinsic measurement, overlay placement, and virtual extent indices.
 pub mod layout {
     pub use oxiview_core::{
-        AnchorPlacement, AnchoredPlacement, NodeMeasure, OverlayConfig, OverlayLayer,
+        AnchorPlacement, AnchoredPlacement, NodeMeasure, OverlayLayer, OverlayOptions,
         OverlayPlacement, PointPlacement, ScrollAxes, ScrollState, ViewportAlign,
         ViewportPlacement,
     };

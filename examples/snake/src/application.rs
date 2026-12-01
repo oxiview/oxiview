@@ -6,8 +6,8 @@ use crate::{
     debug::{DebugOverlay, SceneInfo},
     game::{Board, Collision, Difficulty, Direction, Game, Phase, SeededRng, Snapshot, TickClock},
     presentation::{
-        BOARD, RunSummary, ScreenProps, Slots, Ui, blank, button_style, color, column,
-        phase_caption, pressed_background, px, row, surface,
+        BOARD, ButtonAppearance, RunSummary, ScreenProps, Slots, Ui, blank, button_style, color,
+        column, phase_caption, pressed_background, px, row, surface,
     },
 };
 use oxiview_base::{Rect, Size};
@@ -143,7 +143,7 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<boo
         <Node
             bind_style={move || {
                 let palette = ui.linear_palette()?;
-                let mut style = button_style(action, phase.get()?, difficulty.get()?, primary, compact, hovered.get()?, palette);
+                let mut style = button_style(action, phase.get()?, difficulty.get()?, ButtonAppearance { primary, compact }, hovered.get()?, palette);
                 if style.hit_test && pressed.get()? {
                     if overlay {
                         return Ok(chrome::pressed_overlay_button(style, palette));
@@ -329,6 +329,33 @@ fn history_row(ui: Ui, run: Signal<RunSummary>) -> View {
     view! { <Node style={blank(LayoutStyle { height: px(23.0), flex_shrink: 0.0, column_gap: px(8.0), ..row() })}> {title} {score} </Node> }
 }
 
+fn recent_runs(ui: &Ui) -> (View, View, View) {
+    let history_title = label(ui, "RECENT RUNS", TypeRole::LabelSm, "muted");
+    let empty_ui = ui.clone();
+    let empty_history = show(ui.history_empty, move || {
+        Ok(label(
+            &empty_ui,
+            "Your completed runs\nwill appear here.",
+            TypeRole::BodySm,
+            "muted",
+        ))
+    })
+    .style(blank(column()));
+    let history_ui = ui.clone();
+    let history_slot = Rc::clone(&ui.slots.history);
+    let history = keyed_for(
+        ui.history,
+        |run| run.id,
+        move |run| Ok(history_row(history_ui.clone(), run)),
+    )
+    .style(blank(LayoutStyle {
+        row_gap: px(5.0),
+        ..column()
+    }))
+    .on_mount(move |id| history_slot.set(Some(id)));
+    (history_title, empty_history, history)
+}
+
 fn sidebar(ui: Ui) -> View {
     let score = ScoreProps {
         ui: ui.clone(),
@@ -389,29 +416,7 @@ fn sidebar(ui: Ui) -> View {
     let down = make_direction(Direction::Down, "↓");
     let right = make_direction(Direction::Right, "→");
     let instructions = chrome::centered_label(&ui, "ARROWS OR WASD", TypeRole::CodeSm, "muted");
-    let history_title = label(&ui, "RECENT RUNS", TypeRole::LabelSm, "muted");
-    let empty_ui = ui.clone();
-    let empty_history = show(ui.history_empty, move || {
-        Ok(label(
-            &empty_ui,
-            "Your completed runs\nwill appear here.",
-            TypeRole::BodySm,
-            "muted",
-        ))
-    })
-    .style(blank(column()));
-    let history_ui = ui.clone();
-    let history_slot = Rc::clone(&ui.slots.history);
-    let history = keyed_for(
-        ui.history,
-        |run| run.id,
-        move |run| Ok(history_row(history_ui.clone(), run)),
-    )
-    .style(blank(LayoutStyle {
-        row_gap: px(5.0),
-        ..column()
-    }))
-    .on_mount(move |id| history_slot.set(Some(id)));
+    let (history_title, empty_history, history) = recent_runs(&ui);
     view! {
         <Node style={blank(LayoutStyle { width: px(256.0), flex_shrink: 0.0, row_gap: px(12.0), ..column() })}>
             <Node style={blank(LayoutStyle { height: px(100.0), flex_shrink: 0.0, column_gap: px(10.0), ..row() })}>
@@ -767,6 +772,36 @@ impl SnakeApp {
             return Ok(());
         }
         let event_started = self.debug.as_ref().map(|_| Instant::now());
+        self.prepare_event(event)?;
+        let dispatch = if captured {
+            self.tree
+                .dispatch_consumed_key(event, self.viewport, |_, _, _| {})?
+        } else {
+            self.tree.dispatch(event, self.viewport, |_, _, _| {})?
+        };
+        self.observe_reports(dispatch.reports);
+        if matches!(event, WindowEvent::Destroyed) {
+            self.model.pause();
+            self.clock.cancel();
+            scheduler.cancel_timed_request();
+            scheduler.set_ui_frame_demand(self.tree.frame_demand());
+            self.closed = true;
+            if let Some(debug) = &mut self.debug {
+                debug.close();
+            }
+            return Ok(());
+        }
+        if let Ok(error) = self.errors.try_recv() {
+            return Err(app_error(error));
+        }
+        self.apply_input(event, captured)?;
+        self.publish()?;
+        let changed = self.sync_ui()?;
+        let app_changed = dispatch.changed || changed;
+        self.schedule_event_frame(scheduler, event, app_changed, event_started);
+        Ok(())
+    }
+    fn prepare_event(&mut self, event: &WindowEvent) -> Result<(), oxiview_window::Error> {
         if let Some(debug) = &mut self.debug {
             match event {
                 WindowEvent::ActivationChanged { active: false, .. }
@@ -775,7 +810,7 @@ impl SnakeApp {
                 WindowEvent::Resized { physical_size, .. }
                     if physical_size.width == 0 || physical_size.height == 0 =>
                 {
-                    debug.suspend()
+                    debug.suspend();
                 }
                 WindowEvent::ActivationChanged { active: true, .. }
                 | WindowEvent::VisibilityChanged { visible: true, .. }
@@ -829,27 +864,14 @@ impl SnakeApp {
         ) {
             self.pause_for_interruption("Paused while the window is away.")?;
         }
-        let dispatch = if captured {
-            self.tree
-                .dispatch_consumed_key(event, self.viewport, |_, _, _| {})?
-        } else {
-            self.tree.dispatch(event, self.viewport, |_, _, _| {})?
-        };
-        self.observe_reports(dispatch.reports);
-        if matches!(event, WindowEvent::Destroyed) {
-            self.model.pause();
-            self.clock.cancel();
-            scheduler.cancel_timed_request();
-            scheduler.set_ui_frame_demand(self.tree.frame_demand());
-            self.closed = true;
-            if let Some(debug) = &mut self.debug {
-                debug.close();
-            }
-            return Ok(());
-        }
-        if let Ok(error) = self.errors.try_recv() {
-            return Err(app_error(error));
-        }
+        Ok(())
+    }
+
+    fn apply_input(
+        &mut self,
+        event: &WindowEvent,
+        captured: bool,
+    ) -> Result<(), oxiview_window::Error> {
         if self.physical_shortcuts
             && !captured
             && let WindowEvent::Key {
@@ -893,9 +915,16 @@ impl SnakeApp {
                     .map_err(app_error)?;
             }
         }
-        self.publish()?;
-        let changed = self.sync_ui()?;
-        let app_changed = dispatch.changed || changed;
+        Ok(())
+    }
+
+    fn schedule_event_frame(
+        &mut self,
+        scheduler: &mut Scheduler,
+        event: &WindowEvent,
+        app_changed: bool,
+        event_started: Option<Instant>,
+    ) {
         let system_frame = matches!(
             event,
             WindowEvent::Resized { .. }
@@ -936,8 +965,8 @@ impl SnakeApp {
         if let Some(deadline) = next {
             scheduler.request_at(deadline);
         }
-        Ok(())
     }
+
     fn apply_action(&mut self, action: Action) -> Result<(), oxiview_window::Error> {
         match action {
             Action::Primary => match self.model.phase() {
@@ -1037,6 +1066,10 @@ impl SnakeApp {
         })
         .map_err(app_error)
     }
+    #[expect(
+        clippy::print_stderr,
+        reason = "this command reports its results and errors to the terminal"
+    )]
     fn observe_reports(&self, reports: Vec<UiBatchReport>) {
         for report in reports {
             self.ui.counters.canceled_bindings.fetch_add(

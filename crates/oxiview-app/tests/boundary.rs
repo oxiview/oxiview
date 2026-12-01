@@ -1,5 +1,5 @@
 //! Failure boundaries and resize ordering using the real headless endpoint.
-#![allow(clippy::unwrap_used, clippy::panic)] // Deliberate failure injection in tests.
+
 use oxiview_base::Size;
 use oxiview_platform::*;
 use oxiview_platform_headless::{HeadlessPlatform, ResizeOutcome};
@@ -19,6 +19,10 @@ struct App {
     token: mpsc::Sender<ResizeToken>,
 }
 impl Application for App {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "failure injection requires the fixture channel and scene to be valid"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -30,6 +34,10 @@ impl Application for App {
         }
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "failure injection requires the fixture channel and scene to be valid"
+    )]
     fn paint(
         &mut self,
         _: FrameTiming,
@@ -52,6 +60,10 @@ impl Presenter for GatedPresenter {
     fn configure(&mut self, _: PhysicalSize, _: f64, _: bool) -> Result<(), oxiview_window::Error> {
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "failure injection requires the fixture channel and scene to be valid"
+    )]
     fn present(&mut self, _: &PaintedScene) -> Result<PresentationOutcome, oxiview_window::Error> {
         self.entered.send(()).unwrap();
         self.release.recv().unwrap();
@@ -67,6 +79,10 @@ impl Drop for GatedPresenter {
         self.dropped.store(true, Ordering::SeqCst);
     }
 }
+#[expect(
+    clippy::unwrap_used,
+    reason = "failure injection requires the fixture channel and scene to be valid"
+)]
 fn exercise(panic: bool, fail: bool) {
     let (platform, driver) = HeadlessPlatform::new(Duration::from_millis(10)).unwrap();
     let (token_tx, token_rx) = mpsc::channel();

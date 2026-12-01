@@ -1,6 +1,12 @@
+//! Builds cached editable text geometry in logical content coordinates. Shaping runs on the
+//! owning text-system thread.
+
+mod selection;
+mod shaping;
+
 use crate::{
     Affinity, Caret, Error, GlyphDraw, Selection, TextLayout, TextShaping, TextStyle, TextSystem,
-    edit::{grapheme_boundaries, paragraph_ranges, word_ranges},
+    edit::{paragraph_ranges, word_ranges},
 };
 use oxiview_base::{Affine, Color, Point, Rect, Size};
 use std::{
@@ -84,9 +90,11 @@ struct LineAddress {
     paragraph: usize,
     line: usize,
 }
-
 impl TextSystem {
     /// Shapes editable paragraphs using the same internal text layout used for drawing.
+    ///
+    /// # Errors
+    /// Returns an error for invalid width or style, invalid shaped geometry, or missing fonts.
     pub fn layout_editable(
         &mut self,
         source: &str,
@@ -97,6 +105,9 @@ impl TextSystem {
     }
 
     /// Reuses unchanged paragraph shapes and rewraps them when only the width changes.
+    ///
+    /// # Errors
+    /// Returns an error for invalid width or style, invalid shaped geometry, or missing fonts.
     pub fn update_editable_layout(
         &mut self,
         previous: &EditLayout,
@@ -114,6 +125,9 @@ impl TextSystem {
     }
 
     /// Shapes editable text with explicit typography, optionally reusing a previous layout.
+    ///
+    /// # Errors
+    /// Returns an error for invalid shaping inputs, invalid shaped geometry, or missing fonts.
     pub fn layout_editable_with_shaping(
         &mut self,
         previous: Option<&EditLayout>,
@@ -227,6 +241,10 @@ impl TextSystem {
     }
 
     /// Draws only the lines intersecting the supplied vertical interval in layout space.
+    ///
+    /// # Errors
+    /// Returns an error for invalid local coordinates or transform, an unsupported font or
+    /// glyph, or a raster conversion failure.
     pub fn editable_glyph_draws(
         &mut self,
         layout: &EditLayout,
@@ -240,6 +258,10 @@ impl TextSystem {
     /// Draws visible editable glyphs with an optional foreground override.
     ///
     /// The override reuses the shaped layout and preserves color-glyph RGB.
+    ///
+    /// # Errors
+    /// Returns an error for invalid local coordinates or transform, an unsupported font or
+    /// glyph, or a raster conversion failure.
     pub fn editable_glyph_draws_with_color(
         &mut self,
         layout: &EditLayout,
@@ -303,142 +325,6 @@ impl EditLayout {
             x + CARET_WIDTH,
             paragraph.top + line.bottom,
         ))
-    }
-
-    /// Disjoint visual rectangles covering a UTF-8 range.
-    pub fn selection_rects(&self, range: Range<usize>) -> Vec<Rect> {
-        self.selection_rects_inner(range, None)
-    }
-
-    /// Selection rectangles on the lines intersecting a vertical viewport.
-    pub fn visible_selection_rects(&self, range: Range<usize>, visible_y: Range<f64>) -> Vec<Rect> {
-        self.selection_rects_inner(range, Some(&visible_y))
-    }
-
-    fn selection_rects_inner(
-        &self,
-        range: Range<usize>,
-        visible_y: Option<&Range<f64>>,
-    ) -> Vec<Rect> {
-        if range.is_empty() || self.0.source.get(range.clone()).is_none() {
-            return Vec::new();
-        }
-        let first = self.paragraph_at_offset(range.start);
-        let last = self.paragraph_at_offset(range.end - 1);
-        let paragraphs = &self.0.paragraphs[first..=last];
-        let paragraphs = if let Some(visible_y) = visible_y {
-            let start = paragraphs.partition_point(|p| p.top + p.shape.height <= visible_y.start);
-            let end = paragraphs
-                .partition_point(|p| p.top < visible_y.end)
-                .max(start);
-            &paragraphs[start..end]
-        } else {
-            paragraphs
-        };
-        let mut result = Vec::new();
-        for paragraph in paragraphs {
-            let lines =
-                visible_y.map_or(0..paragraph.shape.lines.len(), |y| paragraph.lines_for_y(y));
-            let local = range.start.saturating_sub(paragraph.start)..range.end - paragraph.start;
-            for index in lines {
-                let line = &paragraph.shape.lines[index];
-                if !overlaps(&line.range, &local) && local.start < line.range.end {
-                    continue;
-                }
-                let mut segment = None;
-                for fragment in &line.fragments {
-                    if overlaps(&fragment.range, &local) {
-                        let rect = fragment
-                            .paint_rect(paragraph.top + line.top, paragraph.top + line.bottom);
-                        if let Some(current) = segment
-                            && let Some(joined) = join_rects(current, rect)
-                        {
-                            segment = Some(joined);
-                        } else if let Some(previous) = segment.replace(rect) {
-                            result.push(previous);
-                        }
-                    }
-                }
-                if let Some(rect) = segment {
-                    result.push(rect);
-                }
-                if index + 1 == paragraph.shape.lines.len()
-                    && range.end > paragraph.content_range().end
-                    && let Some(rect) = paragraph.break_rect(self.0.style.font_size * 0.4)
-                {
-                    result.push(rect);
-                }
-            }
-        }
-        result
-    }
-
-    /// First connected rectangle and the portion of the range it covers.
-    /// A collapsed range returns a caret rectangle.
-    pub fn first_rect(&self, range: Range<usize>) -> Option<(Range<usize>, Rect)> {
-        self.0.source.get(range.clone())?;
-        if range.is_empty() {
-            return self
-                .caret_rect(Caret::new(range.start))
-                .map(|rect| (range, rect));
-        }
-        let paragraph = &self.0.paragraphs[self.paragraph_at_offset(range.start)];
-        let content_end = paragraph.content_range().end;
-        if range.start >= content_end {
-            let rect = paragraph.break_rect(self.0.style.font_size * 0.4)?;
-            return Some((range.start..range.end.min(paragraph.break_end), rect));
-        }
-        let local_start = range.start - paragraph.start;
-        let local_end = range.end.min(content_end) - paragraph.start;
-        let line = &paragraph.shape.lines[paragraph.shape.line_at_offset(Caret::new(local_start))];
-        let top = paragraph.top + line.top;
-        let bottom = paragraph.top + line.bottom;
-        let mut fragments = line
-            .logical
-            .iter()
-            .map(|&index| &line.fragments[index])
-            .skip_while(|fragment| fragment.range.end <= local_start);
-        let first = fragments.next()?;
-        let mut rect = first.paint_rect(top, bottom);
-        let mut actual_end = first.range.end.min(local_end);
-        for fragment in fragments.take_while(|fragment| fragment.range.start < local_end) {
-            if fragment.range.start != actual_end {
-                break;
-            }
-            let next = fragment.paint_rect(top, bottom);
-            let Some(joined) = join_rects(rect, next) else {
-                break;
-            };
-            actual_end = fragment.range.end.min(local_end);
-            rect = joined;
-        }
-        Some((range.start..paragraph.start + actual_end, rect))
-    }
-
-    /// Individual text rectangles in logical order for synchronous native queries.
-    pub fn visible_range_rects(&self, visible_y: Range<f64>) -> Vec<(Range<usize>, Rect)> {
-        let mut result = Vec::new();
-        for paragraph in self.paragraphs_for_y(&visible_y) {
-            for index in paragraph.lines_for_y(&visible_y) {
-                let line = &paragraph.shape.lines[index];
-                let top = paragraph.top + line.top;
-                let bottom = paragraph.top + line.bottom;
-                for &index in &line.logical {
-                    let fragment = &line.fragments[index];
-                    let range = paragraph.start + fragment.range.start
-                        ..paragraph.start + fragment.range.end;
-                    result.push((range, fragment.paint_rect(top, bottom)));
-                }
-            }
-            let end = paragraph.content_range().end;
-            if let Some(rect) = paragraph.break_rect(self.0.style.font_size * 0.4)
-                && rect.edges()[1] < visible_y.end
-                && visible_y.start < rect.edges()[3]
-            {
-                result.push((end..paragraph.break_end, rect));
-            }
-        }
-        result
     }
 
     /// Moves one visual caret to the left or right, crossing wraps when needed.
@@ -658,250 +544,5 @@ impl Paragraph {
     }
 }
 
-impl ParagraphShape {
-    fn new(text: TextLayout, source: &str, style: &TextStyle) -> Self {
-        let graphemes: Vec<_> = grapheme_boundaries(source).collect();
-        let rtl = text.layout.is_rtl();
-        let mut lines = Vec::new();
-        for line in text.layout.lines() {
-            let metrics = line.metrics();
-            if metrics.block_min_coord == metrics.block_max_coord {
-                continue;
-            }
-            let left = f64::from(metrics.offset + metrics.inline_min_coord);
-            let mut right = left;
-            let mut fragments = Vec::new();
-            for run in line.runs() {
-                for cluster in run.visual_clusters() {
-                    let range = cluster.text_range();
-                    let advance = f64::from(cluster.advance()).max(0.0);
-                    let rtl = cluster.is_rtl();
-                    split_fragment(&mut fragments, &graphemes, range, right, advance, rtl);
-                    right += advance;
-                }
-            }
-            let mut logical: Vec<_> = (0..fragments.len()).collect();
-            // Runs are in visual order. This index preserves the logical side at a bidi split.
-            logical.sort_unstable_by_key(|&index| fragments[index].range.start);
-            lines.push(VisualLine {
-                range: line.text_range(),
-                top: f64::from(metrics.block_min_coord),
-                bottom: f64::from(metrics.block_max_coord),
-                left,
-                right,
-                fragments,
-                logical,
-            });
-        }
-        let height = lines
-            .last()
-            .map_or(style.font_size * style.line_height, |line| line.bottom);
-        if lines.is_empty() {
-            lines.push(VisualLine {
-                range: 0..source.len(),
-                top: 0.0,
-                bottom: height,
-                left: 0.0,
-                right: 0.0,
-                fragments: Vec::new(),
-                logical: Vec::new(),
-            });
-        }
-        let left = lines.iter().map(|line| line.left).fold(0.0_f64, f64::min);
-        let right = lines.iter().map(|line| line.right).fold(0.0_f64, f64::max);
-        Self {
-            text,
-            lines,
-            graphemes,
-            word_boundaries: OnceLock::new(),
-            rtl,
-            height,
-            left,
-            right,
-        }
-    }
-
-    fn snap(&self, caret: Caret) -> Caret {
-        let offset = match self.graphemes.binary_search(&caret.offset) {
-            Ok(_) => caret.offset,
-            Err(index) => {
-                let index = if caret.affinity == Affinity::Downstream {
-                    index.saturating_sub(1)
-                } else {
-                    index
-                };
-                self.graphemes
-                    .get(index)
-                    .copied()
-                    .unwrap_or(self.text.layout.text_len())
-            }
-        };
-        Caret::with_affinity(offset, caret.affinity)
-    }
-
-    fn line_at_offset(&self, caret: Caret) -> usize {
-        let index = self
-            .lines
-            .partition_point(|line| line.range.start <= caret.offset)
-            .saturating_sub(1);
-        if caret.affinity == Affinity::Upstream
-            && index > 0
-            && self.lines[index - 1].range.end == caret.offset
-        {
-            index - 1
-        } else {
-            index
-        }
-    }
-
-    fn caret_at_x(&self, line_index: usize, x: f64) -> Caret {
-        let line = &self.lines[line_index];
-        let index = line
-            .fragments
-            .partition_point(|fragment| fragment.right < x);
-        let caret = line.fragments.get(index).map_or_else(
-            || line.edge(true),
-            |fragment| fragment.edge(x > (fragment.left + fragment.right) * 0.5),
-        );
-        self.snap(caret)
-    }
-}
-
-impl VisualLine {
-    fn edge(&self, right: bool) -> Caret {
-        let fragment = if right {
-            self.fragments.last()
-        } else {
-            self.fragments.first()
-        };
-        fragment.map_or(Caret::new(self.range.start), |fragment| {
-            fragment.edge(right)
-        })
-    }
-
-    fn x(&self, caret: Caret) -> f64 {
-        let index = self
-            .logical
-            .partition_point(|&i| self.fragments[i].range.start < caret.offset);
-        let previous = index
-            .checked_sub(1)
-            .map(|i| &self.fragments[self.logical[i]]);
-        let next = self.logical.get(index).map(|&i| &self.fragments[i]);
-        match (caret.affinity, previous, next) {
-            (Affinity::Upstream, Some(fragment), _) | (_, Some(fragment), None) => {
-                if fragment.rtl {
-                    fragment.left
-                } else {
-                    fragment.right
-                }
-            }
-            (_, _, Some(fragment)) => {
-                if fragment.rtl {
-                    fragment.right
-                } else {
-                    fragment.left
-                }
-            }
-            _ => self.left,
-        }
-    }
-}
-
-fn split_fragment(
-    fragments: &mut Vec<Fragment>,
-    boundaries: &[usize],
-    range: Range<usize>,
-    left: f64,
-    advance: f64,
-    rtl: bool,
-) {
-    let first = boundaries.partition_point(|&offset| offset <= range.start);
-    let last = boundaries.partition_point(|&offset| offset < range.end);
-    let interior = &boundaries[first..last.max(first)];
-    let count = interior.len() + 1;
-    if count == 1 {
-        fragments.push(Fragment {
-            range,
-            left,
-            right: left + advance,
-            rtl,
-        });
-        return;
-    }
-    // Parley normally supplies one cluster per grapheme. Subdivide a shaped
-    // cluster if Unicode segmentation supplies additional insertion positions.
-    let cuts = std::iter::once(range.start)
-        .chain(interior.iter().copied())
-        .chain(std::iter::once(range.end));
-    let mut ranges = cuts
-        .clone()
-        .zip(cuts.skip(1))
-        .map(|(start, end)| start..end)
-        .collect::<Vec<_>>();
-    if rtl {
-        ranges.reverse();
-    }
-    let width = advance / count as f64;
-    let mut x = left;
-    for range in ranges {
-        fragments.push(Fragment {
-            range,
-            left: x,
-            right: x + width,
-            rtl,
-        });
-        x += width;
-    }
-}
-
-fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
-    left.start < right.end && right.start < left.end
-}
-
-fn join_rects(a: Rect, b: Rect) -> Option<Rect> {
-    let [ax0, ay0, ax1, ay1] = a.edges();
-    let [bx0, by0, bx1, by1] = b.edges();
-    (ay0 == by0 && ay1 == by1 && ax1 + 0.001 >= bx0 && bx1 + 0.001 >= ax0)
-        .then(|| Rect::new(ax0.min(bx0), ay0, ax1.max(bx1), ay1))
-}
-
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use super::*;
-
-    #[test]
-    fn editing_a_paragraph_reuses_unchanged_shaping_on_both_sides() {
-        let mut system = TextSystem::without_system_fonts();
-        system
-            .register_font(include_bytes!("../tests/fonts/NotoSans.ttf").to_vec())
-            .unwrap();
-        let style = TextStyle {
-            family: Some("Noto Sans".into()),
-            ..TextStyle::default()
-        };
-        let old = system
-            .layout_editable("first\nsecond\nthird", &style, Some(90.0))
-            .unwrap();
-        let new = system
-            .update_editable_layout(
-                &old,
-                "first\nnew and longer second\nthird",
-                &style,
-                Some(90.0),
-            )
-            .unwrap();
-        for index in [0, 2] {
-            assert!(Arc::ptr_eq(
-                &old.0.paragraphs[index].shape,
-                &new.0.paragraphs[index].shape
-            ));
-        }
-        assert!(!Arc::ptr_eq(
-            &old.0.paragraphs[1].shape,
-            &new.0.paragraphs[1].shape
-        ));
-        assert!(new.0.paragraphs[2].top > old.0.paragraphs[2].top);
-    }
-}
+mod tests;

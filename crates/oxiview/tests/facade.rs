@@ -5,7 +5,7 @@ mod sample {
 }
 
 use oxiview::desktop::{PhysicalSize, PointerButton, WindowEvent, WindowId};
-use oxiview::headless::{HeadlessControl, HeadlessOutput, HeadlessPlatform};
+use oxiview::headless::{HeadlessControl, HeadlessOutput, HeadlessPlatform, RgbaImage};
 use oxiview::input::PointerEventKind;
 use oxiview::style::linear::LinearPalette;
 use oxiview::style::{Length, Position, Style};
@@ -13,7 +13,8 @@ use oxiview::text::{TextStyle, TextSystem};
 use oxiview::widgets::controls::{Button, TextField};
 use oxiview::window::{Brush, EncodedNode, FrameTiming, Primitive};
 use oxiview::{
-    AppConfig, AppError, AppWindow, Color, HostTurn, Point, Rect, Size, UiTree, View, WindowHost,
+    AppError, AppWindow, Color, HostTurn, Point, Rect, Size, UiTree, View, WindowAttributes,
+    WindowHost,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -29,12 +30,19 @@ const RED: [u8; 4] = [220, 32, 32, 255];
 const GREEN: [u8; 4] = [32, 180, 64, 255];
 const CARD: [u8; 4] = [18, 52, 86, 255];
 
-#[derive(oxiview::Props)]
-struct BadgeProps {
-    mark: u32,
-    #[prop(default = 7)]
-    extra: u32,
+mod props {
+    /// Props used to exercise the facade derive.
+    #[derive(oxiview::Props)]
+    pub struct BadgeProps {
+        /// Mark assigned by the caller.
+        pub mark: u32,
+        /// Value with a derive-supplied default.
+        #[prop(default = 7)]
+        pub extra: u32,
+    }
 }
+
+pub use props::BadgeProps;
 
 fn inline_badge(mark: u32) -> View {
     oxiview::view! {
@@ -154,8 +162,8 @@ fn contains_fill(painted: &oxiview::window::PaintedScene, color: Color) -> Resul
     }))
 }
 
-fn window_config() -> AppConfig {
-    AppConfig {
+fn window_config() -> WindowAttributes {
+    WindowAttributes {
         title: "facade".into(),
         logical_size: Size::new(VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
         resize_timeout: Duration::from_secs(1),
@@ -323,45 +331,52 @@ impl Drop for Running {
     }
 }
 
-fn snapshot(output: &HeadlessOutput) -> Result<Option<oxiview::headless::RgbaImage>, String> {
-    Ok(output.snapshot().map_err(text_of)?.image)
-}
-
 fn wait_size(output: &HeadlessOutput, width: u32, height: u32) -> Result<(), String> {
-    let deadline = Instant::now() + WAIT;
-    let mut last = None;
-    while Instant::now() < deadline {
-        if let Some(image) = snapshot(output)?
-            && image.width() == width
-            && image.height() == height
-        {
-            return Ok(());
-        } else if let Some(image) = snapshot(output)? {
-            last = Some((image.width(), image.height()));
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    Err(format!(
-        "image {width}x{height} did not appear; last size {last:?}"
-    ))
+    wait_image(output, None, |image| {
+        Ok(image.width() == width && image.height() == height)
+    })
+    .map_err(|error| format!("image {width}x{height}: {error}"))
 }
 
 fn wait_pixel(output: &HeadlessOutput, x: u32, y: u32, expected: [u8; 4]) -> Result<(), String> {
+    wait_image(output, None, |image| Ok(pixel(image, x, y)? == expected))
+        .map_err(|error| format!("pixel {x},{y} expected {expected:?}: {error}"))
+}
+
+fn wait_image(
+    output: &HeadlessOutput,
+    driver: Option<&HeadlessControl>,
+    mut matches: impl FnMut(&RgbaImage) -> Result<bool, String>,
+) -> Result<(), String> {
     let deadline = Instant::now() + WAIT;
-    let mut last = None;
-    while Instant::now() < deadline {
-        if let Some(image) = snapshot(output)? {
-            let sample = pixel(&image, x, y)?;
-            if sample == expected {
-                return Ok(());
-            }
-            last = Some((image.width(), image.height(), sample));
+    let mut frame = output.snapshot().map_err(text_of)?;
+    loop {
+        if let Some(image) = &frame.image
+            && matches(image)?
+        {
+            return Ok(());
         }
-        thread::sleep(Duration::from_millis(2));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "no matching image after {} presentations",
+                frame.presents
+            ));
+        }
+        let timeout = if let Some(driver) = driver {
+            // Watcher delivery is asynchronous, so keep advancing the virtual display clock.
+            pump(driver)?;
+            remaining.min(INTERVAL)
+        } else {
+            remaining
+        };
+        if let Some(next) = output
+            .wait_frame_timeout(frame.presents, timeout)
+            .map_err(text_of)?
+        {
+            frame = next;
+        }
     }
-    Err(format!(
-        "pixel {x},{y} stayed {last:?}; expected {expected:?}"
-    ))
 }
 
 fn pump(driver: &HeadlessControl) -> Result<(), String> {
@@ -379,22 +394,10 @@ fn wait_color(
     y: u32,
     expected: [u8; 4],
 ) -> Result<(), String> {
-    let deadline = Instant::now() + WAIT;
-    let mut last = None;
-    while Instant::now() < deadline {
-        pump(driver)?;
-        if let Some(image) = snapshot(output)? {
-            let sample = pixel(&image, x, y)?;
-            if sample == expected {
-                return Ok(());
-            }
-            last = Some(sample);
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    Err(format!(
-        "color {expected:?} did not appear; last sample {last:?}"
-    ))
+    wait_image(output, Some(driver), |image| {
+        Ok(pixel(image, x, y)? == expected)
+    })
+    .map_err(|error| format!("color {expected:?}: {error}"))
 }
 
 fn take_note(rx: &Receiver<Note>, want: impl Fn(&Note) -> bool) -> Result<Note, String> {
@@ -520,6 +523,40 @@ fn headless_windows_render_scale_and_deliver_events() -> Result<(), String> {
     assert!(matches!(first_paint, Note::Paint { resized: false, .. }));
     wait_size(&session.hosted_output, 8, 6)?;
 
+    assert_host_pointer_and_resize(&session)?;
+
+    session
+        .driver
+        .resize(
+            session.view_id,
+            PhysicalSize {
+                width: 16,
+                height: 12,
+            },
+            2.0,
+        )
+        .map_err(text_of)?;
+    wait_size(&session.view_output, 16, 12)?;
+    wait_pixel(&session.view_output, 2, 2, RED)?;
+
+    session
+        .driver
+        .pointer_button(
+            session.view_id,
+            PointerButton::Primary,
+            true,
+            Point::new(1.0, 1.0),
+            None,
+        )
+        .map_err(text_of)?;
+    click_rx
+        .recv_timeout(WAIT)
+        .map_err(|_| "pointer down did not reach the view".to_string())?;
+    wait_color(&session.driver, &session.view_output, 14, 10, GREEN)?;
+    session.finish()
+}
+
+fn assert_host_pointer_and_resize(session: &Running) -> Result<(), String> {
     session
         .driver
         .pointer_moved(
@@ -568,44 +605,16 @@ fn headless_windows_render_scale_and_deliver_events() -> Result<(), String> {
     }
     wait_size(&session.hosted_output, 8, 6)?;
 
-    session
-        .driver
-        .resize(
-            session.view_id,
-            PhysicalSize {
-                width: 16,
-                height: 12,
-            },
-            2.0,
-        )
-        .map_err(text_of)?;
-    wait_size(&session.view_output, 16, 12)?;
-    wait_pixel(&session.view_output, 2, 2, RED)?;
-
-    session
-        .driver
-        .pointer_button(
-            session.view_id,
-            PointerButton::Primary,
-            true,
-            Point::new(1.0, 1.0),
-            None,
-        )
-        .map_err(text_of)?;
-    click_rx
-        .recv_timeout(WAIT)
-        .map_err(|_| "pointer down did not reach the view".to_string())?;
-    wait_color(&session.driver, &session.view_output, 14, 10, GREEN)?;
-    session.finish()
+    Ok(())
 }
 
 #[test]
 fn facade_overlays_escape_clip_rasterize_above_scrim_and_trap_modal_focus() -> Result<(), String> {
-    use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey};
+    use oxiview::desktop::{KeyModifiers, LogicalKey};
     use oxiview::input::{Action, FocusPolicy, KeyBinding, KeyChord, Keymap};
     use oxiview::layout::AnchoredPlacement;
     use oxiview::style::Overflow;
-    use oxiview::{AnchorPlacement, DismissReason, OverlayConfig, OverlayLayer, OverlayPlacement};
+    use oxiview::{AnchorPlacement, OverlayLayer, OverlayOptions, OverlayPlacement};
     use std::cell::Cell;
 
     let mut tree = UiTree::new().map_err(text_of)?;
@@ -666,12 +675,15 @@ fn facade_overlays_escape_clip_rasterize_above_scrim_and_trap_modal_focus() -> R
     let popover_id = tree
         .mount(
             card_id,
-            oxiview::node().style(pop_style).overlay(OverlayConfig::new(
-                OverlayLayer::Overlay,
-                OverlayPlacement::Anchored(
-                    AnchoredPlacement::new(trigger_id, AnchorPlacement::BottomStart).padding(8.0),
-                ),
-            )),
+            oxiview::node()
+                .style(pop_style)
+                .overlay(OverlayOptions::new(
+                    OverlayLayer::Overlay,
+                    OverlayPlacement::Anchored(
+                        AnchoredPlacement::new(trigger_id, AnchorPlacement::BottomStart)
+                            .padding(8.0),
+                    ),
+                )),
         )
         .map_err(text_of)?;
 
@@ -696,6 +708,23 @@ fn facade_overlays_escape_clip_rasterize_above_scrim_and_trap_modal_focus() -> R
     // Pixel (145, 85) is completely outside clipped_card (160..208, 140..164) yet painted GREEN!
     assert_eq!(pixel(&image, 145, 85)?, GREEN);
 
+    assert_modal_focus_trap(&mut tree, viewport, trigger_id, ctrl, &bg_fired)?;
+
+    Ok(())
+}
+
+fn assert_modal_focus_trap(
+    tree: &mut UiTree,
+    viewport: Size,
+    trigger_id: oxiview::NodeId,
+    ctrl: oxiview::desktop::KeyModifiers,
+    bg_fired: &std::cell::Cell<u32>,
+) -> Result<(), String> {
+    use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey};
+    use oxiview::input::FocusPolicy;
+    use oxiview::{DismissReason, OverlayOptions};
+    use std::cell::Cell;
+
     // Open a Modal Dialog with Escape dismissal -> traps focus, blocks Ctrl+B, and restores focus on Escape.
     let mut modal_style = Style {
         background: color(RED),
@@ -713,7 +742,7 @@ fn facade_overlays_escape_clip_rasterize_above_scrim_and_trap_modal_focus() -> R
             tree.root(),
             oxiview::node()
                 .style(modal_style)
-                .overlay(OverlayConfig::modal())
+                .overlay(OverlayOptions::modal())
                 .on_dismiss(move |reason, _, cmds| {
                     assert_eq!(reason, DismissReason::Escape);
                     if let Some(id) = modal_self_dismiss.get() {
@@ -772,11 +801,7 @@ fn facade_overlays_escape_clip_rasterize_above_scrim_and_trap_modal_focus() -> R
 #[test]
 fn facade_scroll_area_reactive_controls_and_typed_semantics_work_end_to_end() -> Result<(), String>
 {
-    use oxiview::desktop::{
-        KeyCode, KeyModifiers, LogicalKey, TextCommitKind, TextInputEdit, TextInputEvent,
-        TextInputSession,
-    };
-    use oxiview::input::{CheckedState, NodeSemantics, NumericSemantics, SemanticRole};
+    use oxiview::input::{NodeSemantics, NumericSemantics, SemanticRole};
     use oxiview::layout::{ScrollAxes, ScrollState};
     use oxiview::style::{FlexDirection, LayoutPatch, StylePatch};
     use oxiview::widgets::controls::{ScrollArea, Toggle, ToggleKind};
@@ -858,6 +883,46 @@ fn facade_scroll_area_reactive_controls_and_typed_semantics_work_end_to_end() ->
         Some(NumericSemantics::new(0.0).range(0.0, scroll_state.max_offset.y()))
     );
 
+    assert_bound_toggle_changes_state(&mut tree, &toggle, notifications, viewport)?;
+
+    assert_bound_field_validation(&mut tree, &field, username, username_error, viewport)?;
+
+    // Mounting the validation Alert also expanded the auto_scroll content extent!
+    let updated_scroll = tree.scroll_state(vp_id).map_err(text_of)?;
+    assert!(updated_scroll.max_offset.y() > scroll_state.max_offset.y());
+
+    // Wheel scrolling updates ScrollArea offset and scrollbar NumericSemantics.
+    tree.dispatch(
+        &WindowEvent::Wheel {
+            position: Point::new(40.0, 40.0),
+            delta_x: 0.0,
+            delta_y: 80.0,
+            timestamp: Duration::from_millis(30),
+        },
+        viewport,
+        |_, _, _| {},
+    )
+    .map_err(text_of)?;
+    assert_eq!(tree.scroll_offset(vp_id).map_err(text_of)?.y(), 80.0);
+    assert_eq!(
+        tree.semantics(track_id)
+            .map_err(text_of)?
+            .ok_or("missing scrollbar semantics")?
+            .numeric,
+        Some(NumericSemantics::new(80.0).range(0.0, updated_scroll.max_offset.y()))
+    );
+    Ok(())
+}
+
+fn assert_bound_toggle_changes_state(
+    tree: &mut UiTree,
+    toggle: &oxiview::widgets::controls::Toggle,
+    notifications: oxiview::Signal<bool>,
+    viewport: Size,
+) -> Result<(), String> {
+    use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey};
+    use oxiview::input::CheckedState;
+
     // Space activates Signal-bound Toggle and updates CheckedState.
     let toggle_id = toggle.node().ok_or("missing toggle node")?;
     tree.focus(toggle_id).map_err(text_of)?;
@@ -884,6 +949,18 @@ fn facade_scroll_area_reactive_controls_and_typed_semantics_work_end_to_end() ->
             .checked,
         Some(CheckedState::Checked)
     );
+
+    Ok(())
+}
+
+fn assert_bound_field_validation(
+    tree: &mut UiTree,
+    field: &TextField,
+    username: oxiview::Signal<String>,
+    username_error: oxiview::Signal<Option<String>>,
+    viewport: Size,
+) -> Result<(), String> {
+    use oxiview::desktop::{TextCommitKind, TextInputEdit, TextInputEvent, TextInputSession};
 
     // Typing into Signal-bound TextField updates Signal<String> and validation error signal updates `invalid`.
     let editor_id = field.node().ok_or("missing editor node")?;
@@ -921,29 +998,5 @@ fn facade_scroll_area_reactive_controls_and_typed_semantics_work_end_to_end() ->
             .invalid
     );
 
-    // Mounting the validation Alert also expanded the auto_scroll content extent!
-    let updated_scroll = tree.scroll_state(vp_id).map_err(text_of)?;
-    assert!(updated_scroll.max_offset.y() > scroll_state.max_offset.y());
-
-    // Wheel scrolling updates ScrollArea offset and scrollbar NumericSemantics.
-    tree.dispatch(
-        &WindowEvent::Wheel {
-            position: Point::new(40.0, 40.0),
-            delta_x: 0.0,
-            delta_y: 80.0,
-            timestamp: Duration::from_millis(30),
-        },
-        viewport,
-        |_, _, _| {},
-    )
-    .map_err(text_of)?;
-    assert_eq!(tree.scroll_offset(vp_id).map_err(text_of)?.y(), 80.0);
-    assert_eq!(
-        tree.semantics(track_id)
-            .map_err(text_of)?
-            .ok_or("missing scrollbar semantics")?
-            .numeric,
-        Some(NumericSemantics::new(80.0).range(0.0, updated_scroll.max_offset.y()))
-    );
     Ok(())
 }

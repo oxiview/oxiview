@@ -1,8 +1,11 @@
+// The game button faces use these styles for the lifetime of each button mount.
+
 use oxiview_style::{Style, linear::LinearPalette};
 use snake::presentation::pressed_background;
 
-pub(crate) style pressed_face(base: Style, pressed: bool, palette: LinearPalette, primary: bool) {
-    background: if base.hit_test && pressed { pressed_background(palette, primary) } else { base.background },
-    opacity: if base.hit_test && pressed && primary { 0.78 } else { base.opacity },
+/// Applies game button press feedback to an enabled face.
+pub(crate) style pressed_face(base: Style, palette: LinearPalette, press: ButtonPress) {
+    background: if base.hit_test && !matches!(press, ButtonPress::Resting) { pressed_background(palette, matches!(press, ButtonPress::Primary)) } else { base.background },
+    opacity: if base.hit_test && matches!(press, ButtonPress::Primary) { 0.78 } else { base.opacity },
     ..base
 }

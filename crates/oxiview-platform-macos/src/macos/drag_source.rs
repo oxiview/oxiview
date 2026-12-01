@@ -1,4 +1,5 @@
-//! AppKit drag sessions initiated by a live content-view mouse gesture.
+//! Owns AppKit drag sessions on the main thread. A session requires a live
+//! content-view mouse gesture, and completion retires the request once.
 
 use super::{Native, native_time, seconds};
 use objc2::rc::Retained;
@@ -83,7 +84,7 @@ impl Source {
         if !native
             .shared
             .lock()
-            .is_ok_and(|queue| queue.alive && !queue.close)
+            .is_ok_and(|queue| queue.is_live() && !queue.close_requested())
         {
             return Err(failed("The drag source window is closing"));
         }
@@ -183,7 +184,7 @@ impl Source {
                 if native
                     .shared
                     .lock()
-                    .is_ok_and(|queue| queue.alive && !queue.close)
+                    .is_ok_and(|queue| queue.is_live() && !queue.close_requested())
                 {
                     native.route_input(WindowEvent::Desktop(DesktopEvent::DragEnded {
                         id,

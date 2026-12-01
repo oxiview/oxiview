@@ -1,3 +1,5 @@
+// The log viewer shell stays mounted for the window lifetime.
+
 /// Mounts the persistent log-viewer shell. Collection widgets mount their viewport contents.
 pub(crate) view screen(ui: Ui, inputs: Inputs) {
     <Node theme_type={CANVAS} style_patch={shell_patch()}>

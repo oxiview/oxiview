@@ -391,25 +391,6 @@ fn hybrid_selection_uses_device_size_and_affine_for_outlines() -> Result<(), Err
 
 #[test]
 fn oblique_paths_keep_fractional_baselines_rtl_advances_and_variations() -> Result<(), Error> {
-    use skrifa::{
-        FontRef, GlyphId, MetadataProvider,
-        instance::{LocationRef, NormalizedCoord, Size},
-        outline::{DrawSettings, OutlinePen},
-        raw::TableProvider,
-    };
-
-    #[derive(Default)]
-    struct ContourStarts(Vec<(f32, f32)>);
-    impl OutlinePen for ContourStarts {
-        fn move_to(&mut self, x: f32, y: f32) {
-            self.0.push((x, y));
-        }
-        fn line_to(&mut self, _: f32, _: f32) {}
-        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
-        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
-        fn close(&mut self) {}
-    }
-
     let mut system = fonts()?;
     let source = "O O بِبّ";
     let italic = RichText::new(
@@ -446,6 +427,29 @@ fn oblique_paths_keep_fractional_baselines_rtl_advances_and_variations() -> Resu
             .iter()
             .all(|draw| matches!(draw, GlyphDraw::Image(_)))
     );
+
+    check_oblique_contours(plain, &paths)
+}
+
+fn check_oblique_contours(plain: Vec<GlyphDraw>, paths: &[GlyphDraw]) -> Result<(), Error> {
+    use skrifa::{
+        FontRef, GlyphId, MetadataProvider,
+        instance::{LocationRef, NormalizedCoord, Size},
+        outline::{DrawSettings, OutlinePen},
+        raw::TableProvider,
+    };
+
+    #[derive(Default)]
+    struct ContourStarts(Vec<(f32, f32)>);
+    impl OutlinePen for ContourStarts {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.push((x, y));
+        }
+        fn line_to(&mut self, _: f32, _: f32) {}
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
+        fn close(&mut self) {}
+    }
 
     let mut styled = paths.iter();
     let mut empty = 0;

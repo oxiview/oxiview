@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use super::*;
 use oxiview_base::{Affine, Color, Point, Size};
 use oxiview_layout::TaffyLayout;
@@ -360,6 +358,53 @@ fn editable_commit_sync_idempotent_source_and_ime_preedit_staging() {
     assert_eq!(tree.semantics(field).unwrap().unwrap().value, "alpha");
     assert_eq!(commits.borrow().len(), 1);
 
+    assert_staged_source_applies_on_commit(&mut tree, &control, field, vp, &commits);
+
+    // 5A-1 Part B: Staged external source also applies when Escape cancels active preedit!
+    let state = tree.focused_editor_state(vp).unwrap().unwrap();
+    let len = state.text.len();
+    let mark2 = native_event(
+        &state,
+        state.acknowledged + 1,
+        TextInputEdit::SetMarked {
+            range: len..len,
+            text: "ni".into(),
+            selection: 2..2,
+        },
+    );
+    assert!(tree.apply_text_input_event(mark2, vp).unwrap());
+    assert!(
+        !tree
+            .set_editor_source(field, "staged-after-escape")
+            .unwrap()
+    );
+    assert!(control.editor().borrow().presentation().marked.is_some());
+
+    let esc = WindowEvent::Key {
+        code: KeyCode::Escape,
+        logical: LogicalKey::Named(KeyCode::Escape),
+        modifiers: KeyModifiers::default(),
+        pressed: true,
+        repeat: false,
+        timestamp: Duration::from_millis(50),
+    };
+    let res = tree.dispatch(&esc, vp, |_, _, _| {}).unwrap();
+    assert!(res.key_handled);
+    assert!(control.editor().borrow().presentation().marked.is_none());
+    assert_eq!(control.editor().borrow().source(), "staged-after-escape");
+    assert_eq!(
+        tree.semantics(field).unwrap().unwrap().value,
+        "staged-after-escape"
+    );
+}
+
+fn assert_staged_source_applies_on_commit(
+    tree: &mut UiTree,
+    control: &Editable,
+    field: NodeId,
+    vp: Size,
+    commits: &RefCell<Vec<String>>,
+) {
     // 5A-1 Part A: External set_editor_source during active IME preedit stages until Commit.
     let state = tree.focused_editor_state(vp).unwrap().unwrap();
     let mark = native_event(
@@ -406,131 +451,13 @@ fn editable_commit_sync_idempotent_source_and_ime_preedit_staging() {
         commits.borrow().last().map(String::as_str),
         Some("staged-after-commit")
     );
-
-    // 5A-1 Part B: Staged external source also applies when Escape cancels active preedit!
-    let state = tree.focused_editor_state(vp).unwrap().unwrap();
-    let len = state.text.len();
-    let mark2 = native_event(
-        &state,
-        state.acknowledged + 1,
-        TextInputEdit::SetMarked {
-            range: len..len,
-            text: "ni".into(),
-            selection: 2..2,
-        },
-    );
-    assert!(tree.apply_text_input_event(mark2, vp).unwrap());
-    assert!(
-        !tree
-            .set_editor_source(field, "staged-after-escape")
-            .unwrap()
-    );
-    assert!(control.editor().borrow().presentation().marked.is_some());
-
-    let esc = WindowEvent::Key {
-        code: KeyCode::Escape,
-        logical: LogicalKey::Named(KeyCode::Escape),
-        modifiers: KeyModifiers::default(),
-        pressed: true,
-        repeat: false,
-        timestamp: Duration::from_millis(50),
-    };
-    let res = tree.dispatch(&esc, vp, |_, _, _| {}).unwrap();
-    assert!(res.key_handled);
-    assert!(control.editor().borrow().presentation().marked.is_none());
-    assert_eq!(control.editor().borrow().source(), "staged-after-escape");
-    assert_eq!(
-        tree.semantics(field).unwrap().unwrap().value,
-        "staged-after-escape"
-    );
 }
 
 #[test]
 fn auto_scroll_scroll_signal_and_zero_lag_listener_settle_on_frame_one() {
     let mut tree = UiTree::new().unwrap();
-    let viewport_holder = Rc::new(Cell::new(None));
-    let thumb_holder = Rc::new(Cell::new(None));
-    let vp_cell = Rc::clone(&viewport_holder);
-    let th_cell = Rc::clone(&thumb_holder);
+    let (vp_id, thumb_id) = mount_scroll_fixture(&mut tree);
 
-    let row_style = Style {
-        layout: LayoutStyle {
-            height: Length::Points(80.0),
-            flex_shrink: 0.0,
-            margin: Edges {
-                bottom: Length::Points(10.0),
-                ..Edges::all(Length::Points(0.0))
-            },
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut hidden_style = row_style.clone();
-    hidden_style.layout.display = Display::None;
-
-    let scroller = node()
-        .auto_scroll(ScrollAxes::VERTICAL)
-        .style(Style {
-            overflow: Overflow::Clip,
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                border_width: 2.0,
-                padding: Edges::all(Length::Points(10.0)),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .child(node().style(row_style.clone()))
-        .child(node().style(row_style.clone()))
-        .child(node().style(row_style))
-        .child(node().style(hidden_style))
-        .on_mount(move |id| vp_cell.set(Some(id)));
-
-    let track = node()
-        .style(Style {
-            layout: LayoutStyle {
-                position: Position::Relative,
-                width: Length::Points(12.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .child(
-            node()
-                .style(Style {
-                    layout: LayoutStyle {
-                        position: Position::Absolute,
-                        width: Length::Points(8.0),
-                        height: Length::Points(0.0),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                })
-                .on_mount(move |id| th_cell.set(Some(id))),
-        );
-
-    let container = tree
-        .mount(
-            tree.root(),
-            node()
-                .style(Style {
-                    layout: LayoutStyle {
-                        flex_direction: FlexDirection::Row,
-                        width: Length::Percent(1.0),
-                        height: Length::Percent(1.0),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                })
-                .child(scroller)
-                .child(track),
-        )
-        .unwrap();
-    let _ = container;
-
-    let vp_id = viewport_holder.get().unwrap();
-    let thumb_id = thumb_holder.get().unwrap();
     let sig = tree.scroll_signal(vp_id).unwrap();
 
     // Attach a scroll listener that positions & sizes `thumb_id` synchronously on Frame 1.
@@ -618,6 +545,91 @@ fn auto_scroll_scroll_signal_and_zero_lag_listener_settle_on_frame_one() {
     let resized_thumb_h = 250.0 * 250.0 / 290.0;
     assert!((tree.bounds(thumb_id).unwrap().size().height() - resized_thumb_h).abs() < 1e-4);
     assert!((tree.bounds(thumb_id).unwrap().origin().y() - (250.0 - resized_thumb_h)).abs() < 1e-4);
+}
+
+fn mount_scroll_fixture(tree: &mut UiTree) -> (NodeId, NodeId) {
+    let viewport_holder = Rc::new(Cell::new(None));
+    let thumb_holder = Rc::new(Cell::new(None));
+    let vp_cell = Rc::clone(&viewport_holder);
+    let th_cell = Rc::clone(&thumb_holder);
+
+    let row_style = Style {
+        layout: LayoutStyle {
+            height: Length::Points(80.0),
+            flex_shrink: 0.0,
+            margin: Edges {
+                bottom: Length::Points(10.0),
+                ..Edges::all(Length::Points(0.0))
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut hidden_style = row_style.clone();
+    hidden_style.layout.display = Display::None;
+
+    let scroller = node()
+        .auto_scroll(ScrollAxes::VERTICAL)
+        .style(Style {
+            overflow: Overflow::Clip,
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                border_width: 2.0,
+                padding: Edges::all(Length::Points(10.0)),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(node().style(row_style.clone()))
+        .child(node().style(row_style.clone()))
+        .child(node().style(row_style))
+        .child(node().style(hidden_style))
+        .on_mount(move |id| vp_cell.set(Some(id)));
+
+    let track = node()
+        .style(Style {
+            layout: LayoutStyle {
+                position: Position::Relative,
+                width: Length::Points(12.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(
+            node()
+                .style(Style {
+                    layout: LayoutStyle {
+                        position: Position::Absolute,
+                        width: Length::Points(8.0),
+                        height: Length::Points(0.0),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .on_mount(move |id| th_cell.set(Some(id))),
+        );
+
+    tree.mount(
+        tree.root(),
+        node()
+            .style(Style {
+                layout: LayoutStyle {
+                    flex_direction: FlexDirection::Row,
+                    width: Length::Percent(1.0),
+                    height: Length::Percent(1.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .child(scroller)
+            .child(track),
+    )
+    .unwrap();
+
+    let vp_id = viewport_holder.get().unwrap();
+    let thumb_id = thumb_holder.get().unwrap();
+    (vp_id, thumb_id)
 }
 
 #[test]

@@ -1,3 +1,5 @@
+//! Applies sparse style overrides while preserving unspecified fields.
+
 use crate::{
     Alignment, ContentAlignment, Display, Edges, FlexDirection, FlexWrap, GridAutoFlow,
     GridPlacement, LayoutStyle, Length, Overflow, Position, Style, StyleError, TrackSize,
@@ -6,6 +8,10 @@ use oxiview_base::{Affine, Color, CornerRadii};
 
 /// Built-in state flags for a retained control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "orthogonal widget interaction state flags"
+)]
 pub struct InteractionState {
     /// The node participates in the effective hover route.
     pub hovered: bool,
@@ -155,6 +161,7 @@ layout_patch! {
 
 /// Sparse, typed local declarations. Explicit defaults are ordinary values.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[must_use]
 pub struct StylePatch {
     /// Layout declarations.
     pub layout: LayoutPatch,
@@ -221,6 +228,9 @@ impl StylePatch {
     }
 
     /// Checks every specified property against its typed domain.
+    ///
+    /// # Errors
+    /// Returns an error when a specified override has an invalid value.
     pub fn validate(&self) -> Result<(), StyleError> {
         let mut style = Style::default();
         self.apply_to(&mut style);

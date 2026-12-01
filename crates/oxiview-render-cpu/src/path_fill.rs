@@ -1,3 +1,5 @@
+//! Rasterizes owned vector contours through the CPU backend.
+
 use crate::{Error, paint};
 use oxiview_base::Point;
 use oxiview_scene::{BezierPath, Brush, FillRule, PathCommand};

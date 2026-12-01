@@ -1,3 +1,5 @@
+//! Copies rendered textures to presentation targets or CPU readback buffers.
+
 use crate::Error;
 use std::{collections::HashMap, sync::OnceLock};
 

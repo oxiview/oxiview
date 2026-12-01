@@ -1,3 +1,6 @@
+//! Maintains the language server’s workspace index and prioritizes open editor revisions over
+//! disk contents.
+
 use crate::document::Document;
 use oxiview_syntax::{Declaration, Kind, Source};
 use std::{
@@ -26,7 +29,7 @@ pub(crate) struct Workspace {
     roots: BTreeMap<PathBuf, bool>,
     packages: BTreeMap<PathBuf, String>,
     cargo: cargo::Cargo,
-    pub files: BTreeMap<PathBuf, Entry>,
+    pub(crate) files: BTreeMap<PathBuf, Entry>,
     sites: BTreeMap<PathBuf, Vec<Site>>,
     exports: BTreeMap<(Context, String), Vec<Slot>>,
     aliases: BTreeMap<(Context, String), Vec<(Context, String)>>,
@@ -36,8 +39,8 @@ pub(crate) struct Workspace {
 }
 
 pub(crate) struct Entry {
-    pub doc: Document,
-    pub version: Option<i64>,
+    pub(crate) doc: Document,
+    pub(crate) version: Option<i64>,
     stamp: Option<(SystemTime, u64)>,
 }
 
@@ -67,7 +70,7 @@ fn manifest(path: &Path) -> Option<toml::Value> {
 }
 
 impl Workspace {
-    pub fn root(&mut self, dir: &Path) {
+    pub(crate) fn root(&mut self, dir: &Path) {
         let mut package = None;
         for parent in dir.ancestors() {
             if let Some(cargo) = manifest(parent) {
@@ -85,7 +88,7 @@ impl Workspace {
         }
     }
 
-    pub fn refresh(&mut self, force: bool) {
+    pub(crate) fn refresh(&mut self, force: bool) {
         if !force
             && self
                 .refreshed
@@ -226,7 +229,7 @@ impl Workspace {
         self.sites.get(path)?.first().map(|site| site.mode)
     }
 
-    pub fn open(&mut self, path: PathBuf, text: String, version: i64) {
+    pub(crate) fn open(&mut self, path: PathBuf, text: String, version: i64) {
         if let Some(parent) = path.parent() {
             self.root(parent);
         }
@@ -234,7 +237,7 @@ impl Workspace {
         self.update(path, text, version);
     }
 
-    pub fn update(&mut self, path: PathBuf, text: String, version: i64) {
+    pub(crate) fn update(&mut self, path: PathBuf, text: String, version: i64) {
         let doc = Document::new(&path, text, self.mode(&path));
         self.files.insert(
             path,
@@ -247,7 +250,7 @@ impl Workspace {
         self.index_sites();
     }
 
-    pub fn close(&mut self, path: &Path) {
+    pub(crate) fn close(&mut self, path: &Path) {
         self.files.remove(path);
         self.refresh(true);
     }
@@ -393,7 +396,7 @@ impl Workspace {
         targets
     }
 
-    pub fn resolve(&self, path: &Path, pos: usize, segments: &[String]) -> Vec<Target<'_>> {
+    pub(crate) fn resolve(&self, path: &Path, pos: usize, segments: &[String]) -> Vec<Target<'_>> {
         let mut targets = self.resolve_at(path, pos, segments, &mut BTreeSet::new());
         targets.sort_by_key(|(p, _, d)| (*p, d.selection.start));
         targets.dedup_by_key(|(p, _, d)| (*p, d.selection.start));
@@ -479,7 +482,7 @@ impl Workspace {
         targets
     }
 
-    pub fn visible_names(&self, path: &Path, pos: usize) -> BTreeSet<String> {
+    pub(crate) fn visible_names(&self, path: &Path, pos: usize) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         let mut sites = vec![(path, pos)];
         for site in self
@@ -525,7 +528,7 @@ impl Workspace {
         names
     }
 
-    pub fn included_file(&self, path: &Path, pos: usize) -> Option<PathBuf> {
+    pub(crate) fn included_file(&self, path: &Path, pos: usize) -> Option<PathBuf> {
         let include = self
             .files
             .get(path)?

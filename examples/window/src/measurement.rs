@@ -76,6 +76,10 @@ fn sample(
     Ok((frame, latency))
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn latency(
     control: &MacOsControl,
     rx: &Receiver<Frame>,
@@ -146,6 +150,10 @@ pub(super) fn latency(
     Ok(pass)
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn idle(
     control: &MacOsControl,
     presents: &AtomicU64,
@@ -205,6 +213,10 @@ pub(super) fn idle(
 // Confirm an on-screen transition frame before injecting input. Some displays
 // cannot provide that feedback and require manual verification, never a false
 // automated pass. Fullscreen latency measurement is deferred to M10.
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn fullscreen(
     control: &MacOsControl,
     rx: &Receiver<Frame>,

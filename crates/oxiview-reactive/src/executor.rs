@@ -1,5 +1,9 @@
+//! Runs owner-scoped local tasks and dispatches independent work to a bounded background pool.
+//! Only the owning thread polls local futures.
+
 use crate::{
-    Arena, Key, Owner, ReactiveError, Result, current_owner, hold_resource, release_resource,
+    Owner, ReactiveError, Result,
+    runtime::{Arena, Key, current_owner, hold_resource, release_resource},
 };
 use std::{
     cell::RefCell,
@@ -104,6 +108,9 @@ pub struct LocalTask {
 }
 impl LocalTask {
     /// Cancels pending work and drops its future; returns false after completion.
+    ///
+    /// # Errors
+    /// Returns an error if executor or scope resource bookkeeping cannot be borrowed.
     pub fn cancel(&self) -> Result<bool> {
         match self.executor.upgrade() {
             Some(executor) => cancel(&executor, self.key),
@@ -111,6 +118,9 @@ impl LocalTask {
         }
     }
     /// Reports whether the task has completed, been canceled, or lost its executor.
+    ///
+    /// # Errors
+    /// Returns a borrow conflict when executor bookkeeping is already mutably borrowed.
     pub fn is_finished(&self) -> Result<bool> {
         let Some(executor) = self.executor.upgrade() else {
             return Ok(true);
@@ -176,6 +186,10 @@ impl LocalExecutor {
         }
     }
     /// Makes this executor current for free `spawn_local` calls during a closure.
+    ///
+    /// # Errors
+    /// Returns an error if thread-local executor state is unavailable or borrowed, or the
+    /// closure fails.
     pub fn enter<R>(&self, f: impl FnOnce() -> Result<R>) -> Result<R> {
         let previous = CURRENT
             .try_with(|current| {
@@ -193,6 +207,10 @@ impl LocalExecutor {
         result
     }
     /// Spawns a non-Send future owned by the current reactive scope.
+    ///
+    /// # Errors
+    /// Returns an error if the executor has closed or the current scope or bookkeeping is
+    /// unavailable.
     pub fn spawn_local(
         &self,
         future: impl Future<Output = Result<()>> + 'static,
@@ -200,6 +218,10 @@ impl LocalExecutor {
         spawn_on(&self.state, Box::pin(future))
     }
     /// Polls up to `budget` ready entries, without polling sleeping tasks.
+    ///
+    /// # Errors
+    /// Returns an error for a zero budget, a closed executor, a recursive poll, or a
+    /// bookkeeping borrow conflict. Task failures are reported in the poll report.
     pub fn poll_ready(&self, budget: usize) -> Result<PollReport> {
         if budget == 0 {
             return Err(ReactiveError::InvalidBudget);
@@ -297,18 +319,7 @@ impl Drop for LocalExecutor {
             state.closed = true;
             state.ready.closed.store(true, Ordering::Release);
             lock(&state.ready.keys).clear();
-            let keys = state
-                .tasks
-                .slots
-                .iter()
-                .enumerate()
-                .filter_map(|(index, slot)| {
-                    slot.value.as_ref().map(|_| Key {
-                        index,
-                        generation: slot.generation,
-                    })
-                })
-                .collect::<Vec<_>>();
+            let keys = state.tasks.keys().collect::<Vec<_>>();
             keys.into_iter()
                 .filter_map(|key| state.tasks.remove(key))
                 .collect::<Vec<_>>()
@@ -332,12 +343,8 @@ fn spawn_on(executor: &Rc<RefCell<ExecutorState>>, future: LocalFuture) -> Resul
         if state.closed {
             return Err(ReactiveError::ExecutorUnavailable);
         }
-        let placeholder = Key {
-            index: usize::MAX,
-            generation: 0,
-        };
         let wake = Arc::new(TaskWake {
-            key: placeholder,
+            key: Key::INVALID,
             ready: Arc::clone(&state.ready),
             queued: AtomicBool::new(false),
         });
@@ -381,6 +388,10 @@ fn spawn_on(executor: &Rc<RefCell<ExecutorState>>, future: LocalFuture) -> Resul
     })
 }
 /// Spawns on the executor entered by `LocalExecutor::enter` or its current poll.
+///
+/// # Errors
+/// Returns an error if there is no active executor or the current scope or bookkeeping is
+/// unavailable.
 pub fn spawn_local(future: impl Future<Output = Result<()>> + 'static) -> Result<LocalTask> {
     let executor = CURRENT
         .try_with(|current| {
@@ -475,6 +486,10 @@ pub struct BackgroundPool {
 }
 impl BackgroundPool {
     /// Starts `workers` threads with at most `queue_capacity` waiting jobs.
+    ///
+    /// # Errors
+    /// Returns an error for a zero worker count or queue capacity, or when an OS worker cannot
+    /// start.
     pub fn new(
         workers: usize,
         queue_capacity: usize,
@@ -514,6 +529,9 @@ impl BackgroundPool {
         })
     }
     /// Enqueues owned Send work without capturing thread-local signal handles.
+    ///
+    /// # Errors
+    /// Returns an error if the queue is full or the pool has closed.
     pub fn spawn<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -556,6 +574,9 @@ impl BackgroundPool {
         }
     }
     /// Closes submissions and waits for accepted jobs and workers to finish.
+    ///
+    /// # Errors
+    /// Returns an error if a worker panicked.
     pub fn shutdown(mut self) -> std::result::Result<(), BackgroundError> {
         self.sender.take();
         let mut failed = false;
@@ -577,6 +598,9 @@ impl Drop for BackgroundPool {
     }
 }
 /// Submits work to an explicit bounded pool and returns its awaiting future.
+///
+/// # Errors
+/// Returns an error if the queue is full or the pool has closed.
 pub fn spawn_background<T: Send + 'static>(
     pool: &BackgroundPool,
     work: impl FnOnce() -> T + Send + 'static,

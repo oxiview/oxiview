@@ -1,3 +1,5 @@
+//! Defines the runtime service ports and their deterministic, thread-local bindings.
+
 use crate::Error;
 use std::{collections::VecDeque, time::Duration};
 
@@ -64,7 +66,10 @@ impl Scheduler for ManualScheduler {
 
 /// An injected source of random values; not a cryptographic interface.
 pub trait Rng {
-    /// Returns the next value or an explicit replay exhaustion error.
+    /// Returns the next value from the injected stream.
+    ///
+    /// # Errors
+    /// Returns an error if the replay stream is exhausted or the source cannot supply a value.
     fn next_u64(&mut self) -> Result<u64, Error>;
 }
 /// A finite, caller-supplied random stream with no implicit seed or fallback.

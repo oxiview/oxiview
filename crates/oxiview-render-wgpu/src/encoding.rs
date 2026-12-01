@@ -1,3 +1,5 @@
+//! Encodes scene primitives into retained vector draws or analytic GPU instances.
+
 use crate::{Error, PixelSize};
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
 use oxiview_scene::{Brush, Clip, EncodedNode, EncodedScene, Primitive};
@@ -63,81 +65,12 @@ impl Commands {
                     if boxed.is_some() {
                         nodes.next();
                     }
-                    let (mut rect, mut radii, mut width, brush) = match primitive {
-                        Primitive::Fill(rect, radii, brush) => (*rect, *radii, None, brush),
-                        Primitive::Stroke(rect, radii, width, brush) => {
-                            (*rect, *radii, Some(*width), brush)
-                        }
-                        Primitive::Image(..) | Primitive::Glyph(_) | Primitive::FillPath(..) => {
-                            return Err(invalid("image, glyph, or path requires Vello"));
-                        }
-                    };
-                    if let Some(boxed) = &boxed {
-                        rect = boxed.rect;
-                        radii = boxed.radii;
-                        width = Some(boxed.width);
-                    }
-                    if width == Some(0.0) {
+                    let Some(draw_bounds) =
+                        result.draw(primitive, *transform, inverse, clips, boxed)?
+                    else {
                         continue;
-                    }
-                    if boxed.is_some() {
-                        result.words.extend([3, 0, 0, 0, count(clips.len())?, 0, 0]);
-                    } else {
-                        result.words.extend([0, 0, 0, 0, count(clips.len())?, 0]);
-                    }
-                    let clip_start = result.words.len();
-                    result.words.resize(clip_start + clips.len(), 0);
-                    let outer = result.shape(
-                        rect,
-                        radii,
-                        width.map_or(0.0, |width| width / 2.0),
-                        *transform,
-                    )?;
-                    bounds =
-                        Bounds::shape(rect, width.map_or(0.0, |width| width / 2.0), *transform);
-                    result.set(start + 2, outer)?;
-                    let inner = if let Some(width) = width {
-                        result.shape(rect, radii, -width / 2.0, *transform)?
-                    } else {
-                        result.empty_polygon()?
                     };
-                    result.set(start + 3, inner)?;
-                    for (index, clip) in clips.iter().enumerate() {
-                        let (rect, radii) = match clip.shape {
-                            Clip::Rect(rect) => (rect, CornerRadii::default()),
-                            Clip::RoundedRect(rect, radii) => (rect, radii),
-                        };
-                        let offset = result.shape(rect, radii, 0.0, clip.transform)?;
-                        bounds = bounds.intersect(Bounds::shape(rect, 0.0, clip.transform));
-                        result.set(clip_start + index, offset)?;
-                    }
-                    result.set(start + 5, count(result.words.len())?)?;
-                    match brush {
-                        Brush::Solid(color) => {
-                            if inverse
-                                .coefficients()
-                                .into_iter()
-                                .any(|v| !(v as f32).is_finite())
-                            {
-                                return Err(invalid("non-finite or out-of-range GPU transform"));
-                            }
-                            result.solid_brush(*color)?;
-                        }
-                        Brush::LinearGradient(a, b, stops) => {
-                            result.brush_transform(inverse)?;
-                            for value in [a.x(), a.y(), b.x(), b.y()] {
-                                result.float(value)?;
-                            }
-                            result.words.push(count(stops.len())?);
-                            for stop in stops {
-                                result.stop(stop.position, stop.color)?;
-                            }
-                        }
-                    }
-                    if let Some(boxed) = boxed {
-                        let offset = result.solid_brush(boxed.color)?;
-                        result.set(start + 6, offset)?;
-                    }
+                    bounds = draw_bounds;
                 }
             }
             result.set(start + 1, count(result.words.len())?)?;
@@ -154,6 +87,97 @@ impl Commands {
         tiles::append(&mut result.words, &operations, size)?;
         Ok(result)
     }
+    fn draw(
+        &mut self,
+        primitive: &Primitive,
+        transform: Affine,
+        inverse: Affine,
+        clips: &[oxiview_scene::ResolvedClip],
+        boxed: Option<BorderedFill>,
+    ) -> Result<Option<Bounds>, Error> {
+        let start = self.words.len();
+        let (mut rect, mut radii, mut width, brush) = match primitive {
+            Primitive::Fill(rect, radii, brush) => (*rect, *radii, None, brush),
+            Primitive::Stroke(rect, radii, width, brush) => (*rect, *radii, Some(*width), brush),
+            Primitive::Image(..) | Primitive::Glyph(_) | Primitive::FillPath(..) => {
+                return Err(invalid("image, glyph, or path requires Vello"));
+            }
+        };
+        if let Some(boxed) = &boxed {
+            rect = boxed.rect;
+            radii = boxed.radii;
+            width = Some(boxed.width);
+        }
+        if width == Some(0.0) {
+            return Ok(None);
+        }
+        if boxed.is_some() {
+            self.words.extend([3, 0, 0, 0, count(clips.len())?, 0, 0]);
+        } else {
+            self.words.extend([0, 0, 0, 0, count(clips.len())?, 0]);
+        }
+        let clip_start = self.words.len();
+        self.words.resize(clip_start + clips.len(), 0);
+        let outer = self.shape(
+            rect,
+            radii,
+            width.map_or(0.0, |width| width / 2.0),
+            transform,
+        )?;
+        let mut bounds = Bounds::shape(rect, width.map_or(0.0, |width| width / 2.0), transform);
+        self.set(start + 2, outer)?;
+        let inner = if let Some(width) = width {
+            self.shape(rect, radii, -width / 2.0, transform)?
+        } else {
+            self.empty_polygon()?
+        };
+        self.set(start + 3, inner)?;
+        for (index, clip) in clips.iter().enumerate() {
+            let (rect, radii) = match clip.shape {
+                Clip::Rect(rect) => (rect, CornerRadii::default()),
+                Clip::RoundedRect(rect, radii) => (rect, radii),
+            };
+            let offset = self.shape(rect, radii, 0.0, clip.transform)?;
+            bounds = bounds.intersect(Bounds::shape(rect, 0.0, clip.transform));
+            self.set(clip_start + index, offset)?;
+        }
+
+        self.set(start + 5, count(self.words.len())?)?;
+        self.brush(brush, inverse)?;
+        if let Some(boxed) = boxed {
+            let offset = self.solid_brush(boxed.color)?;
+            self.set(start + 6, offset)?;
+        }
+        Ok(Some(bounds))
+    }
+
+    fn brush(&mut self, brush: &Brush, inverse: Affine) -> Result<(), Error> {
+        match brush {
+            Brush::Solid(color) => {
+                if inverse
+                    .coefficients()
+                    .into_iter()
+                    .any(|v| !(v as f32).is_finite())
+                {
+                    return Err(invalid("non-finite or out-of-range GPU transform"));
+                }
+                self.solid_brush(*color)?;
+            }
+            Brush::LinearGradient(a, b, stops) => {
+                self.brush_transform(inverse)?;
+                for value in [a.x(), a.y(), b.x(), b.y()] {
+                    self.float(value)?;
+                }
+                self.words.push(count(stops.len())?);
+                for stop in stops {
+                    self.stop(stop.position, stop.color)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     pub(crate) fn bytes(&self) -> Vec<u8> {
         self.words
             .iter()

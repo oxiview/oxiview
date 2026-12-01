@@ -1,8 +1,4 @@
-<Node
-    style={::oxiview::style::Style {
-        background: ::oxiview::Color::from_rgba8(18, 52, 86, 255),
-        ..::core::default::Default::default()
-    }}
->
+// Badge fragment mounted with the facade test tree.
+<Node style={sample::card(1)}>
     <Node/>
 </Node>

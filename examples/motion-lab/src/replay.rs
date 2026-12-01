@@ -6,14 +6,14 @@ use crate::{
 use oxiview_app::{HeadlessOutput, run_headless_multi_window};
 use oxiview_base::Point;
 use oxiview_platform::{KeyCode, PointerButton, SystemPreferences};
-use oxiview_platform_headless::{Driver, HeadlessPlatform, WaitKind};
+use oxiview_platform_headless::{Driver, HeadlessPlatform, KeyAction, WaitKind};
 use oxiview_style::motion::TimelinePhase::{Active, Finished, Pending};
 use std::{thread, time::Duration};
 
 const TICK: Duration = Duration::from_millis(16);
 
 #[derive(Clone, Copy)]
-pub enum Scenario {
+pub(crate) enum Scenario {
     Full,
     #[cfg(test)]
     Midflight,
@@ -21,7 +21,7 @@ pub enum Scenario {
     MidflightDark,
 }
 
-pub fn run(scenario: Scenario) -> Result<HeadlessOutput> {
+pub(crate) fn run(scenario: Scenario) -> Result<HeadlessOutput> {
     let _watchdog = probe::Watchdog::start("Headless Motion Lab", Duration::from_secs(30))?;
     let (backend, driver) = HeadlessPlatform::new_with_preferences(
         TICK,
@@ -96,8 +96,8 @@ impl Replay {
 
     fn key(&self, code: KeyCode) -> Result<Observation> {
         let id = self.port.context.window_id();
-        self.driver.key(id, code, true, false, None)?;
-        self.driver.key(id, code, false, false, None)?;
+        self.driver.key(id, code, KeyAction::Press, None)?;
+        self.driver.key(id, code, KeyAction::Release, None)?;
         self.observe()
     }
 
@@ -135,14 +135,13 @@ impl Replay {
             }
         }
         require(
-            start.submissions > 0 && !start.reduced && !start.active,
+            start.submissions > 0 && !start.policy.reduced && !start.active,
             "Expected an idle initial CPU frame",
         )?;
         let point = |x| start.stage.to_window(Point::new(x, SPRING_Y));
-        let click = |center| self.click(start.stage.to_window(center));
 
         require(
-            click(RUN_CENTER)?.style_active,
+            self.click(start.stage.to_window(RUN_CENTER))?.style_active,
             "Run demos did not start the retained style transition",
         )?;
         let initial_leg = self.click(point(765.))?;
@@ -218,6 +217,12 @@ impl Replay {
             Scenario::Full => {}
         }
 
+        let (release_velocity, refusals) = self.exercise_drag_and_policies(start.stage)?;
+        self.check_idle(continuity.after.velocity, release_velocity, refusals)
+    }
+
+    fn exercise_drag_and_policies(&self, stage: crate::view::Stage) -> Result<(f64, u64)> {
+        let point = |x| stage.to_window(Point::new(x, SPRING_Y));
         let settled = self.settle()?;
         require(
             settled.puck.value == 260. && settled.demos.easing == [1.; 4],
@@ -248,9 +253,9 @@ impl Replay {
 
         let system = self.preferences(true)?;
         require(
-            system.system_reduced
-                && system.reduced
-                && !system.explicit
+            system.policy.system_reduced
+                && system.policy.reduced
+                && !system.policy.explicit
                 && !system.active
                 && system.puck.value == ANCHORS[1]
                 && system.reduced_active == 1,
@@ -268,16 +273,16 @@ impl Replay {
             "Space did not restart demos",
         )?;
         self.step()?;
-        let explicit = click(REDUCE_CENTER)?;
+        let explicit = self.click(stage.to_window(REDUCE_CENTER))?;
         require(
-            explicit.explicit
-                && explicit.reduced
-                && !explicit.system_reduced
+            explicit.policy.explicit
+                && explicit.policy.reduced
+                && !explicit.policy.system_reduced
                 && !explicit.active
                 && explicit.reduced_active == 2,
             "The Reduce Motion button did not end playback and its style transition",
         )?;
-        let refused = click(RUN_CENTER)?;
+        let refused = self.click(stage.to_window(RUN_CENTER))?;
         require(
             !refused.active
                 && !refused.style_active
@@ -286,6 +291,19 @@ impl Replay {
             "Explicit Reduce Motion did not refuse playback and its style transition",
         )?;
 
+        Ok((handoff.after.velocity, refused.refusals))
+    }
+
+    #[expect(
+        clippy::print_stdout,
+        reason = "this command reports its results and errors to the terminal"
+    )]
+    fn check_idle(
+        &self,
+        retarget_velocity: f64,
+        release_velocity: f64,
+        refusals: u64,
+    ) -> Result<()> {
         // Let the last input draw once. Tick every virtual display boundary after it.
         let idle = self.settle()?;
         let before_idle = self.driver.counters(self.port.context.window_id())?;
@@ -302,11 +320,7 @@ impl Replay {
         )?;
         println!(
             "Motion Lab headless passed. Mid-flight retarget velocity {:.1} pt/s. Drag release velocity {:.1} pt/s. System and explicit reduction verified, {} refused motions. {} frame events and {} CPU submissions. Idle over {IDLE_OPPORTUNITIES} opportunities: {frame_events} frame events, {submissions} submissions.",
-            continuity.after.velocity,
-            handoff.after.velocity,
-            refused.refusals,
-            idle.frames,
-            idle.submissions
+            retarget_velocity, release_velocity, refusals, idle.frames, idle.submissions
         );
         Ok(())
     }

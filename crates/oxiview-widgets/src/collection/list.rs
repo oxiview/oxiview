@@ -1,3 +1,5 @@
+//! Keyed virtual list geometry and retained row reconciliation.
+
 use super::{
     CollectionError, MountStats,
     mount::{Mounts, Placement},
@@ -151,6 +153,7 @@ impl VirtualList {
 
     /// Invalidates all old measurements, for example after the available row width changes.
     pub fn reset_heights(&mut self, estimate: f64) -> Result<(), CollectionError> {
+        let _span = tracing::debug_span!("widgets.collection_measure").entered();
         FixedExtent::new(self.len(), estimate)?;
         self.extent = VariableExtent::new(std::iter::repeat_n(estimate, self.len()))?;
         self.estimate = estimate;
@@ -174,6 +177,7 @@ impl VirtualList {
         viewport: Size,
         mut build: impl FnMut(ListRow) -> View,
     ) -> Result<MountStats, CollectionError> {
+        let _span = tracing::debug_span!("widgets.virtual_sync").entered();
         tree.children(parent)?;
         let range = self
             .extent

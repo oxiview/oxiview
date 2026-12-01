@@ -1,4 +1,5 @@
 //! Owned clipboard, panel, menu, drop, and window appearance messages.
+//! The window thread submits requests; backends report completion through events.
 
 use crate::RequestId;
 use oxiview_base::{Point, Rect};
@@ -6,6 +7,10 @@ use std::path::PathBuf;
 
 /// Desktop services implemented by a backend. The default declares no support.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each desktop service is an independent backend capability."
+)]
 pub struct DesktopCapabilities {
     /// Reads and writes UTF-8 text and PNG clipboard representations.
     pub rich_clipboard: bool,
@@ -241,6 +246,7 @@ pub struct WindowChrome {
 
 /// How window content relates to the native title bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[must_use]
 pub enum TitleBarStyle {
     /// Use the ordinary native title bar.
     #[default]

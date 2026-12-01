@@ -1,3 +1,5 @@
+//! Text field construction and synchronization with the retained editor.
+
 use super::theme::ensure_theme;
 use super::{label, px, reactive_ui_error, typography, ui_reactive_error, update_semantics};
 use oxiview_core::{

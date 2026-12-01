@@ -1,4 +1,3 @@
-#![allow(unsafe_code)]
 //! Native AppKit platform, requiring macOS 14 or later.
 //!
 //! AppKit and layer attachment stay on the process main thread. Endpoints carry
@@ -6,6 +5,10 @@
 //! Objective-C callback boundaries are confined to the adapters.
 
 #[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "AppKit, Core Foundation, and Metal calls stay inside this native adapter."
+)]
 mod macos;
 #[cfg(all(target_os = "macos", feature = "diagnostics"))]
 pub use macos::MetalDisplayUpdate;

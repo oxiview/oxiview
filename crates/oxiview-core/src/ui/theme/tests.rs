@@ -2,6 +2,7 @@ use super::*;
 use crate::{FocusPolicy, TextStyle, TextSystem, node, text};
 use oxiview_base::{Point, Size};
 use oxiview_platform::WindowEvent;
+use oxiview_style::motion::MotionSpec;
 use oxiview_style::{Edges, LayoutPatch, Length, motion::Easing};
 use std::{cell::RefCell, time::Duration};
 
@@ -286,23 +287,7 @@ fn theme_variants_layer_app_roles_over_only_the_active_fallback_role()
     assert_eq!(tree.style(selected)?.border_color, local_border);
     assert!(!tree.set_theme_variant(selected, "option", "option-selected")?);
 
-    tree.set_theme(Theme::from_toml(&format!(
-        "{app}\n[rules.option-selected.focused]\nfocus_ring = {{ color = '#405060', width = 0, offset = -2 }}"
-    ))?)?;
-    assert_eq!(tree.current_style_target(selected)?.ring, None);
-    tree.set_theme(Theme::from_toml(app)?)?;
-    assert!(tree.set_theme_type(selected, "option-selected")?);
-    assert_eq!(
-        tree.current_style_target(selected)?
-            .ring
-            .map(|ring| ring.offset),
-        Some(-2.)
-    );
-    assert!(tree.set_theme_variant(selected, "option", "option-selected")?);
-    assert_eq!(
-        tree.current_style_target(selected)?.ring,
-        Some(inherited_ring)
-    );
+    assert_variant_ring_overrides(&mut tree, selected, app, inherited_ring)?;
     tree.dispatch(
         &WindowEvent::ActivationChanged {
             active: false,
@@ -327,6 +312,15 @@ fn theme_variants_layer_app_roles_over_only_the_active_fallback_role()
     assert_eq!(tree.style(selected)?.border_color, local_border);
     assert_eq!(tree.children(root)?, &[selected]);
 
+    assert_invalid_theme_variants_rejected(&mut tree, selected);
+
+    assert!(!tree.set_theme_variant(selected, "option", "option-selected")?);
+    assert_eq!(tree.children(root)?, &[selected]);
+    Ok(())
+}
+
+fn assert_invalid_theme_variants_rejected(tree: &mut UiTree, selected: NodeId) {
+    let root = tree.root();
     for (base, variant) in [("bad base", "option-selected"), ("option", "bad variant")] {
         assert!(matches!(
             tree.set_theme_variant(selected, base, variant),
@@ -337,8 +331,31 @@ fn theme_variants_layer_app_roles_over_only_the_active_fallback_role()
             Err(UiError::Style(_))
         ));
     }
-    assert!(!tree.set_theme_variant(selected, "option", "option-selected")?);
-    assert_eq!(tree.children(root)?, &[selected]);
+}
+
+fn assert_variant_ring_overrides(
+    tree: &mut UiTree,
+    selected: NodeId,
+    app: &str,
+    inherited_ring: PositionedFocusRing,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tree.set_theme(Theme::from_toml(&format!(
+        "{app}\n[rules.option-selected.focused]\nfocus_ring = {{ color = '#405060', width = 0, offset = -2 }}"
+    ))?)?;
+    assert_eq!(tree.current_style_target(selected)?.ring, None);
+    tree.set_theme(Theme::from_toml(app)?)?;
+    assert!(tree.set_theme_type(selected, "option-selected")?);
+    assert_eq!(
+        tree.current_style_target(selected)?
+            .ring
+            .map(|ring| ring.offset),
+        Some(-2.)
+    );
+    assert!(tree.set_theme_variant(selected, "option", "option-selected")?);
+    assert_eq!(
+        tree.current_style_target(selected)?.ring,
+        Some(inherited_ring)
+    );
     Ok(())
 }
 

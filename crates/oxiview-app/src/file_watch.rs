@@ -46,7 +46,7 @@ impl FileWatch {
                                 | EventKind::Access(AccessKind::Close(AccessMode::Write))
                         ) && event.paths.iter().any(|p| p == &observed)) =>
                 {
-                    changed(Ok(()))
+                    changed(Ok(()));
                 }
                 Err(error) => changed(Err(io::Error::other(error.to_string()))),
                 _ => {}

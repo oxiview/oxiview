@@ -1,3 +1,5 @@
+//! Validates owned UTF-8 spans and text style overrides before shaping.
+
 use crate::Error;
 use oxiview_base::Color;
 use std::{ops::Range, sync::Arc};
@@ -5,6 +7,7 @@ use std::{ops::Range, sync::Arc};
 /// Overrides applied to a span. Unspecified properties inherit the paragraph's
 /// [`TextStyle`](crate::TextStyle) and the default spacing and decoration.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[must_use]
 pub struct TextSpanStyle {
     /// Preferred font family or comma-separated fallback list.
     pub family: Option<String>,
@@ -73,6 +76,10 @@ impl RichText {
     /// A glyph shared by several code points (for example a ligature) can
     /// receive only one foreground and decoration style, from the start of that
     /// shaped cluster.
+    ///
+    /// # Errors
+    /// Returns an error for invalid or overlapping UTF-8 spans, too many spans, or invalid
+    /// style overrides.
     pub fn new(text: impl Into<Arc<str>>, mut spans: Vec<TextSpan>) -> Result<Self, Error> {
         // Parley's ranged builder allocates one u16 style index per non-root run.
         if spans.len() > usize::from(u16::MAX) {

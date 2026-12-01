@@ -1,5 +1,4 @@
 //! Hybrid glyphs through text layout, Scene encoding and offscreen rendering.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use oxiview_base::{Affine, Color, GlyphKind, PixelSize, Point, RgbaImage, Size};
 use oxiview_core::{UiTree, text};
@@ -19,6 +18,10 @@ fn sample(image: &RgbaImage, baseline: Point, em: f64, x: f64, y: f64) -> [u8; 4
     )
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a missing pixel in the fixture image fails the glyph comparison"
+)]
 fn pixel_at(image: &RgbaImage, point: Point) -> [u8; 4] {
     let x = point.x().floor() as usize;
     let y = point.y().floor() as usize;

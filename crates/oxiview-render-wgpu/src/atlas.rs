@@ -1,3 +1,5 @@
+//! Packs and caches image pixels in device-owned GPU atlas pages.
+
 use crate::{Error, PixelSize, RgbaImage};
 use guillotiere::{AllocId, AtlasAllocator, size2};
 use half::f16;

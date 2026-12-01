@@ -170,26 +170,102 @@ impl Reader<'_> {
             return Err(invalid("non-finite COLR transform"));
         }
         let depth = depth + 1;
-        macro_rules! child {
-            ($paint:ident, $local:expr) => {
-                self.paint(
-                    graph,
-                    $paint.paint().map_err(invalid)?,
-                    transform * $local,
-                    depth,
-                )
-            };
-        }
-        macro_rules! shift {
-            ($paint:ident, $values:expr, $divisors:expr) => {
-                self.geometry($values, $paint.var_index_base(), $divisors)
-            };
-        }
         macro_rules! clipped {
             ($paint:ident) => {
                 self.glyph_clip(graph, $paint.glyph_id().into(), transform, |graph| {
                     self.paint(graph, $paint.paint().map_err(invalid)?, transform, depth)
                 })
+            };
+        }
+        match paint {
+            FontPaint::ColrLayers(p) => {
+                let start = p.first_layer_index() as usize;
+                let end = start
+                    .checked_add(p.num_layers().into())
+                    .ok_or_else(|| invalid("invalid COLRv1 layer range"))?;
+                for index in start..end {
+                    let (child, _) = self
+                        .colr
+                        .v1_layer(index)
+                        .ok_or_else(|| invalid("invalid COLRv1 layer"))?;
+                    self.paint(graph, child, transform, depth)?;
+                }
+                Ok(())
+            }
+            FontPaint::Solid(p) => {
+                graph.fill(Paint::Solid(
+                    graph.color(p.palette_index(), p.alpha().to_f32())?,
+                ));
+                Ok(())
+            }
+            FontPaint::VarSolid(p) => {
+                let [alpha] = self.geometry(fixed_values!(p, alpha), p.var_index_base(), [F2DOT14]);
+                graph.fill(Paint::Solid(graph.color(p.palette_index(), alpha as f32)?));
+                Ok(())
+            }
+            gradient @ (FontPaint::LinearGradient(_)
+            | FontPaint::VarLinearGradient(_)
+            | FontPaint::RadialGradient(_)
+            | FontPaint::VarRadialGradient(_)
+            | FontPaint::SweepGradient(_)
+            | FontPaint::VarSweepGradient(_)) => self.paint_gradient(graph, gradient, transform),
+            FontPaint::Glyph(p) => clipped!(p),
+            FontPaint::Glyph2(p) => clipped!(p),
+            FontPaint::ColrGlyph(p) => self.glyph(graph, p.glyph_id().into(), transform, depth),
+            FontPaint::Composite(p) => {
+                graph.commands.push(Command::Layer);
+                self.paint(
+                    graph,
+                    p.backdrop_paint().map_err(invalid)?,
+                    transform,
+                    depth,
+                )?;
+                graph.commands.push(Command::Layer);
+                self.paint(graph, p.source_paint().map_err(invalid)?, transform, depth)?;
+                graph
+                    .commands
+                    .push(Command::EndLayer(blend_mode(p.composite_mode())));
+                graph.commands.push(Command::EndLayer(BlendMode::default()));
+                Ok(())
+            }
+            paint @ (FontPaint::Transform(_)
+            | FontPaint::VarTransform(_)
+            | FontPaint::Translate(_)
+            | FontPaint::VarTranslate(_)
+            | FontPaint::Scale(_)
+            | FontPaint::VarScale(_)
+            | FontPaint::ScaleAroundCenter(_)
+            | FontPaint::VarScaleAroundCenter(_)
+            | FontPaint::ScaleUniform(_)
+            | FontPaint::VarScaleUniform(_)
+            | FontPaint::ScaleUniformAroundCenter(_)
+            | FontPaint::VarScaleUniformAroundCenter(_)) => {
+                let (child, local) = self.linear_transform(paint)?;
+                self.paint(graph, child, transform * local, depth)
+            }
+            paint @ (FontPaint::Rotate(_)
+            | FontPaint::VarRotate(_)
+            | FontPaint::RotateAroundCenter(_)
+            | FontPaint::VarRotateAroundCenter(_)
+            | FontPaint::Skew(_)
+            | FontPaint::VarSkew(_)
+            | FontPaint::SkewAroundCenter(_)
+            | FontPaint::VarSkewAroundCenter(_)) => {
+                let (child, local) = self.angular_transform(paint)?;
+                self.paint(graph, child, transform * local, depth)
+            }
+        }
+    }
+
+    fn paint_gradient(
+        &self,
+        graph: &mut Graph<'_>,
+        paint: FontPaint<'_>,
+        transform: Affine,
+    ) -> Result<(), Error> {
+        macro_rules! shift {
+            ($paint:ident, $values:expr, $divisors:expr) => {
+                self.geometry($values, $paint.var_index_base(), $divisors)
             };
         }
         macro_rules! radial_values {
@@ -214,31 +290,6 @@ impl Reader<'_> {
         }
 
         match paint {
-            FontPaint::ColrLayers(p) => {
-                let start = p.first_layer_index() as usize;
-                let end = start
-                    .checked_add(p.num_layers().into())
-                    .ok_or_else(|| invalid("invalid COLRv1 layer range"))?;
-                for index in start..end {
-                    let (child, _) = self
-                        .colr
-                        .v1_layer(index)
-                        .ok_or_else(|| invalid("invalid COLRv1 layer"))?;
-                    self.paint(graph, child, transform, depth)?;
-                }
-                Ok(())
-            }
-            FontPaint::Solid(p) => {
-                graph.fill(Paint::Solid(
-                    graph.color(p.palette_index(), p.alpha().to_f32())?,
-                ));
-                Ok(())
-            }
-            FontPaint::VarSolid(p) => {
-                let [alpha] = shift!(p, fixed_values!(p, alpha), [F2DOT14]);
-                graph.fill(Paint::Solid(graph.color(p.palette_index(), alpha as f32)?));
-                Ok(())
-            }
             FontPaint::LinearGradient(p) => {
                 let geometry = linear(units!(p, x0, y0, x1, y1, x2, y2));
                 self.gradient(
@@ -285,9 +336,22 @@ impl Reader<'_> {
                 ))),
                 Line::Variable(p.color_line().map_err(invalid)?),
             ),
-            FontPaint::Glyph(p) => clipped!(p),
-            FontPaint::Glyph2(p) => clipped!(p),
-            FontPaint::ColrGlyph(p) => self.glyph(graph, p.glyph_id().into(), transform, depth),
+            _ => Err(invalid("invalid COLRv1 paint operation")),
+        }
+    }
+
+    fn linear_transform<'a>(&self, paint: FontPaint<'a>) -> Result<(FontPaint<'a>, Affine), Error> {
+        macro_rules! child {
+            ($paint:ident, $local:expr) => {
+                Ok(($paint.paint().map_err(invalid)?, $local))
+            };
+        }
+        macro_rules! shift {
+            ($paint:ident, $values:expr, $divisors:expr) => {
+                self.geometry($values, $paint.var_index_base(), $divisors)
+            };
+        }
+        match paint {
             FontPaint::Transform(p) => {
                 let a = p.transform().map_err(invalid)?;
                 child!(p, Affine::new(fixed_values!(a, xx, yx, xy, yy, dx, dy)))
@@ -343,6 +407,25 @@ impl Reader<'_> {
                 let [s, x, y] = shift!(p, [s, x, y], [F2DOT14, 1.0, 1.0]);
                 child!(p, around(Affine::scale(s), x, y))
             }
+            _ => Err(invalid("invalid COLRv1 paint operation")),
+        }
+    }
+
+    fn angular_transform<'a>(
+        &self,
+        paint: FontPaint<'a>,
+    ) -> Result<(FontPaint<'a>, Affine), Error> {
+        macro_rules! child {
+            ($paint:ident, $local:expr) => {
+                Ok(($paint.paint().map_err(invalid)?, $local))
+            };
+        }
+        macro_rules! shift {
+            ($paint:ident, $values:expr, $divisors:expr) => {
+                self.geometry($values, $paint.var_index_base(), $divisors)
+            };
+        }
+        match paint {
             FontPaint::Rotate(p) => {
                 let [angle] = fixed_values!(p, angle);
                 child!(p, rotation(angle))
@@ -385,22 +468,7 @@ impl Reader<'_> {
                 let [ax, ay, x, y] = shift!(p, [ax, ay, x, y], [F2DOT14, F2DOT14, 1.0, 1.0]);
                 child!(p, around(skew(ax, ay), x, y))
             }
-            FontPaint::Composite(p) => {
-                graph.commands.push(Command::Layer);
-                self.paint(
-                    graph,
-                    p.backdrop_paint().map_err(invalid)?,
-                    transform,
-                    depth,
-                )?;
-                graph.commands.push(Command::Layer);
-                self.paint(graph, p.source_paint().map_err(invalid)?, transform, depth)?;
-                graph
-                    .commands
-                    .push(Command::EndLayer(blend_mode(p.composite_mode())));
-                graph.commands.push(Command::EndLayer(BlendMode::default()));
-                Ok(())
-            }
+            _ => Err(invalid("invalid COLRv1 paint operation")),
         }
     }
 

@@ -1,3 +1,5 @@
+//! Deferred command queues and active batch ownership for the window thread.
+
 use super::{
     Identities, Keymap, NodeId, Reservation, UiError, UiTree,
     commands::{Command, Mutation, UiCommands},

@@ -83,18 +83,28 @@ pub(super) view offset(value: u32) { let next = weight(value).weight; { next + 1
     fs::write(&named, items.replace("next + 1", "next + 100"))?;
     expect_stdout(cargo(&directory, "run")?, "148")?;
 
-    fs::remove_file(&named)?;
-    fs::remove_file(&fragment)?;
-    fs::remove_file(&logic)?;
+    check_compiled_fixture(&directory, &named, &fragment, &logic, items, logic_source)?;
+    fs::remove_dir_all(directory)?;
+    Ok(())
+}
+
+fn check_compiled_fixture(
+    directory: &Path,
+    named: &Path,
+    fragment: &Path,
+    logic: &Path,
+    items: &str,
+    logic_source: &str,
+) -> Result<(), Box<dyn Error>> {
+    fs::remove_file(named)?;
+    fs::remove_file(fragment)?;
+    fs::remove_file(logic)?;
     let binary = directory
         .join("target/debug")
         .join(format!("oxi-fixture{}", std::env::consts::EXE_SUFFIX));
-    expect_stdout(
-        Command::new(binary).current_dir(&directory).output()?,
-        "148",
-    )?;
-    fs::write(&named, items)?;
-    fs::write(&logic, logic_source)?;
+    expect_stdout(Command::new(binary).current_dir(directory).output()?, "148")?;
+    fs::write(named, items)?;
+    fs::write(logic, logic_source)?;
 
     for (source, diagnostic) in [
         ("<Node></Wrong>", "fragment.oxi: closing tag does not match"),
@@ -107,15 +117,15 @@ pub(super) view offset(value: u32) { let next = weight(value).weight; { next + 1
         // The same expression is valid at first() and invalid at second().
         ("{ value }", "expected `u32`, found `&u32`"),
     ] {
-        fs::write(&fragment, source)?;
-        let output = cargo(&directory, "check")?;
+        fs::write(fragment, source)?;
+        let output = cargo(directory, "check")?;
         let errors = String::from_utf8(output.stderr)?;
         assert!(
             !output.status.success() && errors.contains(diagnostic),
             "{errors}"
         );
     }
-    fs::write(&fragment, "{ value + 1 }")?;
+    fs::write(fragment, "{ value + 1 }")?;
     for (source, diagnostic) in [
         (
             "pub(super) view offset(_: u32) { { value } }",
@@ -126,14 +136,13 @@ pub(super) view offset(value: u32) { let next = weight(value).weight; { next + 1
             "mismatched types",
         ),
     ] {
-        fs::write(&named, source)?;
-        let output = cargo(&directory, "check")?;
+        fs::write(named, source)?;
+        let output = cargo(directory, "check")?;
         let errors = String::from_utf8(output.stderr)?;
         assert!(
             !output.status.success() && errors.contains(diagnostic),
             "{errors}"
         );
     }
-    fs::remove_dir_all(directory)?;
     Ok(())
 }

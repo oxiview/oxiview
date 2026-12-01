@@ -228,37 +228,7 @@ fn synchronized_frame_source_prepares_leases_and_render_skips_foreign_targets()
     assert!(surface.metal_drawables);
     assert!(surface.frame_source.is_some());
 
-    assert_eq!(claim(&mut surface, 10)?, Poll::Ready(true));
-    assert!(surface.leased_frame.is_some());
-    surface.stop_preparation();
-    assert!(surface.leased_frame.is_none());
-
-    assert_eq!(claim(&mut surface, 11)?, Poll::Ready(true));
-    surface.configure(
-        PixelSize {
-            width: 0,
-            height: 0,
-        },
-        false,
-    )?;
-    assert!(surface.leased_frame.is_none());
-    assert!(surface.configuration.is_none());
-
-    surface.configure(
-        PixelSize {
-            width: 32,
-            height: 24,
-        },
-        true,
-    )?;
-    assert!(surface.configuration.is_some());
-    assert_eq!(claim(&mut surface, 12)?, Poll::Ready(false));
-    assert!(surface.leased_frame.is_none());
-    assert_eq!(claim(&mut surface, 13)?, Poll::Ready(false));
-    assert_eq!(claim(&mut surface, 14)?, Poll::Ready(true));
-    assert!(surface.leased_frame.is_none());
-    assert!(surface.acquisition.is_none());
-    assert!(surface.prepared.is_none());
+    assert_lease_preparation_transitions(&mut surface)?;
 
     assert_eq!(claim(&mut surface, 15)?, Poll::Ready(true));
     let mut scene = Scene::new();
@@ -387,4 +357,40 @@ impl Drop for OrderLease {
         self.held
             .store(self.handle.try_acquire().is_none(), Ordering::Release);
     }
+}
+
+fn assert_lease_preparation_transitions(surface: &mut WindowSurface) -> Result<(), Error> {
+    assert_eq!(claim(surface, 10)?, Poll::Ready(true));
+    assert!(surface.leased_frame.is_some());
+    surface.stop_preparation();
+    assert!(surface.leased_frame.is_none());
+
+    assert_eq!(claim(surface, 11)?, Poll::Ready(true));
+    surface.configure(
+        PixelSize {
+            width: 0,
+            height: 0,
+        },
+        false,
+    )?;
+    assert!(surface.leased_frame.is_none());
+    assert!(surface.configuration.is_none());
+
+    surface.configure(
+        PixelSize {
+            width: 32,
+            height: 24,
+        },
+        true,
+    )?;
+    assert!(surface.configuration.is_some());
+    assert_eq!(claim(surface, 12)?, Poll::Ready(false));
+    assert!(surface.leased_frame.is_none());
+    assert_eq!(claim(surface, 13)?, Poll::Ready(false));
+    assert_eq!(claim(surface, 14)?, Poll::Ready(true));
+    assert!(surface.leased_frame.is_none());
+    assert!(surface.acquisition.is_none());
+    assert!(surface.prepared.is_none());
+
+    Ok(())
 }

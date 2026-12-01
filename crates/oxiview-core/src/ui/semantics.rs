@@ -190,6 +190,7 @@ impl From<bool> for CheckedState {
 
 /// Structured numeric value and optional range bounds for sliders, scrollbars, and progress bars.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct NumericSemantics {
     /// Current numeric position or value.
     pub value: f64,
@@ -219,6 +220,7 @@ impl NumericSemantics {
 
 /// Optional retained semantics with Action names contributed by registrations.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[must_use]
 pub struct NodeSemantics {
     /// Typed semantic role.
     pub role: SemanticRole,

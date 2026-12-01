@@ -1,105 +1,20 @@
-use crate::{Ui, controls::{ButtonProps, action_button}};
-use oxiview_core::{keyed_for, show};
-use oxiview_reactive::{Memo, Signal};
+// The sidebar stays mounted for the screen lifetime. History rows mount as runs are added.
+
+use crate::{Ui, controls::action_button};
+use oxiview_reactive::Signal;
 use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, linear::TypeRole};
-use snake::{
-    application::Action,
-    chrome::{self, centered_label, label},
-    game::{Difficulty, Direction},
-    presentation::{RunSummary, blank, column, px, row},
-};
-use std::{rc::Rc, sync::atomic::Ordering};
+use snake::{chrome::{self, centered_label, label}, presentation::{RunSummary, column, px, row}};
 
-struct ScoreProps {
-    ui: Ui,
-    caption: &'static str,
-    value: Memo<u32>,
-    accent: bool,
-}
-
+/// Mounts the score, game actions, and recent run history.
 pub(crate) view sidebar(ui: Ui) {
-    let score = ScoreProps {
-        ui: ui.clone(),
-        caption: "SCORE",
-        value: ui.score,
-        accent: true,
-    };
-    let best = ScoreProps {
-        ui: ui.clone(),
-        caption: "SESSION BEST",
-        value: ui.best,
-        accent: false,
-    };
-    let primary = ButtonProps {
-        ui: ui.clone(),
-        action: Action::Primary,
-        caption: "Start game",
-        primary: true,
-        compact: false,
-        overlay: false,
-    };
-    let restart = ButtonProps {
-        ui: ui.clone(),
-        action: Action::NewGame,
-        caption: "New game",
-        primary: false,
-        compact: false,
-        overlay: false,
-    };
+    let [score, best] = score_props(&ui);
+    let [primary, restart] = game_actions(&ui);
     let pace_heading = label(&ui, "PACE", TypeRole::LabelSm, "muted");
-    let choices: Vec<_> = [Difficulty::Chill, Difficulty::Classic, Difficulty::Swift]
-        .into_iter()
-        .map(|difficulty| {
-            let props = ButtonProps {
-                ui: ui.clone(),
-                action: Action::Difficulty(difficulty),
-                caption: difficulty.name(),
-                primary: false,
-                compact: true,
-                overlay: false,
-            };
-            button(props)
-        })
-        .collect();
-    let make_direction = |direction, caption| {
-        let props = ButtonProps {
-            ui: ui.clone(),
-            action: Action::Turn(direction),
-            caption,
-            primary: false,
-            compact: true,
-            overlay: false,
-        };
-        button(props)
-    };
-    let up = make_direction(Direction::Up, "↑");
-    let left = make_direction(Direction::Left, "←");
-    let down = make_direction(Direction::Down, "↓");
-    let right = make_direction(Direction::Right, "→");
+    let choices = pace_buttons(&ui);
+    let [up, left, down, right] = direction_buttons(&ui);
     let instructions = centered_label(&ui, "Direction controls", TypeRole::LabelSm, "muted");
     let history_title = label(&ui, "RECENT RUNS", TypeRole::LabelSm, "muted");
-    let empty_ui = ui.clone();
-    let empty_history = show(ui.history_empty, move || {
-        Ok(label(
-            &empty_ui,
-            "Your completed runs\nwill appear here.",
-            TypeRole::BodySm,
-            "muted",
-        ))
-    })
-    .style(blank(column()));
-    let history_ui = ui.clone();
-    let history_slot = Rc::clone(&ui.slots.history);
-    let history = keyed_for(
-        ui.history,
-        |run| run.id,
-        move |run| Ok(history_row(history_ui.clone(), run)),
-    )
-    .style(blank(LayoutStyle {
-        row_gap: px(5.0),
-        ..column()
-    }))
-    .on_mount(move |id| history_slot.set(Some(id)));
+    let (empty_history, history) = recent_runs(&ui);
     <Node style={sidebar_panel()}>
         <Node style={scores()}>
             <score_card props={score}/>
@@ -128,10 +43,6 @@ pub(crate) view sidebar(ui: Ui) {
     </Node>
 }
 
-view button(props: ButtonProps) {
-    <action_button props={props}/>
-}
-
 view score_card(props: ScoreProps) {
     let ScoreProps {
         ui,
@@ -151,26 +62,7 @@ view score_card(props: ScoreProps) {
 }
 
 view history_row(ui: Ui, run: Signal<RunSummary>) {
-    ui.counters.history_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Run", TypeRole::BodyMd, "muted")
-        .bind_text(move || {
-            let item = run.get()?;
-            Ok(format!(
-                "Run {:02}  ·  {}",
-                item.id,
-                if item.won {
-                    "Cleared".into()
-                } else {
-                    format!("Level {}", item.level)
-                }
-            ))
-        })
-        .style(blank(LayoutStyle {
-            flex_grow: 1.0,
-            min_width: px(0.0),
-            ..Default::default()
-        }));
-    let score = label(&ui, "0", TypeRole::CodeSm, "text").bind_text(move || Ok(run.get()?.score.to_string()));
+    let (title, score) = history_labels(&ui, run);
     <Node style={history_line()}>
         {title}
         {score}

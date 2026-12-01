@@ -224,112 +224,154 @@ fn run(presents: Arc<AtomicU64>) -> Result<bool, Box<dyn Error>> {
         if idle.is_some() || samples.is_some() {
             return Err("--idle-check requires a native window".into());
         }
-        let painted = scene(
-            PhysicalSize {
-                width: WIDTH,
-                height: HEIGHT,
-            },
-            1.0,
-            Point::new(320.0, 210.0),
-        )?;
-        let image = CpuRenderer.render(
-            &painted.scene,
-            painted.root,
-            oxiview_scene::PixelSize {
-                width: WIDTH,
-                height: HEIGHT,
-            },
-        )?;
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/xtask/window.png");
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut encoder = png::Encoder::new(BufWriter::new(File::create(&path)?), WIDTH, HEIGHT);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(image.pixels())?;
-        writer.finish()?;
-        presents.fetch_add(1, Ordering::SeqCst);
-        println!("Wrote {}", path.display());
-        return Ok(true);
+        return render_headless(&presents);
     }
     #[cfg(target_os = "macos")]
-    {
-        let platform = oxiview_platform_macos::MacOsPlatform::default();
-        let platform = if idle.is_some() || samples.is_some() || fullscreen_check {
-            platform.with_diagnostics()
-        } else {
-            platform
-        };
-        let control = platform.control();
-        let (tx, rx) = mpsc::channel();
-        let (frame_tx, frame_rx) = mpsc::channel();
-        let measuring = idle.is_some() || samples.is_some() || fullscreen_check;
-        let input_events = Arc::new(AtomicU64::new(0));
-        let observed_inputs = input_events.clone();
-        let probe = measuring.then(|| (control.clone(), frame_tx));
-        let idle_worker = measuring.then(|| {
-            let presents = presents.clone();
-            std::thread::spawn(move || -> Result<bool, String> {
-                let result = (|| {
-                    rx.recv_timeout(Duration::from_secs(10)).map_err(|e| {
-                        format!("first frame unavailable (display session/GPU required): {e}")
-                    })?;
-                    if fullscreen_check {
-                        measurement::fullscreen(&control, &frame_rx, json)
-                    } else if let Some(count) = samples {
-                        measurement::latency(&control, &frame_rx, count, json)
-                    } else {
-                        measurement::idle(
-                            &control,
-                            &presents,
-                            &observed_inputs,
-                            idle.unwrap_or_default(),
-                            json,
-                        )
-                    }
-                })();
-                let close = control.request_exit().map_err(|e| e.to_string());
-                close?;
-                result
-            })
-        });
-        let result = oxiview_app::run_macos(
-            platform,
-            WindowAttributes {
-                title: "oxiview — M1".into(),
-                logical_size: Size::new(f64::from(WIDTH), f64::from(HEIGHT)),
-                resize_timeout: Duration::from_millis(250),
-            },
-            move || {
-                Ok(Demo {
-                    pointer: Point::new(320.0, 210.0),
-                    presents,
-                    first: Some(tx),
-                    probe,
-                    timing: None,
-                    paint_started: Duration::ZERO,
-                    input_events,
-                    fullscreen: false,
-                    overlay: debug_overlay.then(overlay::Overlay::new),
-                })
-            },
-        );
-        let idle_result = idle_worker
-            .map(|worker| {
-                worker
-                    .join()
-                    .map_err(|_| "idle checker panicked")?
-                    .map_err(|e| -> Box<dyn Error> { e.into() })
-            })
-            .transpose();
-        result?;
-        Ok(idle_result?.unwrap_or(true))
-    }
+    return run_native(
+        presents,
+        NativeOptions {
+            idle,
+            samples,
+            json,
+            debug_overlay,
+            fullscreen_check,
+        },
+    );
     #[cfg(not(target_os = "macos"))]
     Err("native demo requires macOS 14 or later".into())
 }
+
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
+fn render_headless(presents: &AtomicU64) -> Result<bool, Box<dyn Error>> {
+    let painted = scene(
+        PhysicalSize {
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        1.0,
+        Point::new(320.0, 210.0),
+    )?;
+    let image = CpuRenderer.render(
+        &painted.scene,
+        painted.root,
+        oxiview_scene::PixelSize {
+            width: WIDTH,
+            height: HEIGHT,
+        },
+    )?;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/xtask/window.png");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut encoder = png::Encoder::new(BufWriter::new(File::create(&path)?), WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(image.pixels())?;
+    writer.finish()?;
+    presents.fetch_add(1, Ordering::SeqCst);
+    println!("Wrote {}", path.display());
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+struct NativeOptions {
+    idle: Option<Duration>,
+    samples: Option<usize>,
+    json: bool,
+    debug_overlay: bool,
+    fullscreen_check: bool,
+}
+
+#[cfg(target_os = "macos")]
+fn run_native(presents: Arc<AtomicU64>, options: NativeOptions) -> Result<bool, Box<dyn Error>> {
+    let NativeOptions {
+        idle,
+        samples,
+        json,
+        debug_overlay,
+        fullscreen_check,
+    } = options;
+    let platform = oxiview_platform_macos::MacOsPlatform::default();
+    let platform = if idle.is_some() || samples.is_some() || fullscreen_check {
+        platform.with_diagnostics()
+    } else {
+        platform
+    };
+    let control = platform.control();
+    let (tx, rx) = mpsc::channel();
+    let (frame_tx, frame_rx) = mpsc::channel();
+    let measuring = idle.is_some() || samples.is_some() || fullscreen_check;
+    let input_events = Arc::new(AtomicU64::new(0));
+    let observed_inputs = input_events.clone();
+    let probe = measuring.then(|| (control.clone(), frame_tx));
+    let idle_worker = measuring.then(|| {
+        let presents = presents.clone();
+        std::thread::spawn(move || -> Result<bool, String> {
+            let result = (|| {
+                rx.recv_timeout(Duration::from_secs(10)).map_err(|e| {
+                    format!("first frame unavailable (display session/GPU required): {e}")
+                })?;
+                if fullscreen_check {
+                    measurement::fullscreen(&control, &frame_rx, json)
+                } else if let Some(count) = samples {
+                    measurement::latency(&control, &frame_rx, count, json)
+                } else {
+                    measurement::idle(
+                        &control,
+                        &presents,
+                        &observed_inputs,
+                        idle.unwrap_or_default(),
+                        json,
+                    )
+                }
+            })();
+            let close = control.request_exit().map_err(|e| e.to_string());
+            close?;
+            result
+        })
+    });
+    let result = oxiview_app::run_macos(
+        platform,
+        WindowAttributes {
+            title: "oxiview — M1".into(),
+            logical_size: Size::new(f64::from(WIDTH), f64::from(HEIGHT)),
+            resize_timeout: Duration::from_millis(250),
+        },
+        move || {
+            Ok(Demo {
+                pointer: Point::new(320.0, 210.0),
+                presents,
+                first: Some(tx),
+                probe,
+                timing: None,
+                paint_started: Duration::ZERO,
+                input_events,
+                fullscreen: false,
+                overlay: debug_overlay.then(overlay::Overlay::new),
+            })
+        },
+    );
+    let idle_result = idle_worker
+        .map(|worker| {
+            worker
+                .join()
+                .map_err(|_| "idle checker panicked")?
+                .map_err(|e| -> Box<dyn Error> { e.into() })
+        })
+        .transpose();
+    result?;
+    Ok(idle_result?.unwrap_or(true))
+}
+
+#[expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn main() -> std::process::ExitCode {
     let presents = Arc::new(AtomicU64::new(0));
     let result = run(presents.clone());

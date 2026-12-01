@@ -11,7 +11,7 @@ use crate::{
 };
 use oxiview_base::Point;
 use oxiview_platform::{KeyCode, KeyModifiers};
-use oxiview_widgets::collection::CellSelection;
+use oxiview_widgets::collection::{CellKey, CellSelection};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -220,6 +220,22 @@ fn rectangle(window: &Window, fixture: &Fixture, report: &mut ReplayReport) -> R
         .join("\n");
     window.copy(|| window.shortcut(KeyCode::KeyC), &tsv)?;
 
+    append_with_range(window, fixture, selection, reading_position, &tsv)?;
+    report.capture(window, "offscreen-table-range.png")?;
+    resize_and_sort(window, fixture, selection, &tsv)?;
+    report.passed("row-and-column-recycling-exact-tsv-append-resize-and-sort");
+    filter_range(window, fixture, active, shift)?;
+    report.passed("filter-collapses-to-surviving-cell-clears-removed-key-and-disables-copy");
+    Ok(())
+}
+
+fn append_with_range(
+    window: &Window,
+    fixture: &Fixture,
+    selection: CellSelection,
+    reading_position: (Option<u64>, Point),
+    tsv: &str,
+) -> Result<()> {
     append(
         &fixture.stream,
         b"[WARN] gateway/worker1: arrived while selecting\n",
@@ -241,9 +257,18 @@ fn rectangle(window: &Window, fixture: &Fixture, report: &mut ReplayReport) -> R
         appended == (reading_position.0, reading_position.1, Some(selection), 1),
         || format!("The append moved the paused viewport or changed the keyed range: {appended:?}"),
     )?;
-    window.copy(|| window.shortcut(KeyCode::KeyC), &tsv)?;
-    report.capture(window, "offscreen-table-range.png")?;
+    window.copy(|| window.shortcut(KeyCode::KeyC), tsv)?;
 
+    Ok(())
+}
+
+fn resize_and_sort(
+    window: &Window,
+    fixture: &Fixture,
+    selection: CellSelection,
+    tsv: &str,
+) -> Result<()> {
+    let CellSelection { active, .. } = selection;
     drag_horizontal_home(window)?;
     let (grip, width) = window.inspect(|app| {
         let level = app
@@ -264,7 +289,7 @@ fn rectangle(window: &Window, fixture: &Fixture, report: &mut ReplayReport) -> R
             format!("Column resize did not change width by 36 or preserve the range: {width} to {updated}")
         })
     })?;
-    window.copy(|| window.control("Copy", |app| app.ui.copy.node()), &tsv)?;
+    window.copy(|| window.control("Copy", |app| app.ui.copy.node()), tsv)?;
 
     let level = window.inspect(|app| {
         let node = app
@@ -301,11 +326,19 @@ fn rectangle(window: &Window, fixture: &Fixture, report: &mut ReplayReport) -> R
     })?;
     let bytes = fixture.rows[RANGE_END].raw.len().to_string();
     window.copy(|| window.shortcut(KeyCode::KeyC), &bytes)?;
-    report.passed("row-and-column-recycling-exact-tsv-append-resize-and-sort");
 
+    Ok(())
+}
+
+fn filter_range(
+    window: &Window,
+    fixture: &Fixture,
+    active: CellKey,
+    shift: KeyModifiers,
+) -> Result<()> {
     window.click(window.inspect(move |app| cell_point(app, active))?)?;
     window.key(KeyCode::ArrowLeft, shift)?;
-    let thread = cell(end, Column::Thread);
+    let thread = cell(active.row, Column::Thread);
     window.inspect(move |app| {
         check(
             app.table.selection()
@@ -349,7 +382,6 @@ fn rectangle(window: &Window, fixture: &Fixture, report: &mut ReplayReport) -> R
         )
     })?;
     search(window, "")?;
-    report.passed("filter-collapses-to-surviving-cell-clears-removed-key-and-disables-copy");
     Ok(())
 }
 
@@ -607,6 +639,16 @@ fn sources(window: &Window, fixture: &Fixture, report: &mut ReplayReport) -> Res
         )
     })?;
 
+    replace_source(window, fixture, report, rotated)?;
+    Ok(())
+}
+
+fn replace_source(
+    window: &Window,
+    fixture: &Fixture,
+    report: &mut ReplayReport,
+    rotated: u64,
+) -> Result<()> {
     let missing = fixture.directory.join("missing.log");
     window.open(Ok(Some(missing)))?;
     wait_book(

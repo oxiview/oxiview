@@ -41,113 +41,123 @@ fn checkbox_indicator_alignment(deterministic: bool) -> Result {
             .into_iter()
             .flat_map(|scale| labels.map(|s| (scale, s)))
         {
-            window.tree_mut().set_text(label, source)?;
-            let size = PhysicalSize {
-                width: view::WIDTH * scale,
-                height: view::HEIGHT * scale,
-            };
-            let scale = f64::from(scale);
-            let frame = oxiview::window::Application::paint(
-                &mut window,
-                timing(Duration::ZERO),
-                size,
-                scale,
-            )?;
-            let tree = window.tree();
-            let face_box = tree.bounds(face)?;
-            let mark = tree.bounds(mark)?;
-            let label_box = tree.bounds(label)?;
-            assert_eq!(face_box.size().height(), LinearMetrics::COMPACT_ROW_MIN);
-            assert_eq!(tree.text_source(label)?, source);
-            assert!(
-                (tree.text_size(label)?.height() - TypeRole::LabelLg.metrics().line_height).abs()
-                    < 0.01
-            );
-            assert!((center_y(label_box) - center_y(face_box)).abs() < 0.01);
-            assert!((center_y(mark) - center_y(face_box)).abs() < 0.01);
-            assert_eq!(mark.size().width(), LinearMetrics::ICON_SM);
-            assert_eq!(mark.size().height(), LinearMetrics::ICON_SM);
-            assert_eq!(
-                mark.edges()[0] - face_box.edges()[0],
-                LinearMetrics::SPACE_2
-            );
-            assert_eq!(
-                label_box.edges()[0] - mark.edges()[2],
-                LinearMetrics::SPACE_1
-            );
-
-            let pixels = render_headless_scene(
-                &frame,
-                PixelSize {
-                    width: size.width,
-                    height: size.height,
-                },
-            )?;
-            let pixel = |x, y| {
-                let i = (y * size.width as usize + x) * 4;
-                &pixels.pixels()[i..i + 4]
-            };
-            let linear_red = |x, y| {
-                let rgba = pixel(x, y);
-                Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]).to_linear()[0]
-            };
-            let [_, top, _, bottom] = face_box.edges();
-            let pixel_rows = (top * scale).floor() as usize..(bottom * scale).ceil() as usize;
-            let mark_x = ((mark.origin().x() + mark.size().width() / 2.) * scale) as usize;
-            let palette = tree.linear_palette();
-            let accent = palette
-                .accent
-                .to_srgb()
-                .map(|channel| (channel * 255.).round() as u8);
-            let mut mark_rows = pixel_rows.clone().filter(|&y| pixel(mark_x, y) == accent);
-            let first = mark_rows.next().ok_or("Missing rasterized indicator")?;
-            let last = mark_rows
-                .next_back()
-                .ok_or("Incomplete rasterized indicator")?;
-            let background = palette.elevated.to_linear()[0];
-            let edge_coverage = |y| {
-                let fill = palette.accent.to_linear()[0];
-                f64::from(
-                    ((linear_red(mark_x, y) - background) / (fill - background)).clamp(0., 1.),
-                )
-            };
-            // The middle column has straight top and bottom edges. Include the
-            // partial pixels beside the solid span to recover subpixel placement.
-            let mark_center = ((first + last + 1) as f64 - edge_coverage(first - 1)
-                + edge_coverage(last + 1))
-                / (2. * scale);
-
-            // Weight each raster row by glyph coverage, including descenders.
-            let foreground = palette.text_primary.to_linear()[0];
-            let x0 = (label_box.origin().x() * scale).floor() as usize;
-            let x1 = (label_box.edges()[2] * scale).ceil() as usize;
-            let mut ink = 0.;
-            let mut moment = 0.;
-            for y in pixel_rows {
-                for x in x0..x1 {
-                    let red = linear_red(x, y);
-                    let coverage =
-                        f64::from(((red - background) / (foreground - background)).max(0.));
-                    ink += coverage;
-                    moment += (y as f64 + 0.5) / scale * coverage;
-                }
-            }
-            let mode = tree.appearance_mode();
-            assert!(ink > 0., "{mode:?} {scale}x {source:?} has no label ink");
-            let ink_center = moment / ink;
-            let offset = ink_center - mark_center;
-            let mark_offset = mark_center - center_y(face_box);
-            assert!(
-                mark_offset.abs() <= 0.01,
-                "{mode:?} {scale}x {source:?} indicator moved {mark_offset:+.3} pt from the row center"
-            );
-            assert!(
-                offset.abs() * scale <= 0.51,
-                "{mode:?} {scale}x {source:?} ink {ink_center:.3}, indicator {mark_center:.3}, offset {offset:+.3} pt"
-            );
+            check_checkbox_at_scale(&mut window, [face, mark, label], scale, source)?;
         }
     }
     Ok(())
+}
+
+fn check_checkbox_at_scale(
+    window: &mut oxiview::ManagedWindow<Gallery>,
+    [face, mark, label]: [NodeId; 3],
+    scale: u32,
+    source: &str,
+) -> Result {
+    window.tree_mut().set_text(label, source)?;
+    let size = PhysicalSize {
+        width: view::WIDTH * scale,
+        height: view::HEIGHT * scale,
+    };
+    let scale = f64::from(scale);
+    let frame = oxiview::window::Application::paint(window, timing(Duration::ZERO), size, scale)?;
+    let tree = window.tree();
+    let [face_box, mark, label_box] = check_checkbox_geometry(tree, [face, mark, label], source)?;
+    let pixels = render_headless_scene(
+        &frame,
+        PixelSize {
+            width: size.width,
+            height: size.height,
+        },
+    )?;
+    let pixel = |x, y| {
+        let i = (y * size.width as usize + x) * 4;
+        &pixels.pixels()[i..i + 4]
+    };
+    let linear_red = |x, y| {
+        let rgba = pixel(x, y);
+        Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]).to_linear()[0]
+    };
+    let [_, top, _, bottom] = face_box.edges();
+    let pixel_rows = (top * scale).floor() as usize..(bottom * scale).ceil() as usize;
+    let mark_x = ((mark.origin().x() + mark.size().width() / 2.) * scale) as usize;
+    let palette = tree.linear_palette();
+    let accent = palette
+        .accent
+        .to_srgb()
+        .map(|channel| (channel * 255.).round() as u8);
+    let mut mark_rows = pixel_rows.clone().filter(|&y| pixel(mark_x, y) == accent);
+    let first = mark_rows.next().ok_or("Missing rasterized indicator")?;
+    let last = mark_rows
+        .next_back()
+        .ok_or("Incomplete rasterized indicator")?;
+    let background = palette.elevated.to_linear()[0];
+    let edge_coverage = |y| {
+        let fill = palette.accent.to_linear()[0];
+        f64::from(((linear_red(mark_x, y) - background) / (fill - background)).clamp(0., 1.))
+    };
+    // The middle column has straight top and bottom edges. Include the
+    // partial pixels beside the solid span to recover subpixel placement.
+    let mark_center = ((first + last + 1) as f64 - edge_coverage(first - 1)
+        + edge_coverage(last + 1))
+        / (2. * scale);
+
+    // Weight each raster row by glyph coverage, including descenders.
+    let foreground = palette.text_primary.to_linear()[0];
+    let x0 = (label_box.origin().x() * scale).floor() as usize;
+    let x1 = (label_box.edges()[2] * scale).ceil() as usize;
+    let mut ink = 0.;
+    let mut moment = 0.;
+    for y in pixel_rows {
+        for x in x0..x1 {
+            let red = linear_red(x, y);
+            let coverage = f64::from(((red - background) / (foreground - background)).max(0.));
+            ink += coverage;
+            moment += (y as f64 + 0.5) / scale * coverage;
+        }
+    }
+    let mode = tree.appearance_mode();
+    assert!(ink > 0., "{mode:?} {scale}x {source:?} has no label ink");
+    let ink_center = moment / ink;
+    let offset = ink_center - mark_center;
+    let mark_offset = mark_center - center_y(face_box);
+    assert!(
+        mark_offset.abs() <= 0.01,
+        "{mode:?} {scale}x {source:?} indicator moved {mark_offset:+.3} pt from the row center"
+    );
+    assert!(
+        offset.abs() * scale <= 0.51,
+        "{mode:?} {scale}x {source:?} ink {ink_center:.3}, indicator {mark_center:.3}, offset {offset:+.3} pt"
+    );
+    Ok(())
+}
+
+fn check_checkbox_geometry(
+    tree: &oxiview::UiTree,
+    [face, mark, label]: [NodeId; 3],
+    source: &str,
+) -> Result<[Rect; 3]> {
+    let face_box = tree.bounds(face)?;
+    let mark = tree.bounds(mark)?;
+    let label_box = tree.bounds(label)?;
+    assert_eq!(face_box.size().height(), LinearMetrics::COMPACT_ROW_MIN);
+    assert_eq!(tree.text_source(label)?, source);
+    assert!(
+        (tree.text_size(label)?.height() - TypeRole::LabelLg.metrics().line_height).abs() < 0.01
+    );
+    assert!((center_y(label_box) - center_y(face_box)).abs() < 0.01);
+    assert!((center_y(mark) - center_y(face_box)).abs() < 0.01);
+    assert_eq!(mark.size().width(), LinearMetrics::ICON_SM);
+    assert_eq!(mark.size().height(), LinearMetrics::ICON_SM);
+    assert_eq!(
+        mark.edges()[0] - face_box.edges()[0],
+        LinearMetrics::SPACE_2
+    );
+    assert_eq!(
+        label_box.edges()[0] - mark.edges()[2],
+        LinearMetrics::SPACE_1
+    );
+
+    Ok([face_box, mark, label_box])
 }
 
 #[test]

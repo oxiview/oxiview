@@ -1,5 +1,5 @@
-//! AppKit has one application menu bar. Each window retains its own menu and
-//! installs it while it is key.
+//! Synchronizes the single AppKit menu bar on the main thread. Each window
+//! retains its menu and action targets and installs them while it is key.
 
 use super::{Native, boundary, find, natives};
 use objc2::rc::Retained;
@@ -172,9 +172,12 @@ pub(super) fn refresh(mtm: MainThreadMarker) {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
-    let menu = natives()
+    let key_window = natives()
         .into_iter()
-        .find(|window| !window.closed.get() && window.window.isKeyWindow())
+        .find(|window| !window.is_closed() && window.window.isKeyWindow());
+    let window_id = key_window.as_ref().map(|window| window.shared.id.as_u64());
+    let _span = tracing::debug_span!("platform.menu_sync", window_id).entered();
+    let menu = key_window
         .and_then(|window| window.menu.borrow().bar.clone())
         .unwrap_or(default);
     let current = app.mainMenu();

@@ -6,7 +6,9 @@ mod order;
 mod table;
 
 pub use list::{ListAnchor, ListRow, VirtualList};
-pub use table::{CellKey, CellSelection, RowOrderChange, TableColumn, TableItem, VirtualTable};
+pub use table::{
+    CellKey, CellSelection, RowOrderChange, TableColumn, TableItem, TableViewport, VirtualTable,
+};
 
 use oxiview_core::UiError;
 use oxiview_layout::ExtentError;

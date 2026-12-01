@@ -1,5 +1,4 @@
 //! Shared public-boundary fixtures with two independently implemented engines.
-#![allow(clippy::unwrap_used)]
 
 use oxiview_base::{Point, Rect, Size};
 use oxiview_core::{NodeId, UiError, UiTree};
@@ -208,6 +207,10 @@ fn column(width: oxiview_style::Length, height: oxiview_style::Length) -> Style 
     style
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "any failed fixture operation invalidates the shared layout contract test"
+)]
 fn constraints_and_reuse(mut engine: impl LayoutEngine<NodeId>) {
     use oxiview_style::Length::{Auto, Percent, Points};
     let mut tree = UiTree::new().unwrap();
@@ -290,6 +293,10 @@ fn constraints_and_reuse(mut engine: impl LayoutEngine<NodeId>) {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "any failed fixture operation invalidates the shared layout contract test"
+)]
 fn counted_leaf(tree: &mut UiTree, parent: NodeId) -> (NodeId, Rc<Cell<f64>>, Rc<Cell<usize>>) {
     use oxiview_style::Length::{Auto, Points};
     let leaf = tree.append(parent, column(Points(30.0), Auto)).unwrap();
@@ -308,6 +315,10 @@ fn counted_leaf(tree: &mut UiTree, parent: NodeId) -> (NodeId, Rc<Cell<f64>>, Rc
     (leaf, height, calls)
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "any failed fixture operation invalidates the shared layout contract test"
+)]
 fn ancestor_sizing_and_failures(mut engine: impl LayoutEngine<NodeId>, fixed_is_boundary: bool) {
     use oxiview_style::Length::{Auto, Points};
     let mut tree = UiTree::new().unwrap();
@@ -352,17 +363,8 @@ fn ancestor_sizing_and_failures(mut engine: impl LayoutEngine<NodeId>, fixed_is_
     let ids = [root, content, fixed, marker, content_leaf, fixed_leaf];
     let before = ids.map(|node| tree.bounds(node).unwrap());
     let diagnostics = tree.diagnostics();
-    for (invalid, error) in [
-        (Size::new(f64::NAN, 100.0), UiError::InvalidViewport),
-        (
-            Size::new(f64::MAX, 100.0),
-            UiError::Layout(LayoutError::InvalidViewport.to_string()),
-        ),
-    ] {
-        assert_eq!(tree.layout_with(&mut engine, invalid), Err(error));
-        assert_eq!(ids.map(|node| tree.bounds(node).unwrap()), before);
-        assert_eq!(tree.diagnostics(), diagnostics);
-    }
+    assert_invalid_viewports_preserve_layout(&mut tree, &mut engine, ids, before, diagnostics);
+
     // The content branch changes before the later fixed branch emits invalid
     // geometry. Neither geometry nor successful-work counters may be published.
     content_height.set(18.0);
@@ -393,6 +395,30 @@ fn ancestor_sizing_and_failures(mut engine: impl LayoutEngine<NodeId>, fixed_is_
     tree.layout_with(&mut engine, viewport).unwrap();
     assert_eq!(engine.layout_boundary(fixed), None);
     assert_eq!(engine.layout_boundary(replacement), Some(fixed_is_boundary));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "any failed fixture operation invalidates the shared layout contract test"
+)]
+fn assert_invalid_viewports_preserve_layout(
+    tree: &mut UiTree,
+    engine: &mut impl LayoutEngine<NodeId>,
+    ids: [NodeId; 6],
+    before: [Rect; 6],
+    diagnostics: oxiview_core::UiDiagnostics,
+) {
+    for (invalid, error) in [
+        (Size::new(f64::NAN, 100.0), UiError::InvalidViewport),
+        (
+            Size::new(f64::MAX, 100.0),
+            UiError::Layout(LayoutError::InvalidViewport.to_string()),
+        ),
+    ] {
+        assert_eq!(tree.layout_with(engine, invalid), Err(error));
+        assert_eq!(ids.map(|node| tree.bounds(node).unwrap()), before);
+        assert_eq!(tree.diagnostics(), diagnostics);
+    }
 }
 
 #[test]

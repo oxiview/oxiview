@@ -1,12 +1,11 @@
 //! CPU pixel coverage of retained UI painting through the application boundary.
-#![allow(clippy::unwrap_used)] // Test fixture setup and assertions.
 
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{NodeId, UiTree};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, PixelSize, Primitive, RgbaImage};
 use oxiview_style::{Display, Length, Overflow, Position, Style};
-use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_testing::{CompareOptions, SnapshotHarness};
 use oxiview_window::PaintedScene;
 use std::path::Path;
 
@@ -40,12 +39,20 @@ fn absolute(rect: [f64; 4], background: [u8; 4], z_index: Option<i32>) -> Style 
     style
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture geometry or pixels fail the paint comparison"
+)]
 fn edit(tree: &mut UiTree, id: NodeId, change: impl FnOnce(&mut Style)) {
     let mut style = tree.style(id).unwrap().clone();
     change(&mut style);
     assert!(tree.set_style(id, style).unwrap());
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture geometry or pixels fail the paint comparison"
+)]
 fn stacking_row(tree: &mut UiTree, top: f64, z_index: Option<i32>) -> (NodeId, NodeId, NodeId) {
     let root = tree.root();
     let wrapper = tree
@@ -71,6 +78,10 @@ struct Fixture {
     outside: NodeId,
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture geometry or pixels fail the paint comparison"
+)]
 fn fixture() -> Fixture {
     let mut tree = UiTree::new().unwrap();
     let root = tree.root();
@@ -102,10 +113,18 @@ fn fixture() -> Fixture {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture geometry or pixels fail the paint comparison"
+)]
 fn pixels(tree: &mut UiTree, scale: f64) -> RgbaImage {
     render(&tree.paint(VIEWPORT, scale).unwrap(), scale)
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture geometry or pixels fail the paint comparison"
+)]
 fn render(frame: &PaintedScene, scale: f64) -> RgbaImage {
     CpuRenderer
         .render(
@@ -119,6 +138,10 @@ fn render(frame: &PaintedScene, scale: f64) -> RgbaImage {
         .unwrap()
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture geometry or pixels fail the paint comparison"
+)]
 fn pixel(image: &RgbaImage, scale: f64, x: u32, y: u32) -> [u8; 4] {
     let x = (f64::from(x) * scale) as usize;
     let y = (f64::from(y) * scale) as usize;
@@ -172,7 +195,7 @@ fn snapshot(name: &str, scale: f64) -> TestResult {
     SnapshotHarness::new(&workspace, crate_root, env!("CARGO_PKG_NAME"))?.assert_snapshot(
         name,
         &image,
-        &CompareConfig::default(),
+        &CompareOptions::default(),
     )?;
     Ok(())
 }
@@ -426,7 +449,7 @@ fn cpu_paint_recovers_from_failure_and_uses_current_subtree_placement() {
     assert_eq!(pixel(&moved, 1.0, 68, 10), GOLD);
 
     edit(&mut tree, right, |style| {
-        style.layout.display = Display::None
+        style.layout.display = Display::None;
     });
     let suppressed = pixels(&mut tree, 1.0);
     assert_eq!(pixel(&suppressed, 1.0, 68, 10), TRANSPARENT);
@@ -434,7 +457,7 @@ fn cpu_paint_recovers_from_failure_and_uses_current_subtree_placement() {
     tree.set_content(child, vec![]).unwrap();
     assert_eq!(pixels(&mut tree, 1.0), suppressed);
     edit(&mut tree, right, |style| {
-        style.layout.display = Display::Flex
+        style.layout.display = Display::Flex;
     });
     assert_eq!(pixel(&pixels(&mut tree, 1.0), 1.0, 68, 10), RED);
     assert_eq!(tree.diagnostics().painted_nodes, before.painted_nodes + 2);

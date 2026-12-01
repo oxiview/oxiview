@@ -1,7 +1,9 @@
+// The game screen stays mounted for the window lifetime.
+
 use crate::{board::game_panel, sidebar::sidebar};
 use oxiview_style::{Alignment, Edges, LayoutStyle, Length, linear::TypeRole};
 use snake::{
-    chrome::{centered_label, label, phase_badge, themed_layout},
+    chrome::{centered_label, game_notice, label, phase_badge, themed_layout},
     presentation::{ScreenProps, blank, column, phase_caption, px, row},
 };
 use std::sync::atomic::Ordering;
@@ -17,23 +19,7 @@ pub view screen(props: ScreenProps) {
         .bind_text(move || Ok(phase_caption(phase.get()?).into()));
     let game_props = ui.clone();
     let sidebar_props = ui.clone();
-    let state = ui.state;
-    let notice = ui.notice;
-    let note = label(&ui, "Press Enter or choose Start game.", TypeRole::BodySm, "muted")
-        .bind_text(move || {
-            let game = state.get()?;
-            let note = notice.get()?;
-            Ok(if note.is_empty() {
-                format!("Level {}  ·  {} pace", game.level, game.difficulty.name())
-            } else {
-                note
-            })
-        })
-        .style(blank(LayoutStyle {
-            flex_grow: 1.0,
-            min_width: px(0.0),
-            ..Default::default()
-        }));
+    let note = game_notice(&ui);
     let keys = label(&ui, "SPACE  pause   ·   ENTER  new game", TypeRole::CodeSm, "muted").style(blank(
         LayoutStyle {
             flex_shrink: 0.0,

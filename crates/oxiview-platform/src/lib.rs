@@ -1,11 +1,6 @@
-//! Unstable platform port for main-thread events and window-thread presentation.
-//!
-//! Native macOS and deterministic headless backends implement this port. The backend owns
-//! the event channel; consumers receive ordered per-window events. No rendering,
-//! scene, or native library types cross this boundary.
-//! A window thread can wait for events, a deadline on the backend's monotonic
-//! clock, or a coalesced cross-thread `WindowWaker` notification. Headless deadline
-//! waits respond to virtual-clock advancement rather than wall-clock sleeping.
+//! Platform port for main-thread window ownership and window-thread presentation.
+//! Backends publish ordered per-window events and monotonic deadlines through
+//! owned framework types. Cross-thread wakers coalesce notifications.
 
 mod desktop;
 mod dispatch;

@@ -1,21 +1,25 @@
+//! Window-thread motion sampling and application to retained nodes.
+
+mod interpolation;
+mod repeating;
+mod transition;
+
+pub(super) use transition::validate_transition_spec;
+use transition::{Transition, TransitionKind};
+
 use super::{
     NodeId, UiError, UiTree, composition::Composite, editable::EditorAppearance,
     text::TextAppearance, theme::PositionedFocusRing,
 };
-use oxiview_base::{Affine, Color, CornerRadii};
 use oxiview_platform::WindowEvent;
 use oxiview_style::{
-    Edges, FocusRing, Length, Style, TrackBreadth, TrackSize,
+    Style,
     linear::LinearMetrics,
-    motion::{Easing, Motion, MotionSpec},
+    motion::{Easing, MotionSpec},
 };
 use oxiview_window::FrameDemand;
 use std::{collections::HashMap, time::Duration};
 
-mod repeating;
-
-const LIMIT: f64 = f32::MAX as f64;
-const POSITIVE: f64 = f32::from_bits(1) as f64;
 const STATE_TRANSITION: MotionSpec = MotionSpec::Timed {
     duration: Duration::from_millis(160),
     easing: Easing::EaseOut,
@@ -105,95 +109,6 @@ pub(super) enum StyleChange {
     StateVariant,
     LinearStateVariant,
     Explicit(MotionSpec),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Property(&'static str, usize, usize);
-
-impl Property {
-    fn is_composite(&self) -> bool {
-        matches!(self.0, "transform" | "opacity")
-    }
-}
-
-#[derive(Clone)]
-struct Channel {
-    motion: Motion,
-    origin: Option<Duration>,
-    target: f64,
-}
-
-impl Channel {
-    fn elapsed(&self, at: Duration) -> Duration {
-        self.origin
-            .map_or(Duration::ZERO, |origin| at.saturating_sub(origin))
-    }
-}
-
-enum TransitionKind {
-    Composite { current: Composite },
-    Mixed { from: Box<StyleTarget> },
-}
-
-struct Transition {
-    kind: TransitionKind,
-    target: StyleTarget,
-    channels: HashMap<Property, Channel>,
-    state_variant: bool,
-    step_layout: bool,
-}
-
-impl Transition {
-    fn advance(&mut self, tree: &mut UiTree, id: NodeId, at: Duration) -> Result<bool, UiError> {
-        let channels = &self.channels;
-        let mut settled = Vec::new();
-        let channel = |key, _, to| {
-            if let Some(channel) = channels.get(&key) {
-                let sample = channel.motion.sample(channel.elapsed(at));
-                if sample.active {
-                    return sample.value;
-                }
-                settled.push(key);
-            }
-            to
-        };
-        let changed = match &mut self.kind {
-            TransitionKind::Composite { current } => {
-                let next = Mixer { channel }.composite(*current, self.target.composite());
-                if settled.len() == channels.len() {
-                    tree.set_style_composite_sample(id, None)?
-                } else if *current != next {
-                    let changed = tree.set_style_composite_sample(id, Some(next))?;
-                    *current = next;
-                    changed
-                } else {
-                    false
-                }
-            }
-            TransitionKind::Mixed { from } => {
-                let sample = interpolate(from, &self.target, self.step_layout, channel);
-                tree.apply_style_target(id, sample)?
-            }
-        };
-        self.commit_sample(at, settled);
-        Ok(changed)
-    }
-
-    fn finish(&self, tree: &mut UiTree, id: NodeId) -> Result<bool, UiError> {
-        match self.kind {
-            TransitionKind::Composite { .. } => tree.set_style_composite_sample(id, None),
-            TransitionKind::Mixed { .. } => tree.apply_style_target(id, self.target.clone()),
-        }
-    }
-
-    fn commit_sample(&mut self, at: Duration, settled: Vec<Property>) {
-        for key in settled {
-            self.channels.remove(&key);
-        }
-        for channel in self.channels.values_mut() {
-            channel.origin.get_or_insert(at);
-        }
-    }
 }
 
 impl UiTree {
@@ -294,15 +209,14 @@ impl UiTree {
         let result = (|| {
             for (&id, transition) in &mut transitions {
                 if self.suppressed(id)? {
-                    changed |= transition.finish(self, id)?;
-                    transition.channels.clear();
+                    changed |= transition.settle(self, id)?;
                 } else {
                     changed |= transition.advance(self, id, at)?;
                 }
             }
             Ok(changed)
         })();
-        transitions.retain(|_, transition| !transition.channels.is_empty());
+        transitions.retain(|_, transition| transition.has_channels());
         self.visual.style_motion.transitions = transitions;
         self.publish_style_demand();
         result
@@ -445,7 +359,7 @@ impl UiTree {
                 return Ok(false);
             }
             let (initial, transition) = self.prepare_transition(from, target, spec, old, change)?;
-            let active = !transition.channels.is_empty();
+            let active = transition.has_channels();
             let changed = if let TransitionKind::Composite { current } = transition.kind
                 && active
             {
@@ -464,74 +378,6 @@ impl UiTree {
         }
         let changed = self.apply_style_target(id, target)?;
         Ok(self.cancel_style_transition(id)? || changed)
-    }
-
-    fn prepare_transition(
-        &self,
-        from: StyleTarget,
-        target: StyleTarget,
-        spec: MotionSpec,
-        previous: Option<&Transition>,
-        change: StyleChange,
-    ) -> Result<(StyleTarget, Transition), UiError> {
-        let start = self.visual.style_motion.event_time.map(|at| {
-            self.visual
-                .style_motion
-                .prediction
-                .map_or(at, |prediction| at.max(prediction))
-        });
-        let mut channels = HashMap::new();
-        let mut error = None;
-        let step_layout = matches!(change, StyleChange::LinearStateVariant);
-        let initial = interpolate(&from, &target, step_layout, |key, from, to| {
-            if error.is_some() {
-                return to;
-            }
-            match prepare_channel(
-                from,
-                to,
-                spec,
-                previous.and_then(|transition| transition.channels.get(&key)),
-                start,
-                self.visual.style_motion.prediction,
-            ) {
-                Ok(Some((value, channel))) => {
-                    channels.insert(key, channel);
-                    value
-                }
-                Ok(None) => to,
-                Err(failure) => {
-                    error = Some(failure);
-                    to
-                }
-            }
-        });
-        if let Some(error) = error {
-            return Err(error);
-        }
-        let kind =
-            if from.matches_non_composite(&target) && channels.keys().all(Property::is_composite) {
-                TransitionKind::Composite {
-                    current: initial.composite(),
-                }
-            } else {
-                TransitionKind::Mixed {
-                    from: Box::new(from),
-                }
-            };
-        Ok((
-            initial,
-            Transition {
-                kind,
-                target,
-                channels,
-                state_variant: matches!(
-                    change,
-                    StyleChange::StateVariant | StyleChange::LinearStateVariant
-                ),
-                step_layout,
-            },
-        ))
     }
 
     fn finish_style_transitions(
@@ -582,328 +428,5 @@ impl UiTree {
             return Err(UiError::Closed);
         }
         Ok(())
-    }
-}
-
-pub(super) fn validate_transition_spec(spec: MotionSpec) -> Result<(), UiError> {
-    let mut probe = Motion::new(0.0).map_err(motion_error)?;
-    probe
-        .retarget(1.0, spec, Duration::ZERO)
-        .map_err(motion_error)
-}
-
-fn motion_error(error: impl std::fmt::Display) -> UiError {
-    UiError::Style(error.to_string())
-}
-
-fn prepare_channel(
-    from: f64,
-    to: f64,
-    spec: MotionSpec,
-    previous: Option<&Channel>,
-    start: Option<Duration>,
-    prediction: Option<Duration>,
-) -> Result<Option<(f64, Channel)>, UiError> {
-    if let Some(previous) = previous {
-        let mut channel = previous.clone();
-        // Retarget existing motion at the latest known time so the solver keeps its velocity.
-        channel.origin = channel.origin.or(start);
-        let elapsed = prediction.map_or(Duration::ZERO, |at| channel.elapsed(at));
-        if channel.target != to {
-            channel
-                .motion
-                .retarget(to, spec, elapsed)
-                .map_err(motion_error)?;
-            channel.target = to;
-        }
-        let sample = channel.motion.sample(elapsed);
-        return Ok(sample.active.then_some((sample.value, channel)));
-    }
-    if from == to {
-        return Ok(None);
-    }
-    let mut motion = Motion::new(from).map_err(motion_error)?;
-    motion
-        .retarget(to, spec, Duration::ZERO)
-        .map_err(motion_error)?;
-    let sample = motion.sample(Duration::ZERO);
-    Ok(sample.active.then_some((
-        sample.value,
-        Channel {
-            motion,
-            origin: start,
-            target: to,
-        },
-    )))
-}
-
-fn interpolate(
-    from: &StyleTarget,
-    to: &StyleTarget,
-    step_layout: bool,
-    channel: impl FnMut(Property, f64, f64) -> f64,
-) -> StyleTarget {
-    let mut mix = Mixer { channel };
-    let mut result = to.clone();
-    if !step_layout {
-        let a = &from.style.layout;
-        let b = &to.style.layout;
-        let layout = &mut result.style.layout;
-
-        macro_rules! lengths {
-            ($($field:ident),+ $(,)?) => {$(
-                layout.$field = mix.length(Property(stringify!($field), 0, 0), a.$field, b.$field, 0.0);
-            )+};
-        }
-        lengths!(
-            width, height, min_width, min_height, max_width, max_height, flex_basis, row_gap,
-            column_gap
-        );
-        if let (Some(a), Some(b)) = (a.aspect_ratio, b.aspect_ratio) {
-            layout.aspect_ratio =
-                Some(mix.number(Property("aspect_ratio", 0, 0), a, b, POSITIVE, LIMIT));
-        }
-        layout.inset = mix.edges("inset", a.inset, b.inset, -LIMIT);
-        layout.margin = mix.edges("margin", a.margin, b.margin, -LIMIT);
-        layout.padding = mix.edges("padding", a.padding, b.padding, 0.0);
-        layout.border_width = mix.number(
-            Property("border_width", 0, 0),
-            a.border_width,
-            b.border_width,
-            0.0,
-            LIMIT,
-        );
-        layout.flex_grow = mix.number(
-            Property("flex_grow", 0, 0),
-            a.flex_grow,
-            b.flex_grow,
-            0.0,
-            LIMIT,
-        );
-        layout.flex_shrink = mix.number(
-            Property("flex_shrink", 0, 0),
-            a.flex_shrink,
-            b.flex_shrink,
-            0.0,
-            LIMIT,
-        );
-
-        macro_rules! tracks {
-            ($($field:ident),+ $(,)?) => {$(
-                if a.$field.len() == b.$field.len() {
-                    for (index, ((item, &a), &b)) in layout.$field.iter_mut().zip(&a.$field).zip(&b.$field).enumerate() {
-                        *item = mix.track(stringify!($field), index, a, b);
-                    }
-                }
-            )+};
-        }
-        tracks!(
-            grid_template_columns,
-            grid_template_rows,
-            grid_auto_columns,
-            grid_auto_rows
-        );
-    }
-
-    let a = &from.style;
-    let b = &to.style;
-    result.style.background = mix.color("background", a.background, b.background);
-    result.style.border_color = mix.color("border_color", a.border_color, b.border_color);
-    let a_radii = a.border_radii.values();
-    let b_radii = b.border_radii.values();
-    let [tl, tr, br, bl] = std::array::from_fn(|index| {
-        mix.number(
-            Property("border_radii", 0, index),
-            a_radii[index],
-            b_radii[index],
-            0.0,
-            LIMIT,
-        )
-    });
-    result.style.border_radii = CornerRadii::new(tl, tr, br, bl);
-    let composite = mix.composite(from.composite(), to.composite());
-    result.style.transform = composite.transform;
-    result.style.opacity = composite.opacity;
-
-    if let (Some(a), Some(b)) = (from.ring, to.ring) {
-        result.ring = Some(PositionedFocusRing {
-            ring: FocusRing {
-                color: mix.color("focus_ring_color", a.ring.color, b.ring.color),
-                width: mix.number(
-                    Property("focus_ring_width", 0, 0),
-                    a.ring.width,
-                    b.ring.width,
-                    0.0,
-                    LIMIT,
-                ),
-            },
-            offset: b.offset,
-        });
-    }
-    if let (Some(a), Some(b)) = (from.text, to.text) {
-        result.text = Some(TextAppearance {
-            color: mix.color("text_color", a.color, b.color),
-            font_size: if step_layout {
-                b.font_size
-            } else {
-                mix.number(
-                    Property("font_size", 0, 0),
-                    a.font_size,
-                    b.font_size,
-                    POSITIVE,
-                    1024.0,
-                )
-            },
-            scale: b.scale,
-        });
-    }
-    result
-}
-
-struct Mixer<F> {
-    channel: F,
-}
-
-impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
-    fn number(&mut self, key: Property, from: f64, to: f64, min: f64, max: f64) -> f64 {
-        let sample = (self.channel)(key, from, to);
-        if sample == to || !sample.is_finite() {
-            return to;
-        }
-        sample.clamp(min, max)
-    }
-
-    fn composite(&mut self, from: Composite, to: Composite) -> Composite {
-        let a = from.transform.coefficients();
-        let b = to.transform.coefficients();
-        Composite {
-            transform: Affine::new(std::array::from_fn(|index| {
-                self.number(
-                    Property("transform", 0, index),
-                    a[index],
-                    b[index],
-                    f64::MIN,
-                    f64::MAX,
-                )
-            })),
-            opacity: self.number(
-                Property("opacity", 0, 0),
-                from.opacity,
-                to.opacity,
-                0.0,
-                1.0,
-            ),
-        }
-    }
-
-    fn length(&mut self, key: Property, from: Length, to: Length, min: f64) -> Length {
-        match (from, to) {
-            (Length::Points(a), Length::Points(b)) => {
-                Length::Points(self.number(key, a, b, min, LIMIT))
-            }
-            (Length::Percent(a), Length::Percent(b)) => {
-                Length::Percent(self.number(key, a, b, min, LIMIT))
-            }
-            _ => to,
-        }
-    }
-
-    fn edges(
-        &mut self,
-        field: &'static str,
-        from: Edges<Length>,
-        to: Edges<Length>,
-        min: f64,
-    ) -> Edges<Length> {
-        let a = from.values();
-        let b = to.values();
-        let [left, right, top, bottom] = std::array::from_fn(|index| {
-            self.length(Property(field, 0, index), a[index], b[index], min)
-        });
-        Edges {
-            left,
-            right,
-            top,
-            bottom,
-        }
-    }
-
-    fn color(&mut self, field: &'static str, from: Color, to: Color) -> Color {
-        let mut a = from.to_srgb();
-        let mut b = to.to_srgb();
-        // A fully transparent endpoint has no visible RGB. Carry the visible
-        // endpoint's RGB through the fade so transparency does not darken it.
-        if a[3] == 0.0 {
-            if b[3] == 0.0 {
-                return to;
-            }
-            a[..3].copy_from_slice(&b[..3]);
-        } else if b[3] == 0.0 {
-            b[..3].copy_from_slice(&a[..3]);
-        }
-        let sample = std::array::from_fn(|index| {
-            let (min, max) = if index == 3 {
-                (0.0, 1.0)
-            } else {
-                (-LIMIT, LIMIT)
-            };
-            self.number(
-                Property(field, 0, index),
-                f64::from(a[index]),
-                f64::from(b[index]),
-                min,
-                max,
-            ) as f32
-        });
-        if sample == b {
-            to
-        } else if sample == a {
-            from
-        } else {
-            Color::from_srgb(sample)
-        }
-    }
-
-    fn track(
-        &mut self,
-        field: &'static str,
-        index: usize,
-        from: TrackSize,
-        to: TrackSize,
-    ) -> TrackSize {
-        let key = Property(field, index, 0);
-        match (from, to) {
-            (TrackSize::Points(a), TrackSize::Points(b)) => {
-                TrackSize::Points(self.number(key, a, b, 0.0, LIMIT))
-            }
-            (TrackSize::Percent(a), TrackSize::Percent(b)) => {
-                TrackSize::Percent(self.number(key, a, b, 0.0, LIMIT))
-            }
-            (TrackSize::Fr(a), TrackSize::Fr(b)) => {
-                TrackSize::Fr(self.number(key, a, b, 0.0, LIMIT))
-            }
-            (TrackSize::MinMax(a_min, a_max), TrackSize::MinMax(b_min, b_max)) => {
-                TrackSize::MinMax(
-                    self.breadth(Property(field, index, 1), a_min, b_min),
-                    self.breadth(Property(field, index, 2), a_max, b_max),
-                )
-            }
-            _ => to,
-        }
-    }
-
-    fn breadth(&mut self, key: Property, from: TrackBreadth, to: TrackBreadth) -> TrackBreadth {
-        match (from, to) {
-            (TrackBreadth::Points(a), TrackBreadth::Points(b)) => {
-                TrackBreadth::Points(self.number(key, a, b, 0.0, LIMIT))
-            }
-            (TrackBreadth::Percent(a), TrackBreadth::Percent(b)) => {
-                TrackBreadth::Percent(self.number(key, a, b, 0.0, LIMIT))
-            }
-            (TrackBreadth::Fr(a), TrackBreadth::Fr(b)) => {
-                TrackBreadth::Fr(self.number(key, a, b, 0.0, LIMIT))
-            }
-            _ => to,
-        }
     }
 }

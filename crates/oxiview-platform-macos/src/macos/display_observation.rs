@@ -1,6 +1,12 @@
-use super::*;
+//! Captures native display-link samples on the main thread and publishes them to
+//! the diagnostics reader through the window's synchronized feedback buffer.
+
+use super::{Native, presentation_probe, seconds};
+use objc2::{msg_send, rc::Retained};
 use objc2_foundation::NSNumber;
+use objc2_foundation::ns_string;
 use objc2_quartz_core::CAMetalDisplayLinkUpdate;
+use std::time::Duration;
 
 /// Display identity and host-clock observations for one Metal display-link callback.
 #[derive(Clone, Copy, Debug)]

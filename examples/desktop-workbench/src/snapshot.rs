@@ -16,7 +16,7 @@ use oxiview::{
     style::linear::LinearPalette,
     text::TextSystem,
 };
-use oxiview_testing::{CompareConfig, RgbaImage, SnapshotHarness};
+use oxiview_testing::{CompareOptions, RgbaImage, SnapshotHarness};
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 fn populated_view() -> Result<(UiTree, WorkbenchView, PhysicalSize, ProjectState)> {
@@ -87,7 +87,7 @@ fn populated_workbench_with_extended_sidebar() -> Result<()> {
     let snapshot = harness.assert_snapshot(
         "m9-workbench-extended-sidebar",
         &actual,
-        &CompareConfig::default(),
+        &CompareOptions::default(),
     );
 
     assert_sidebar_clear(&actual, size);

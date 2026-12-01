@@ -248,8 +248,10 @@ fn diagonal_table_window_reuses_intersection_and_aligns_headings() -> Result<(),
         &mut tree,
         body,
         header,
-        Point::new(1_000.0, 2_400.0),
-        viewport,
+        TableViewport {
+            offset: Point::new(1_000.0, 2_400.0),
+            size: viewport,
+        },
         |_| node(),
     )?;
     assert_eq!(
@@ -273,15 +275,19 @@ fn diagonal_table_window_reuses_intersection_and_aligns_headings() -> Result<(),
     let removed = table
         .cell_node(CellKey { row: 99, column: 9 })
         .ok_or(CollectionError::UnknownKey(99))?;
-    table.select(key, false);
-    let dest = table
-        .navigate(99_997, 1_987, true)
-        .ok_or(CollectionError::UnknownKey(0))?;
-    let reveal = table.reveal(dest, Point::default(), viewport);
-    assert_eq!(reveal, Some(Point::new(199_700.0, 2_399_904.0)));
+    let dest = select_and_reveal_far_cell(&mut table, key, viewport)?;
     let offset = Point::new(1_100.0, 2_424.0);
     tree.set_scroll_offset(body, offset)?;
-    let step = table.reconcile(&mut tree, body, header, offset, viewport, |_| node())?;
+    let step = table.reconcile(
+        &mut tree,
+        body,
+        header,
+        TableViewport {
+            offset,
+            size: viewport,
+        },
+        |_| node(),
+    )?;
     assert_eq!(
         (
             step.rows.constructed,
@@ -296,6 +302,68 @@ fn diagonal_table_window_reuses_intersection_and_aligns_headings() -> Result<(),
     assert!(!tree.contains(removed));
     assert!(table.is_selected(key));
     tree.layout(window)?;
+    let [body_bounds, header_bounds] =
+        assert_visible_cell_and_heading(&tree, [body, shared, header, title])?;
+
+    assert_column_resize_repositions_cell_and_heading(
+        &mut tree,
+        &mut table,
+        [body, header, shared, title],
+        [body_bounds, header_bounds],
+        TableViewport {
+            offset,
+            size: viewport,
+        },
+        window,
+    )?;
+
+    assert_eq!(table.selection().map(|s| s.active), Some(dest));
+    table.clear(&mut tree)?;
+    assert_eq!(tree.len(), 3);
+    Ok(())
+}
+
+fn select_and_reveal_far_cell(
+    table: &mut VirtualTable,
+    key: CellKey,
+    viewport: Size,
+) -> Result<CellKey, CollectionError> {
+    table.select(key, false);
+    let dest = table
+        .navigate(99_997, 1_987, true)
+        .ok_or(CollectionError::UnknownKey(0))?;
+    let reveal = table.reveal(dest, Point::default(), viewport);
+    assert_eq!(reveal, Some(Point::new(199_700.0, 2_399_904.0)));
+    Ok(dest)
+}
+
+fn assert_column_resize_repositions_cell_and_heading(
+    tree: &mut UiTree,
+    table: &mut VirtualTable,
+    [body, header, shared, title]: [oxiview_core::NodeId; 4],
+    [body_bounds, header_bounds]: [Rect; 2],
+    viewport: TableViewport,
+    window: Size,
+) -> Result<(), CollectionError> {
+    table.resize_column(11, 140.0)?;
+    tree.set_scroll_content_extent(body, table.total_size())?;
+    table.reconcile(tree, body, header, viewport, |_| node())?;
+    tree.layout(window)?;
+    assert_eq!(
+        tree.bounds(shared)?.origin().x() - body_bounds.origin().x(),
+        140.0
+    );
+    assert_eq!(
+        tree.bounds(title)?.origin().x() - header_bounds.origin().x(),
+        140.0
+    );
+    Ok(())
+}
+
+fn assert_visible_cell_and_heading(
+    tree: &UiTree,
+    [body, shared, header, title]: [oxiview_core::NodeId; 4],
+) -> Result<[Rect; 2], CollectionError> {
     let body_bounds = tree.bounds(body)?;
     let cell = tree.bounds(shared)?;
     let header_bounds = tree.bounds(header)?;
@@ -308,20 +376,5 @@ fn diagonal_table_window_reuses_intersection_and_aligns_headings() -> Result<(),
     assert_eq!(cell.origin().y() - body_bounds.origin().y(), 24.0);
     assert_eq!(heading.origin().y(), header_bounds.origin().y());
     assert_eq!(heading.size(), Size::new(100.0, 28.0));
-    table.resize_column(11, 140.0)?;
-    tree.set_scroll_content_extent(body, table.total_size())?;
-    table.reconcile(&mut tree, body, header, offset, viewport, |_| node())?;
-    tree.layout(window)?;
-    assert_eq!(
-        tree.bounds(shared)?.origin().x() - body_bounds.origin().x(),
-        140.0
-    );
-    assert_eq!(
-        tree.bounds(title)?.origin().x() - header_bounds.origin().x(),
-        140.0
-    );
-    assert_eq!(table.selection().map(|s| s.active), Some(dest));
-    table.clear(&mut tree)?;
-    assert_eq!(tree.len(), 3);
-    Ok(())
+    Ok([body_bounds, header_bounds])
 }

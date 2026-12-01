@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 oxiview-base.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

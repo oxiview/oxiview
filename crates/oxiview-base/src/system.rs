@@ -22,7 +22,6 @@ pub(crate) struct SystemScheduler;
 impl Scheduler for SystemScheduler {
     fn schedule(&mut self, task: Box<dyn FnOnce() + Send + 'static>) {
         // This adapter exists only in unit tests; OS thread-creation failure must fail the test.
-        #[allow(clippy::expect_used)]
         let handle = std::thread::Builder::new()
             .spawn(task)
             .expect("could not create a system scheduler thread for the test");

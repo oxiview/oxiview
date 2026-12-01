@@ -115,7 +115,7 @@ impl Drop for Reservation {
         match self.identities.try_borrow_mut() {
             Ok(mut identities) => identities.release(self.id, true),
             Err(_) => {
-                tracing::error!(?self.id, "reservation cleanup encountered an active identity borrow")
+                tracing::error!(?self.id, "reservation cleanup encountered an active identity borrow");
             }
         }
     }

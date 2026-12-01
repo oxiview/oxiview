@@ -1,3 +1,5 @@
+//! Retained text nodes, measurement, and drawing for the UI tree.
+
 use super::{NodeId, NodeMeasure, UiError, UiTree, View, node};
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions, LayoutBox};
@@ -233,23 +235,7 @@ impl TextNode {
                 ]),
             )
             .map_err(|error| UiError::Text(error.to_string()))?;
-        let offset = ink_target
-            .filter(|_| layout.line_count() == 1)
-            .and_then(|target| {
-                let center = raster_ink_center(&glyphs)?;
-                // Translate the masks already drawn by a whole device-pixel distance.
-                Some(((target - center) * scale).round() / scale)
-            })
-            .filter(|offset| offset.is_finite())
-            .unwrap_or(0.0);
-        if offset != 0.0 {
-            for draw in &mut glyphs {
-                if let GlyphDraw::Image(glyph) = draw {
-                    let [x0, y0, x1, y1] = glyph.rect.edges();
-                    glyph.rect = Rect::new(x0, y0 + offset, x1, y1 + offset);
-                }
-            }
-        }
+        let offset = align_raster_ink(&mut glyphs, ink_target, layout.line_count() == 1, scale);
         let glyphs = glyphs.into_iter().map(|draw| match draw {
             GlyphDraw::Image(glyph) => Primitive::Image(glyph.rect, glyph.image),
             GlyphDraw::Vector(glyph) => Primitive::Glyph(glyph),
@@ -291,6 +277,32 @@ impl TextNode {
         Ok(primitives)
     }
 }
+fn align_raster_ink(
+    glyphs: &mut [GlyphDraw],
+    ink_target: Option<f64>,
+    single_line: bool,
+    scale: f64,
+) -> f64 {
+    let offset = ink_target
+        .filter(|_| single_line)
+        .and_then(|target| {
+            let center = raster_ink_center(glyphs)?;
+            // Translate the masks already drawn by a whole device-pixel distance.
+            Some(((target - center) * scale).round() / scale)
+        })
+        .filter(|offset| offset.is_finite())
+        .unwrap_or(0.0);
+    if offset != 0.0 {
+        for draw in glyphs {
+            if let GlyphDraw::Image(glyph) = draw {
+                let [x0, y0, x1, y1] = glyph.rect.edges();
+                glyph.rect = Rect::new(x0, y0 + offset, x1, y1 + offset);
+            }
+        }
+    }
+    offset
+}
+
 impl NodeMeasure for Rc<TextNode> {
     fn measure(
         &self,

@@ -1,5 +1,4 @@
 //! Retained UI benchmarks. Each mutation sample starts from the same tree state.
-#![allow(clippy::expect_used)]
 
 use oxiview_base::{Color, Point, Size};
 use oxiview_core::{NodeId, UiTree};
@@ -27,6 +26,10 @@ struct PreparedTree {
     first_leaf: NodeId,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn prepare() -> PreparedTree {
     let mut tree = UiTree::new().expect("root");
     let root = tree.root();
@@ -62,6 +65,10 @@ fn prepare() -> PreparedTree {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 10)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn arena_edits(bencher: divan::Bencher) {
     let PreparedTree {
         mut tree,
@@ -85,6 +92,10 @@ fn arena_edits(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 1000)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn clean_preparation(bencher: divan::Bencher) {
     let mut tree = prepare().tree;
     bencher.bench_local(|| {
@@ -94,6 +105,10 @@ fn clean_preparation(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 40, sample_size = 1)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn contained_layout_change(bencher: divan::Bencher) {
     bencher
         .with_inputs(|| {
@@ -113,11 +128,15 @@ fn contained_layout_change(bencher: divan::Bencher) {
             prepared
                 .tree
                 .layout(divan::black_box(VIEWPORT))
-                .expect("contained layout")
+                .expect("contained layout");
         });
 }
 
 #[divan::bench(sample_count = 100, sample_size = 100)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn paint_only_update(bencher: divan::Bencher) {
     let mut fixture = prepare();
     let leaf = fixture.first_leaf;
@@ -142,6 +161,10 @@ fn paint_only_update(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 10)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn hit_testing(bencher: divan::Bencher) {
     let PreparedTree {
         tree, first_leaf, ..

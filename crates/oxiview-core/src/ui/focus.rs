@@ -1,3 +1,5 @@
+//! Focus traversal and deferred focus changes in the retained UI tree.
+
 use super::{NodeId, UiCommands, UiError, UiTree, View, interaction::ArmedInput};
 use oxiview_reactive::{ReactiveError, Signal, signal};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
@@ -531,7 +533,12 @@ impl UiTree {
         let mut callback = callback
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?;
-        let _span = tracing::trace_span!("ui_focus_handler", ?kind, ?target).entered();
+        let _span = tracing::trace_span!(
+            "ui.focus_handler",
+            target_slot = target.slot,
+            gained = kind == FocusEventKind::Focus
+        )
+        .entered();
         match self.lifetime_owner(target)?.run(|| {
             callback(
                 &FocusEvent {

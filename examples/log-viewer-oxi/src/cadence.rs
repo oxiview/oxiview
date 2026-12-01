@@ -67,7 +67,7 @@ pub(crate) struct Window {
     count: u64,
 }
 impl Window {
-    pub fn new(phase: u64, period: u64) -> Option<Self> {
+    pub(crate) fn new(phase: u64, period: u64) -> Option<Self> {
         if !(1_000_000..=100_000_000).contains(&period) {
             return None;
         }
@@ -86,7 +86,7 @@ impl Window {
         let slot = t.checked_add(self.period / 2)?.checked_sub(self.start)? / self.period;
         (slot < self.count).then_some(slot)
     }
-    pub fn report(
+    pub(crate) fn report(
         self,
         frames: Vec<Frame>,
         width: u32,

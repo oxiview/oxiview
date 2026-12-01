@@ -1,13 +1,13 @@
 //! End-to-end runner tests without native windows.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use oxiview_app::{
-    AppConfig, AppContext, AppError, AppWindow, HeadlessOutput, WindowOpen, WindowOpenError,
+    AppContext, AppError, AppWindow, HeadlessOutput, WindowOpen, WindowOpenError,
     run_headless_multi_window,
 };
 use oxiview_base::{Point, Size};
 use oxiview_platform::{
-    DesktopCapabilities, FramePolicy, PhysicalSize, WindowEvent, WindowId, WindowWaker,
+    DesktopCapabilities, FramePolicy, PhysicalSize, WindowAttributes, WindowEvent, WindowId,
+    WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform};
 use oxiview_scene::{NodeKind, Scene};
@@ -30,14 +30,18 @@ thread_local! {
     static LOCAL: Rc<Cell<u32>> = Rc::default();
 }
 
-fn config(width: f64) -> AppConfig {
-    AppConfig {
+fn config(width: f64) -> WindowAttributes {
+    WindowAttributes {
         title: format!("Window {width}"),
         logical_size: Size::new(width, 6.0),
         resize_timeout: Duration::from_secs(1),
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed scripted operation invalidates the multi-window test"
+)]
 fn empty_scene() -> PaintedScene {
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
@@ -111,6 +115,10 @@ struct Probe {
 }
 
 impl Application for Probe {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the multi-window test"
+    )]
     fn event(
         &mut self,
         event: &WindowEvent,
@@ -166,6 +174,10 @@ struct Run {
 }
 
 impl Run {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the multi-window test"
+    )]
     fn start(windows: Vec<AppWindow>) -> Self {
         let (ready, started) = mpsc::channel();
         let (done, result) = mpsc::channel();
@@ -186,16 +198,28 @@ impl Run {
         }
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the multi-window test"
+    )]
     fn point(&self, id: WindowId) {
         self.driver
             .pointer_moved(id, Point::new(1.0, 1.0), None)
             .unwrap();
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the multi-window test"
+    )]
     fn close(&self, id: WindowId) {
         self.driver.request_user_close(id).unwrap();
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the multi-window test"
+    )]
     fn finish(mut self) -> Result<(), AppError> {
         let result = self.done.recv_timeout(WAIT).unwrap();
         self.worker.take().unwrap().join().unwrap();
@@ -448,15 +472,13 @@ impl Drop for LocalState {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "an unresolved window request fails the test after the observation timeout"
+)]
 fn open_result(open: &WindowOpen) -> Result<WindowId, WindowOpenError> {
-    let cutoff = Instant::now() + WAIT;
-    loop {
-        if let Some(result) = open.try_result() {
-            return result;
-        }
-        assert!(Instant::now() < cutoff, "window open did not resolve");
-        thread::sleep(Duration::from_millis(1));
-    }
+    open.wait_timeout(WAIT)
+        .expect("window open did not resolve")
 }
 
 #[test]
@@ -486,7 +508,7 @@ fn shared_peer_can_capture_rc_and_outlive_its_parent_without_synthetic_wakes() {
                         created.send((peer, thread::current().id())).unwrap();
                         LocalApplication(move |event: &WindowEvent| match event {
                             WindowEvent::PointerMoved { .. } => {
-                                observed.send(peer_state.value.get()).unwrap()
+                                observed.send(peer_state.value.get()).unwrap();
                             }
                             WindowEvent::Wake => panic!("synthetic wake in shared peer"),
                             _ => {}
@@ -608,6 +630,10 @@ fn an_invalid_dynamic_window_resolves_without_invoking_its_factory() {
     ));
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed scripted operation invalidates the multi-window test"
+)]
 fn assert_exit_cancels_open(admit_endpoint: bool) {
     let (release, gate) = mpsc::channel();
     let (resume, blocked) = mpsc::channel();

@@ -133,6 +133,11 @@ impl Observer {
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn run(mode: ThreadMode) -> Result<()> {
     let started = Instant::now();
     let platform = MacOsPlatform::default().with_presentation_diagnostics();
@@ -275,6 +280,10 @@ struct Probe {
 }
 
 impl Probe {
+    #[expect(
+        clippy::print_stderr,
+        reason = "this command reports its results and errors to the terminal"
+    )]
     fn exercise(&mut self) -> Result<BTreeMap<u64, Window>> {
         self.wait_for(
             "front Harbor Notes to submit an ordinary frame and display",
@@ -336,6 +345,10 @@ impl Probe {
         Ok(std::mem::take(&mut self.windows))
     }
 
+    #[expect(
+        clippy::print_stderr,
+        reason = "this command reports its results and errors to the terminal"
+    )]
     fn close(&mut self, project: u64) -> Result<()> {
         self.window(project)?.send(Command::Close)?;
         self.wait_for(

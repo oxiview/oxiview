@@ -48,6 +48,10 @@ pub(crate) struct Demo {
 }
 
 impl Demo {
+    #[expect(
+        clippy::print_stderr,
+        reason = "this demo reports diagnostics and results to the terminal"
+    )]
     pub(crate) fn new(
         config: Config,
         path: PathBuf,
@@ -138,7 +142,7 @@ impl Demo {
         ] {
             let target = ui.clone();
             tree.register_action(board, Action::new(id, caption), move |_, _, commands| {
-                target.queue_game(action, commands)
+                target.queue_game(action, commands);
             })?;
         }
         tree.register_action(
@@ -405,6 +409,10 @@ impl Application for Demo {
         self.game.tree_mut().set_system_preferences(prefs)?;
         Ok(())
     }
+    #[expect(
+        clippy::print_stderr,
+        reason = "this demo reports diagnostics and results to the terminal"
+    )]
     fn event(
         &mut self,
         e: &WindowEvent,

@@ -365,7 +365,6 @@ fn equality_preserves_reference_topology() -> Result<(), Error> {
 }
 
 #[test]
-#[allow(clippy::panic)] // A timing assertion must fail loudly on quadratic construction regressions.
 fn builds_five_thousand_nodes_under_half_a_second() -> Result<(), Error> {
     let started = std::time::Instant::now();
     let mut scene = Scene::new();
@@ -383,7 +382,6 @@ fn builds_five_thousand_nodes_under_half_a_second() -> Result<(), Error> {
 }
 
 #[test]
-#[allow(clippy::panic)] // Image invariants at the shared rendering port.
 fn rgba_image_validates_length_and_clears_transparent_rgb() -> Result<(), oxiview_base::Error> {
     let size = PixelSize {
         width: 2,

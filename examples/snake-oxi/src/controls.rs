@@ -1,13 +1,13 @@
 //! Button state and event wiring supplied to the view fragment.
 
-use crate::styles::pressed_face;
+use crate::styles::{ButtonPress, pressed_face};
 use oxiview_core::{UiError, View, component};
 use oxiview_macros::oxi_view;
 use oxiview_reactive::{Signal, signal};
 use snake::{
     application::Action,
     chrome::{button_label, pressed_overlay_button},
-    presentation::{Ui, button_style},
+    presentation::{ButtonAppearance, Ui, button_style},
 };
 use std::rc::Rc;
 
@@ -50,8 +50,7 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<boo
             action,
             phase.get()?,
             difficulty.get()?,
-            primary,
-            compact,
+            ButtonAppearance { primary, compact },
             hovered.get()?,
             palette,
         );
@@ -59,7 +58,7 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<boo
         Ok(if overlay && style.hit_test && pressed {
             pressed_overlay_button(style, palette)
         } else {
-            pressed_face(style, pressed, palette, primary)
+            pressed_face(style, palette, ButtonPress::new(pressed, primary))
         })
     };
     oxi_view!("src/button_face.oxi")

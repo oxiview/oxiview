@@ -71,7 +71,6 @@ fn build_one_pass(state: &FinalState) -> Result<(Scene, NodeId), Error> {
 proptest! {
     // Generated operations must succeed; unwraps identify violated edit contracts.
     #[test]
-    #[allow(clippy::unwrap_used)]
     fn edits_equal_one_pass(
         values in prop::collection::vec((any::<u8>(), any::<u8>(), any::<bool>(), any::<bool>()), 0..60),
         scale in 2u8..8,

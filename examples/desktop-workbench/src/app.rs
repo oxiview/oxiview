@@ -2,7 +2,7 @@
 
 use crate::{preview::Preview, replay, view::WorkbenchView};
 use oxiview::{
-    AppConfig, AppContext, AppWindow, HostTurn, Point, Size, UiTree, WindowHost,
+    AppContext, AppWindow, HostTurn, Point, Size, UiTree, WindowAttributes, WindowHost,
     desktop::{
         ClipboardContents, DesktopCapabilities, DesktopCommand, DesktopEvent, DesktopRequest,
         DesktopResponse, DropAcceptance, DropPayload, Menu, MenuItem, MenuItemId, OpenPanelKind,
@@ -77,8 +77,8 @@ impl Workspace {
             .collect()
     }
 
-    fn config(&self, project: Project) -> AppConfig {
-        AppConfig {
+    fn window_attributes(&self, project: Project) -> WindowAttributes {
+        WindowAttributes {
             title: format!("{} — Desktop Workbench", project.name()),
             logical_size: project.window_size(),
             resize_timeout: Duration::from_millis(250),
@@ -86,17 +86,17 @@ impl Workspace {
     }
 
     fn window(&self, project: Project) -> AppWindow {
-        let config = self.config(project);
+        let attributes = self.window_attributes(project);
         match self.mode {
             ThreadMode::Dedicated => {
                 let workspace = self.clone();
-                AppWindow::try_hosted(config, move |context, tree| {
+                AppWindow::try_hosted(attributes, move |context, tree| {
                     Workbench::new(context, tree, workspace, project)
                 })
             }
             ThreadMode::Shared => {
                 let workspace = self.clone();
-                AppWindow::try_shared_hosted(config, move |context, tree| {
+                AppWindow::try_shared_hosted(attributes, move |context, tree| {
                     Workbench::new(context, tree, workspace, project)
                 })
             }
@@ -117,9 +117,10 @@ impl Workspace {
             }
             ThreadMode::Shared => {
                 let workspace = self.clone();
-                context.try_open_shared_hosted(self.config(project), move |context, tree| {
-                    Workbench::new(context, tree, workspace, project)
-                })?;
+                context.try_open_shared_hosted(
+                    self.window_attributes(project),
+                    move |context, tree| Workbench::new(context, tree, workspace, project),
+                )?;
             }
         }
         Ok(())

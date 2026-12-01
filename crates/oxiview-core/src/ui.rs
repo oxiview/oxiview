@@ -1,16 +1,5 @@
 //! Retained UI ownership, layout projection, painting, and input routing.
 
-use oxiview_base::Size;
-use oxiview_layout::{AvailableSpace, Dimensions, IncrementalTaffyLayout, LayoutBox};
-use oxiview_scene::Primitive;
-use oxiview_style::{Display, Style};
-use std::{
-    cell::RefCell,
-    collections::{HashMap, VecDeque},
-    rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
 mod action;
 mod arena;
 mod commands;
@@ -37,7 +26,6 @@ mod theme;
 mod view;
 mod visual;
 pub use action::{Action, ActionEvent, ActionSource};
-use arena::{Identities, Node, Reservation};
 pub use commands::{UiBatchReport, UiCommandOutcome, UiCommands, UiDispatchResult};
 pub use diagnostics::UiDiagnostics;
 pub use editable::{Editable, EditorInputError, EditorWindowState, editable_text};
@@ -47,7 +35,7 @@ pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
 pub use motion::ReducedMotionPolicy;
 pub use overlay::{
-    AnchorPlacement, AnchoredPlacement, DismissReason, OverlayConfig, OverlayLayer,
+    AnchorPlacement, AnchoredPlacement, DismissReason, OverlayLayer, OverlayOptions,
     OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
 };
 pub use pointer::{PointerEventKind, UiPointerEvent};
@@ -56,6 +44,18 @@ pub use semantics::{CheckedState, NodeSemantics, NumericSemantics, SemanticRole}
 pub use text::{rich_text, text};
 pub use theme::PreferenceSignals;
 pub use view::{View, component, for_each, keyed_for, node, show};
+
+use arena::{Identities, Node, Reservation};
+use oxiview_base::Size;
+use oxiview_layout::{AvailableSpace, Dimensions, IncrementalTaffyLayout, LayoutBox};
+use oxiview_scene::Primitive;
+use oxiview_style::{Display, Style};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 const MAX_DEPTH: usize = oxiview_layout::MAX_LAYOUT_DEPTH;
 static NEXT_TREE: AtomicU64 = AtomicU64::new(1);

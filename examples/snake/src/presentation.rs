@@ -215,16 +215,25 @@ pub fn button_enabled(action: Action, phase: Phase) -> bool {
         _ => true,
     }
 }
+/// Size and prominence inputs for game button styling.
+#[derive(Clone, Copy)]
+pub struct ButtonAppearance {
+    /// Use the accent treatment for the primary action.
+    pub primary: bool,
+    /// Use compact dimensions for pace and direction controls.
+    pub compact: bool,
+}
+
 /// Resolves the shared game button appearance before local press feedback.
 pub fn button_style(
     action: Action,
     phase: Phase,
     difficulty: Difficulty,
-    primary: bool,
-    compact: bool,
+    appearance: ButtonAppearance,
     hovered: bool,
     palette: LinearPalette,
 ) -> Style {
+    let ButtonAppearance { primary, compact } = appearance;
     let enabled = button_enabled(action, phase);
     let selected = matches!(action, Action::Difficulty(choice) if choice == difficulty);
     let directional = matches!(action, Action::Turn(_));

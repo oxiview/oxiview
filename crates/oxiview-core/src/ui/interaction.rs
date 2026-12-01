@@ -1,3 +1,5 @@
+//! Retained input state and deferred interaction work for the UI tree.
+
 use super::{
     Keymap, Node, NodeId, UiError, UiTree, View,
     action::RegisteredAction,

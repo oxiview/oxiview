@@ -1,5 +1,4 @@
 //! Window-free M8 workloads for motion, timelines, and retained compositing.
-#![allow(clippy::expect_used)] // Invalid fixtures invalidate their measurements.
 
 use oxiview_base::{Affine, Color, Size};
 use oxiview_core::{NodeId, UiTree};
@@ -27,6 +26,10 @@ struct MotionTrack {
 }
 
 impl MotionTrack {
+    #[expect(
+        clippy::expect_used,
+        reason = "a failed fixture operation invalidates the benchmark measurement"
+    )]
     fn sample(&self, interrupt_at: Duration, sample_at: Duration) -> MotionSample {
         if let Some((target, spec)) = self.interruption {
             // Retarget a local copy so each pass interrupts the same moving leg.
@@ -42,6 +45,10 @@ impl MotionTrack {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 64)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn interrupted_motion_256(bencher: divan::Bencher) {
     let timed = |easing| MotionSpec::Timed {
         duration: Duration::from_millis(240),
@@ -98,6 +105,10 @@ fn interrupted_motion_256(bencher: divan::Bencher) {
         });
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn parallel_clips(base_ms: u64) -> Timeline {
     let clips = (0..4)
         .map(|index| {
@@ -112,6 +123,10 @@ fn parallel_clips(base_ms: u64) -> Timeline {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 256)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn mixed_timeline_64(bencher: divan::Bencher) {
     let sequences = (0..8)
         .map(|index| {
@@ -151,6 +166,10 @@ fn tile(x: f64, y: f64, size: f64) -> Style {
     style
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn composite_fixture() -> (UiTree, Vec<NodeId>) {
     let mut tree = UiTree::new().expect("root");
     let mut mounts = Vec::with_capacity(64);
@@ -174,6 +193,10 @@ fn composite_fixture() -> (UiTree, Vec<NodeId>) {
     (tree, mounts)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn composite_frame(
     tree: &mut UiTree,
     mounts: &[NodeId],
@@ -186,6 +209,10 @@ fn composite_frame(
     tree.paint(VIEWPORT, 1.0).expect("prepare composited scene")
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn verify_composite_frame(
     frame: PaintedScene,
     (expected_transform, expected_opacity): (Affine, f64),

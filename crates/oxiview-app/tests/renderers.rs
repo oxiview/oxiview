@@ -81,7 +81,6 @@ fn metrics(a: &[u8], b: &[u8]) -> (u8, f64) {
     (max, differing as f64 / f64::from(SIZE.width * SIZE.height))
 }
 
-#[allow(clippy::panic)] // Every comparison must reject a one-pixel displacement.
 fn assert_shift_rejected(name: &str, cpu: &[u8], gpu: &[u8]) {
     let mut shifted = vec![0; gpu.len()];
     for (out, row) in shifted.chunks_exact_mut(256).zip(gpu.chunks_exact(256)) {
@@ -92,7 +91,6 @@ fn assert_shift_rejected(name: &str, cpu: &[u8], gpu: &[u8]) {
 }
 
 #[test]
-#[allow(clippy::panic)] // Test assertions and diagnostic metrics.
 fn all_cpu_snapshot_scenes_match_gpu() -> TestResult {
     let gpu = RenderContext::new()?;
     for name in [
@@ -114,9 +112,6 @@ fn all_cpu_snapshot_scenes_match_gpu() -> TestResult {
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap_or(0);
-        println!(
-            "{name}: premultiplied max={max}, fraction(delta>4)={ratio:.6}, straight max={raw}"
-        );
         // Compare premultiplied RGBA: straight RGB is unstable when alpha is
         // nearly zero (one alpha quantum can change RGB by 255). The 64/255
         // cap bounds CPU curve flattening, analytic SDF/polygon coverage, and
@@ -124,14 +119,16 @@ fn all_cpu_snapshot_scenes_match_gpu() -> TestResult {
         // <=4% pixels may differ by >4/255. The four-level threshold discounts
         // quantization, while the ratio limits discrepancies to edge/gradient
         // pixels. Every scene is also checked against a one-pixel shift below.
-        assert!(max <= 64 && ratio <= 0.04, "{name}: {max}, {ratio}");
+        assert!(
+            max <= 64 && ratio <= 0.04,
+            "{name}: premultiplied max={max}, fraction(delta>4)={ratio:.6}, straight max={raw}"
+        );
         assert_shift_rejected(name, cpu.pixels(), image.pixels());
     }
     Ok(())
 }
 
 #[test]
-#[allow(clippy::panic)] // Test assertions and diagnostic metrics.
 fn sheared_polygon_and_analytic_stroke_clip_match_cpu() -> TestResult {
     let gpu = RenderContext::new()?;
     for (name, transform) in [
@@ -169,17 +166,16 @@ fn sheared_polygon_and_analytic_stroke_clip_match_cpu() -> TestResult {
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap_or(0);
-        println!(
+        assert!(
+            max <= 64 && ratio <= 0.04,
             "{name}: premultiplied max={max}, fraction(delta>4)={ratio:.6}, straight max={raw}"
         );
-        assert!(max <= 64 && ratio <= 0.04, "{name}: {max}, {ratio}");
         assert_shift_rejected(name, cpu.pixels(), image.pixels());
     }
     Ok(())
 }
 
 #[test]
-#[allow(clippy::panic)] // Exercise asymmetric radii, gradients and rotated uniform scale.
 fn asymmetric_gradient_fill_and_stroke_match_cpu() -> TestResult {
     use oxiview_base::Point;
     use oxiview_scene::ColorStop;
@@ -223,13 +219,9 @@ fn asymmetric_gradient_fill_and_stroke_match_cpu() -> TestResult {
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap_or(0);
-        println!(
-            "asymmetric-gradient-{}: premultiplied max={max}, fraction(delta>4)={ratio:.6}, straight max={raw}",
-            if stroke { "stroke" } else { "fill" }
-        );
         assert!(
             max <= 64 && ratio <= 0.04,
-            "stroke={stroke}: {max}, {ratio}"
+            "stroke={stroke}: premultiplied max={max}, fraction(delta>4)={ratio:.6}, straight max={raw}"
         );
         assert_shift_rejected(
             if stroke {

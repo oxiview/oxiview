@@ -1,3 +1,5 @@
+//! Retained composition state and transform sampling for the UI tree.
+
 use super::{Node, NodeId, UiCommandSender, UiCommands, UiError, UiTree, commands::Command};
 use oxiview_base::{Affine, Point};
 

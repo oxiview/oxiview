@@ -1,3 +1,5 @@
+//! Defines owned pixel buffers with validated dimensions and byte storage.
+
 use std::sync::Arc;
 
 /// Shared integer image dimensions in physical pixels.
@@ -17,6 +19,10 @@ pub struct RgbaImage {
 }
 impl RgbaImage {
     /// Validates byte length and normalizes transparent pixels to zero RGB.
+    ///
+    /// # Errors
+    /// Returns an error when the physical pixel count overflows the byte count or the buffer
+    /// does not contain four bytes per pixel.
     pub fn new(size: PixelSize, mut pixels: Vec<u8>) -> Result<Self, crate::Error> {
         let len = u64::from(size.width)
             .checked_mul(u64::from(size.height))

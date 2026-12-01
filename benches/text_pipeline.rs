@@ -1,5 +1,4 @@
 //! M4 paragraph shaping and small-glyph preparation on pinned font fixtures.
-#![allow(clippy::expect_used)] // Invalid fixtures must fail the benchmark.
 
 use oxiview_base::{Affine, Color, Point};
 use oxiview_text::{RichText, TextSpan, TextSpanStyle, TextStyle, TextSystem};
@@ -13,6 +12,10 @@ fn main() {
     divan::main();
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the bundled benchmark font must register successfully"
+)]
 fn fixture() -> (TextSystem, TextStyle) {
     let mut fonts = TextSystem::without_system_fonts();
     for bytes in [
@@ -32,6 +35,10 @@ fn fixture() -> (TextSystem, TextStyle) {
 }
 
 #[divan::bench(sample_count = 80, sample_size = 64)]
+#[expect(
+    clippy::expect_used,
+    reason = "shaping failure invalidates the benchmark sample"
+)]
 fn shape_wrapped_paragraph(bencher: divan::Bencher) {
     let (mut fonts, style) = fixture();
     let layout = fonts
@@ -47,6 +54,10 @@ fn shape_wrapped_paragraph(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 80, sample_size = 64)]
+#[expect(
+    clippy::expect_used,
+    reason = "invalid spans or shaping failure invalidate the benchmark sample"
+)]
 fn shape_rich_paragraph(bencher: divan::Bencher) {
     let (mut fonts, style) = fixture();
     let spans = [
@@ -94,6 +105,10 @@ fn shape_rich_paragraph(bencher: divan::Bencher) {
     });
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "glyph preparation failure invalidates the benchmark sample"
+)]
 fn label_glyphs(bencher: divan::Bencher, cached: bool) {
     let (mut fonts, style) = fixture();
     let layout = fonts.layout(LABEL, &style, None).expect("shape label");

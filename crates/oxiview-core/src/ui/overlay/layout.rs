@@ -234,6 +234,7 @@ impl UiTree {
 
     /// Runs per-overlay shrink-to-fit layout and collision resolution in bottom-to-top order.
     pub(in crate::ui) fn layout_active_overlays(&mut self, viewport: Size) -> Result<(), UiError> {
+        let _span = tracing::debug_span!("ui.overlay_place").entered();
         let active = self.active_overlays();
         for overlay_id in active {
             let Some(placement) = self

@@ -1,3 +1,6 @@
+//! Defines transferable native surface handles and exclusive presentation leases. Adapters own
+//! and access the underlying native resources.
+
 use std::{
     fmt,
     hash::{Hash, Hasher},
@@ -159,7 +162,10 @@ impl NativeSurfaceHandle {
     /// detachment. The owner must release its resources safely on any thread
     /// where the last reference can drop.
     // ADR-0048 permits this declaration without permitting unsafe operations here.
-    #[allow(unsafe_code)]
+    #[expect(
+        unsafe_code,
+        reason = "sole native surface constructor declaration outside an adapter"
+    )]
     pub unsafe fn from_macos_metal_layer(
         address: NonZeroUsize,
         keepalive: Arc<dyn NativeSurfaceKeepAlive>,
@@ -223,6 +229,7 @@ impl NativeSurfaceHandle {
 }
 
 /// Exclusive renderer access to an owned native surface handle.
+#[must_use]
 pub struct NativeSurfaceLease {
     handle: NativeSurfaceHandle,
 }

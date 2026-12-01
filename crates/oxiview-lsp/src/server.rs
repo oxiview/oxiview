@@ -1,3 +1,5 @@
+//! Dispatches framed JSON-RPC messages for one synchronous language-server session.
+
 use crate::{
     document::{Change, Position, apply_changes},
     features,
@@ -282,6 +284,10 @@ fn request(ws: &mut Workspace, state: &mut State, req: Request) -> Response {
 }
 
 /// Serves one LSP session on framed JSON-RPC streams until the client exits.
+///
+/// # Errors
+/// Returns an I/O error for invalid framing, a failed read or write, or an exit
+/// notification received before shutdown.
 pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut workspace = Workspace::default();
     let mut state = State::Starting;
@@ -299,7 +305,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                 match notify(&mut workspace, n) {
                     Ok(message) => message,
                     Err(error) => {
-                        eprintln!("oxiview-lsp: {error}");
+                        log_protocol_error(&error);
                         None
                     }
                 }
@@ -312,4 +318,12 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
         }
     }
     Ok(())
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "LSP server logs protocol errors to stderr while stdout carries JSON-RPC frames"
+)]
+fn log_protocol_error(error: &str) {
+    eprintln!("oxiview-lsp: {error}");
 }

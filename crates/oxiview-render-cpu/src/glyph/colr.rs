@@ -20,6 +20,20 @@ use vello_cpu::{
 
 mod read;
 
+pub(super) struct ColorGlyph<'a, 'font> {
+    pub(super) face: &'a FontRef<'font>,
+    pub(super) glyph: &'a Glyph,
+    pub(super) location: LocationRef<'a>,
+    pub(super) placement: Affine,
+}
+
+struct Tile {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+}
+
 type Pixel = [f32; 4];
 const TRANSPARENT: Pixel = [0.0; 4];
 const TILE_SIZE: u16 = 128;
@@ -36,11 +50,14 @@ impl ColorRasterizer {
         &mut self,
         context: &mut RenderContext,
         images: &mut LinearImages<'_>,
-        face: &FontRef<'_>,
-        glyph: &Glyph,
-        location: LocationRef<'_>,
-        placement: Affine,
+        color_glyph: ColorGlyph<'_, '_>,
     ) -> Result<(), Error> {
+        let ColorGlyph {
+            face,
+            glyph,
+            location,
+            placement,
+        } = color_glyph;
         let foreground =
             AlphaColor::<LinearSrgb>::new(glyph.color.to_linear().map(|c| c.clamp(0.0, 1.0)));
         let opacity = foreground.components[3];
@@ -84,7 +101,16 @@ impl ColorRasterizer {
             for x in (left..right).step_by(TILE_SIZE.into()) {
                 let width = TILE_SIZE.min(right - x);
                 let height = TILE_SIZE.min(bottom - y);
-                if let Some(tile) = self.tile(&graph.commands, x, y, width, height, opacity) {
+                if let Some(tile) = self.tile(
+                    &graph.commands,
+                    Tile {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                    opacity,
+                ) {
                     let image = images
                         .insert_tile(width, height, tile)
                         .ok_or_else(|| invalid("invalid COLR tile size"))?;
@@ -98,15 +124,13 @@ impl ColorRasterizer {
         Ok(())
     }
 
-    fn tile(
-        &mut self,
-        commands: &[Command],
-        x: u16,
-        y: u16,
-        width: u16,
-        height: u16,
-        opacity: f32,
-    ) -> Option<Vec<f32>> {
+    fn tile(&mut self, commands: &[Command], tile: Tile, opacity: f32) -> Option<Vec<f32>> {
+        let Tile {
+            x,
+            y,
+            width,
+            height,
+        } = tile;
         let origin = Vec2::new(x.into(), y.into());
         let bounds = Rect::from_origin_size(Point::ZERO + origin, (width.into(), height.into()));
         let pixels = usize::from(width) * usize::from(height);

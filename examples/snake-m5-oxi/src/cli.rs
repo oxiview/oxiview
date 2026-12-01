@@ -7,6 +7,10 @@ use snake::application::Config;
 use std::{error::Error, path::PathBuf};
 
 /// Starts the native game or its isolated command-line acceptance replay.
+#[expect(
+    clippy::print_stdout,
+    reason = "this demo reports diagnostics and results to the terminal"
+)]
 pub fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let mut config = Config::default();
@@ -23,13 +27,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             "--settings" => {
                 prefs = Some(PathBuf::from(
                     args.next().ok_or("--settings requires a path")?,
-                ))
+                ));
             }
             "--theme" => theme = Some(PathBuf::from(args.next().ok_or("--theme requires a path")?)),
             "--output" => {
                 output = Some(PathBuf::from(
                     args.next().ok_or("--output requires a directory")?,
-                ))
+                ));
             }
             "--debug-overlay" => config.debug_overlay = true,
             "--help" | "-h" => {

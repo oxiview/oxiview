@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use oxiview_base::{Affine, PixelSize, Point, Rect};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Clip, NodeKind, Primitive, Scene};
@@ -7,7 +5,7 @@ use oxiview_text::TextSystem;
 use std::path::{Path, PathBuf};
 
 use super::{
-    BlockKind, CompileStats, Compiler, Graphic, GraphicContent, InlineKind, PreviewDocument,
+    BlockKind, CompileStats, Compiler, Graphic, GraphicContent, InlineKind, Mark, PreviewDocument,
 };
 
 const SOURCE: &str = include_str!("../../fixtures/acceptance.md");
@@ -71,8 +69,8 @@ fn acceptance_source_compiles_into_native_preview_blocks() {
     for block in document.blocks.iter() {
         match &block.kind {
             BlockKind::Paragraph(runs) => {
-                found_style_run |= runs.iter().any(|run| run.marks.strong)
-                    && runs.iter().any(|run| run.marks.italic);
+                found_style_run |= runs.iter().any(|run| run.marks.contains(Mark::Strong))
+                    && runs.iter().any(|run| run.marks.contains(Mark::Italic));
                 for run in runs {
                     if let InlineKind::Graphic {
                         graphic,

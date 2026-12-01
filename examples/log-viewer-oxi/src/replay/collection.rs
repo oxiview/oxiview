@@ -13,17 +13,7 @@ use oxiview_widgets::collection::CellKey;
 
 const SEED_ROW: u64 = 52_006;
 
-pub(super) fn run(window: &Window, report: &mut ReplayReport) -> Result<()> {
-    window.inspect(|app| {
-        check(
-            app.book.total() == 100_000 && app.first_visible_key() == Some(1),
-            || "Seeded launch did not show the first of 100,000 records".into(),
-        )?;
-        list_mounts(app)
-    })?;
-    trackpad(window)?;
-    report.passed("fractional-wheel-framework-momentum-and-thumb-interruption");
-
+fn expanded_list(window: &Window, report: &mut ReplayReport) -> Result<()> {
     let point = window.inspect(|app| Ok(center(body(app)?)))?;
     window.wheel(
         point,
@@ -101,27 +91,10 @@ pub(super) fn run(window: &Window, report: &mut ReplayReport) -> Result<()> {
     report.capture(window, "expanded-list.png")?;
     report.passed("seeded-100k-bounded-mounts-expanded-row-clipping-and-remeasurement");
 
-    window.control("Table", |app| app.ui.mode.node(1))?;
-    let raw = window.inspect(|app| {
-        table_mounts(app)?;
-        check(app.is_table() && app.active_key() == Some(SEED_ROW), || {
-            "Switching to the table lost the selected log record".into()
-        })?;
-        let index = app
-            .book
-            .index_of(SEED_ROW)
-            .ok_or("Missing selected seed record")?;
-        Ok(app
-            .book
-            .record_at(index)
-            .ok_or("Missing seeded row")?
-            .raw
-            .clone())
-    })?;
-    window.click(window.inspect(|app| cell_point(app, cell(SEED_ROW, Column::Number)))?)?;
-    window.copy(|| window.shortcut(KeyCode::KeyC), &raw)?;
-    report.passed("table-mode-keeps-key-and-row-header-copies-raw");
+    Ok(())
+}
 
+fn search_and_filter(window: &Window, report: &mut ReplayReport) -> Result<()> {
     let query = format!("request {SEED_ROW:06x}");
     window.shortcut(KeyCode::KeyF)?;
     let base = window.input_snapshot(|snapshot| snapshot.text.is_empty())?;
@@ -201,6 +174,43 @@ pub(super) fn run(window: &Window, report: &mut ReplayReport) -> Result<()> {
         )
     })?;
     report.passed("ime-candidate-preedit-commit-severity-keyboard-and-clear");
+    Ok(())
+}
+
+pub(super) fn run(window: &Window, report: &mut ReplayReport) -> Result<()> {
+    window.inspect(|app| {
+        check(
+            app.book.total() == 100_000 && app.first_visible_key() == Some(1),
+            || "Seeded launch did not show the first of 100,000 records".into(),
+        )?;
+        list_mounts(app)
+    })?;
+    trackpad(window)?;
+    report.passed("fractional-wheel-framework-momentum-and-thumb-interruption");
+
+    expanded_list(window, report)?;
+    window.control("Table", |app| app.ui.mode.node(1))?;
+    let raw = window.inspect(|app| {
+        table_mounts(app)?;
+        check(app.is_table() && app.active_key() == Some(SEED_ROW), || {
+            "Switching to the table lost the selected log record".into()
+        })?;
+        let index = app
+            .book
+            .index_of(SEED_ROW)
+            .ok_or("Missing selected seed record")?;
+        Ok(app
+            .book
+            .record_at(index)
+            .ok_or("Missing seeded row")?
+            .raw
+            .clone())
+    })?;
+    window.click(window.inspect(|app| cell_point(app, cell(SEED_ROW, Column::Number)))?)?;
+    window.copy(|| window.shortcut(KeyCode::KeyC), &raw)?;
+    report.passed("table-mode-keeps-key-and-row-header-copies-raw");
+
+    search_and_filter(window, report)?;
     Ok(())
 }
 

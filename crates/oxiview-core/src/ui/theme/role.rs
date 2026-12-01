@@ -1,3 +1,5 @@
+//! Theme role selection and style bindings for retained views.
+
 use super::{
     NodeId, NodeStyles, Rc, StyleChange, Theme, ThemeRole, UiError, UiTree, ViewStyles, Work,
 };

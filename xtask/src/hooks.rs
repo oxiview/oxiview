@@ -64,6 +64,10 @@ fn make_executable(path: &Path) -> io::Result<()> {
 }
 
 impl InstallHooks {
+    #[expect(
+        clippy::expect_used,
+        reason = "the hook path always ends in the generated hook filename"
+    )]
     fn apply(&self, root: &Path) -> io::Result<String> {
         let hook = hook_path(root)?;
         let existing = match fs::symlink_metadata(&hook) {

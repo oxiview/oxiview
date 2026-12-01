@@ -56,14 +56,19 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
         ));
     }
 
-    static FACES: OnceLock<Mutex<HashMap<String, Face>>> = OnceLock::new();
-    let mut faces = FACES
-        .get_or_init(Mutex::default)
-        .lock()
-        .map_err(|_| GraphicError::new("math font cache is unavailable"))?;
-    let mut primitives = Vec::with_capacity(list.items.len());
+    let primitives = paint_items(list.items)?;
+    Ok(Graphic {
+        size,
+        baseline: list.height,
+        content: GraphicContent::Math(primitives),
+    })
+}
+
+fn paint_items(items: Vec<DisplayItem>) -> Result<Vec<MathPrimitive>, GraphicError> {
+    let mut faces = cached_faces()?;
+    let mut primitives = Vec::with_capacity(items.len());
     let variations: Arc<[i16]> = Arc::new([]);
-    for item in list.items {
+    for item in items {
         match item {
             DisplayItem::GlyphPath {
                 x,
@@ -157,11 +162,7 @@ pub(super) fn render(source: &str, display: bool) -> Result<Graphic, GraphicErro
             }
         }
     }
-    Ok(Graphic {
-        size,
-        baseline: list.height,
-        content: GraphicContent::Math(primitives),
-    })
+    Ok(primitives)
 }
 
 fn face(faces: &mut HashMap<String, Face>, name: String) -> Result<&Face, GraphicError> {
@@ -294,4 +295,12 @@ pub(super) fn is_fixture_font(font: &GlyphFont) -> bool {
     .any(|name| {
         ratex_katex_fonts::ttf_bytes(name).is_some_and(|bytes| bytes.as_ref() == font.bytes())
     })
+}
+
+fn cached_faces() -> Result<std::sync::MutexGuard<'static, HashMap<String, Face>>, GraphicError> {
+    static FACES: OnceLock<Mutex<HashMap<String, Face>>> = OnceLock::new();
+    FACES
+        .get_or_init(Mutex::default)
+        .lock()
+        .map_err(|_| GraphicError::new("math font cache is unavailable"))
 }

@@ -1,5 +1,4 @@
 //! Focus and control interaction through the retained tree's public input path.
-#![allow(clippy::unwrap_used)]
 
 use oxiview_base::{Point, Size};
 use oxiview_core::{
@@ -31,6 +30,10 @@ fn key(code: KeyCode, shift: bool, pressed: bool, repeat: bool) -> WindowEvent {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "the fixture requires valid focusable nodes and input events"
+)]
 fn dispatch(tree: &mut UiTree, event: WindowEvent) {
     tree.dispatch(&event, VIEWPORT, |_, _, _| {}).unwrap();
 }
@@ -39,6 +42,10 @@ fn tab(tree: &mut UiTree, backwards: bool) {
     dispatch(tree, key(KeyCode::Tab, backwards, true, false));
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "the fixture requires valid focusable nodes and input events"
+)]
 fn tab_stop(tree: &mut UiTree, parent: NodeId) -> NodeId {
     tree.mount(parent, node().focusable(FocusPolicy::Tab))
         .unwrap()

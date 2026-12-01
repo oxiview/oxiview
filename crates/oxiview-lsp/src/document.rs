@@ -1,17 +1,19 @@
+//! Tracks source text, UTF-16 positions, and parsed facts for a document revision.
+
 use oxiview_syntax::{Analysis, Problem, Source, analyze, lint_oxi, release_span_cache};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, path::Path};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Position {
-    pub line: usize,
-    pub character: usize,
+    pub(crate) line: usize,
+    pub(crate) character: usize,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(crate) struct TextRange {
-    pub start: Position,
-    pub end: Position,
+    pub(crate) start: Position,
+    pub(crate) end: Position,
 }
 
 #[derive(Deserialize)]
@@ -21,10 +23,10 @@ pub(crate) struct Change {
 }
 
 pub(crate) struct Document {
-    pub text: String,
-    pub grammar: Option<Source>,
-    pub facts: Analysis,
-    pub style_problems: Vec<Problem>,
+    pub(crate) text: String,
+    pub(crate) grammar: Option<Source>,
+    pub(crate) facts: Analysis,
+    pub(crate) style_problems: Vec<Problem>,
     lines: Vec<usize>,
 }
 
@@ -129,7 +131,7 @@ fn skip_trivia(mut text: &str) -> &str {
 }
 
 impl Document {
-    pub fn new(path: &Path, text: String, mode: Option<Source>) -> Self {
+    pub(crate) fn new(path: &Path, text: String, mode: Option<Source>) -> Self {
         let grammar = path
             .extension()
             .is_some_and(|ext| ext == "oxi")
@@ -148,11 +150,11 @@ impl Document {
         }
     }
 
-    pub fn byte(&self, pos: Position) -> Option<usize> {
+    pub(crate) fn byte(&self, pos: Position) -> Option<usize> {
         byte_at(&self.text, &self.lines, pos)
     }
 
-    pub fn position(&self, offset: usize) -> Position {
+    pub(crate) fn position(&self, offset: usize) -> Position {
         let offset = self.text.floor_char_boundary(offset.min(self.text.len()));
         let line = self
             .lines
@@ -169,14 +171,14 @@ impl Document {
         Position { line, character }
     }
 
-    pub fn range(&self, bytes: &Range<usize>) -> TextRange {
+    pub(crate) fn range(&self, bytes: &Range<usize>) -> TextRange {
         TextRange {
             start: self.position(bytes.start),
             end: self.position(bytes.end),
         }
     }
 
-    pub fn word(&self, offset: usize) -> Option<Range<usize>> {
+    pub(crate) fn word(&self, offset: usize) -> Option<Range<usize>> {
         let before = self.text.get(..offset)?;
         let after = self.text.get(offset..)?;
         let start = before
@@ -193,7 +195,7 @@ impl Document {
         (start < end).then_some(start..end)
     }
 
-    pub fn name_at(&self, offset: usize) -> Option<Range<usize>> {
+    pub(crate) fn name_at(&self, offset: usize) -> Option<Range<usize>> {
         let word = self.word(offset)?;
         let name = self.text.get(word.clone())?;
         self.facts
@@ -207,7 +209,7 @@ impl Document {
         (!before.ends_with('.') || before.ends_with("..")).then_some(word)
     }
 
-    pub fn path_at(&self, word: &Range<usize>) -> Vec<String> {
+    pub(crate) fn path_at(&self, word: &Range<usize>) -> Vec<String> {
         let mut segments = vec![self.text.get(word.clone()).unwrap_or_default().to_owned()];
         let mut before = self.text.get(..word.start).unwrap_or_default();
         while let Some(prefix) = before.trim_end().strip_suffix("::") {

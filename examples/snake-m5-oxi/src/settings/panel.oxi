@@ -1,3 +1,4 @@
+// The inline settings panel mounts while settings are open.
 <Node theme_type={"settings"} style_patch={patch}>
     <Node style={group}>
         {appearance}

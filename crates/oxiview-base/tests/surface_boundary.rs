@@ -53,8 +53,15 @@ fn check_source(
                     path.display()
                 )));
             }
-            *allowances += compact.matches("#[allow(unsafe_code)]").count();
-            if compact.contains("#![allow(unsafe_code)]") {
+            *allowances += compact.matches("#[expect(unsafe_code,").count();
+            if [
+                "#[allow(unsafe_code",
+                "#![allow(unsafe_code",
+                "#![expect(unsafe_code",
+            ]
+            .iter()
+            .any(|attribute| compact.contains(attribute))
+            {
                 return Err(std::io::Error::other("crate/module unsafe allowance"));
             }
         }
@@ -95,29 +102,29 @@ fn handle_is_transferable_without_native_access() {
     let _: std::sync::Arc<dyn NativeSurfaceKeepAlive> = std::sync::Arc::new(Owner);
 }
 
-#[test]
-#[allow(unsafe_code)] // Constructs handles through the sole permitted declaration.
-fn frame_source_is_shared_state_and_leases_submit_while_valid() -> Result<(), String> {
-    fn address(value: usize) -> Result<NonZeroUsize, String> {
-        NonZeroUsize::new(value).ok_or_else(|| "address is zero".to_owned())
-    }
-    fn fingerprint(handle: &NativeSurfaceHandle) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        handle.hash(&mut hasher);
-        hasher.finish()
-    }
-
+#[expect(
+    unsafe_code,
+    reason = "exercises the native surface constructor with opaque addresses"
+)]
+fn surface_handle(value: usize) -> Result<NativeSurfaceHandle, String> {
     struct Owner;
     impl NativeSurfaceKeepAlive for Owner {}
 
-    // SAFETY: These addresses are stored and compared. This test never
-    // reconstructs or dereferences them, and each owner is an inert marker.
-    let (first, second) = unsafe {
-        (
-            NativeSurfaceHandle::from_macos_metal_layer(address(1)?, Arc::new(Owner)),
-            NativeSurfaceHandle::from_macos_metal_layer(address(2)?, Arc::new(Owner)),
-        )
-    };
+    let address = NonZeroUsize::new(value).ok_or_else(|| "address is zero".to_owned())?;
+    // SAFETY: The opaque address is only stored and compared, never dereferenced.
+    Ok(unsafe { NativeSurfaceHandle::from_macos_metal_layer(address, Arc::new(Owner)) })
+}
+
+fn fingerprint(handle: &NativeSurfaceHandle) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    handle.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[test]
+fn surface_handle_shares_sources_and_excludes_concurrent_leases() -> Result<(), String> {
+    let first = surface_handle(1)?;
+    let second = surface_handle(2)?;
     assert!(first.frame_source().is_none());
     assert_ne!(first, second);
 
@@ -157,6 +164,19 @@ fn frame_source_is_shared_state_and_leases_submit_while_valid() -> Result<(), St
     drop(acquired);
     assert!(first.try_acquire().is_some());
 
+    let invalidated = first.clone().with_frame_source(recording);
+    invalidated.invalidate();
+    assert!(!first.is_valid());
+    assert!(!invalidated.is_valid());
+    Ok(())
+}
+
+#[test]
+fn recording_source_submits_open_frames_and_rejects_closed_frames() -> Result<(), String> {
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recording = RecordingSource {
+        events: Arc::clone(&events),
+    };
     assert!(matches!(
         recording.take_frame(Duration::ZERO),
         NativeFrameClaim::Fallback
@@ -207,6 +227,15 @@ fn frame_source_is_shared_state_and_leases_submit_while_valid() -> Result<(), St
         NativeFrameClaim::Skipped
     ));
 
+    Ok(())
+}
+
+#[test]
+fn once_source_claims_only_the_first_live_frame() -> Result<(), String> {
+    let once_flags = Arc::new(AtomicBool::new(false));
+    let once = OnceSource {
+        taken: Arc::clone(&once_flags),
+    };
     assert!(matches!(
         once.take_frame(Duration::ZERO),
         NativeFrameClaim::Fallback
@@ -223,10 +252,6 @@ fn frame_source_is_shared_state_and_leases_submit_while_valid() -> Result<(), St
         NativeFrameClaim::Skipped
     ));
 
-    let invalidated = first.clone().with_frame_source(recording);
-    invalidated.invalidate();
-    assert!(!first.is_valid());
-    assert!(!invalidated.is_valid());
     Ok(())
 }
 

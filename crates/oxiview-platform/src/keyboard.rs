@@ -1,3 +1,6 @@
+//! Owned keyboard identities and modifier flags, usable on any thread. Persisted
+//! physical-key spellings stay stable across Rust identifier changes.
+
 // Keep the persisted spelling beside each variant so Rust renames can leave it intact.
 macro_rules! define_key_codes {
     ($($(#[$variant_doc:meta])* $variant:ident => $name:literal),+ $(,)?) => {
@@ -321,6 +324,10 @@ pub enum LogicalKey {
 
 /// State of the four shortcut modifiers when a key event was captured.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Modifier keys report independent native flag bits."
+)]
 pub struct KeyModifiers {
     /// Shift.
     pub shift: bool,

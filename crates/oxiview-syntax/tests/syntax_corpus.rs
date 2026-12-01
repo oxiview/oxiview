@@ -1,6 +1,6 @@
 //! Replay the syntax fuzzer's inputs under stable workspace verification.
 
-#[path = "../../../fuzz/syntax_scenarios.rs"]
+#[path = "support/syntax_scenarios.rs"]
 mod syntax_scenarios;
 
 use proptest::prelude::*;

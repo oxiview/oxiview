@@ -1,6 +1,5 @@
 //! Real text-node shaping, reactive updates, DPI rasterization, and failure recovery.
 // Assertions and fixture unwraps identify the exact failing integration contract.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use oxiview_base::{Color, Point, Rect, RgbaImage, Size};
 use oxiview_core::{UiTree, node, show, text};
@@ -14,6 +13,10 @@ use std::{cell::RefCell, rc::Rc};
 fn viewport() -> Size {
     Size::new(500.0, 300.0)
 }
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture scene or font data fail the retained text test"
+)]
 fn image_pixels(painted: &PaintedScene) -> usize {
     let mut pixels = 0;
     let mut stack = vec![painted.root];
@@ -194,6 +197,10 @@ fn hiding_and_updating_text_in_one_batch_cancels_disposed_bindings() {
     assert_eq!(oxiview_reactive::runtime_stats().unwrap(), before);
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture scene or font data fail the retained text test"
+)]
 fn device_glyphs(painted: &PaintedScene) -> Vec<(Rect, RgbaImage)> {
     painted
         .scene
@@ -405,6 +412,10 @@ fn tree_switches_glyphs_at_final_display_size_without_moving_the_baseline() {
     );
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid fixture scene or font data fail the retained text test"
+)]
 fn fixture_system() -> Rc<RefCell<TextSystem>> {
     let mut system = TextSystem::without_system_fonts();
     system
@@ -604,23 +615,7 @@ fn flex_and_grid_align_first_line_baselines_with_per_item_overrides() {
             container.layout.grid_template_columns = vec![TrackSize::Points(165.0); 4];
             tree.set_style(root, container).unwrap();
 
-            let mut small_box = Style::default();
-            small_box.layout.width = Length::Points(50.0);
-            small_box.layout.border_width = 2.0;
-            // Percentage block padding resolves against the containing inline size.
-            small_box.layout.padding.top = Length::Percent(0.05);
-            let mut rich_box = Style::default();
-            rich_box.layout.border_width = 3.0;
-            rich_box.layout.padding.top = Length::Points(5.0);
-            if per_item {
-                small_box.layout.align_self = Some(Alignment::Baseline);
-                rich_box.layout.align_self = Some(Alignment::Baseline);
-            }
-            let mut empty_box = Style::default();
-            empty_box.layout.height = Length::Points(48.0);
-            empty_box.layout.align_self = Some(Alignment::Baseline);
-            let mut start_box = Style::default();
-            start_box.layout.align_self = Some(Alignment::Start);
+            let [small_box, rich_box, empty_box, start_box] = baseline_item_styles(per_item);
             let small = tree
                 .mount(root, text("sm", font(12.0)).style(small_box))
                 .unwrap();
@@ -682,6 +677,28 @@ fn flex_and_grid_align_first_line_baselines_with_per_item_overrides() {
             }
         }
     }
+}
+
+fn baseline_item_styles(per_item: bool) -> [Style; 4] {
+    use oxiview_style::Alignment;
+    let mut small_box = Style::default();
+    small_box.layout.width = Length::Points(50.0);
+    small_box.layout.border_width = 2.0;
+    // Percentage block padding resolves against the containing inline size.
+    small_box.layout.padding.top = Length::Percent(0.05);
+    let mut rich_box = Style::default();
+    rich_box.layout.border_width = 3.0;
+    rich_box.layout.padding.top = Length::Points(5.0);
+    if per_item {
+        small_box.layout.align_self = Some(Alignment::Baseline);
+        rich_box.layout.align_self = Some(Alignment::Baseline);
+    }
+    let mut empty_box = Style::default();
+    empty_box.layout.height = Length::Points(48.0);
+    empty_box.layout.align_self = Some(Alignment::Baseline);
+    let mut start_box = Style::default();
+    start_box.layout.align_self = Some(Alignment::Start);
+    [small_box, rich_box, empty_box, start_box]
 }
 
 #[test]

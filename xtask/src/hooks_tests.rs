@@ -29,7 +29,7 @@ impl Fixture {
             .current_dir(&self.0)
             .output()
             .expect("run fixture Git");
-        assert!(output.status.success(), "{:?}", output);
+        assert!(output.status.success(), "{output:?}");
     }
 
     fn apply(&self, force: bool, uninstall: bool) -> (Status, String) {

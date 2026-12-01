@@ -1,3 +1,5 @@
+//! Defines owned geometry in logical points and the transforms between coordinate spaces.
+
 use crate::Error;
 
 /// A two-dimensional point. Coordinates are preserved, including non-finite values.
@@ -114,10 +116,14 @@ impl Affine {
         Point(self.0 * point.0)
     }
     /// Composes transforms, applying `self` first and `next` second.
+    #[must_use]
     pub fn then(self, next: Self) -> Self {
         Self(next.0 * self.0)
     }
     /// Returns the inverse, rejecting singular and non-finite results.
+    ///
+    /// # Errors
+    /// Returns an error for a singular transform or non-finite inverse coefficients.
     pub fn inverse(self) -> Result<Self, Error> {
         let determinant = self.0.determinant();
         if determinant == 0.0 || !determinant.is_finite() {

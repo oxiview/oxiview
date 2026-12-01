@@ -1,6 +1,5 @@
 //! Window-owned local execution without a native window, timers, or manual polling.
 // Fixture assertions and unwraps identify violated scheduling/lifetime contracts.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use oxiview_base::{NativeSurfaceHandle, Point, Size};
 use oxiview_core::{
@@ -46,6 +45,10 @@ struct Observed {
 }
 struct Notify(Arc<Mutex<Observed>>);
 impl WindowWake for Notify {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn wake(&self) -> Result<(), oxiview_platform::Error> {
         let mut state = self.0.lock().unwrap();
         if state.closed {
@@ -66,6 +69,10 @@ struct Gate {
     waker: Mutex<Option<Waker>>,
 }
 impl Gate {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn open(&self) {
         self.ready.store(true, Ordering::Release);
         if let Some(waker) = self.waker.lock().unwrap().as_ref() {
@@ -76,6 +83,10 @@ impl Gate {
 struct WaitGate(Arc<Gate>);
 impl Future for WaitGate {
     type Output = ();
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
         self.0.polls.fetch_add(1, Ordering::Relaxed);
         if self.0.ready.load(Ordering::Acquire) {
@@ -88,6 +99,10 @@ impl Future for WaitGate {
 }
 struct Probe(&'static str, Arc<Mutex<Observed>>);
 impl Drop for Probe {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn drop(&mut self) {
         self.1.lock().unwrap().drops.push(self.0);
     }
@@ -101,6 +116,10 @@ struct Endpoint {
     observed: Arc<Mutex<Observed>>,
 }
 impl Drop for Endpoint {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn drop(&mut self) {
         let mut observed = self.observed.lock().unwrap();
         observed.closed = true;
@@ -111,6 +130,10 @@ impl WindowEndpoint for Endpoint {
     fn id(&self) -> WindowId {
         WindowId::new(1)
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             frame_policies: vec![FramePolicy::OnDemand],
@@ -143,13 +166,21 @@ impl WindowEndpoint for Endpoint {
             }
         }
     }
-    #[allow(clippy::panic)] // Any timer wait in this event-driven fixture is a test failure.
+
+    #[expect(
+        clippy::panic,
+        reason = "the event-driven fixture must never wait on a timer"
+    )]
     fn wait_event_until(
         &mut self,
         _: Duration,
     ) -> Result<Option<WindowEvent>, oxiview_platform::Error> {
         panic!("sleeping local tasks must not install polling deadlines")
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn poll_event(&mut self) -> Result<Option<WindowEvent>, oxiview_platform::Error> {
         let mut observed = self.observed.lock().unwrap();
         let event = observed.events.pop_front();
@@ -158,6 +189,10 @@ impl WindowEndpoint for Endpoint {
         }
         Ok(event)
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn request_frame(&mut self) -> Result<(), oxiview_platform::Error> {
         let mut observed = self.observed.lock().unwrap();
         observed.requests += 1;
@@ -178,6 +213,10 @@ impl WindowEndpoint for Endpoint {
     ) -> Result<Option<NativeSurfaceHandle>, oxiview_platform::Error> {
         Ok(None)
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn request_close(&mut self) -> Result<(), oxiview_platform::Error> {
         self.observed
             .lock()
@@ -186,6 +225,10 @@ impl WindowEndpoint for Endpoint {
             .push_back(WindowEvent::Destroyed);
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn flush_platform(
         &mut self,
         commands: Vec<PlatformCommand>,
@@ -205,6 +248,10 @@ impl WindowEndpoint for Endpoint {
 }
 struct Output(Arc<Mutex<Observed>>);
 impl Drop for Output {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn drop(&mut self) {
         self.0.lock().unwrap().drops.push("presenter");
     }
@@ -248,6 +295,10 @@ impl Application for App {
         }
         Ok(())
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn paint(
         &mut self,
         _: FrameTiming,
@@ -323,6 +374,10 @@ impl Application for CursorApp {
         Ok(self.tree.paint(Size::new(200.0, 100.0), scale)?)
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn flush_platform(&mut self, _: &mut Vec<PlatformCommand>) -> Result<(), Error> {
         match self.mutation.take() {
             Some(CursorMutation::Enable) => self.tree.set_disabled(self.disabled_parent, false)?,
@@ -367,6 +422,10 @@ impl CursorWindow {
         Self::new(supported)?.send(resize())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn new(supported: bool) -> Result<Self, Error> {
         let observed = Arc::new(Mutex::new(Observed {
             pointer_cursor_supported: supported,
@@ -453,6 +512,10 @@ impl CursorWindow {
         })
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn send(mut self, event: WindowEvent) -> Result<Self, Error> {
         self.observed.lock().unwrap().events.push_back(event);
         loop {
@@ -476,6 +539,10 @@ impl CursorWindow {
         })
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a failed scripted operation invalidates the deterministic executor test"
+    )]
     fn assert_cursor_commands(&self, expected: &[PointerCursor]) {
         let commands = self
             .observed
@@ -683,7 +750,6 @@ fn retained_frame_demand_stays_with_its_window_on_a_shared_thread() -> Result<()
         }
     }
 
-    #[allow(clippy::panic)] // The test queues a single event for each expected turn.
     fn progress(window: WindowTask<'_>) -> Result<WindowTask<'_>, Error> {
         let WindowTurn::Progress(window) = window.poll()? else {
             panic!("expected a window event");
@@ -734,6 +800,10 @@ fn move_to(x: f64, millis: u64) -> Step {
         timestamp: Duration::from_millis(millis),
     })
 }
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed scripted operation invalidates the deterministic executor test"
+)]
 fn run_deferred_drawable(
     script: VecDeque<Step>,
     expected: &[i32],
@@ -781,6 +851,10 @@ fn run_deferred_drawable(
             }
             Ok(())
         }
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a failed scripted operation invalidates the deterministic executor test"
+        )]
         fn paint(
             &mut self,
             _: FrameTiming,
@@ -790,6 +864,10 @@ fn run_deferred_drawable(
             self.seen.lock().unwrap().frames.push(self.latest);
             Ok(self.tree.paint(Size::new(200.0, 100.0), scale)?)
         }
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a failed scripted operation invalidates the deterministic executor test"
+        )]
         fn frame_submitted(&mut self, frame: oxiview_window::FrameSubmission) {
             if frame.timing.kind == oxiview_window::FrameKind::Vsync {
                 assert_eq!(
@@ -872,29 +950,7 @@ fn window_automatically_runs_woken_tasks_and_disposes_node_and_window_tasks() {
     let window_gate = Arc::new(Gate::default());
     let saved_window_signal = Rc::new(Cell::new(None::<Signal<i32>>));
     let saved_node_signal = Rc::new(Cell::new(None::<Signal<i32>>));
-    let script = VecDeque::from([
-        Step::Event(resize()),
-        Step::Open(Arc::clone(&initial_gate)),
-        Step::Event(WindowEvent::PointerButton {
-            button: PointerButton::Primary,
-            pressed: true,
-            position: Point::new(10.0, 10.0),
-            timestamp: Duration::ZERO,
-        }),
-        Step::Event(WindowEvent::Wake),
-        Step::Event(WindowEvent::Wake),
-        Step::Event(WindowEvent::Wake),
-        Step::Event(WindowEvent::Key {
-            code: KeyCode::Escape,
-            logical: KeyCode::Escape.us_logical_key(),
-            modifiers: Default::default(),
-            pressed: true,
-            repeat: false,
-            timestamp: Duration::ZERO,
-        }),
-        Step::Event(WindowEvent::Wake),
-        Step::Event(WindowEvent::Destroyed),
-    ]);
+    let script = task_lifecycle_script(Arc::clone(&initial_gate));
     let endpoint = Endpoint {
         script,
         observed: Arc::clone(&observed),
@@ -984,6 +1040,32 @@ fn window_automatically_runs_woken_tasks_and_disposes_node_and_window_tasks() {
     assert_eq!(observed.lock().unwrap().wakes, wakes);
 }
 
+fn task_lifecycle_script(initial_gate: Arc<Gate>) -> VecDeque<Step> {
+    VecDeque::from([
+        Step::Event(resize()),
+        Step::Open(initial_gate),
+        Step::Event(WindowEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed: true,
+            position: Point::new(10.0, 10.0),
+            timestamp: Duration::ZERO,
+        }),
+        Step::Event(WindowEvent::Wake),
+        Step::Event(WindowEvent::Wake),
+        Step::Event(WindowEvent::Wake),
+        Step::Event(WindowEvent::Key {
+            code: KeyCode::Escape,
+            logical: KeyCode::Escape.us_logical_key(),
+            modifiers: Default::default(),
+            pressed: true,
+            repeat: false,
+            timestamp: Duration::ZERO,
+        }),
+        Step::Event(WindowEvent::Wake),
+        Step::Event(WindowEvent::Destroyed),
+    ])
+}
+
 #[test]
 fn interleaved_window_tasks_isolate_signals_and_local_work() -> Result<(), Error> {
     #[derive(Clone, Default)]
@@ -1030,7 +1112,6 @@ fn interleaved_window_tasks_isolate_signals_and_local_work() -> Result<(), Error
             Ok(())
         }
 
-        #[allow(clippy::panic)] // The endpoint never receives a resize in this test.
         fn paint(
             &mut self,
             _: FrameTiming,
@@ -1041,7 +1122,6 @@ fn interleaved_window_tasks_isolate_signals_and_local_work() -> Result<(), Error
         }
     }
 
-    #[allow(clippy::panic)] // Every nonterminal turn in this script has a queued event.
     fn advance(window: WindowTask<'_>) -> Result<WindowTask<'_>, Error> {
         let WindowTurn::Progress(window) = window.poll()? else {
             panic!("expected the window to process a queued event");

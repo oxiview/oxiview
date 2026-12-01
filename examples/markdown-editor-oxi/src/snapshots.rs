@@ -7,7 +7,7 @@ use oxiview_platform::{
 };
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
-use oxiview_testing::{CompareConfig, SnapshotHarness};
+use oxiview_testing::{CompareOptions, SnapshotHarness};
 use oxiview_window::{Application, FrameKind, FrameTiming, Scheduler};
 use std::{
     path::Path,
@@ -38,15 +38,7 @@ impl WindowWake for Wake {
 #[test]
 fn marked_selection_and_markdown_preview_at_three_scales() -> Result<(), Box<dyn std::error::Error>>
 {
-    let mut fonts = TextSystem::without_system_fonts();
-    fonts.register_font(
-        include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
-    )?;
-    fonts.register_font(
-        include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSansArabic.ttf").to_vec(),
-    )?;
-    fonts.register_font(include_bytes!("../tests/fonts/EditingFixture.otf").to_vec())?;
-    fonts.register_font(include_bytes!("../tests/fonts/CodeFixture.ttf").to_vec())?;
+    let fonts = snapshot_fonts()?;
     let mut app = EditorApp::with_text(None, SOURCE, fonts)?;
     let mut scheduler = Scheduler::default();
     let waker = WindowWaker::new(Arc::new(Wake));
@@ -135,7 +127,7 @@ fn marked_selection_and_markdown_preview_at_three_scales() -> Result<(), Box<dyn
             image.height(),
             image.pixels().to_vec(),
         )?;
-        if let Err(e) = snapshots.assert_snapshot(name, &actual, &CompareConfig::default()) {
+        if let Err(e) = snapshots.assert_snapshot(name, &actual, &CompareOptions::default()) {
             failures.push(e.to_string());
         }
     }
@@ -144,4 +136,17 @@ fn marked_selection_and_markdown_preview_at_three_scales() -> Result<(), Box<dyn
     } else {
         Err(failures.join("\n").into())
     }
+}
+
+fn snapshot_fonts() -> Result<TextSystem, Box<dyn std::error::Error>> {
+    let mut fonts = TextSystem::without_system_fonts();
+    fonts.register_font(
+        include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
+    )?;
+    fonts.register_font(
+        include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSansArabic.ttf").to_vec(),
+    )?;
+    fonts.register_font(include_bytes!("../tests/fonts/EditingFixture.otf").to_vec())?;
+    fonts.register_font(include_bytes!("../tests/fonts/CodeFixture.ttf").to_vec())?;
+    Ok(fonts)
 }

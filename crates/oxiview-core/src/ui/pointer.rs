@@ -1,16 +1,18 @@
 //! Pointer event routing, hit testing, capture, and hover transitions.
 
-use super::commands::{UiCommands, UiDispatchResult, Work};
+mod dispatch;
+
+use super::commands::{UiCommands, Work};
 use super::{
-    ActionSource, NodeId, UiError, UiTree,
+    NodeId, UiError, UiTree,
     focus::FocusScope,
     interaction::{ArmedActivation, ArmedInput},
 };
-use oxiview_base::{Point, Size};
-use oxiview_platform::{PointerButton, WindowEvent};
+use oxiview_base::Point;
+use oxiview_platform::PointerButton;
 use oxiview_reactive::ReactiveError;
 use oxiview_style::Display;
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Upper bound on pointer deliveries, including bubbling and hover boundaries.
 pub(super) const EVENT_BUDGET: usize = 16384;
@@ -55,6 +57,13 @@ pub struct UiPointerEvent {
     pub button: Option<PointerButton>,
     /// Original platform input timestamp.
     pub timestamp: Duration,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PointerDelivery {
+    pub(super) kind: PointerEventKind,
+    pub(super) target: NodeId,
+    pub(super) button: Option<PointerButton>,
 }
 
 #[derive(Default)]
@@ -102,253 +111,6 @@ impl UiTree {
         Ok(())
     }
 
-    /// Routes a platform event and executes its deferred mutation batches.
-    ///
-    /// Hover boundaries precede move/down/up without flushing their mutations.
-    /// The final up releases capture before handler mutations execute. Reports
-    /// are delivered per batch and also returned after dispatch. Callbacks can
-    /// inspect retained state but modify it only through deferred commands.
-    pub fn dispatch(
-        &mut self,
-        event: &WindowEvent,
-        viewport: Size,
-        handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
-    ) -> Result<UiDispatchResult, UiError> {
-        self.dispatch_input(event, viewport, false, handler)
-    }
-
-    /// Advances framework momentum using an injected presentation timestamp.
-    /// Dispatching a platform frame event advances it on the same clock.
-    /// Repeated or older timestamps do not advance the motion again.
-    pub fn advance_scroll(&mut self, timestamp: Duration) -> Result<UiDispatchResult, UiError> {
-        if self.arena.closed {
-            return Err(UiError::Closed);
-        }
-        let mut work = Work::default();
-        let mut observer = |_: &UiPointerEvent, _: &UiTree, _: &mut UiCommands| {};
-        self.finish_input(&mut observer, &mut work)?;
-        self.layout_for_input(self.spatial.viewport, &mut observer, &mut work)?;
-        self.advance_scroll_motion(timestamp)?;
-        self.finish_input(&mut observer, &mut work)?;
-        work.result.changed = self.visual.paint_dirty;
-        Ok(work.result)
-    }
-
-    /// Processes an event while consuming any key transition at the input boundary.
-    /// Use this for recording a shortcut. Repeats and release of a consumed press
-    /// remain consumed after returning to ordinary dispatch.
-    pub fn dispatch_consumed_key(
-        &mut self,
-        event: &WindowEvent,
-        viewport: Size,
-        handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
-    ) -> Result<UiDispatchResult, UiError> {
-        self.dispatch_input(event, viewport, true, handler)
-    }
-
-    pub(super) fn dispatch_input(
-        &mut self,
-        event: &WindowEvent,
-        viewport: Size,
-        key_consumed: bool,
-        handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
-    ) -> Result<UiDispatchResult, UiError> {
-        if self.arena.closed {
-            return Err(UiError::Closed);
-        }
-        self.observe_style_event(event)?;
-        let result = self.dispatch_input_inner(event, viewport, key_consumed, handler);
-        self.clear_style_event();
-        result
-    }
-
-    pub(super) fn dispatch_input_inner(
-        &mut self,
-        event: &WindowEvent,
-        viewport: Size,
-        key_consumed: bool,
-        mut handler: impl FnMut(&UiPointerEvent, &UiTree, &mut UiCommands),
-    ) -> Result<UiDispatchResult, UiError> {
-        let _span = tracing::info_span!("ui_dispatch").entered();
-        let mut work = Work::default();
-        self.collect_mailbox()?;
-        self.layout_for_input(viewport, &mut handler, &mut work)?;
-        if !matches!(event, WindowEvent::Destroyed) {
-            self.finish_input(&mut handler, &mut work)?;
-        }
-        match event {
-            WindowEvent::PointerMoved {
-                position,
-                timestamp,
-            } => {
-                self.set_pointer(*position, *timestamp);
-                self.positional(PointerEventKind::Move, None, &mut handler, &mut work)?;
-            }
-            WindowEvent::PointerButton {
-                button,
-                pressed,
-                position,
-                timestamp,
-            } => {
-                self.set_pointer(*position, *timestamp);
-                if *pressed {
-                    self.interrupt_scroll();
-                }
-                if *pressed
-                    && self.accepts_input()
-                    && self.interaction.pointer.capture.is_none()
-                    && !self.spatial.overlays.is_empty()
-                {
-                    self.dismiss_on_outside_press(*position)?;
-                }
-                if *pressed && self.interaction.pointer.active {
-                    if !self.interaction.pointer.pressed.contains(button) {
-                        self.interaction.pointer.pressed.push(*button);
-                    }
-                } else if !pressed {
-                    self.interaction.pointer.pressed.retain(|old| old != button);
-                }
-                let activation = self.positional(
-                    if *pressed {
-                        PointerEventKind::Down
-                    } else {
-                        PointerEventKind::Up
-                    },
-                    Some(*button),
-                    &mut handler,
-                    &mut work,
-                )?;
-                if !pressed
-                    && self.interaction.pointer.pressed.is_empty()
-                    && self.interaction.pointer.capture.is_some()
-                {
-                    let next = self.geometric_path()?;
-                    self.check_hover_budget(&next, &work)?;
-                    self.interaction.pointer.capture = None;
-                    self.reconcile(next, &mut handler, &mut work)?;
-                }
-                if let Some(activation) = activation {
-                    self.perform_action(
-                        activation.target,
-                        &activation.action,
-                        ActionSource::Pointer,
-                        Some(*timestamp),
-                    )?;
-                }
-            }
-            WindowEvent::PointerLeft { timestamp } => {
-                self.interaction.pointer.timestamp = *timestamp;
-                self.interaction.pointer.inside = false;
-                self.pointer_press_inside(&[])?;
-                if self.interaction.pointer.capture.is_none() {
-                    self.interaction.pointer.active = false;
-                    self.reconcile(Vec::new(), &mut handler, &mut work)?;
-                }
-            }
-            WindowEvent::Wheel {
-                position,
-                delta_x,
-                delta_y,
-                timestamp,
-            } => {
-                if self.wheel_scroll(*position, Point::new(*delta_x, *delta_y))? {
-                    self.set_pointer(*position, *timestamp);
-                }
-            }
-            WindowEvent::Scroll {
-                position,
-                delta_x,
-                delta_y,
-                phase,
-                timestamp,
-            } => {
-                if self.phased_scroll(
-                    *position,
-                    Point::new(*delta_x, *delta_y),
-                    *phase,
-                    *timestamp,
-                )? {
-                    self.set_pointer(*position, *timestamp);
-                }
-            }
-            WindowEvent::Frame {
-                predicted_presentation_timestamp,
-                ..
-            } => self.advance_scroll_motion(*predicted_presentation_timestamp)?,
-            WindowEvent::Resized { physical_size, .. }
-                if physical_size.width == 0 || physical_size.height == 0 =>
-            {
-                self.interrupt_scroll();
-            }
-            WindowEvent::ActivationChanged { active, timestamp } => {
-                self.update_window_input(Some(*active), None)?;
-                if !active {
-                    self.interaction.pointer.timestamp = *timestamp;
-                    self.interrupt(&mut handler, &mut work)?;
-                }
-            }
-            WindowEvent::VisibilityChanged { visible, timestamp } => {
-                self.update_window_input(None, Some(*visible))?;
-                if !visible {
-                    self.interaction.pointer.timestamp = *timestamp;
-                    self.interrupt(&mut handler, &mut work)?;
-                    self.finish_invisible_style_transitions()?;
-                }
-            }
-            WindowEvent::PointerInterrupted { timestamp } => {
-                self.interaction.pointer.timestamp = *timestamp;
-                self.take_arm(|source| matches!(source, ArmedInput::Pointer { .. }))?;
-                self.interrupt(&mut handler, &mut work)?;
-            }
-            WindowEvent::Key { .. } => {
-                work.result.key_handled = self.route_key(event, key_consumed)?;
-            }
-            WindowEvent::PreferencesChanged { preferences } => {
-                self.set_system_preferences(*preferences)?;
-            }
-            WindowEvent::Destroyed => {
-                self.arena.closing = true;
-                self.visual.frame_clock = Default::default();
-                self.forget_repeating_rotations();
-                self.commands.mailbox.close()?;
-                self.update_window_input(Some(false), Some(false))?;
-                self.interrupt(&mut handler, &mut work)?;
-                self.transition_focus(None, None)?;
-                self.cancel_queue(UiError::QueueClosed, &mut handler, &mut work)?;
-                let order = self.postorder(self.arena.root)?;
-                self.visual.paint_cache = None;
-                self.interaction.state.focus_order = Default::default();
-                for id in order {
-                    self.purge_node_columns(id.slot);
-                    if let Some(slot) = self.arena.nodes.get_mut(id.slot) {
-                        drop(slot.take());
-                    }
-                }
-                self.interaction.disabled_nodes = 0;
-                self.interaction.activation_nodes = 0;
-                self.clear_theme_consumers();
-                self.clear_style_transitions();
-                self.arena
-                    .identities
-                    .try_borrow_mut()
-                    .map_err(|_| UiError::ReservationBusy)?
-                    .closed = true;
-                self.spatial.engine.clear_cache();
-                self.spatial.layout_changes = HashMap::new();
-                self.spatial.scroll_input = Default::default();
-                self.spatial.overlays = Default::default();
-                self.arena.closed = true;
-            }
-            _ => {}
-        }
-        if !self.arena.closed {
-            self.finish_input(&mut handler, &mut work)?;
-            self.publish_pointer_cursor();
-        }
-        work.result.changed = self.visual.paint_dirty && !self.arena.closed;
-        Ok(work.result)
-    }
-
     pub(super) fn set_pointer(&mut self, position: Point, timestamp: Duration) {
         self.interaction.pointer.position = position;
         self.interaction.pointer.timestamp = timestamp;
@@ -392,7 +154,16 @@ impl UiTree {
         self.reconcile(path, handler, work)?;
         let activation = self.update_pointer_activation(kind, button, &route)?;
         if let Some(target) = target {
-            self.emit(kind, target, &route, button, handler, work)?;
+            self.emit(
+                PointerDelivery {
+                    kind,
+                    target,
+                    button,
+                },
+                &route,
+                handler,
+                work,
+            )?;
         }
         Ok(activation)
     }
@@ -489,6 +260,7 @@ impl UiTree {
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<(), UiError> {
+        let _span = tracing::trace_span!("ui.reconcile", hover_depth = next.len()).entered();
         self.check_hover_budget(&next, work)?;
         let old = std::mem::replace(&mut self.interaction.pointer.hover, next.clone());
         let mut commands = UiCommands::new(self);
@@ -503,10 +275,12 @@ impl UiTree {
         }
         for id in old.iter().rev().filter(|id| !next.contains(id)) {
             self.deliver(
-                PointerEventKind::Leave,
+                PointerDelivery {
+                    kind: PointerEventKind::Leave,
+                    target: *id,
+                    button: None,
+                },
                 *id,
-                *id,
-                None,
                 &mut commands,
                 handler,
                 work,
@@ -514,10 +288,12 @@ impl UiTree {
         }
         for id in next.iter().filter(|id| !old.contains(id)) {
             self.deliver(
-                PointerEventKind::Enter,
+                PointerDelivery {
+                    kind: PointerEventKind::Enter,
+                    target: *id,
+                    button: None,
+                },
                 *id,
-                *id,
-                None,
                 &mut commands,
                 handler,
                 work,
@@ -528,17 +304,15 @@ impl UiTree {
 
     pub(super) fn emit(
         &mut self,
-        kind: PointerEventKind,
-        target: NodeId,
+        delivery: PointerDelivery,
         route: &[NodeId],
-        button: Option<PointerButton>,
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<(), UiError> {
         self.check_budget(work, route.len())?;
         let mut commands = UiCommands::new(self);
         for current in route {
-            self.deliver(kind, target, *current, button, &mut commands, handler, work)?;
+            self.deliver(delivery, *current, &mut commands, handler, work)?;
             if commands.stop {
                 break;
             }
@@ -546,13 +320,14 @@ impl UiTree {
         self.enqueue(commands)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn deliver(
+    fn deliver(
         &mut self,
-        kind: PointerEventKind,
-        target: NodeId,
+        PointerDelivery {
+            kind,
+            target,
+            button,
+        }: PointerDelivery,
         current_target: NodeId,
-        button: Option<PointerButton>,
         commands: &mut UiCommands,
         handler: &mut Handler<'_>,
         work: &mut Work,
@@ -581,9 +356,13 @@ impl UiTree {
                 .first()
                 .map(|scope| scope.owner());
             let mut invoke = || {
-                let _span =
-                    tracing::trace_span!("ui_pointer_handler", ?kind, ?target, ?current_target)
-                        .entered();
+                let _span = tracing::trace_span!(
+                    "ui.pointer_handler",
+                    kind = kind as u8,
+                    target_slot = target.slot,
+                    current_target_slot = current_target.slot
+                )
+                .entered();
                 self.commands.diagnostics.dispatched_handlers = self
                     .commands
                     .diagnostics
@@ -623,10 +402,12 @@ impl UiTree {
         self.check_budget(work, route.len() + self.interaction.pointer.hover.len())?;
         if let Some(holder) = self.interaction.pointer.capture {
             self.emit(
-                PointerEventKind::Cancel,
-                holder,
+                PointerDelivery {
+                    kind: PointerEventKind::Cancel,
+                    target: holder,
+                    button: None,
+                },
                 &route,
-                None,
                 handler,
                 work,
             )?;
@@ -681,10 +462,12 @@ impl UiTree {
         }
         if let Some(holder) = cancel {
             self.emit(
-                PointerEventKind::Cancel,
-                holder,
+                PointerDelivery {
+                    kind: PointerEventKind::Cancel,
+                    target: holder,
+                    button: None,
+                },
                 &route,
-                None,
                 handler,
                 work,
             )?;

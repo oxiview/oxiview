@@ -37,6 +37,7 @@ pub enum MotionError {
 
 /// The curve used for a new leg of motion.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub enum MotionSpec {
     /// A damped harmonic oscillator.
     Spring(Spring),
@@ -132,6 +133,9 @@ enum Curve {
 
 impl Motion {
     /// Start at rest at a finite value.
+    ///
+    /// # Errors
+    /// Returns an error for a non-finite initial value.
     pub fn new(value: f64) -> Result<Self, MotionError> {
         finite(value)?;
         Ok(Self {
@@ -147,6 +151,10 @@ impl Motion {
     ///
     /// Timestamps must be nondecreasing across successful retargets. Sampling
     /// does not affect this order. Validation failures leave the current leg intact.
+    ///
+    /// # Errors
+    /// Returns an error for a timestamp before the current leg, a non-finite target, invalid
+    /// motion parameters, or a leg whose values exceed the representable range.
     pub fn retarget(
         &mut self,
         target: f64,

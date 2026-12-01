@@ -1,3 +1,5 @@
+//! Encodes retained scenes into painter-order commands without mutating the source tree.
+
 use crate::{Brush, Clip, Error, NodeId, NodeKind, Primitive, Scene};
 use oxiview_base::Affine;
 
@@ -72,7 +74,11 @@ impl Scene {
     /// earlier draws. Transform and clip scopes are resolved into each draw;
     /// opacity boundaries remain explicit because per-draw alpha multiplication
     /// would incorrectly composite overlapping children. Traversal is iterative.
+    ///
+    /// # Errors
+    /// Returns an error for an absent root or subtree node.
     pub fn encode(&self, root: NodeId) -> Result<EncodedScene, Error> {
+        let _span = tracing::debug_span!("scene.encode").entered();
         let mut output = EncodedScene::default();
         let mut transform = Affine::IDENTITY;
         let mut clips = Vec::new();

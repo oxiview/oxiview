@@ -1,5 +1,4 @@
 // Test fixtures use assertions and unwraps to identify unexpected failures precisely.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
 use oxiview_base::{Color, CornerRadii, Point};

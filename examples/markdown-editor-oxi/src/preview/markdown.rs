@@ -13,7 +13,7 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag};
 
 use super::{
     Block, BlockKind, CellAlignment, Compiler, Diagnostic, Graphic, GraphicFormat, Inline,
-    InlineKind, Link, ListItem, Marks, PreviewDocument, Table,
+    InlineKind, Link, ListItem, Mark, Marks, PreviewDocument, Table,
 };
 
 const MAX_MARKDOWN_NESTING: usize = 64;
@@ -193,17 +193,17 @@ impl Markdown<'_, '_> {
         let range = node.range.clone();
         let kind = match &node.event {
             Event::Start(Tag::Emphasis) => {
-                marks.italic = true;
+                marks.insert(Mark::Italic);
                 self.inline_children(node, marks, output);
                 return;
             }
             Event::Start(Tag::Strong) => {
-                marks.strong = true;
+                marks.insert(Mark::Strong);
                 self.inline_children(node, marks, output);
                 return;
             }
             Event::Start(Tag::Strikethrough) => {
-                marks.strike = true;
+                marks.insert(Mark::Strike);
                 self.inline_children(node, marks, output);
                 return;
             }
@@ -212,7 +212,7 @@ impl Markdown<'_, '_> {
                     destination: dest_url.to_string(),
                     range,
                 });
-                marks.link = true;
+                marks.insert(Mark::Link);
                 self.inline_children(node, marks, output);
                 return;
             }
@@ -234,7 +234,7 @@ impl Markdown<'_, '_> {
                 InlineKind::Text(text.to_string())
             }
             Event::Code(code) => {
-                marks.code = true;
+                marks.insert(Mark::Code);
                 InlineKind::Text(code.to_string())
             }
             Event::SoftBreak => InlineKind::Text(" ".into()),

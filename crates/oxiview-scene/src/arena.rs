@@ -1,3 +1,6 @@
+//! Stores retained scene nodes in copy-on-write pages so revisions can share unaffected
+//! branches.
+
 use crate::{Error, Node, NodeId, NodeKind};
 use std::sync::Arc;
 

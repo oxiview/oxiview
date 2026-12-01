@@ -1,5 +1,4 @@
 //! M3 CPU workloads over live scopes and mounted views.
-#![allow(clippy::expect_used)] // A rejected workload invalidates the measurement.
 
 use oxiview_base::Size;
 use oxiview_core::{UiTree, component, keyed_for, node, show};
@@ -11,6 +10,10 @@ fn main() {
     divan::main();
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn apply_bindings(tree: &mut UiTree) {
     let update = tree
         .flush_updates(Size::new(640.0, 480.0), |_, _, _| {})
@@ -26,6 +29,10 @@ fn apply_bindings(tree: &mut UiTree) {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 100)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn batched_memo_diamond(bencher: divan::Bencher) {
     let scope = Scope::new().expect("scope");
     let observed = Rc::new(Cell::new(0));
@@ -57,6 +64,10 @@ fn batched_memo_diamond(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 100)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn bound_style_update(bencher: divan::Bencher) {
     let scope = Scope::new().expect("scope");
     let dimmed = scope.run(|| signal(false)).expect("source");
@@ -90,6 +101,10 @@ fn bound_style_update(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 50)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn show_mount_and_dispose(bencher: divan::Bencher) {
     let scope = Scope::new().expect("scope");
     let visible = scope.run(|| signal(false)).expect("condition");
@@ -117,6 +132,10 @@ fn show_mount_and_dispose(bencher: divan::Bencher) {
 }
 
 #[divan::bench(sample_count = 100, sample_size = 10)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed fixture operation invalidates the benchmark measurement"
+)]
 fn keyed_reorder_32(bencher: divan::Bencher) {
     let forward: Vec<u8> = (0..32).collect();
     let backward: Vec<u8> = forward.iter().copied().rev().collect();

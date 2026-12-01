@@ -140,41 +140,8 @@ impl Replay<'_> {
     }
 
     fn selection_and_ime(&mut self, opened: &State) -> Result<(u64, u64)> {
-        let window = &*self.window;
+        let before = self.select_and_restore_emoji(opened)?;
         let source = &opened.source;
-        let start = locate(source, "At the trailhead")?.start;
-        let end = locate(source, "window*.")?.start;
-        let initial = self.source_snapshot(source)?;
-        let from = caret_point(&initial, start)?;
-        let to = caret_point(&initial, end)?;
-        check(
-            to.y() > from.y(),
-            "Mixed-direction fixture must wrap in the source viewport",
-        )?;
-        window.drag(from, to)?;
-        window.snapshot("drag through wrapped bidirectional text", |s| {
-            s.text == *source && s.selection == (start..end)
-        })?;
-        self.scales("selection", HEIGHT)?;
-
-        // The joined cluster occupies one caret stop and is deleted in one step.
-        let emoji = locate(source, EMOJI)?;
-        let snapshot = self.source_snapshot(source)?;
-        let caret = caret_point(&snapshot, emoji.end)?;
-        self.window.drag(caret, caret)?;
-        self.window
-            .snapshot("caret immediately after the joined emoji", |s| {
-                s.text == *source && s.selection == (emoji.end..emoji.end)
-            })?;
-        self.window
-            .key(KeyCode::Backspace, KeyModifiers::default())?;
-        let without_emoji = replace(source, emoji, "")?;
-        self.changed(opened, &without_emoji, "delete one joined emoji")?;
-        self.window.shortcut(KeyCode::KeyZ, false)?;
-        let before = self.window.state("restored emoji", |s| {
-            s.source == *source && !s.dirty && s.current_preview()
-        })?;
-
         let heading = locate(source, HEADING)?;
         self.select_heading_prefix(source, heading.start, "山间书")?;
         self.window.key(
@@ -248,8 +215,52 @@ impl Replay<'_> {
                 s.text == edited && s.selection == (after_commit..after_commit)
             })?;
 
-        self.select_heading_prefix(&edited, heading.start, "山林")?;
-        let range = heading.start..heading.start + "山林".len();
+        self.reject_blurred_preedit(&edited, heading.start, &redo)?;
+        Ok((preedit_parses, commit_parses))
+    }
+
+    fn select_and_restore_emoji(&mut self, opened: &State) -> Result<State> {
+        let window = &*self.window;
+        let source = &opened.source;
+        let start = locate(source, "At the trailhead")?.start;
+        let end = locate(source, "window*.")?.start;
+        let initial = self.source_snapshot(source)?;
+        let from = caret_point(&initial, start)?;
+        let to = caret_point(&initial, end)?;
+        check(
+            to.y() > from.y(),
+            "Mixed-direction fixture must wrap in the source viewport",
+        )?;
+        window.drag(from, to)?;
+        window.snapshot("drag through wrapped bidirectional text", |s| {
+            s.text == *source && s.selection == (start..end)
+        })?;
+        self.scales("selection", HEIGHT)?;
+
+        // The joined cluster occupies one caret stop and is deleted in one step.
+        let emoji = locate(source, EMOJI)?;
+        let snapshot = self.source_snapshot(source)?;
+        let caret = caret_point(&snapshot, emoji.end)?;
+        self.window.drag(caret, caret)?;
+        self.window
+            .snapshot("caret immediately after the joined emoji", |s| {
+                s.text == *source && s.selection == (emoji.end..emoji.end)
+            })?;
+        self.window
+            .key(KeyCode::Backspace, KeyModifiers::default())?;
+        let without_emoji = replace(source, emoji, "")?;
+        self.changed(opened, &without_emoji, "delete one joined emoji")?;
+        self.window.shortcut(KeyCode::KeyZ, false)?;
+        let before = self.window.state("restored emoji", |s| {
+            s.source == *source && !s.dirty && s.current_preview()
+        })?;
+
+        Ok(before)
+    }
+
+    fn reject_blurred_preedit(&self, edited: &str, start: usize, redo: &State) -> Result<()> {
+        self.select_heading_prefix(edited, start, "山林")?;
+        let range = start..start + "山林".len();
         let snapshot = self
             .window
             .snapshot("selection before blurred preedit", |s| {
@@ -288,7 +299,7 @@ impl Replay<'_> {
                 && blurred.stats == redo.stats,
             "Blur failed to restore the committed selection and preview or allowed stale IME input",
         )?;
-        Ok((preedit_parses, commit_parses))
+        Ok(())
     }
 
     fn find_and_clipboard(&mut self, source: &str) -> Result<String> {
@@ -365,6 +376,63 @@ impl Replay<'_> {
             s.source == source && s.source_selection == *first && s.current_preview()
         })?;
 
+        let pasted = self.paste_after_field_switch(&restored, first)?;
+        self.replace_matches(&pasted)
+    }
+
+    fn replace_matches(&self, pasted: &State) -> Result<String> {
+        self.window.shortcut(KeyCode::KeyF, false)?;
+        self.window
+            .state("Find focused for replacement", |s| s.focus == Focus::Query)?;
+        self.window.key(KeyCode::Tab, KeyModifiers::default())?;
+        let field = self
+            .window
+            .snapshot("replacement field focused", |s| s.text.is_empty())?;
+        self.window.input(&field, typed(0..0, "ridge"))?;
+        self.window.state("replacement text", |s| {
+            s.focus == Focus::Replacement && s.replacement == "ridge"
+        })?;
+        self.window.click("Replace")?;
+        self.changed(
+            pasted,
+            &pasted.source.replacen("trail", "ridge", 1),
+            "replace next literal match",
+        )?;
+        self.window.key(KeyCode::Escape, KeyModifiers::default())?;
+        self.window
+            .state("source focused for undo", |s| s.focus == Focus::Source)?;
+        self.window.shortcut(KeyCode::KeyZ, false)?;
+        let before_all = self.window.state("undo single replacement", |s| {
+            s.source == pasted.source && s.current_preview()
+        })?;
+        self.window.shortcut(KeyCode::KeyF, false)?;
+        self.window
+            .state("Find focused for Replace All", |s| s.focus == Focus::Query)?;
+        self.window.click("Replace All")?;
+        let all = pasted.source.replace("trail", "ridge");
+        let replaced = self.changed(&before_all, &all, "replace all literal matches")?;
+        check(
+            replaced.notice == "Replaced 2 matches.",
+            "Replace All did not replace both remaining matches",
+        )?;
+        self.window.key(KeyCode::Escape, KeyModifiers::default())?;
+        self.window
+            .state("source focused for atomic replacement undo", |s| {
+                s.focus == Focus::Source
+            })?;
+        self.window.shortcut(KeyCode::KeyZ, false)?;
+        let undone = self.changed(
+            &replaced,
+            &pasted.source,
+            "one undo restored both replacements",
+        )?;
+        self.window.shortcut(KeyCode::KeyZ, true)?;
+        self.changed(&undone, &all, "redo both replacements")?;
+        Ok(all)
+    }
+
+    fn paste_after_field_switch(&self, restored: &State, first: &Range<usize>) -> Result<State> {
+        let source = restored.source.as_str();
         let read = self.request_paste()?;
         self.window.shortcut(KeyCode::KeyF, false)?;
         let find = self
@@ -408,56 +476,9 @@ impl Replay<'_> {
             Ok(ClipboardResponse::Read(Some("footpath".into()))),
         )?;
         let pasted = replace(source, first.clone(), "footpath")?;
-        let pasted = self.changed(&restored, &pasted, "plain-text paste")?;
+        let pasted = self.changed(restored, &pasted, "plain-text paste")?;
 
-        self.window.shortcut(KeyCode::KeyF, false)?;
-        self.window
-            .state("Find focused for replacement", |s| s.focus == Focus::Query)?;
-        self.window.key(KeyCode::Tab, KeyModifiers::default())?;
-        let field = self
-            .window
-            .snapshot("replacement field focused", |s| s.text.is_empty())?;
-        self.window.input(&field, typed(0..0, "ridge"))?;
-        self.window.state("replacement text", |s| {
-            s.focus == Focus::Replacement && s.replacement == "ridge"
-        })?;
-        self.window.click("Replace")?;
-        self.changed(
-            &pasted,
-            &pasted.source.replacen("trail", "ridge", 1),
-            "replace next literal match",
-        )?;
-        self.window.key(KeyCode::Escape, KeyModifiers::default())?;
-        self.window
-            .state("source focused for undo", |s| s.focus == Focus::Source)?;
-        self.window.shortcut(KeyCode::KeyZ, false)?;
-        let before_all = self.window.state("undo single replacement", |s| {
-            s.source == pasted.source && s.current_preview()
-        })?;
-        self.window.shortcut(KeyCode::KeyF, false)?;
-        self.window
-            .state("Find focused for Replace All", |s| s.focus == Focus::Query)?;
-        self.window.click("Replace All")?;
-        let all = pasted.source.replace("trail", "ridge");
-        let replaced = self.changed(&before_all, &all, "replace all literal matches")?;
-        check(
-            replaced.notice == "Replaced 2 matches.",
-            "Replace All did not replace both remaining matches",
-        )?;
-        self.window.key(KeyCode::Escape, KeyModifiers::default())?;
-        self.window
-            .state("source focused for atomic replacement undo", |s| {
-                s.focus == Focus::Source
-            })?;
-        self.window.shortcut(KeyCode::KeyZ, false)?;
-        let undone = self.changed(
-            &replaced,
-            &pasted.source,
-            "one undo restored both replacements",
-        )?;
-        self.window.shortcut(KeyCode::KeyZ, true)?;
-        self.changed(&undone, &all, "redo both replacements")?;
-        Ok(all)
+        Ok(pasted)
     }
 
     fn graphics(&mut self, source: &str, input: &Path) -> Result<String> {
@@ -507,40 +528,7 @@ impl Replay<'_> {
 
         let edge_error = self.edit(&formula, LABELED, BROKEN_EDGE, "broken Mermaid edge")?;
         let broken = self.edit(&edge_error, REVISED, BROKEN_FORMULA, "broken display math")?;
-        let edge_range = locate(&broken.source, "  --> Write")?;
-        let formula_range = locate(&broken.source, "$$\n\\frac{1}{ + \\sqrt{u}\n$$")?;
-        let expected_ranges = [edge_range.start + 2..edge_range.start + 3, formula_range];
-        check(
-            broken.diagnostics.len() == 2,
-            format!(
-                "Expected a Mermaid and math diagnostic, got {:?}",
-                broken.diagnostics
-            ),
-        )?;
-        for ((diagnostic, range), format) in broken
-            .diagnostics
-            .iter()
-            .zip(expected_ranges)
-            .zip(["Mermaid", "Math"])
-        {
-            let prefix = &broken.source[..range.start];
-            let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
-            let column = prefix
-                .rsplit('\n')
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .count()
-                + 1;
-            check(
-                diagnostic.file.as_deref() == Some(input)
-                    && diagnostic.range == range
-                    && diagnostic.line == line
-                    && diagnostic.column == column
-                    && diagnostic.message.starts_with(format),
-                format!("Incorrect {format} diagnostic: {diagnostic:?}"),
-            )?;
-        }
+        Self::check_graphics_diagnostics(&broken, input)?;
         let broken_image = self.image("graphics-broken.png")?;
         let [left, top, right, _] = preview.edges();
         let surrounding = Rect::new(left, top, right, top + 240.);
@@ -575,6 +563,50 @@ impl Replay<'_> {
             same_pixels(&valid, &corrected, preview)?,
             "Correcting both graphics did not restore the valid preview pixels",
         )?;
+        self.check_preview_scroll(preview, &original)?;
+        Ok(repaired.source)
+    }
+
+    fn check_graphics_diagnostics(broken: &State, input: &Path) -> Result<()> {
+        let edge_range = locate(&broken.source, "  --> Write")?;
+        let formula_range = locate(&broken.source, "$$\n\\frac{1}{ + \\sqrt{u}\n$$")?;
+        let expected_ranges = [edge_range.start + 2..edge_range.start + 3, formula_range];
+        check(
+            broken.diagnostics.len() == 2,
+            format!(
+                "Expected a Mermaid and math diagnostic, got {:?}",
+                broken.diagnostics
+            ),
+        )?;
+        for ((diagnostic, range), format) in broken
+            .diagnostics
+            .iter()
+            .zip(expected_ranges)
+            .zip(["Mermaid", "Math"])
+        {
+            let prefix = &broken.source[..range.start];
+            let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+            let column = prefix
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count()
+                + 1;
+            check(
+                diagnostic.file.as_deref() == Some(input)
+                    && diagnostic.range == range
+                    && diagnostic.line == line
+                    && diagnostic.column == column
+                    && diagnostic.message.starts_with(format),
+                format!("Incorrect {format} diagnostic: {diagnostic:?}"),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn check_preview_scroll(&mut self, preview: Rect, original: &RgbaImage) -> Result<()> {
+        let [left, top, right, _] = preview.edges();
         self.window.resize(WIDTH, HEIGHT, 1.)?;
         let resized = self.window.state("normal preview viewport", |s| {
             s.preview.size().height() < preview.size().height()
@@ -584,14 +616,10 @@ impl Replay<'_> {
             .wheel(self.window.id, center(resized.preview), 0., 620., None)?;
         let scrolled = self.image("preview-scroll.png")?;
         check(
-            !same_pixels(
-                &original,
-                &scrolled,
-                Rect::new(left, top, right, top + 400.),
-            )?,
+            !same_pixels(original, &scrolled, Rect::new(left, top, right, top + 400.))?,
             "Preview wheel had no visible effect",
         )?;
-        Ok(repaired.source)
+        Ok(())
     }
 
     fn files(&self, source: &str, input_text: &str, input: &Path) -> Result<()> {
@@ -667,11 +695,17 @@ impl Replay<'_> {
             "Save As replaced its original input",
         )?;
 
+        self.discard_and_reopen(&path, &final_source, &current)?;
+        Ok(())
+    }
+
+    fn discard_and_reopen(&self, path: &Path, final_source: &str, current: &State) -> Result<()> {
+        let window = &*self.window;
         let end = final_source.len();
-        let snapshot = self.source_snapshot(&final_source)?;
+        let snapshot = self.source_snapshot(final_source)?;
         window.input(&snapshot, typed(end..end, "Discard this draft."))?;
         self.changed(
-            &current,
+            current,
             &format!("{final_source}Discard this draft."),
             "temporary unsaved draft",
         )?;
@@ -696,13 +730,13 @@ impl Replay<'_> {
         let panel = self.panel(KeyCode::KeyO, false, FilePanelKind::Open)?;
         window
             .driver
-            .file_panel_reply(window.id, panel.id, Ok(Some(path.clone())))?;
-        let reopened = self.ready_document(&path, &final_source)?;
+            .file_panel_reply(window.id, panel.id, Ok(Some(path.to_owned())))?;
+        let reopened = self.ready_document(path, final_source)?;
         check(
             reopened.diagnostics.is_empty(),
             "The reopened preview has diagnostics",
         )?;
-        self.source_snapshot(&final_source)?;
+        self.source_snapshot(final_source)?;
         Ok(())
     }
 

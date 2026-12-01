@@ -1,3 +1,5 @@
+//! Virtual table geometry, selection, and retained cell reconciliation.
+
 use super::{
     CollectionError, TableMountStats,
     mount::{Mounts, Placement},
@@ -77,6 +79,25 @@ pub struct VirtualTable {
     row_mounts: Mounts<u64>,
     cell_mounts: Mounts<CellKey>,
     header_mounts: Mounts<u64>,
+}
+
+/// The visible area of a virtual table body in logical content points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+pub struct TableViewport {
+    /// Scroll offset from the table content origin.
+    pub offset: Point,
+    /// Visible body size, excluding the pinned heading.
+    pub size: Size,
+}
+
+#[derive(Clone, Copy)]
+struct VisibleColumn {
+    index: usize,
+    column_index: usize,
+    column: u64,
+    left: f64,
+    width: f64,
 }
 
 impl VirtualTable {
@@ -401,18 +422,18 @@ impl VirtualTable {
         tree: &mut UiTree,
         body: NodeId,
         header: NodeId,
-        offset: Point,
-        viewport: Size,
+        TableViewport { offset, size }: TableViewport,
         mut build: impl FnMut(TableItem) -> View,
     ) -> Result<TableMountStats, CollectionError> {
+        let _span = tracing::debug_span!("widgets.virtual_sync").entered();
         tree.children(body)?;
         tree.children(header)?;
         let rows = self
             .row_extent
-            .visible_range(offset.y(), viewport.height(), self.row_overscan);
+            .visible_range(offset.y(), size.height(), self.row_overscan);
         let columns =
             self.column_extent
-                .visible_range(offset.x(), viewport.width(), self.column_overscan);
+                .visible_range(offset.x(), size.width(), self.column_overscan);
         let row_in_range = |key| {
             self.rows
                 .index(key)
@@ -454,15 +475,63 @@ impl VirtualTable {
         let tracks: Vec<_> = columns
             .enumerate()
             .filter_map(|(index, column)| {
-                Some((
+                Some(VisibleColumn {
                     index,
-                    column,
-                    self.column_key(column)?,
-                    self.column_offset(column)?,
-                    self.column_width(column)?,
-                ))
+                    column_index: column,
+                    column: self.column_key(column)?,
+                    left: self.column_offset(column)?,
+                    width: self.column_width(column)?,
+                })
             })
             .collect();
+        let cells = self.cell_placements(rows, &tracks);
+        let mut cell_stats = self
+            .cell_mounts
+            .place(tree, cells, |item| Some(build(item)))?;
+        let headers = tracks.into_iter().map(
+            |VisibleColumn {
+                 index,
+                 column_index,
+                 column,
+                 left,
+                 width,
+             }| {
+                let frame = Rect::from_origin_size(
+                    Point::new(left - offset.x(), 0.0),
+                    Size::new(width, self.header_height),
+                );
+                Placement {
+                    key: column,
+                    parent: header,
+                    index,
+                    frame,
+                    item: TableItem {
+                        column,
+                        column_index,
+                        row: None,
+                        frame,
+                    },
+                }
+            },
+        );
+        let mut header_stats = self
+            .header_mounts
+            .place(tree, headers, |item| Some(build(item)))?;
+        row_stats.disposed = disposed_rows;
+        cell_stats.disposed = disposed_cells;
+        header_stats.disposed = disposed_headers;
+        Ok(TableMountStats {
+            rows: row_stats,
+            cells: cell_stats,
+            headers: header_stats,
+        })
+    }
+
+    fn cell_placements(
+        &self,
+        rows: Range<usize>,
+        tracks: &[VisibleColumn],
+    ) -> Vec<Placement<CellKey, TableItem>> {
         let mut cells = Vec::new();
         for row_index in rows {
             let Some(row) = self.row_key(row_index) else {
@@ -472,7 +541,14 @@ impl VirtualTable {
                 continue;
             };
             let top = self.row_extent.offset(row_index).unwrap_or_default();
-            for &(index, column_index, column, left, width) in &tracks {
+            for &VisibleColumn {
+                index,
+                column_index,
+                column,
+                left,
+                width,
+            } in tracks
+            {
                 let frame = Rect::from_origin_size(
                     Point::new(left, 0.0),
                     Size::new(width, self.row_height),
@@ -492,40 +568,7 @@ impl VirtualTable {
                 });
             }
         }
-        let mut cell_stats = self
-            .cell_mounts
-            .place(tree, cells, |item| Some(build(item)))?;
-        let headers = tracks
-            .into_iter()
-            .map(|(index, column_index, column, left, width)| {
-                let frame = Rect::from_origin_size(
-                    Point::new(left - offset.x(), 0.0),
-                    Size::new(width, self.header_height),
-                );
-                Placement {
-                    key: column,
-                    parent: header,
-                    index,
-                    frame,
-                    item: TableItem {
-                        column,
-                        column_index,
-                        row: None,
-                        frame,
-                    },
-                }
-            });
-        let mut header_stats = self
-            .header_mounts
-            .place(tree, headers, |item| Some(build(item)))?;
-        row_stats.disposed = disposed_rows;
-        cell_stats.disposed = disposed_cells;
-        header_stats.disposed = disposed_headers;
-        Ok(TableMountStats {
-            rows: row_stats,
-            cells: cell_stats,
-            headers: header_stats,
-        })
+        cells
     }
 
     /// Returns the builder root for a retained data cell.

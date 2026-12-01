@@ -289,7 +289,7 @@ impl Application for EditorApp {
             | WindowEvent::PointerInterrupted { timestamp }
             | WindowEvent::ActivationChanged { timestamp, .. }
             | WindowEvent::VisibilityChanged { timestamp, .. } => {
-                self.now = self.now.max(*timestamp)
+                self.now = self.now.max(*timestamp);
             }
             WindowEvent::TextInput(input) => {
                 self.now = self.now.max(input.timestamp);
@@ -317,7 +317,7 @@ impl Application for EditorApp {
                 self.now = self.now.max(*timestamp);
                 self.tree.layout(self.viewport)?;
                 if self.wheel(*position, Point::new(*delta_x, *delta_y))? {
-                    scheduler.invalidate()
+                    scheduler.invalidate();
                 }
             }
             WindowEvent::Clipboard { id, result } => self.finish_clip(*id, result)?,
@@ -327,7 +327,7 @@ impl Application for EditorApp {
         }
         let routed = self.tree.dispatch(event, self.viewport, |_, _, _| {})?;
         if routed.changed {
-            scheduler.invalidate()
+            scheduler.invalidate();
         }
         while let Some(command) = self.ui.commands.pop() {
             self.perform(command, waker)?;

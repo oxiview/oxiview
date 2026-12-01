@@ -6,6 +6,10 @@ use crate::{
 };
 use std::{error::Error, path::PathBuf};
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 fn run(name: &str, screen: Screen) -> Result<(), Box<dyn Error>> {
     let mut config = Config::default();
     let mut headless = false;
@@ -58,6 +62,10 @@ fn run(name: &str, screen: Screen) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 /// Runs the game CLI and reports errors with the selected executable name.
+#[expect(
+    clippy::print_stderr,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub fn main(name: &str, screen: Screen) -> std::process::ExitCode {
     match run(name, screen) {
         Ok(()) => std::process::ExitCode::SUCCESS,

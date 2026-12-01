@@ -71,126 +71,142 @@ fn assert_color_ramp(samples: &[HoverSample], from: [u8; 4], to: [u8; 4]) {
 
 #[test]
 fn hover_backgrounds_follow_one_continuous_ramp() -> Result {
-    enum Control {
-        InactiveSegment,
-        Checkbox,
-        ResetButton,
-    }
-
     for (appearance, reduced) in [(0, false), (1, false), (0, true), (1, true)] {
         for control in [
-            Control::InactiveSegment,
-            Control::Checkbox,
-            Control::ResetButton,
+            HoverControl::InactiveSegment,
+            HoverControl::Checkbox,
+            HoverControl::ResetButton,
         ] {
-            let mut replay = Replay::new()?;
-            replay.set_appearance(appearance)?;
-            replay.dispatch(&WindowEvent::PreferencesChanged {
-                preferences: oxiview::desktop::SystemPreferences {
-                    reduced_motion: Some(reduced),
-                    ..Default::default()
-                },
-            })?;
-            let controls = &replay.window.host().controls;
-            let (node, label_index) = match control {
-                Control::InactiveSegment => (
-                    controls
-                        .appearance
-                        .node(1 - appearance)
-                        .ok_or("Missing inactive segment")?,
-                    0,
-                ),
-                Control::Checkbox => (controls.numbers.node().ok_or("Missing checkbox")?, 1),
-                Control::ResetButton => (controls.reset.node().ok_or("Missing Reset button")?, 0),
-            };
-            replay.assert_visible(node)?;
-            let tree = &replay.window.tree();
-            let [left, top, _, bottom] = tree.bounds(node)?.edges();
-            let label = *tree
-                .children(node)?
-                .get(label_index)
-                .ok_or("Missing control label")?;
-            let inside_child = replay.center(label)?;
-            let pixel = Point::new(left.floor() + 4., ((top + bottom) / 2.).floor());
-            let face = Point::new(pixel.x() + 0.5, pixel.y() + 0.5);
-            let outside = Point::new(1., 1.);
-            assert_eq!(tree.hit_test(face)?, Some(node));
-            assert_eq!(tree.hit_test(inside_child)?, Some(node));
-            assert_ne!(tree.hit_test(outside)?, Some(node));
-
-            let mut sample = |at, pointer| hover_sample(&mut replay, pixel, at, pointer);
-            let rest = sample(0, None)?.pixel;
-            let enter = [
-                sample(16, Some(face))?,
-                sample(24, None)?,
-                sample(32, None)?,
-                sample(40, None)?,
-                sample(40, Some(inside_child))?,
-                sample(56, None)?,
-                sample(16 + 79, None)?,
-                sample(16 + 80, None)?,
-                sample(112, None)?,
-            ];
-            let hover = enter[8].pixel;
-            assert_ne!(rest, hover);
-            assert_eq!(enter[3].pixel, enter[4].pixel, "Moving within the face");
-            assert_eq!(enter[7].pixel, hover);
-            assert!(!enter[7].animating, "Enter should settle at 80 ms");
-
-            let exit = [
-                sample(128, Some(outside))?,
-                sample(136, None)?,
-                sample(168, None)?,
-                sample(128 + 79, None)?,
-                sample(128 + 80, None)?,
-                sample(224, None)?,
-            ];
-            assert_eq!(exit[4].pixel, rest);
-            assert!(!exit[4].animating, "Exit should settle at 80 ms");
-
-            let rapid = [
-                sample(240, Some(face))?,
-                sample(256, None)?,
-                sample(256, Some(outside))?,
-                sample(264, None)?,
-                sample(272, None)?,
-                sample(272, Some(inside_child))?,
-                sample(280, None)?,
-                sample(272 + 80, None)?,
-            ];
-            assert_eq!(rapid[7].pixel, hover);
-            assert!(!rapid[7].animating, "Re-entry should settle at 80 ms");
-
-            if reduced {
-                for (samples, expected) in [
-                    (&enter[..], hover),
-                    (&exit[..], rest),
-                    (&rapid[..2], hover),
-                    (&rapid[2..5], rest),
-                    (&rapid[5..], hover),
-                ] {
-                    for sample in samples {
-                        assert_eq!(sample.pixel, expected);
-                        assert!(!sample.animating);
-                    }
-                }
-            } else {
-                assert!(enter[6].animating && exit[3].animating);
-                assert_eq!(enter[0].pixel, rest, "Enter before the first frame");
-                assert_eq!(exit[0].pixel, hover, "Exit before the first frame");
-                for first_frame in [&enter[1], &exit[1]] {
-                    assert_ne!(first_frame.pixel, rest);
-                    assert_ne!(first_frame.pixel, hover);
-                }
-                assert_color_ramp(&enter, rest, hover);
-                assert_color_ramp(&exit, hover, rest);
-                assert_eq!(rapid[1].pixel, rapid[2].pixel, "Rapid exit continuity");
-                assert_eq!(rapid[4].pixel, rapid[5].pixel, "Rapid re-entry continuity");
-                for sample in rapid {
-                    assert_color_between(sample.pixel, rest, hover);
-                }
-            }
+            check_hover_ramp(appearance, reduced, control)?;
         }
     }
     Ok(())
+}
+
+enum HoverControl {
+    InactiveSegment,
+    Checkbox,
+    ResetButton,
+}
+
+fn check_hover_ramp(appearance: usize, reduced: bool, control: HoverControl) -> Result {
+    let mut replay = Replay::new()?;
+    replay.set_appearance(appearance)?;
+    replay.dispatch(&WindowEvent::PreferencesChanged {
+        preferences: oxiview::desktop::SystemPreferences {
+            reduced_motion: Some(reduced),
+            ..Default::default()
+        },
+    })?;
+    let controls = &replay.window.host().controls;
+    let (node, label_index) = match control {
+        HoverControl::InactiveSegment => (
+            controls
+                .appearance
+                .node(1 - appearance)
+                .ok_or("Missing inactive segment")?,
+            0,
+        ),
+        HoverControl::Checkbox => (controls.numbers.node().ok_or("Missing checkbox")?, 1),
+        HoverControl::ResetButton => (controls.reset.node().ok_or("Missing Reset button")?, 0),
+    };
+    replay.assert_visible(node)?;
+    let tree = &replay.window.tree();
+    let [left, top, _, bottom] = tree.bounds(node)?.edges();
+    let label = *tree
+        .children(node)?
+        .get(label_index)
+        .ok_or("Missing control label")?;
+    let inside_child = replay.center(label)?;
+    let pixel = Point::new(left.floor() + 4., ((top + bottom) / 2.).floor());
+    let face = Point::new(pixel.x() + 0.5, pixel.y() + 0.5);
+    let outside = Point::new(1., 1.);
+    assert_eq!(tree.hit_test(face)?, Some(node));
+    assert_eq!(tree.hit_test(inside_child)?, Some(node));
+    assert_ne!(tree.hit_test(outside)?, Some(node));
+
+    let mut sample = |at, pointer| hover_sample(&mut replay, pixel, at, pointer);
+    let rest = sample(0, None)?.pixel;
+    let enter = [
+        sample(16, Some(face))?,
+        sample(24, None)?,
+        sample(32, None)?,
+        sample(40, None)?,
+        sample(40, Some(inside_child))?,
+        sample(56, None)?,
+        sample(16 + 79, None)?,
+        sample(16 + 80, None)?,
+        sample(112, None)?,
+    ];
+    let hover = enter[8].pixel;
+    assert_ne!(rest, hover);
+    assert_eq!(enter[3].pixel, enter[4].pixel, "Moving within the face");
+    assert_eq!(enter[7].pixel, hover);
+    assert!(!enter[7].animating, "Enter should settle at 80 ms");
+
+    let exit = [
+        sample(128, Some(outside))?,
+        sample(136, None)?,
+        sample(168, None)?,
+        sample(128 + 79, None)?,
+        sample(128 + 80, None)?,
+        sample(224, None)?,
+    ];
+    assert_eq!(exit[4].pixel, rest);
+    assert!(!exit[4].animating, "Exit should settle at 80 ms");
+
+    let rapid = [
+        sample(240, Some(face))?,
+        sample(256, None)?,
+        sample(256, Some(outside))?,
+        sample(264, None)?,
+        sample(272, None)?,
+        sample(272, Some(inside_child))?,
+        sample(280, None)?,
+        sample(272 + 80, None)?,
+    ];
+    assert_eq!(rapid[7].pixel, hover);
+    assert!(!rapid[7].animating, "Re-entry should settle at 80 ms");
+
+    assert_hover_samples(reduced, &enter, &exit, &rapid, rest, hover);
+    Ok(())
+}
+
+fn assert_hover_samples(
+    reduced: bool,
+    enter: &[HoverSample; 9],
+    exit: &[HoverSample; 6],
+    rapid: &[HoverSample; 8],
+    rest: [u8; 4],
+    hover: [u8; 4],
+) {
+    if reduced {
+        for (samples, expected) in [
+            (&enter[..], hover),
+            (&exit[..], rest),
+            (&rapid[..2], hover),
+            (&rapid[2..5], rest),
+            (&rapid[5..], hover),
+        ] {
+            for sample in samples {
+                assert_eq!(sample.pixel, expected);
+                assert!(!sample.animating);
+            }
+        }
+    } else {
+        assert!(enter[6].animating && exit[3].animating);
+        assert_eq!(enter[0].pixel, rest, "Enter before the first frame");
+        assert_eq!(exit[0].pixel, hover, "Exit before the first frame");
+        for first_frame in [&enter[1], &exit[1]] {
+            assert_ne!(first_frame.pixel, rest);
+            assert_ne!(first_frame.pixel, hover);
+        }
+        assert_color_ramp(enter, rest, hover);
+        assert_color_ramp(exit, hover, rest);
+        assert_eq!(rapid[1].pixel, rapid[2].pixel, "Rapid exit continuity");
+        assert_eq!(rapid[4].pixel, rapid[5].pixel, "Rapid re-entry continuity");
+        for sample in rapid {
+            assert_color_between(sample.pixel, rest, hover);
+        }
+    }
 }

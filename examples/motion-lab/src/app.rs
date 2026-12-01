@@ -1,6 +1,6 @@
 use crate::{
     app_error,
-    probe::{Observation, Request},
+    probe::{MotionPolicy, Observation, Request},
     view::{self, ANCHORS, Control, LabView, SIZE, SPRING_LIMITS, SPRING_START, Stage},
 };
 use oxiview_base::{Point, Size};
@@ -130,14 +130,14 @@ fn unit_motion(duration: Duration, easing: Easing) -> Result<Motion, Error> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct DemoSample {
+pub(crate) struct DemoSample {
     pub easing: [f64; 4],
     pub clips: [f64; 7],
     pub phases: [TimelinePhase; 7],
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Handoff {
+pub(crate) struct Handoff {
     pub before: MotionSample,
     pub after: MotionSample,
 }
@@ -147,7 +147,7 @@ struct Drag {
     grab_offset: f64,
 }
 
-pub struct Lab {
+pub(crate) struct Lab {
     view: LabView,
     viewport: Size,
     stage: Stage,
@@ -159,16 +159,14 @@ pub struct Lab {
     demos: DemoSample,
     alternate: bool,
     at: Duration,
-    reduced: bool,
-    system_reduced: bool,
-    explicit: bool,
+    policy: MotionPolicy,
     close: bool,
     probe: Option<Receiver<Request>>,
     observation: Observation,
 }
 
 impl Lab {
-    pub fn new(probe: Option<Receiver<Request>>) -> Result<Self, Error> {
+    pub(crate) fn new(probe: Option<Receiver<Request>>) -> Result<Self, Error> {
         let spring = Motion::new(SPRING_START).map_err(app_error)?;
         let displayed = spring.sample(Duration::ZERO);
         let mut playback = Playback::new()?;
@@ -186,9 +184,7 @@ impl Lab {
             demos,
             alternate: false,
             at: Duration::ZERO,
-            reduced: false,
-            system_reduced: false,
-            explicit: false,
+            policy: MotionPolicy::default(),
             close: false,
             probe,
             observation: Observation::new(stage, displayed, demos),
@@ -200,7 +196,7 @@ impl Lab {
     fn retarget(&mut self, target: f64, at: Duration) -> Result<(), Error> {
         let before = self.spring.sample(at);
         self.target = target;
-        if self.reduced {
+        if self.policy.reduced {
             self.spring = Motion::new(target).map_err(app_error)?;
             self.observation.refusals += 1;
         } else {
@@ -229,7 +225,7 @@ impl Lab {
             before.value > (left + right) / 2.
         };
         self.target = if choose_right { right } else { left };
-        if self.reduced {
+        if self.policy.reduced {
             self.spring = Motion::new(self.target).map_err(app_error)?;
             self.observation.refusals += 1;
         } else {
@@ -268,8 +264,8 @@ impl Lab {
     }
 
     fn run_demos(&mut self, at: Duration) -> Result<(), Error> {
-        self.playback.play(at, self.reduced);
-        if self.reduced {
+        self.playback.play(at, self.policy.reduced);
+        if self.policy.reduced {
             self.observation.refusals += 1;
         }
         self.alternate = !self.alternate;
@@ -285,8 +281,8 @@ impl Lab {
     }
 
     fn toggle_policy(&mut self, at: Duration) -> Result<(), Error> {
-        self.explicit = !self.explicit;
-        let policy = if self.explicit {
+        self.policy.explicit = !self.policy.explicit;
+        let policy = if self.policy.explicit {
             ReducedMotionPolicy::Always
         } else {
             ReducedMotionPolicy::System
@@ -299,7 +295,7 @@ impl Lab {
             .tree
             .transition_style(
                 self.view.reduce,
-                view::reduce_style(self.explicit, self.view.tree.linear_palette()),
+                view::reduce_style(self.policy.explicit, self.view.tree.linear_palette()),
                 timed(Duration::from_millis(220), Easing::EaseOut),
             )
             .map_err(app_error)?;
@@ -307,9 +303,10 @@ impl Lab {
     }
 
     fn sync_policy(&mut self, at: Duration) -> Result<(), Error> {
-        self.reduced = self.view.tree.reduced_motion();
-        self.view.label_policy(self.explicit, self.reduced)?;
-        if self.reduced {
+        self.policy.reduced = self.view.tree.reduced_motion();
+        self.view
+            .label_policy(self.policy.explicit, self.policy.reduced)?;
+        if self.policy.reduced {
             if self.playback.start.is_some()
                 || (self.drag.is_none() && self.spring.sample(at).active)
             {
@@ -358,19 +355,7 @@ impl Lab {
             .tree
             .dispatch(event, self.viewport, |_, _, _| {})
             .map_err(app_error)?;
-        let mut changed = dispatch.changed;
-        if let Some(control) = self.view.take_action() {
-            let at = match event {
-                WindowEvent::PointerButton { timestamp, .. }
-                | WindowEvent::Key { timestamp, .. } => self.at.max(*timestamp),
-                _ => self.at,
-            };
-            match control {
-                Control::Run => self.run_demos(at)?,
-                Control::Reduce => self.toggle_policy(at)?,
-            }
-            changed = true;
-        }
+        let mut changed = self.apply_control(event)? || dispatch.changed;
         match event {
             WindowEvent::Frame {
                 predicted_presentation_timestamp,
@@ -394,26 +379,7 @@ impl Lab {
                 position,
                 timestamp,
             } => {
-                let at = (*timestamp).max(self.at);
-                if *pressed {
-                    let hit = self.view.tree.hit_test(*position).map_err(app_error)?;
-                    if hit == Some(self.view.puck) {
-                        let [left, right] = SPRING_LIMITS;
-                        let value = self.displayed.value.clamp(left, right);
-                        self.drag = Some(Drag {
-                            motion: DragMotion::new(value, at).map_err(app_error)?,
-                            grab_offset: self.stage.design_x(position.x()) - value,
-                        });
-                        self.target = value;
-                        self.sample_scene(at)?;
-                    } else if hit == Some(self.view.track) {
-                        let [left, right] = SPRING_LIMITS;
-                        self.retarget(self.stage.design_x(position.x()).clamp(left, right), at)?;
-                    }
-                } else if self.drag.is_some() {
-                    self.update_drag(*position, at)?;
-                    self.release(at)?;
-                }
+                self.pointer_button(*pressed, *position, *timestamp)?;
             }
             WindowEvent::PointerMoved {
                 position,
@@ -452,9 +418,10 @@ impl Lab {
                 }
             }
             WindowEvent::PreferencesChanged { preferences } => {
-                self.system_reduced = preferences.reduced_motion == Some(true);
+                self.policy.system_reduced = preferences.reduced_motion == Some(true);
                 if prior_palette != Some(self.view.tree.linear_palette()) {
-                    self.view.repaint_controls(self.alternate, self.explicit)?;
+                    self.view
+                        .repaint_controls(self.alternate, self.policy.explicit)?;
                 }
                 self.sync_policy(self.at)?;
                 changed = true;
@@ -462,6 +429,51 @@ impl Lab {
             _ => {}
         }
         Ok(changed)
+    }
+
+    fn apply_control(&mut self, event: &WindowEvent) -> Result<bool, Error> {
+        if let Some(control) = self.view.take_action() {
+            let at = match event {
+                WindowEvent::PointerButton { timestamp, .. }
+                | WindowEvent::Key { timestamp, .. } => self.at.max(*timestamp),
+                _ => self.at,
+            };
+            match control {
+                Control::Run => self.run_demos(at)?,
+                Control::Reduce => self.toggle_policy(at)?,
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn pointer_button(
+        &mut self,
+        pressed: bool,
+        position: Point,
+        timestamp: Duration,
+    ) -> Result<(), Error> {
+        let at = timestamp.max(self.at);
+        if pressed {
+            let hit = self.view.tree.hit_test(position).map_err(app_error)?;
+            if hit == Some(self.view.puck) {
+                let [left, right] = SPRING_LIMITS;
+                let value = self.displayed.value.clamp(left, right);
+                self.drag = Some(Drag {
+                    motion: DragMotion::new(value, at).map_err(app_error)?,
+                    grab_offset: self.stage.design_x(position.x()) - value,
+                });
+                self.target = value;
+                self.sample_scene(at)?;
+            } else if hit == Some(self.view.track) {
+                let [left, right] = SPRING_LIMITS;
+                self.retarget(self.stage.design_x(position.x()).clamp(left, right), at)?;
+            }
+        } else if self.drag.is_some() {
+            self.update_drag(position, at)?;
+            self.release(at)?;
+        }
+        Ok(())
     }
 
     fn publish_demand(&self, scheduler: &mut Scheduler) {
@@ -478,9 +490,7 @@ impl Lab {
             target: self.target,
             demos: self.demos,
             dragging: self.drag.is_some(),
-            reduced: self.reduced,
-            system_reduced: self.system_reduced,
-            explicit: self.explicit,
+            policy: self.policy,
             active: self.view.tree.frame_demand().style_animation
                 || (self.drag.is_none() && self.displayed.active)
                 || self.playback.start.is_some(),
@@ -492,12 +502,13 @@ impl Lab {
 
 impl Application for Lab {
     fn initialize_preferences(&mut self, preferences: SystemPreferences) -> Result<(), Error> {
-        self.system_reduced = preferences.reduced_motion == Some(true);
+        self.policy.system_reduced = preferences.reduced_motion == Some(true);
         self.view
             .tree
             .set_system_preferences(preferences)
             .map_err(app_error)?;
-        self.view.repaint_controls(self.alternate, self.explicit)?;
+        self.view
+            .repaint_controls(self.alternate, self.policy.explicit)?;
         self.sync_policy(Duration::ZERO)
     }
 

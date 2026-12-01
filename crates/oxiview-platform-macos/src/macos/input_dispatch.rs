@@ -68,7 +68,7 @@ impl Dispatch {
 
 impl Native {
     pub(super) fn route_input(&self, event: WindowEvent) {
-        if self.closed.get() {
+        if self.is_closed() {
             return;
         }
         if matches!(
@@ -92,7 +92,7 @@ impl Native {
     }
 
     pub(super) fn route_key(&self, event: &NSEvent, pressed: bool) {
-        if self.closed.get() {
+        if self.is_closed() {
             return;
         }
         if self.input.enabled.get() {
@@ -154,7 +154,7 @@ impl Native {
                 match command {
                     PlatformCommand::TextInput(snapshot) => self.publish_text(snapshot),
                     PlatformCommand::Clipboard(request) => {
-                        let reply = super::desktop_services::clipboard(request);
+                        let reply = super::desktop_services::clipboard(self.shared.id, request);
                         self.route_input(reply);
                     }
                     PlatformCommand::FilePanel(request) => self.panels.show(self, request),
@@ -201,7 +201,7 @@ impl Native {
                 .set_drag_regions(regions)
                 .map(|()| DesktopResponse::Applied),
             DesktopCommand::ReadClipboard | DesktopCommand::WriteClipboard(_) => {
-                super::desktop_services::rich_clipboard(&command)
+                super::desktop_services::rich_clipboard(self.shared.id, &command)
             }
             DesktopCommand::OpenPanel(kind) => {
                 self.panels.show_desktop(self, id, kind);
@@ -252,7 +252,7 @@ impl Native {
     }
 
     fn drain_input(&self) {
-        if self.closed.get()
+        if self.is_closed()
             || self.input.flushing.get()
             || RESIZE_DEPTH.get() != 0
             || self.input.draining.replace(true)
@@ -260,7 +260,9 @@ impl Native {
             return;
         }
         while self.shared.lock().is_ok_and(|queue| {
-            queue.alive && !queue.close && queue.input_sequence == self.input.completed.get()
+            queue.is_live()
+                && !queue.close_requested()
+                && queue.input_sequence == self.input.completed.get()
         }) {
             let capture = self.input.pending.borrow_mut().pop_front();
             match capture {

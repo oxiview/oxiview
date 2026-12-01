@@ -1,3 +1,5 @@
+//! Resolves glyph paint and uploads reusable glyph images on the active GPU device.
+
 use crate::{
     Error,
     vector::{checked, invalid},
@@ -128,8 +130,10 @@ impl GlyphPainter {
                 glyph,
                 LocationRef::new(&coords),
                 placement,
-                foreground,
-                palette.colors(),
+                colr::GlyphColors {
+                    foreground,
+                    palette: palette.colors(),
+                },
             )
         } else {
             let mut transient = GlyphPrepCache::default();

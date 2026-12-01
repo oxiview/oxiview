@@ -5,7 +5,7 @@ use oxiview_base::Color;
 use oxiview_core::{NodeId, NodeSemantics, SemanticRole};
 use oxiview_style::linear::LinearPalette;
 use oxiview_widgets::{
-    collection::{CellKey, CellSelection, ListAnchor, RowOrderChange},
+    collection::{CellKey, CellSelection, ListAnchor, RowOrderChange, TableViewport},
     controls::{ScrollbarMetrics, ToggleKind},
 };
 
@@ -54,6 +54,19 @@ pub(super) fn column(key: u64) -> Option<Column> {
     Column::ALL.get(usize::try_from(key).ok()?).copied()
 }
 
+#[derive(Clone, Copy)]
+struct CollectionChanges {
+    data: bool,
+    order: bool,
+    expansion: bool,
+}
+
+struct RowRefresh {
+    content: bool,
+    palette: bool,
+    style: bool,
+}
+
 impl ViewerApp {
     pub(super) fn sync(&mut self) -> Result<bool, Error> {
         let collection = self.ui.collection.get()?;
@@ -62,6 +75,56 @@ impl ViewerApp {
         let mut changed = self.sync_mode()?;
         self.tree.layout(self.viewport)?;
         let bounds = self.tree.bounds(collection)?.size();
+        let (extent_changed, changes) = self.sync_extent(collection, bounds)?;
+        changed |= extent_changed;
+        let offset = self.tree.scroll_offset(collection)?;
+        changed |= self.sync_canvas(
+            collection,
+            header,
+            TableViewport {
+                offset,
+                size: bounds,
+            },
+            changes,
+        )?;
+
+        self.tree.layout(self.viewport)?;
+        let detail_size = self.tree.bounds(detail)?.size();
+        changed |= self.sync_detail(detail, detail_size.width(), changes.data)?;
+        changed |= self.sync_controls()?;
+        let maximum = self.tree.scroll_max_offset(collection)?;
+        changed |= self.ui.vertical.update(
+            &mut self.tree,
+            ScrollbarAxis::Vertical,
+            ScrollbarMetrics {
+                viewport: bounds.height(),
+                maximum: maximum.y(),
+                offset: offset.y(),
+            },
+        )?;
+        changed |= self.ui.horizontal.update(
+            &mut self.tree,
+            ScrollbarAxis::Horizontal,
+            ScrollbarMetrics {
+                viewport: bounds.width(),
+                maximum: maximum.x(),
+                offset: offset.x(),
+            },
+        )?;
+        self.tree.layout(self.viewport)?;
+        if changed {
+            self.tree.flush_updates(self.viewport, |_, _, _| {})?;
+        }
+        self.display.data_revision = Some(self.book.revision());
+        Ok(changed)
+    }
+
+    fn sync_extent(
+        &mut self,
+        collection: NodeId,
+        bounds: Size,
+    ) -> Result<(bool, CollectionChanges), Error> {
+        let mut changed = false;
         let offset = self.tree.scroll_offset(collection)?;
         let anchor = self.scroll_anchor(offset.y());
         let data_changed = self.display.data_revision != Some(self.book.revision());
@@ -107,7 +170,27 @@ impl ViewerApp {
             changed |= self.reveal_key(key)?;
         }
         self.display.reveal_tail = false;
-        let offset = self.tree.scroll_offset(collection)?;
+        Ok((
+            changed,
+            CollectionChanges {
+                data: data_changed,
+                order: order_changed,
+                expansion: expansion_changed,
+            },
+        ))
+    }
+
+    fn sync_canvas(
+        &mut self,
+        collection: NodeId,
+        header: NodeId,
+        viewport: TableViewport,
+        changes: CollectionChanges,
+    ) -> Result<bool, Error> {
+        let TableViewport {
+            offset,
+            size: bounds,
+        } = viewport;
         let palette = self.tree.linear_palette();
         let focus_visible = self.tree.interaction_state(collection)?.focused;
         let stamp = Canvas {
@@ -122,131 +205,129 @@ impl ViewerApp {
             focus_visible,
             canvas_color: palette.canvas,
         };
-        if self.display.canvas != Some(stamp) {
-            let can_reuse = self
-                .display
-                .canvas
-                .is_some_and(|old| old.mode == stamp.mode);
-            let selection_changed = can_reuse
-                && self
-                    .display
-                    .canvas
-                    .is_some_and(|old| old.selected != stamp.selected || old.range != stamp.range);
-            let refresh_content = can_reuse && data_changed;
-            let palette_changed = self
-                .display
-                .canvas
-                .is_some_and(|old| old.canvas_color != palette.canvas);
-            let focus_changed = self
-                .display
-                .canvas
-                .is_some_and(|old| old.focus_visible != focus_visible);
-            match self.mode {
-                Mode::List => {
-                    let (book, expanded) = (&self.book, self.expanded);
-                    self.list
-                        .reconcile(&mut self.tree, collection, offset.y(), bounds, |row| {
-                            view::list_row(
-                                book,
-                                row,
-                                stamp.selected == Some(row.key),
-                                expanded == Some(row.key),
-                                palette,
-                            )
-                        })
-                        .map_err(error)?;
-                    self.tree.layout(self.viewport)?;
-                    if refresh_content
-                        || order_changed
-                        || selection_changed
-                        || palette_changed
-                        || focus_changed
-                        || (focus_visible && stamp.selected.is_some())
-                    {
-                        self.update_list_rows(
-                            refresh_content,
-                            palette_changed,
-                            focus_visible,
-                            palette,
-                        )?;
-                    } else if expansion_changed
-                        && let Some(key) = expanded.filter(|&key| stamp.selected == Some(key))
-                        && let Some(node) = self.list.row_node(key)
-                        && let Some(index) = self.list.index_of(key)
-                    {
-                        // Reconciliation resizes retained rows without rebuilding their marks.
-                        view::apply_record_style(
-                            &mut self.tree,
-                            node,
-                            index,
-                            true,
-                            focus_visible,
-                            palette,
-                        )?;
-                    }
-                }
-                Mode::Table => {
-                    let (ui, book) = (&self.ui, &self.book);
-                    self.table
-                        .reconcile(&mut self.tree, collection, header, offset, bounds, |item| {
-                            if let Some(column) = column(item.column) {
-                                view::table_item(ui, book, item, column, palette)
-                            } else {
-                                oxiview_core::node()
-                            }
-                        })
-                        .map_err(error)?;
-                    self.tree.layout(self.viewport)?;
-                    if refresh_content
-                        || order_changed
-                        || selection_changed
-                        || palette_changed
-                        || focus_changed
-                        || stamp.selected.is_some()
-                    {
-                        self.update_table_cells(
-                            refresh_content,
-                            palette_changed,
-                            focus_visible,
-                            palette,
-                        )?;
-                    }
-                }
-            }
-            self.configure_expanded_viewport()?;
-            self.display.canvas = Some(stamp);
-            changed = true;
+        if self.display.canvas == Some(stamp) {
+            return Ok(false);
         }
+        let CollectionChanges {
+            data,
+            order,
+            expansion,
+        } = changes;
 
-        self.tree.layout(self.viewport)?;
-        let detail_size = self.tree.bounds(detail)?.size();
-        changed |= self.sync_detail(detail, detail_size.width(), data_changed)?;
-        changed |= self.sync_controls()?;
-        let maximum = self.tree.scroll_max_offset(collection)?;
-        changed |= self.ui.vertical.update(
-            &mut self.tree,
-            ScrollbarAxis::Vertical,
-            ScrollbarMetrics {
-                viewport: bounds.height(),
-                maximum: maximum.y(),
-                offset: offset.y(),
-            },
-        )?;
-        changed |= self.ui.horizontal.update(
-            &mut self.tree,
-            ScrollbarAxis::Horizontal,
-            ScrollbarMetrics {
-                viewport: bounds.width(),
-                maximum: maximum.x(),
-                offset: offset.x(),
-            },
-        )?;
-        self.tree.layout(self.viewport)?;
-        if changed {
-            self.tree.flush_updates(self.viewport, |_, _, _| {})?;
+        let can_reuse = self
+            .display
+            .canvas
+            .is_some_and(|old| old.mode == stamp.mode);
+        let selection_changed = can_reuse
+            && self
+                .display
+                .canvas
+                .is_some_and(|old| old.selected != stamp.selected || old.range != stamp.range);
+        let refresh_content = can_reuse && data;
+        let palette_changed = self
+            .display
+            .canvas
+            .is_some_and(|old| old.canvas_color != palette.canvas);
+        let focus_changed = self
+            .display
+            .canvas
+            .is_some_and(|old| old.focus_visible != focus_visible);
+        let refresh = RowRefresh {
+            content: refresh_content,
+            palette: palette_changed,
+            style: refresh_content
+                || order
+                || selection_changed
+                || palette_changed
+                || focus_changed,
+        };
+        match self.mode {
+            Mode::List => self.reconcile_list(collection, stamp, palette, refresh, expansion)?,
+            Mode::Table => self.reconcile_table(collection, header, stamp, palette, refresh)?,
         }
-        self.display.data_revision = Some(self.book.revision());
-        Ok(changed)
+        self.configure_expanded_viewport()?;
+        self.display.canvas = Some(stamp);
+        Ok(true)
+    }
+
+    fn reconcile_list(
+        &mut self,
+        collection: NodeId,
+        stamp: Canvas,
+        palette: LinearPalette,
+        refresh: RowRefresh,
+        expansion: bool,
+    ) -> Result<(), Error> {
+        let Canvas {
+            offset,
+            bounds,
+            focus_visible,
+            ..
+        } = stamp;
+        let (book, expanded) = (&self.book, self.expanded);
+        self.list
+            .reconcile(&mut self.tree, collection, offset.y(), bounds, |row| {
+                view::list_row(
+                    book,
+                    row,
+                    stamp.selected == Some(row.key),
+                    expanded == Some(row.key),
+                    palette,
+                )
+            })
+            .map_err(error)?;
+        self.tree.layout(self.viewport)?;
+        if refresh.style || (focus_visible && stamp.selected.is_some()) {
+            self.update_list_rows(refresh.content, refresh.palette, focus_visible, palette)?;
+        } else if expansion
+            && let Some(key) = expanded.filter(|&key| stamp.selected == Some(key))
+            && let Some(node) = self.list.row_node(key)
+            && let Some(index) = self.list.index_of(key)
+        {
+            // Reconciliation resizes retained rows without rebuilding their marks.
+            view::apply_record_style(&mut self.tree, node, index, true, focus_visible, palette)?;
+        }
+        Ok(())
+    }
+
+    fn reconcile_table(
+        &mut self,
+        collection: NodeId,
+        header: NodeId,
+        stamp: Canvas,
+        palette: LinearPalette,
+        refresh: RowRefresh,
+    ) -> Result<(), Error> {
+        let Canvas {
+            offset,
+            bounds,
+            focus_visible,
+            ..
+        } = stamp;
+        let (ui, book) = (&self.ui, &self.book);
+        self.table
+            .reconcile(
+                &mut self.tree,
+                collection,
+                header,
+                TableViewport {
+                    offset,
+                    size: bounds,
+                },
+                |item| {
+                    if let Some(column) = column(item.column) {
+                        view::table_item(ui, book, item, column, palette)
+                    } else {
+                        oxiview_core::node()
+                    }
+                },
+            )
+            .map_err(error)?;
+        self.tree.layout(self.viewport)?;
+        if refresh.style || stamp.selected.is_some() {
+            self.update_table_cells(refresh.content, refresh.palette, focus_visible, palette)?;
+        }
+        Ok(())
     }
 
     fn sync_mode(&mut self) -> Result<bool, Error> {

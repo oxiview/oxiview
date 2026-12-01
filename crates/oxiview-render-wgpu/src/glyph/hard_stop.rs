@@ -129,6 +129,20 @@ impl<'a> Source<'a> {
             .ok_or_else(|| invalid("invalid COLR source paint offset"))?;
         let paint = Paint::read(FontData::new(data)).map_err(glyph_error)?;
 
+        let (geometry, line) = self.geometry_and_line(paint)?;
+        let (offset, before, after) = self.endpoints(line, palette_len)?;
+        Ok(Transition {
+            geometry,
+            offset: f64::from(offset),
+            before,
+            after,
+        })
+    }
+
+    fn geometry_and_line<'paint>(
+        &self,
+        paint: Paint<'paint>,
+    ) -> Result<(Geometry, Line<'paint>), Error> {
         macro_rules! fixed {
             ($paint:ident, $geometry:ident, $values:ident) => {{
                 let line = Line::Fixed($paint.color_line().map_err(glyph_error)?);
@@ -188,7 +202,7 @@ impl<'a> Source<'a> {
                 ]
             };
         }
-        let (geometry, line) = match paint {
+        let decoded = match paint {
             Paint::LinearGradient(p) => fixed!(p, Linear, linear),
             Paint::VarLinearGradient(p) => variable!(p, Linear, linear),
             Paint::RadialGradient(p) => fixed!(p, Radial, radial),
@@ -197,6 +211,10 @@ impl<'a> Source<'a> {
             Paint::VarSweepGradient(p) => variable!(p, Sweep, sweep),
             _ => return Err(invalid("COLR source paint is not a gradient")),
         };
+        Ok(decoded)
+    }
+
+    fn endpoints(&self, line: Line<'_>, palette_len: usize) -> Result<(f32, Stop, Stop), Error> {
         let valid = |index| index == u16::MAX || usize::from(index) < palette_len;
         // With all offsets equal, encoded order determines the two Pad
         // colors. Intermediate stops have no interval in which to paint.
@@ -232,11 +250,6 @@ impl<'a> Source<'a> {
                 stop.alpha().apply_delta(self.deltas.get(stop.var_index_base(), 1))
             ),
         };
-        Ok(Transition {
-            geometry,
-            offset: f64::from(offset),
-            before,
-            after,
-        })
+        Ok((offset, before, after))
     }
 }

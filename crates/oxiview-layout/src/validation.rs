@@ -1,3 +1,5 @@
+//! Validates layout inputs before forwarding them to the layout backend.
+
 use crate::{GridPlacement, LayoutStyle, Length, TrackBreadth, TrackSize};
 
 /// A property value outside the supported finite domain.
@@ -32,6 +34,10 @@ fn track(value: TrackSize) -> bool {
 }
 impl LayoutStyle {
     /// Validates values without modifying or clamping them.
+    ///
+    /// # Errors
+    /// Returns the first invalid property category, including out-of-range dimensions, spacing,
+    /// or grid placements.
     pub fn validate(&self) -> Result<(), InputError> {
         let checks = [
             (

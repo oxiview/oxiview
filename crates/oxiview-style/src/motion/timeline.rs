@@ -1,3 +1,5 @@
+//! Evaluates and validates ordered motion segments against explicit time inputs.
+
 use std::time::Duration;
 
 use super::MotionError;
@@ -54,6 +56,9 @@ impl Timeline {
     }
 
     /// Start `child` after `delay`.
+    ///
+    /// # Errors
+    /// Returns an error if adding the delay overflows the timeline duration.
     pub fn delayed(delay: Duration, mut child: Self) -> Result<Self, MotionError> {
         let duration = checked_add(delay, child.duration)?;
         for clip in &mut child.clips {
@@ -65,6 +70,10 @@ impl Timeline {
     }
 
     /// Start all children together. The duration is the longest child's span.
+    ///
+    /// # Errors
+    /// This composition uses the maximum existing duration and always returns the combined
+    /// timeline.
     pub fn parallel(children: Vec<Self>) -> Result<Self, MotionError> {
         let mut result = Self::empty();
         for child in children {
@@ -75,6 +84,9 @@ impl Timeline {
     }
 
     /// Start each child after the full scheduled duration of its predecessor.
+    ///
+    /// # Errors
+    /// Returns an error if the sum of child durations is unrepresentable.
     pub fn sequence(children: Vec<Self>) -> Result<Self, MotionError> {
         let mut result = Self::empty();
         for child in children {
@@ -86,6 +98,9 @@ impl Timeline {
     }
 
     /// Start each child `spacing` after the start of its predecessor.
+    ///
+    /// # Errors
+    /// Returns an error if a child start or end time is unrepresentable.
     pub fn stagger(spacing: Duration, children: Vec<Self>) -> Result<Self, MotionError> {
         let mut result = Self::empty();
         let mut start = Duration::ZERO;

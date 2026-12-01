@@ -1,3 +1,5 @@
+//! Counters and reports for observing UI updates without mutating the tree.
+
 use oxiview_layout::LayoutStats;
 
 /// Cumulative UI preparation and pointer dispatch work for one tree.

@@ -1,3 +1,5 @@
+//! Shared retained mounting and eviction for virtual collection items.
+
 use super::{CollectionError, MountStats};
 use oxiview_base::Rect;
 use oxiview_core::{NodeId, UiTree, View};
@@ -29,15 +31,15 @@ impl<K> Default for Mounts<K> {
 }
 
 impl<K: Copy + Eq + Hash> Mounts<K> {
-    pub fn view(&self, key: K) -> Option<NodeId> {
+    pub(super) fn view(&self, key: K) -> Option<NodeId> {
         self.0.get(&key).map(|item| item.view)
     }
 
-    pub fn views(&self) -> impl Iterator<Item = (K, NodeId)> + '_ {
+    pub(super) fn views(&self) -> impl Iterator<Item = (K, NodeId)> + '_ {
         self.0.iter().map(|(&key, item)| (key, item.view))
     }
 
-    pub fn remove(&mut self, tree: &mut UiTree, key: K) -> Result<bool, CollectionError> {
+    pub(super) fn remove(&mut self, tree: &mut UiTree, key: K) -> Result<bool, CollectionError> {
         let Some(item) = self.0.get(&key) else {
             return Ok(false);
         };
@@ -48,14 +50,14 @@ impl<K: Copy + Eq + Hash> Mounts<K> {
         Ok(true)
     }
 
-    pub fn clear(&mut self, tree: &mut UiTree) -> Result<(), CollectionError> {
+    pub(super) fn clear(&mut self, tree: &mut UiTree) -> Result<(), CollectionError> {
         for key in self.0.keys().copied().collect::<Vec<_>>() {
             self.remove(tree, key)?;
         }
         Ok(())
     }
 
-    pub fn prune(
+    pub(super) fn prune(
         &mut self,
         tree: &mut UiTree,
         mut keep: impl FnMut(K) -> Option<NodeId>,
@@ -79,7 +81,7 @@ impl<K: Copy + Eq + Hash> Mounts<K> {
         Ok(count)
     }
 
-    pub fn place<T>(
+    pub(super) fn place<T>(
         &mut self,
         tree: &mut UiTree,
         placements: impl IntoIterator<Item = Placement<K, T>>,

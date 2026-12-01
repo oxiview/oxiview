@@ -169,195 +169,9 @@ pub(crate) fn mount(
     let page = Rc::new(Cell::new(None));
     let columns_id = Rc::new(Cell::new(None));
     let form_id = Rc::new(Cell::new(None));
-    let button = labels.control(TypeRole::LabelLg);
-
-    let appearance = controls.appearance.bound_view(
-        "Appearance",
-        ["Light", "Dark"],
-        button.clone(),
-        signals.appearance,
-    )?;
-    let numbers = controls
-        .numbers
-        .bound_view(
-            "Show row numbers",
-            button.clone(),
-            ToggleKind::Checkbox,
-            signals.numbered,
-        )
-        .style_patch(StylePatch {
-            layout: LayoutPatch {
-                width: Some(Length::Percent(1.)),
-                justify_content: Some(ContentAlignment::Start),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-
-    let reset = controls.reset.view("Reset name", button.clone(), move || {
-        let _ = signals.name.set_if_changed(DEFAULT_NAME.to_owned());
-        let _ = signals.pending_name.set_if_changed(None);
-        let _ = signals.loading.set_if_changed(false);
-        let _ = signals.finish_enabled.set_if_changed(false);
-        let _ = signals
-            .status
-            .set_if_changed("Name reset. Ready to apply.".into());
-    });
-
-    let sender = tree.command_sender();
-    let name_control = controls.name.clone();
-    let apply = controls
-        .apply
-        .primary_view("Apply name", button.clone(), move || {
-            let is_invalid = untrack(|| signals.error.get()).ok().flatten().is_some();
-            let pending = untrack(|| signals.pending_name.get()).ok().flatten();
-            if !is_invalid && pending.is_none() {
-                let trimmed = untrack(|| signals.name.get())
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned();
-                let _ = signals.pending_name.set_if_changed(Some(trimmed));
-                let _ = signals.loading.set_if_changed(true);
-                let _ = signals.finish_enabled.set_if_changed(true);
-                let _ = signals
-                    .status
-                    .set_if_changed("Applying name… Select Finish to complete.".into());
-            } else if is_invalid && let Some(field_id) = name_control.node() {
-                let _ = sender.focus(field_id);
-            }
-        });
-    let apply = controls.apply.bind_loading(apply, signals.loading);
-
-    let finish = controls.finish.view("Finish", button, move || {
-        if let Some(applied) = untrack(|| signals.pending_name.get()).ok().flatten() {
-            let _ = signals.pending_name.set_if_changed(None);
-            let _ = signals.loading.set_if_changed(false);
-            let _ = signals.finish_enabled.set_if_changed(false);
-            let _ = signals
-                .status
-                .set_if_changed(format!("Applied “{applied}”."));
-        }
-    });
-    let finish = controls.finish.bind_enabled(finish, signals.finish_enabled);
-
-    let scrollbar = controls.scrollbar.bound_view(
-        ScrollbarAxis::Vertical,
-        "Sample records scroll",
-        &controls.records_viewport,
-    )?;
-
-    let heading = |name: &str| labels.label(name, TypeRole::HeadlineMd, false);
-    let caption = |name: &str| labels.label(name, TypeRole::LabelSm, true);
-
-    let title = layout(column(4.)).children([
-        labels.label("Widget Gallery", TypeRole::HeadlineLg, false),
-        labels.label(
-            "Tab to move. Space or Enter to activate.",
-            TypeRole::BodySm,
-            true,
-        ),
-    ]);
-    let header = layout(LayoutStyle {
-        flex_wrap: FlexWrap::Wrap,
-        row_gap: px(8.),
-        min_width: px(0.),
-        ..row(16.)
-    })
-    .children([
-        title,
-        layout(LayoutStyle {
-            flex_wrap: FlexWrap::Wrap,
-            row_gap: px(4.),
-            min_width: px(0.),
-            ..row(8.)
-        })
-        .children([caption("Appearance"), appearance]),
-    ]);
-
-    let field = controls.name.bound_view_with_validation(
-        "Workspace name",
-        labels.control(TypeRole::BodyMd),
-        signals.name,
-        signals.error,
-    );
-    let input = layout(column(8.)).children([
-        heading("Input"),
-        layout(column(4.)).children([
-            caption("Workspace name"),
-            field.style_patch(StylePatch {
-                layout: LayoutPatch {
-                    min_height: Some(px(60.)),
-                    flex_grow: Some(0.),
-                    flex_shrink: Some(0.),
-                    flex_basis: Some(Length::Auto),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }),
-        ]),
-    ]);
-    let choices = layout(column(4.)).children([heading("Choices"), layout(row(0.)).child(numbers)]);
-    let status_sig = signals.status;
-    let actions = layout(column(8.)).children([
-        heading("Actions"),
-        layout(LayoutStyle {
-            justify_content: ContentAlignment::Start,
-            flex_wrap: FlexWrap::Wrap,
-            row_gap: px(8.),
-            ..row(8.)
-        })
-        .children([apply, reset, finish]),
-        labels
-            .label("No name applied.", TypeRole::BodySm, true)
-            .bind_text(move || status_sig.get()),
-    ]);
-    let form = layout(LayoutStyle {
-        width: px(FORM_WIDTH),
-        min_width: px(0.),
-        ..column(12.)
-    })
-    .children([input, rule(), choices, rule(), actions])
-    .on_mount(record_id(&form_id));
-
-    let range_sig = signals.range_text;
-    let records_header = layout(LayoutStyle {
-        flex_wrap: FlexWrap::Wrap,
-        row_gap: px(4.),
-        ..row(8.)
-    })
-    .children([
-        heading("Sample records"),
-        labels
-            .label("", TypeRole::CodeSm, true)
-            .bind_text(move || range_sig.get()),
-    ]);
-    let records_viewport = controls.records_viewport.mount_virtual(
-        layout(LayoutStyle {
-            position: Position::Relative,
-            flex_grow: 1.,
-            min_width: px(0.),
-            min_height: px(4. * ROW_HEIGHT),
-            ..Default::default()
-        })
-        .semantics(NodeSemantics::new(SemanticRole::List, "Sample records")),
-    );
-    let records_panel = themed(
-        "gallery-records",
-        LayoutPatch {
-            flex_grow: Some(1.),
-            column_gap: Some(px(4.)),
-            border_width: Some(1.),
-            padding: Some(Edges::all(px(4.))),
-            ..Default::default()
-        },
-    )
-    .children([records_viewport, scrollbar]);
-    let list = layout(LayoutStyle {
-        flex_grow: 1.,
-        min_width: px(0.),
-        ..column(8.)
-    })
-    .children([records_header, records_panel]);
+    let header = gallery_header(controls, labels, signals)?;
+    let form = name_form(tree, controls, labels, signals).on_mount(record_id(&form_id));
+    let list = records_list(controls, labels, signals)?;
 
     let columns = layout(LayoutStyle {
         flex_grow: 1.,
@@ -432,6 +246,215 @@ pub(crate) fn mount(
             .node()
             .ok_or_else(|| app_error("Record viewport did not mount"))?,
     })
+}
+
+fn gallery_header(controls: &Controls, labels: &Labels, signals: Signals) -> AppResult<View> {
+    let button = labels.control(TypeRole::LabelLg);
+    let appearance = controls.appearance.bound_view(
+        "Appearance",
+        ["Light", "Dark"],
+        button,
+        signals.appearance,
+    )?;
+    let title = layout(column(4.)).children([
+        labels.label("Widget Gallery", TypeRole::HeadlineLg, false),
+        labels.label(
+            "Tab to move. Space or Enter to activate.",
+            TypeRole::BodySm,
+            true,
+        ),
+    ]);
+    Ok(layout(LayoutStyle {
+        flex_wrap: FlexWrap::Wrap,
+        row_gap: px(8.),
+        min_width: px(0.),
+        ..row(16.)
+    })
+    .children([
+        title,
+        layout(LayoutStyle {
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: px(4.),
+            min_width: px(0.),
+            ..row(8.)
+        })
+        .children([
+            labels.label("Appearance", TypeRole::LabelSm, true),
+            appearance,
+        ]),
+    ]))
+}
+
+fn name_form(tree: &UiTree, controls: &Controls, labels: &Labels, signals: Signals) -> View {
+    let button = labels.control(TypeRole::LabelLg);
+    let numbers = controls
+        .numbers
+        .bound_view(
+            "Show row numbers",
+            button,
+            ToggleKind::Checkbox,
+            signals.numbered,
+        )
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                width: Some(Length::Percent(1.)),
+                justify_content: Some(ContentAlignment::Start),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+    let heading = |name: &str| labels.label(name, TypeRole::HeadlineMd, false);
+    let caption = |name: &str| labels.label(name, TypeRole::LabelSm, true);
+
+    let field = controls.name.bound_view_with_validation(
+        "Workspace name",
+        labels.control(TypeRole::BodyMd),
+        signals.name,
+        signals.error,
+    );
+    let input = layout(column(8.)).children([
+        heading("Input"),
+        layout(column(4.)).children([
+            caption("Workspace name"),
+            field.style_patch(StylePatch {
+                layout: LayoutPatch {
+                    min_height: Some(px(60.)),
+                    flex_grow: Some(0.),
+                    flex_shrink: Some(0.),
+                    flex_basis: Some(Length::Auto),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        ]),
+    ]);
+    let choices = layout(column(4.)).children([heading("Choices"), layout(row(0.)).child(numbers)]);
+    let [apply, reset, finish] = action_buttons(tree, controls, labels, signals);
+    let status_sig = signals.status;
+    let actions = layout(column(8.)).children([
+        heading("Actions"),
+        layout(LayoutStyle {
+            justify_content: ContentAlignment::Start,
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: px(8.),
+            ..row(8.)
+        })
+        .children([apply, reset, finish]),
+        labels
+            .label("No name applied.", TypeRole::BodySm, true)
+            .bind_text(move || status_sig.get()),
+    ]);
+    layout(LayoutStyle {
+        width: px(FORM_WIDTH),
+        min_width: px(0.),
+        ..column(12.)
+    })
+    .children([input, rule(), choices, rule(), actions])
+}
+
+fn action_buttons(
+    tree: &UiTree,
+    controls: &Controls,
+    labels: &Labels,
+    signals: Signals,
+) -> [View; 3] {
+    let button = labels.control(TypeRole::LabelLg);
+    let reset = controls.reset.view("Reset name", button.clone(), move || {
+        let _ = signals.name.set_if_changed(DEFAULT_NAME.to_owned());
+        let _ = signals.pending_name.set_if_changed(None);
+        let _ = signals.loading.set_if_changed(false);
+        let _ = signals.finish_enabled.set_if_changed(false);
+        let _ = signals
+            .status
+            .set_if_changed("Name reset. Ready to apply.".into());
+    });
+
+    let sender = tree.command_sender();
+    let name_control = controls.name.clone();
+    let apply = controls
+        .apply
+        .primary_view("Apply name", button.clone(), move || {
+            let is_invalid = untrack(|| signals.error.get()).ok().flatten().is_some();
+            let pending = untrack(|| signals.pending_name.get()).ok().flatten();
+            if !is_invalid && pending.is_none() {
+                let trimmed = untrack(|| signals.name.get())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                let _ = signals.pending_name.set_if_changed(Some(trimmed));
+                let _ = signals.loading.set_if_changed(true);
+                let _ = signals.finish_enabled.set_if_changed(true);
+                let _ = signals
+                    .status
+                    .set_if_changed("Applying name… Select Finish to complete.".into());
+            } else if is_invalid && let Some(field_id) = name_control.node() {
+                let _ = sender.focus(field_id);
+            }
+        });
+    let apply = controls.apply.bind_loading(apply, signals.loading);
+
+    let finish = controls.finish.view("Finish", button, move || {
+        if let Some(applied) = untrack(|| signals.pending_name.get()).ok().flatten() {
+            let _ = signals.pending_name.set_if_changed(None);
+            let _ = signals.loading.set_if_changed(false);
+            let _ = signals.finish_enabled.set_if_changed(false);
+            let _ = signals
+                .status
+                .set_if_changed(format!("Applied “{applied}”."));
+        }
+    });
+    let finish = controls.finish.bind_enabled(finish, signals.finish_enabled);
+
+    [apply, reset, finish]
+}
+
+fn records_list(controls: &Controls, labels: &Labels, signals: Signals) -> AppResult<View> {
+    let scrollbar = controls.scrollbar.bound_view(
+        ScrollbarAxis::Vertical,
+        "Sample records scroll",
+        &controls.records_viewport,
+    )?;
+
+    let range_sig = signals.range_text;
+    let records_header = layout(LayoutStyle {
+        flex_wrap: FlexWrap::Wrap,
+        row_gap: px(4.),
+        ..row(8.)
+    })
+    .children([
+        labels.label("Sample records", TypeRole::HeadlineMd, false),
+        labels
+            .label("", TypeRole::CodeSm, true)
+            .bind_text(move || range_sig.get()),
+    ]);
+    let records_viewport = controls.records_viewport.mount_virtual(
+        layout(LayoutStyle {
+            position: Position::Relative,
+            flex_grow: 1.,
+            min_width: px(0.),
+            min_height: px(4. * ROW_HEIGHT),
+            ..Default::default()
+        })
+        .semantics(NodeSemantics::new(SemanticRole::List, "Sample records")),
+    );
+    let records_panel = themed(
+        "gallery-records",
+        LayoutPatch {
+            flex_grow: Some(1.),
+            column_gap: Some(px(4.)),
+            border_width: Some(1.),
+            padding: Some(Edges::all(px(4.))),
+            ..Default::default()
+        },
+    )
+    .children([records_viewport, scrollbar]);
+    Ok(layout(LayoutStyle {
+        flex_grow: 1.,
+        min_width: px(0.),
+        ..column(8.)
+    })
+    .children([records_header, records_panel]))
 }
 
 fn record_id(slot: &Rc<Cell<Option<NodeId>>>) -> impl FnOnce(NodeId) + 'static {

@@ -21,7 +21,7 @@ pub(super) struct Overlay {
     input_max: f64,
 }
 impl Overlay {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             start: Instant::now(),
             printed: Instant::now(),
@@ -35,11 +35,15 @@ impl Overlay {
             input_max: 0.0,
         }
     }
-    pub fn begin(&mut self, interval: Duration) {
+    pub(crate) fn begin(&mut self, interval: Duration) {
         self.start = Instant::now();
         self.interval = interval;
     }
-    pub fn submitted(&mut self, record: Option<LatencyRecord>) {
+    #[expect(
+        clippy::print_stderr,
+        reason = "this command reports its results and errors to the terminal"
+    )]
+    pub(crate) fn submitted(&mut self, record: Option<LatencyRecord>) {
         let paint = self.start.elapsed().as_secs_f64() * 1000.0;
         let input = record
             .and_then(|r| r.submit_latency())
@@ -75,7 +79,7 @@ impl Overlay {
             self.printed = Instant::now();
         }
     }
-    pub fn draw(
+    pub(crate) fn draw(
         &self,
         scene: &mut PaintedScene,
         size: PhysicalSize,

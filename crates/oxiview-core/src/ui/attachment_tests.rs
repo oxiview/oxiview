@@ -1,5 +1,4 @@
 //! Open node attachments, deferred command outcomes, and column lifecycle.
-#![allow(clippy::unwrap_used)]
 
 use super::{Reservation, Style, UiCommands, UiError, UiTree, keyed_for, node};
 use oxiview_base::Size;

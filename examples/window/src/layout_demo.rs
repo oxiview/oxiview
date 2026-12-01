@@ -180,6 +180,22 @@ impl Label {
 struct Drag {
     grab: Point,
 }
+struct LayoutToggles {
+    wrapped: bool,
+    wide: bool,
+    front: bool,
+}
+
+impl Default for LayoutToggles {
+    fn default() -> Self {
+        Self {
+            wrapped: true,
+            wide: false,
+            front: false,
+        }
+    }
+}
+
 struct DemoState {
     flow: NodeId,
     stage: NodeId,
@@ -192,9 +208,7 @@ struct DemoState {
     labels: Vec<Label>,
     drag: Option<Drag>,
     pressed: Option<NodeId>,
-    wrapped: bool,
-    wide: bool,
-    front: bool,
+    toggles: LayoutToggles,
     next_tile: usize,
     last_action: &'static str,
     errors: Vec<String>,
@@ -262,7 +276,7 @@ impl DemoState {
                 let hovered = matches!(event.kind, PointerEventKind::Enter);
                 let pressed = self.pressed == Some(id);
                 edit(tree, commands, id, |style| {
-                    style.background = Self::background(role, hovered, pressed)
+                    style.background = Self::background(role, hovered, pressed);
                 });
             }
             PointerEventKind::Down if event.button == Some(PointerButton::Primary) => {
@@ -276,7 +290,7 @@ impl DemoState {
                     self.label_dirty = true;
                 }
                 edit(tree, commands, id, |style| {
-                    style.background = Self::background(role, true, true)
+                    style.background = Self::background(role, true, true);
                 });
             }
             PointerEventKind::Move if matches!(role, Role::Drag) => {
@@ -331,7 +345,7 @@ impl DemoState {
                 self.pressed = None;
                 if !updated_tile {
                     edit(tree, commands, id, |style| {
-                        style.background = Self::background(role, inside, false)
+                        style.background = Self::background(role, inside, false);
                     });
                 }
             }
@@ -341,7 +355,7 @@ impl DemoState {
                 self.last_action = "INTERACTION CANCELED";
                 self.label_dirty = true;
                 edit(tree, commands, id, |style| {
-                    style.background = Self::background(role, false, false)
+                    style.background = Self::background(role, false, false);
                 });
             }
             _ => {}
@@ -385,47 +399,45 @@ impl DemoState {
                 }
             }
             Action::Wrap => {
-                self.wrapped = !self.wrapped;
-                let wrap = if self.wrapped {
+                self.toggles.wrapped = !self.toggles.wrapped;
+                let wrap = if self.toggles.wrapped {
                     FlexWrap::Wrap
                 } else {
                     FlexWrap::NoWrap
                 };
                 edit(tree, commands, self.flow, |style| {
-                    style.layout.flex_wrap = wrap
+                    style.layout.flex_wrap = wrap;
                 });
-                self.last_action = if self.wrapped {
+                self.last_action = if self.toggles.wrapped {
                     "FLEX WRAP ENABLED"
                 } else {
                     "FLEX WRAP DISABLED / CLIPPED"
                 };
             }
             Action::Size => {
-                self.wide = !self.wide;
-                let width = if self.wide { 148.0 } else { 106.0 };
+                self.toggles.wide = !self.toggles.wide;
+                let width = if self.toggles.wide { 148.0 } else { 106.0 };
                 for &id in &self.tiles {
                     edit(tree, commands, id, |style| style.layout.width = px(width));
                 }
                 self.last_action = "TILE DIMENSIONS UPDATED / REFLOW";
             }
             Action::Layer => {
-                self.front = !self.front;
-                let z = if self.front { 6 } else { 2 };
+                self.toggles.front = !self.toggles.front;
+                let z = if self.toggles.front { 6 } else { 2 };
                 edit(tree, commands, self.draggable, |style| {
-                    style.z_index = Some(z)
+                    style.z_index = Some(z);
                 });
-                self.last_action = if self.front {
+                self.last_action = if self.toggles.front {
                     "ORANGE LAYER MOVED TO FRONT"
                 } else {
                     "ORANGE LAYER MOVED BEHIND BLUE"
                 };
             }
             Action::Reset => {
-                self.wrapped = true;
-                self.wide = false;
-                self.front = false;
+                self.toggles = LayoutToggles::default();
                 edit(tree, commands, self.flow, |style| {
-                    style.layout.flex_wrap = FlexWrap::Wrap
+                    style.layout.flex_wrap = FlexWrap::Wrap;
                 });
                 for &id in &self.tiles {
                     edit(tree, commands, id, |style| style.layout.width = px(106.0));
@@ -474,6 +486,75 @@ impl LayoutDemo {
         )?;
         let mut labels = Vec::new();
         let mut roles = HashMap::new();
+        Self::mount_header(&mut tree, root, &mut labels)?;
+        let toolbar = chrome(&mut tree, root, "toolbar", row(44.0))?;
+        let body = tree.append(
+            root,
+            layout_only(LayoutStyle {
+                flex_grow: 1.0,
+                min_height: px(320.0),
+                min_width: px(0.0),
+                column_gap: px(18.0),
+                ..Default::default()
+            }),
+        )?;
+        let left = tree.append(
+            body,
+            layout_only(LayoutStyle {
+                flex_grow: 1.0,
+                flex_basis: px(0.0),
+                row_gap: px(16.0),
+                ..column()
+            }),
+        )?;
+        let (flow, tiles) = Self::mount_flow(&mut tree, left, &mut labels, &mut roles)?;
+        let grid_tiles = Self::mount_grid(&mut tree, left, &mut labels, &mut roles)?;
+        let right = tree.append(
+            body,
+            layout_only(LayoutStyle {
+                width: px(318.0),
+                flex_shrink: 0.0,
+                row_gap: px(16.0),
+                ..column()
+            }),
+        )?;
+        let (stage, draggable) = Self::mount_layers(&mut tree, right, &mut labels, &mut roles)?;
+        Self::mount_blocks(&mut tree, right, &mut labels)?;
+        let footer = chrome(&mut tree, root, "toolbar", row(18.0))?;
+        let viewport = Size::new(f64::from(WIDTH), f64::from(HEIGHT));
+        let state = Rc::new(RefCell::new(DemoState {
+            flow,
+            stage,
+            draggable,
+            footer,
+            tiles,
+            grid_tiles,
+            controls: HashMap::new(),
+            roles,
+            labels,
+            drag: None,
+            pressed: None,
+            toggles: LayoutToggles::default(),
+            next_tile: 8,
+            last_action: "READY / RESIZE THE WINDOW OR TRY THE CONTROLS",
+            errors: Vec::new(),
+            label_dirty: false,
+        }));
+        Self::mount_toolbar(&mut tree, toolbar, &state)?;
+        tree.layout(viewport)?;
+        Ok(Self {
+            tree,
+            viewport,
+            presents,
+            trace_input,
+            state,
+        })
+    }
+    fn mount_header(
+        tree: &mut UiTree,
+        root: NodeId,
+        labels: &mut Vec<Label>,
+    ) -> Result<(), UiError> {
         let header = tree.append(root, layout_only(row(62.0)))?;
         let title_group = tree.append(
             header,
@@ -498,7 +579,7 @@ impl LayoutDemo {
             CaptionInk::Secondary,
         ));
         let badge = chrome(
-            &mut tree,
+            tree,
             header,
             "badge",
             LayoutStyle {
@@ -511,27 +592,16 @@ impl LayoutDemo {
         )?;
         labels.push(Label::new(badge, "M2 / PREVIEW", 1.65, CaptionInk::Primary).inset(26.0, 11.0));
 
-        let toolbar = chrome(&mut tree, root, "toolbar", row(44.0))?;
-        let body = tree.append(
-            root,
-            layout_only(LayoutStyle {
-                flex_grow: 1.0,
-                min_height: px(320.0),
-                min_width: px(0.0),
-                column_gap: px(18.0),
-                ..Default::default()
-            }),
-        )?;
-        let left = tree.append(
-            body,
-            layout_only(LayoutStyle {
-                flex_grow: 1.0,
-                flex_basis: px(0.0),
-                row_gap: px(16.0),
-                ..column()
-            }),
-        )?;
-        let flow_panel = panel(&mut tree, left, Length::Auto, 1.0)?;
+        Ok(())
+    }
+
+    fn mount_flow(
+        tree: &mut UiTree,
+        left: NodeId,
+        labels: &mut Vec<Label>,
+        roles: &mut HashMap<NodeId, Role>,
+    ) -> Result<(NodeId, Vec<NodeId>), UiError> {
+        let flow_panel = panel(tree, left, Length::Auto, 1.0)?;
         let flow_heading = tree.append(flow_panel, layout_only(row(30.0)))?;
         labels.push(Label::new(
             flow_heading,
@@ -569,7 +639,16 @@ impl LayoutDemo {
             CaptionInk::Secondary,
         ));
 
-        let grid_panel = panel(&mut tree, left, px(220.0), 0.0)?;
+        Ok((flow, tiles))
+    }
+
+    fn mount_grid(
+        tree: &mut UiTree,
+        left: NodeId,
+        labels: &mut Vec<Label>,
+        roles: &mut HashMap<NodeId, Role>,
+    ) -> Result<Vec<NodeId>, UiError> {
+        let grid_panel = panel(tree, left, px(220.0), 0.0)?;
         let grid_heading = tree.append(grid_panel, layout_only(row(28.0)))?;
         labels.push(Label::new(
             grid_heading,
@@ -604,16 +683,16 @@ impl LayoutDemo {
             grid_tiles.push(id);
         }
 
-        let right = tree.append(
-            body,
-            layout_only(LayoutStyle {
-                width: px(318.0),
-                flex_shrink: 0.0,
-                row_gap: px(16.0),
-                ..column()
-            }),
-        )?;
-        let layer_panel = panel(&mut tree, right, px(330.0), 0.0)?;
+        Ok(grid_tiles)
+    }
+
+    fn mount_layers(
+        tree: &mut UiTree,
+        right: NodeId,
+        labels: &mut Vec<Label>,
+        roles: &mut HashMap<NodeId, Role>,
+    ) -> Result<(NodeId, NodeId), UiError> {
+        let layer_panel = panel(tree, right, px(330.0), 0.0)?;
         let layer_heading = tree.append(layer_panel, layout_only(row(28.0)))?;
         labels.push(Label::new(
             layer_heading,
@@ -683,7 +762,15 @@ impl LayoutDemo {
             CaptionInk::Secondary,
         ));
 
-        let block_panel = panel(&mut tree, right, Length::Auto, 1.0)?;
+        Ok((stage, draggable))
+    }
+
+    fn mount_blocks(
+        tree: &mut UiTree,
+        right: NodeId,
+        labels: &mut Vec<Label>,
+    ) -> Result<(), UiError> {
+        let block_panel = panel(tree, right, Length::Auto, 1.0)?;
         let block_heading = tree.append(block_panel, layout_only(row(25.0)))?;
         labels.push(Label::new(
             block_heading,
@@ -717,28 +804,14 @@ impl LayoutDemo {
             style.border_radii = CornerRadii::uniform(6.0);
             tree.append(block, style)?;
         }
-        let footer = chrome(&mut tree, root, "toolbar", row(18.0))?;
-        let viewport = Size::new(f64::from(WIDTH), f64::from(HEIGHT));
-        let state = Rc::new(RefCell::new(DemoState {
-            flow,
-            stage,
-            draggable,
-            footer,
-            tiles,
-            grid_tiles,
-            controls: HashMap::new(),
-            roles,
-            labels,
-            drag: None,
-            pressed: None,
-            wrapped: true,
-            wide: false,
-            front: false,
-            next_tile: 8,
-            last_action: "READY / RESIZE THE WINDOW OR TRY THE CONTROLS",
-            errors: Vec::new(),
-            label_dirty: false,
-        }));
+        Ok(())
+    }
+
+    fn mount_toolbar(
+        tree: &mut UiTree,
+        toolbar: NodeId,
+        state: &Rc<RefCell<DemoState>>,
+    ) -> Result<(), UiError> {
         let palette = tree.linear_palette();
         for (action, id, caption, width) in [
             (Action::Add, "layout.add", "+ Add", 104.0),
@@ -762,7 +835,7 @@ impl LayoutDemo {
                     ..Default::default()
                 }))
                 .theme_type(label);
-            let target = Rc::clone(&state);
+            let target = Rc::clone(state);
             let control = tree.mount(
                 toolbar,
                 node()
@@ -790,15 +863,9 @@ impl LayoutDemo {
             )?;
             state.borrow_mut().controls.insert(action, control);
         }
-        tree.layout(viewport)?;
-        Ok(Self {
-            tree,
-            viewport,
-            presents,
-            trace_input,
-            state,
-        })
+        Ok(())
     }
+
     fn refresh_canvas(&mut self) -> Result<bool, UiError> {
         let root = self.tree.root();
         let background = self.tree.linear_palette().canvas;
@@ -815,6 +882,10 @@ impl LayoutDemo {
         )?;
         Ok(true)
     }
+    #[expect(
+        clippy::print_stderr,
+        reason = "this command reports its results and errors to the terminal"
+    )]
     fn input(&mut self, event: &WindowEvent) -> Result<bool, oxiview_window::Error> {
         if let WindowEvent::Resized {
             physical_size,
@@ -838,7 +909,7 @@ impl LayoutDemo {
                 {
                     drag_events.push(event.kind);
                 }
-                self.state.borrow_mut().handle(event, tree, commands)
+                self.state.borrow_mut().handle(event, tree, commands);
             })
             .map_err(application_error)?;
         if self.trace_input
@@ -1223,6 +1294,10 @@ fn exercise(demo: &mut LayoutDemo) -> Result<(), Box<dyn Error>> {
     }
     Ok(())
 }
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn run(
     headless: bool,
     trace_input: bool,

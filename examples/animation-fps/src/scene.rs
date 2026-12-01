@@ -45,10 +45,10 @@ pub(super) struct MotionClock {
 }
 #[cfg(any(target_os = "macos", test))]
 impl MotionClock {
-    pub fn hold(&mut self) {
+    pub(crate) fn hold(&mut self) {
         self.previous = None;
     }
-    pub fn sample(&mut self, display_time: Duration, running: bool) -> Duration {
+    pub(crate) fn sample(&mut self, display_time: Duration, running: bool) -> Duration {
         if running {
             if let Some(previous) = self.previous {
                 self.elapsed = self
@@ -115,7 +115,7 @@ fn metric(tree: &mut UiTree, header: NodeId, caption: &str, ink: Rgb) -> Result<
 }
 
 impl MotionView {
-    pub fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         let mut tree = UiTree::new()?;
         let root = tree.root();
         let mut root_style = style(LayoutStyle {
@@ -199,7 +199,7 @@ impl MotionView {
         })
     }
 
-    pub fn set_readout(
+    pub(crate) fn set_readout(
         &mut self,
         status: &str,
         objects: u16,
@@ -226,7 +226,7 @@ impl MotionView {
         )
     }
 
-    pub fn paint(
+    pub(crate) fn paint(
         &mut self,
         phase: Duration,
         objects: u16,
@@ -324,6 +324,10 @@ fn tracks(size: Size, phase: Duration, count: u16) -> Vec<Primitive> {
     out
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "this command reports its results and errors to the terminal"
+)]
 pub(super) fn export(objects: u16) -> Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/xtask/animation-fps");
     std::fs::create_dir_all(&dir)?;

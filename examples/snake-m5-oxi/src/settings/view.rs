@@ -96,63 +96,7 @@ pub(crate) fn panel(ui: Ui) -> View {
 
 fn panel_content(ui: Ui) -> Result<View, UiError> {
     let settings = &ui.settings;
-    let palette = settings.palette_label;
-    let appearance = button(
-        &ui,
-        "snake.appearance.cycle",
-        "Next appearance",
-        Command::Appearance(true),
-        label_button(&ui, "System").bind_text(move || palette.get()),
-        |s| &s.appearance,
-    );
-    let appearance = field(
-        &ui,
-        "Appearance",
-        directional(
-            appearance,
-            settings,
-            "snake.appearance.previous",
-            "snake.appearance.next",
-            Command::Appearance,
-        )?,
-    );
-    let action_label = settings.action_label;
-    let selection = button(
-        &ui,
-        "snake.binding.cycle",
-        "Select Action",
-        Command::SelectAction(true),
-        label_button(&ui, "Turn up").bind_text(move || action_label.get()),
-        |s| &s.selection,
-    );
-    let selection = field(
-        &ui,
-        "Game action",
-        directional(
-            selection,
-            settings,
-            "snake.binding.previous",
-            "snake.binding.next",
-            Command::SelectAction,
-        )?,
-    );
-    let current = settings.shortcut_label;
-    let recording = settings.recording;
-    let record = button(
-        &ui,
-        "snake.binding.record",
-        "Record shortcut",
-        Command::Record,
-        centered_label(&ui, "Rebind", TypeRole::CodeSm, "button_label").bind_text(move || {
-            Ok(if recording.get()? {
-                "Press a key…".into()
-            } else {
-                current.get()?
-            })
-        }),
-        |s| &s.record,
-    );
-    let record = field(&ui, "Shortcut · select to rebind", record);
+    let [appearance, selection, record] = settings_fields(&ui)?;
     let close = button(
         &ui,
         CLOSE,
@@ -222,4 +166,66 @@ fn panel_content(ui: Ui) -> Result<View, UiError> {
                 let _ = retry.send(Command::Retry);
             },
         ))
+}
+
+fn settings_fields(ui: &Ui) -> Result<[View; 3], UiError> {
+    let settings = &ui.settings;
+    let palette = settings.palette_label;
+    let appearance = button(
+        ui,
+        "snake.appearance.cycle",
+        "Next appearance",
+        Command::Appearance(true),
+        label_button(ui, "System").bind_text(move || palette.get()),
+        |s| &s.appearance,
+    );
+    let appearance = field(
+        ui,
+        "Appearance",
+        directional(
+            appearance,
+            settings,
+            "snake.appearance.previous",
+            "snake.appearance.next",
+            Command::Appearance,
+        )?,
+    );
+    let action_label = settings.action_label;
+    let selection = button(
+        ui,
+        "snake.binding.cycle",
+        "Select Action",
+        Command::SelectAction(true),
+        label_button(ui, "Turn up").bind_text(move || action_label.get()),
+        |s| &s.selection,
+    );
+    let selection = field(
+        ui,
+        "Game action",
+        directional(
+            selection,
+            settings,
+            "snake.binding.previous",
+            "snake.binding.next",
+            Command::SelectAction,
+        )?,
+    );
+    let current = settings.shortcut_label;
+    let recording = settings.recording;
+    let record = button(
+        ui,
+        "snake.binding.record",
+        "Record shortcut",
+        Command::Record,
+        centered_label(ui, "Rebind", TypeRole::CodeSm, "button_label").bind_text(move || {
+            Ok(if recording.get()? {
+                "Press a key…".into()
+            } else {
+                current.get()?
+            })
+        }),
+        |s| &s.record,
+    );
+    let record = field(ui, "Shortcut · select to rebind", record);
+    Ok([appearance, selection, record])
 }

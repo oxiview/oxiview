@@ -29,6 +29,21 @@ const REFERENCE_SLOTS: u64 = 1200;
 const PRESENTATION_MATCH_NS: u64 = 200_000;
 const VIEWER_ARGS: &[&str] = &["--measure-scroll", "--json"];
 
+struct SampleBounds {
+    start: u64,
+    end: u64,
+    tail: u64,
+    expected: u64,
+}
+
+struct PresentedFrames {
+    occupied: BTreeSet<u64>,
+    displayed: Vec<(u64, usize)>,
+    max_phase_error: u64,
+    submitted: usize,
+    zero: usize,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
@@ -193,6 +208,124 @@ impl ScrollReport {
     }
 
     fn validate(&self) -> Result<Capture> {
+        let bounds = self.sample_bounds()?;
+        let SampleBounds {
+            start,
+            end,
+            expected,
+            ..
+        } = bounds;
+        let PresentedFrames {
+            occupied,
+            displayed,
+            max_phase_error,
+            submitted,
+            zero,
+        } = self.presented_frames(&bounds)?;
+        let interval = self.interval_ns;
+        let refresh_ms = interval as f64 / NS_PER_MS;
+        let (first_key, last_key) = self.check_content_order(&displayed)?;
+        let missing_slots: Vec<_> = (0..expected)
+            .filter(|slot| !occupied.contains(slot))
+            .collect();
+        let dropped = missing_slots.len() as u64;
+        let occupied_count = expected - dropped;
+        let hard_pass = dropped == 0 && zero == 0;
+        if self.occupied_slots != occupied_count
+            || self.displayed_frames != displayed.len()
+            || self.submitted_frames != submitted
+            || self.dropped_frames != dropped
+            || self.missing_feedback != 0
+            || self.zero_timestamps != zero
+            || self.first_key != first_key
+            || self.last_key != last_key
+            || !self.valid
+            || self.pass != hard_pass
+        {
+            return Err(format!(
+                "Native scroll summary disagrees with drawable records (expected {expected} slots, occupied {occupied_count}, dropped {dropped}, {zero} zero timestamps)"
+            ));
+        }
+
+        let (reference_issues, clock_details) = self.reference_issues(
+            &bounds,
+            &displayed,
+            occupied_count,
+            max_phase_error,
+            hard_pass,
+        );
+        let mut fps = self.fps(hard_pass && reference_issues.is_empty(), &reference_issues);
+        fps.details["display_clock"] = clock_details;
+        let mut per_second = [0_u64; SAMPLE_SECONDS as usize];
+        for slot in &occupied {
+            if let Some(bucket) = per_second.get_mut((slot * SAMPLE_SECONDS / expected) as usize) {
+                *bucket += 1;
+            }
+        }
+        fps.details["occupied_slots_per_second"] = serde_json::json!(per_second);
+        let longest_gap = displayed.windows(2).map(|pair| pair[1].0 - pair[0].0).max();
+        fps.details["maximum_display_interval_ms"] =
+            serde_json::json!(longest_gap.map(|ns| ns as f64 / NS_PER_MS));
+        let dropped = native::Measurement {
+            value: dropped as f64,
+            target: Some(TARGET),
+            refresh_interval_ms: Some(refresh_ms),
+            hard_pass: Some(hard_pass),
+            details: serde_json::json!({
+                "rows": self.rows, "stride_points": self.stride_points,
+                "pixel_width": self.pixel_width, "pixel_height": self.pixel_height,
+                "scale_factor": self.scale_factor, "warmup_seconds": self.warmup_seconds,
+                "sample_seconds": self.sample_seconds, "measured_duration_ns": end - start,
+                "phase_ns": self.phase_ns, "start_ns": start, "end_ns": end,
+                "interval_ns": interval, "refresh_interval_ms": refresh_ms,
+                "max_phase_error_ns": max_phase_error,
+                "expected_slots": expected, "occupied_slots": occupied_count,
+                "displayed_frames": displayed.len(), "submitted_frames": submitted,
+                "dropped_frames": dropped, "missing_slots": missing_slots,
+                "missing_feedback": self.missing_feedback, "zero_timestamps": zero,
+                "first_key": first_key, "last_key": last_key,
+                "display": self.display, "display_ticks": self.display_ticks_ns.as_ref().map(Vec::len),
+                "reference_issues": reference_issues
+            }),
+        };
+        Ok(Capture {
+            dropped,
+            fps,
+            reference_issues,
+        })
+    }
+
+    fn check_content_order(
+        &self,
+        displayed: &[(u64, usize)],
+    ) -> Result<(Option<u64>, Option<u64>)> {
+        // Feedback may arrive out of acquisition order. Content must advance in
+        // actual presentation order even when several drawables land in one slot.
+        let first_key = displayed
+            .first()
+            .map(|&(_, index)| self.frames[index].first_key);
+        let last_key = displayed
+            .last()
+            .map(|&(_, index)| self.frames[index].first_key);
+        if !first_key
+            .zip(last_key)
+            .is_some_and(|(first, last)| first < last)
+            || displayed.windows(2).any(|pair| {
+                let first = &self.frames[pair[0].1];
+                let next = &self.frames[pair[1].1];
+                let steps = (next.offset_y - first.offset_y) / STRIDE_POINTS;
+                steps < 1.0
+                    || (steps - steps.round()).abs() > 1e-9
+                    || next.first_key < first.first_key
+            })
+        {
+            return Err("Native scroll did not advance the displayed content in order".into());
+        }
+
+        Ok((first_key, last_key))
+    }
+
+    fn sample_bounds(&self) -> Result<SampleBounds> {
         let interval = self.interval_ns;
         let refresh_ms = interval as f64 / NS_PER_MS;
         if !(MIN_INTERVAL_NS..=MAX_INTERVAL_NS).contains(&interval)
@@ -246,6 +379,22 @@ impl ScrollReport {
             return Err("Native scroll capture does not span warm-up through the post-sample tail in submission order".into());
         }
 
+        Ok(SampleBounds {
+            start,
+            end,
+            tail,
+            expected,
+        })
+    }
+
+    fn presented_frames(&self, bounds: &SampleBounds) -> Result<PresentedFrames> {
+        let SampleBounds {
+            start,
+            end,
+            tail,
+            expected,
+        } = *bounds;
+        let interval = self.interval_ns;
         let mut occupied = BTreeSet::new();
         let mut displayed = Vec::new();
         let mut have_phase_anchor = false;
@@ -304,52 +453,26 @@ impl ScrollReport {
             ));
         }
 
-        // Feedback may arrive out of acquisition order. Content must advance in
-        // actual presentation order even when several drawables land in one slot.
         displayed.sort_unstable();
-        let first_key = displayed
-            .first()
-            .map(|&(_, index)| self.frames[index].first_key);
-        let last_key = displayed
-            .last()
-            .map(|&(_, index)| self.frames[index].first_key);
-        if !first_key
-            .zip(last_key)
-            .is_some_and(|(first, last)| first < last)
-            || displayed.windows(2).any(|pair| {
-                let first = &self.frames[pair[0].1];
-                let next = &self.frames[pair[1].1];
-                let steps = (next.offset_y - first.offset_y) / STRIDE_POINTS;
-                steps < 1.0
-                    || (steps - steps.round()).abs() > 1e-9
-                    || next.first_key < first.first_key
-            })
-        {
-            return Err("Native scroll did not advance the displayed content in order".into());
-        }
+        Ok(PresentedFrames {
+            occupied,
+            displayed,
+            max_phase_error,
+            submitted,
+            zero,
+        })
+    }
 
-        let missing_slots: Vec<_> = (0..expected)
-            .filter(|slot| !occupied.contains(slot))
-            .collect();
-        let dropped = missing_slots.len() as u64;
-        let occupied_count = expected - dropped;
-        let hard_pass = dropped == 0 && zero == 0;
-        if self.occupied_slots != occupied_count
-            || self.displayed_frames != displayed.len()
-            || self.submitted_frames != submitted
-            || self.dropped_frames != dropped
-            || self.missing_feedback != 0
-            || self.zero_timestamps != zero
-            || self.first_key != first_key
-            || self.last_key != last_key
-            || !self.valid
-            || self.pass != hard_pass
-        {
-            return Err(format!(
-                "Native scroll summary disagrees with drawable records (expected {expected} slots, occupied {occupied_count}, dropped {dropped}, {zero} zero timestamps)"
-            ));
-        }
-
+    fn reference_issues(
+        &self,
+        bounds: &SampleBounds,
+        displayed: &[(u64, usize)],
+        occupied_count: u64,
+        max_phase_error: u64,
+        hard_pass: bool,
+    ) -> (Vec<&'static str>, Value) {
+        let SampleBounds { expected, tail, .. } = *bounds;
+        let interval = self.interval_ns;
         let mut reference_issues = Vec::new();
         if expected != REFERENCE_SLOTS {
             reference_issues.push("The sample did not contain exactly 1,200 reference slots");
@@ -392,7 +515,7 @@ impl ScrollReport {
         {
             reference_issues.push("A stable built-in display identity is required");
         }
-        let (clock_covers_sample, clock_details) = self.inspect_clock(tail, &displayed, hard_pass);
+        let (clock_covers_sample, clock_details) = self.inspect_clock(tail, displayed, hard_pass);
         if !clock_covers_sample {
             reference_issues
                 .push("Raw OS display targets do not corroborate every reference opportunity");
@@ -405,45 +528,7 @@ impl ScrollReport {
         }) {
             reference_issues.push("The displayed collection scene is missing or repeats");
         }
-        let mut fps = self.fps(hard_pass && reference_issues.is_empty(), &reference_issues);
-        fps.details["display_clock"] = clock_details;
-        let mut per_second = [0_u64; SAMPLE_SECONDS as usize];
-        for slot in &occupied {
-            if let Some(bucket) = per_second.get_mut((slot * SAMPLE_SECONDS / expected) as usize) {
-                *bucket += 1;
-            }
-        }
-        fps.details["occupied_slots_per_second"] = serde_json::json!(per_second);
-        let longest_gap = displayed.windows(2).map(|pair| pair[1].0 - pair[0].0).max();
-        fps.details["maximum_display_interval_ms"] =
-            serde_json::json!(longest_gap.map(|ns| ns as f64 / NS_PER_MS));
-        let dropped = native::Measurement {
-            value: dropped as f64,
-            target: Some(TARGET),
-            refresh_interval_ms: Some(refresh_ms),
-            hard_pass: Some(hard_pass),
-            details: serde_json::json!({
-                "rows": self.rows, "stride_points": self.stride_points,
-                "pixel_width": self.pixel_width, "pixel_height": self.pixel_height,
-                "scale_factor": self.scale_factor, "warmup_seconds": self.warmup_seconds,
-                "sample_seconds": self.sample_seconds, "measured_duration_ns": end - start,
-                "phase_ns": self.phase_ns, "start_ns": start, "end_ns": end,
-                "interval_ns": interval, "refresh_interval_ms": refresh_ms,
-                "max_phase_error_ns": max_phase_error,
-                "expected_slots": expected, "occupied_slots": occupied_count,
-                "displayed_frames": displayed.len(), "submitted_frames": submitted,
-                "dropped_frames": dropped, "missing_slots": missing_slots,
-                "missing_feedback": missing, "zero_timestamps": zero,
-                "first_key": first_key, "last_key": last_key,
-                "display": self.display, "display_ticks": self.display_ticks_ns.as_ref().map(Vec::len),
-                "reference_issues": reference_issues
-            }),
-        };
-        Ok(Capture {
-            dropped,
-            fps,
-            reference_issues,
-        })
+        (reference_issues, clock_details)
     }
 
     fn inspect_clock(&self, tail: u64, displayed: &[(u64, usize)], clean: bool) -> (bool, Value) {

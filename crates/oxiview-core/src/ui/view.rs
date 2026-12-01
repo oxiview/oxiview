@@ -1,3 +1,5 @@
+//! Declarative views and transactional mounting on the owning window thread.
+
 use super::{
     NodeId, NodeMeasure, NodeSemantics, UiCommandSender, UiCommands, UiError, UiPointerEvent,
     UiTree,
@@ -23,6 +25,7 @@ pub(super) type Setup = Box<dyn FnOnce(&mut UiTree, NodeId, Owner) -> Result<(),
 
 /// An ephemeral construction description consumed once when mounted.
 /// The framework retains only the resulting UI nodes, scopes, and bindings.
+#[must_use]
 pub struct View {
     factory: Option<Factory>,
     style: Option<Style>,
@@ -32,7 +35,7 @@ pub struct View {
     content: Option<Vec<Primitive>>,
     measure: Option<Box<dyn NodeMeasure>>,
     semantics: Option<NodeSemantics>,
-    pub(super) overlay: Option<super::OverlayConfig>,
+    pub(super) overlay: Option<super::OverlayOptions>,
     pub(super) dismiss_handler: Option<Box<super::overlay::DismissHandler>>,
     pub(super) text_system: Option<Rc<RefCell<TextSystem>>>,
     pub(super) bindings: Vec<Binding>,
@@ -501,15 +504,7 @@ where
                 .mutate(
                     container,
                     Box::new(move |tree, handler, work| {
-                        let mut keys = HashSet::new();
-                        let mut desired = Vec::new();
-                        for value in values {
-                            let item_key = key(&value);
-                            if !keys.insert(item_key.clone()) {
-                                return Err(UiError::DuplicateKey);
-                            }
-                            desired.push((item_key, value));
-                        }
+                        let (keys, desired) = keyed_values(values, &*key)?;
                         let mut entries = entries
                             .try_borrow_mut()
                             .map_err(|_| UiError::CommandBufferBusy)?;
@@ -535,22 +530,8 @@ where
                             {
                                 continue;
                             }
-                            let new_entry = owner
-                                .run(|| {
-                                    let scope = Scope::new()?;
-                                    let item_owner = scope.owner();
-                                    let item = item_owner.run(|| signal(value.clone()))?;
-                                    let child = item_owner.run(|| {
-                                        let view = render(item).map_err(as_reactive)?;
-                                        tree.mount_view(container, view).map_err(as_reactive)
-                                    })?;
-                                    tree.node_mut(child)
-                                        .map_err(as_reactive)?
-                                        .scopes
-                                        .push(scope);
-                                    Ok(Entry { root: child, item })
-                                })
-                                .map_err(as_ui);
+                            let new_entry =
+                                mount_keyed_entry(tree, container, owner, value, &*render);
                             match new_entry {
                                 Ok(entry) => created.push((key.clone(), entry)),
                                 Err(error) => {
@@ -595,6 +576,46 @@ where
         Ok(())
     }));
     view
+}
+
+type KeyedValues<T, K> = (HashSet<K>, Vec<(K, T)>);
+
+fn keyed_values<T, K: Clone + Eq + Hash>(
+    values: Vec<T>,
+    key: &impl Fn(&T) -> K,
+) -> Result<KeyedValues<T, K>, UiError> {
+    let mut keys = HashSet::new();
+    let mut desired = Vec::new();
+    for value in values {
+        let item_key = key(&value);
+        if !keys.insert(item_key.clone()) {
+            return Err(UiError::DuplicateKey);
+        }
+        desired.push((item_key, value));
+    }
+    Ok((keys, desired))
+}
+
+fn mount_keyed_entry<T: Clone + 'static>(
+    tree: &mut UiTree,
+    container: NodeId,
+    owner: Owner,
+    value: &T,
+    render: &impl Fn(Signal<T>) -> Result<View, UiError>,
+) -> Result<Entry<T>, UiError> {
+    owner
+        .run(|| {
+            let scope = Scope::new()?;
+            let item_owner = scope.owner();
+            let item = item_owner.run(|| signal(value.clone()))?;
+            let root = item_owner.run(|| {
+                let view = render(item).map_err(as_reactive)?;
+                tree.mount_view(container, view).map_err(as_reactive)
+            })?;
+            tree.node_mut(root).map_err(as_reactive)?.scopes.push(scope);
+            Ok(Entry { root, item })
+        })
+        .map_err(as_ui)
 }
 
 /// Alias for keyed list construction, convenient inside `view!` expressions.

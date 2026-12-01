@@ -1,3 +1,6 @@
+//! Platform lifecycle and event contracts. Main-thread window owners hand off endpoints
+//! to the window thread while keeping native objects behind the platform port.
+
 use crate::{
     ClipboardResponse, DesktopCapabilities, DesktopEvent, EditorCapabilities, Error,
     EventLoopDispatcher, KeyCode, KeyModifiers, LogicalKey, PlatformCommand, RequestId,
@@ -15,6 +18,11 @@ impl WindowId {
     /// Creates an identity on the main thread. Backends allocate unique values.
     pub const fn new(value: u64) -> Self {
         Self(value)
+    }
+
+    /// Returns the event-loop-local identity as a scalar for diagnostics.
+    pub const fn as_u64(self) -> u64 {
+        self.0
     }
 }
 

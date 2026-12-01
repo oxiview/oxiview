@@ -1,4 +1,5 @@
-//! Opt-in Cocoa protocol and responder smoke test. No system pasteboard access.
+//! Exercises Cocoa text input on the main thread and validates window-thread
+//! observations. The probe uses its own editor snapshot and responder.
 
 use super::{
     MacOsPlatform, Native, boundary, desktop_services::clipboard_on, failure, find, native_time,
@@ -72,7 +73,7 @@ fn schedule(_mtm: MainThreadMarker, id: WindowId) -> Retained<NSTimer> {
     let playback = RefCell::new(Playback::First);
     let tick = RcBlock::new(move |_: NonNull<NSTimer>| {
         boundary(|| {
-            let Some(window) = find(id).filter(|window| !window.closed.get()) else {
+            let Some(window) = find(id).filter(|window| !window.is_closed()) else {
                 return;
             };
             let Ok(mut playback) = playback.try_borrow_mut() else {
@@ -184,6 +185,11 @@ fn ensure(condition: bool, problem: &str) -> Result<(), Error> {
 }
 
 fn check_client(window: &Native, client: &Client) -> Result<(), Error> {
+    check_candidate_geometry(window, client)?;
+    check_composition(client)
+}
+
+fn check_candidate_geometry(window: &Native, client: &Client) -> Result<(), Error> {
     ensure(
         client.selectedRange() == NSRange::new(2, 1),
         "initial selection UTF-16 range",
@@ -235,6 +241,11 @@ fn check_client(window: &Native, client: &Client) -> Result<(), Error> {
         "candidate rectangle did not follow the window in screen coordinates",
     )?;
 
+    Ok(())
+}
+
+fn check_composition(client: &Client) -> Result<(), Error> {
+    let mut actual = MISSING;
     let marked =
         NSAttributedString::initWithString(NSAttributedString::alloc(), &NSString::from_str("ni"));
     // SAFETY: All inputs are Objective-C strings with scalar-aligned selections.

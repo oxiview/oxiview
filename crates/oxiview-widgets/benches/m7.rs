@@ -1,11 +1,16 @@
 //! Window-free M7 workloads against the production extent index and retained collections.
-#![allow(clippy::expect_used)] // An invalid fixture invalidates its measurement.
+#![expect(
+    clippy::expect_used,
+    reason = "an invalid fixture invalidates the measurement"
+)]
 
 use oxiview_base::{Point, Size};
 use oxiview_core::{NodeId, UiTree, node};
 use oxiview_layout::{VariableExtent, VirtualExtent};
 use oxiview_style::{FlexDirection, LayoutStyle, Length, Overflow, Position, Style};
-use oxiview_widgets::collection::{RowOrderChange, TableColumn, VirtualList, VirtualTable};
+use oxiview_widgets::collection::{
+    RowOrderChange, TableColumn, TableViewport, VirtualList, VirtualTable,
+};
 
 const VIEWPORT: Size = Size::new(384.0, 240.0);
 const TABLE_WINDOW: Size = Size::new(384.0, 268.0);
@@ -130,7 +135,16 @@ fn m7_virtual_table_diagonal_ns(bencher: divan::Bencher) {
         let offset = Point::new(f64::from(index) * 96.0, f64::from(index) * 24.0);
         tree.set_scroll_offset(body, offset).expect("scroll table");
         let stats = table
-            .reconcile(&mut tree, body, header, offset, VIEWPORT, |_| node())
+            .reconcile(
+                &mut tree,
+                body,
+                header,
+                TableViewport {
+                    offset,
+                    size: VIEWPORT,
+                },
+                |_| node(),
+            )
             .expect("advance table");
         tree.layout(TABLE_WINDOW).expect("layout mounted cells");
         stats
