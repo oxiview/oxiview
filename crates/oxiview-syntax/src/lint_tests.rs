@@ -247,3 +247,32 @@ fn malformed_markup_does_not_repeat_parser_diagnostics() {
         assert!(!crate::analyze(source, Some(kind)).problems.is_empty());
     }
 }
+
+#[test]
+fn explicit_role_sets_check_each_literal_including_mixed_dynamic_pairs() {
+    let fragment = r##"<Node theme_type={"toolbar"}>
+    <Node theme_variant={(r#"absent"#, known())}/>
+    <Node theme_variant={(BASE, "typo")}/>
+    <Node theme_variant={roles()}/>
+    <Node theme_type={"Bad!"}/>
+</Node>"##;
+    let roles = BTreeSet::from(["toolbar".to_owned()]);
+    let module = format!("// 🐍\r\nview panel() {{ {fragment} }}");
+    for (src, kind) in [
+        (fragment, Source::Fragment),
+        (module.as_str(), Source::Module),
+    ] {
+        let unknown = unknown_theme_roles(src, kind, &roles);
+        assert_eq!(
+            unknown
+                .iter()
+                .map(|p| &src[p.range.clone()])
+                .collect::<Vec<_>>(),
+            [r##"r#"absent"#"##, r#""typo""#],
+        );
+        let all = lint_oxi_with_roles(src, kind, &roles);
+        assert_eq!(all.len(), 3);
+        assert!(unknown.iter().all(|p| all.contains(p)));
+        assert_eq!(lint_oxi(src, kind), all[2..]);
+    }
+}

@@ -6,7 +6,7 @@ fn includes_plain_and_facade_paths_in_inline_modules() {
     let text = r#"
 // 中文 👩‍💻 مرحبا
 mod screen {
-    oxi_module!(crate = ::oxiview; "mod.oxi");
+    oxi_module!(crate = ::oxiview; "mod.oxi", "theme.toml");
     oxi_module!("plain-mod.oxi");
     fn panel() {
         oxi_view!("plain.oxi");
@@ -37,6 +37,14 @@ mod screen {
         ]
     );
     assert!(result.inclusions.iter().all(|i| i.module == ["screen"]));
+    assert_eq!(
+        result
+            .inclusions
+            .iter()
+            .map(|i| i.theme.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("theme.toml"), None, None, None]
+    );
 }
 
 fn declaration<'a>(

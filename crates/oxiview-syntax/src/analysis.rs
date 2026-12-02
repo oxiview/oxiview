@@ -83,6 +83,8 @@ pub struct Import {
 pub struct Inclusion {
     /// Cargo package-relative path from the literal.
     pub path: String,
+    /// Optional package-relative theme file explicitly associated at this invocation.
+    pub theme: Option<String>,
     /// Position of the file literal.
     pub range: Range<usize>,
     /// The embedding mode.
@@ -137,16 +139,7 @@ pub fn analyze(text: &str, mode: Option<crate::Source>) -> Analysis {
             .map(|expr| visitor.visit_expr(&expr)),
     };
     if let Err(errors) = parsed {
-        for error in errors {
-            let mut range = error.span().byte_range();
-            let message = error.to_string();
-            if text.get(range.clone()).is_none()
-                || (range.is_empty() && message.contains("end of input"))
-            {
-                range = text.len()..text.len();
-            }
-            visitor.result.problems.push(Problem { range, message });
-        }
+        visitor.report(errors);
         if mode == Some(crate::Source::Module) {
             // Incomplete tags are normal while typing. Keep complete preceding
             // imports and declarations, using the compiler grammar for each prefix.
@@ -209,6 +202,19 @@ struct Index<'a> {
 }
 
 impl Index<'_> {
+    fn report(&mut self, errors: syn::Error) {
+        for error in errors {
+            let mut range = error.span().byte_range();
+            let message = error.to_string();
+            if self.text.get(range.clone()).is_none()
+                || (range.is_empty() && message.contains("end of input"))
+            {
+                range = self.text.len()..self.text.len();
+            }
+            self.result.problems.push(Problem { range, message });
+        }
+    }
+
     fn module(&mut self, text: &str) -> syn::Result<()> {
         let tokens = (|input: syn::parse::ParseStream<'_>| {
             oxi::module_with_views(input, &mut |v| {
@@ -588,8 +594,9 @@ impl<'ast> Visit<'ast> for Index<'_> {
             "view" => {
                 if let Ok(view) = mac.parse_body::<view::ViewInput>() {
                     record_view(&view, self.text, &mut self.result.bindings);
-                    if let Ok(expr) = view::expand(view).and_then(syn::parse2::<syn::Expr>) {
-                        self.visit_expr(&expr);
+                    match view::expand(view).and_then(syn::parse2::<syn::Expr>) {
+                        Ok(expr) => self.visit_expr(&expr),
+                        Err(error) => self.report(error),
                     }
                 }
                 return;
@@ -598,12 +605,13 @@ impl<'ast> Visit<'ast> for Index<'_> {
             "oxi_module" => crate::Source::Module,
             _ => return,
         };
-        if let Ok(literal) = oxi::parse_include_literal(mac)
+        if let Ok((literal, theme)) = oxi::parse_include_paths(mac)
             && let range = literal.span().byte_range()
             && self.text.get(range.clone()).is_some()
         {
             self.result.inclusions.push(Inclusion {
                 path: literal.value(),
+                theme: theme.map(|name| name.value()),
                 range,
                 mode,
                 module: self.module.clone(),

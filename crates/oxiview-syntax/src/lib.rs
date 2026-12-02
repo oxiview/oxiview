@@ -13,7 +13,7 @@ mod view;
 pub use analysis::{Analysis, Declaration, Import, Inclusion, Kind, Problem, analyze};
 pub use bindings::{Binding, BoundUse, MemberUse, SourcePath, ValueSource};
 pub use format::format_oxi;
-pub use lint::lint_oxi;
+pub use lint::{lint_oxi, lint_oxi_with_roles, unknown_theme_roles};
 pub use oxi::{Source, include};
 
 /// Releases standalone lexer source maps on a dedicated editor analysis thread.

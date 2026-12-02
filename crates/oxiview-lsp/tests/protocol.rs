@@ -253,6 +253,98 @@ fn diagnostics_warn_for_style_then_prioritize_syntax_and_clear() -> Result<(), B
     Ok(())
 }
 
+fn assert_role_errors(
+    diagnostics: &Value,
+    text: &str,
+    expected: &[(&str, &str)],
+) -> Result<(), Box<dyn Error>> {
+    let errors = diagnostics
+        .as_array()
+        .ok_or("expected a diagnostics array")?;
+    assert_eq!(errors.len(), expected.len(), "{errors:?}");
+    for (literal, message) in expected {
+        let range = json!({
+            "start":position(text, literal, 0)?, "end":position(text, literal, literal.len())?
+        });
+        let error = errors
+            .iter()
+            .find(|d| d["range"] == range)
+            .ok_or_else(|| format!("missing diagnostic for {literal} at {range}: {errors:?}"))?;
+        assert_eq!(error["severity"], 1);
+        assert_eq!(error["source"], "oxiview");
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(message)),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn role_diagnostics_follow_unsaved_associations_and_theme_rules() -> Result<(), Box<dyn Error>> {
+    let root = example()?;
+    let host = uri(&root.join("src/unsaved_host.rs"))?;
+    let view = uri(&root.join("src/view.oxi"))?;
+    let theme = uri(&root.join("theme.toml"))?;
+    let unassociated = r#"fn view() -> View { oxi_view!("src/view.oxi") }"#;
+    let associated = r#"fn view() -> View { oxi_view!("src/view.oxi", "theme.toml") }"#;
+    let text = concat!(
+        r#"<Node theme_type={"toolbar"}>{"🐍"}<Node theme_type={"missing"}/>"#,
+        r#"<Node theme_variant={(base(), "unknown-variant")}/><Node theme_type={dynamic()}/></Node>"#
+    );
+    let invalid = r#"<Node>{"🐍"}<Node theme_type={"Bad Role!"}/></Node>"#;
+    let partial = "version = 1\n[rules.toolbar]";
+    let complete = format!("{partial}\n[rules.missing]\n[rules.unknown-variant]");
+    let open = |uri: &str, text: &str| {
+        json!({"method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"version":1,"text":text}}})
+    };
+    let change = |uri: &str, version, text: &str| {
+        json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}})
+    };
+    let replies = session(vec![
+        json!({"id":0,"method":"initialize","params":{"rootUri":uri(&root)?}}),
+        open(&host, unassociated),
+        open(&theme, partial),
+        open(&view, text),
+        change(&host, 2, associated),
+        change(&theme, 2, &complete),
+        change(&theme, 3, partial),
+        change(&host, 3, unassociated),
+        change(&view, 2, invalid),
+        change(&view, 3, text),
+        json!({"id":1,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ])?;
+    let publications: Vec<_> = replies
+        .iter()
+        .filter(|r| r["method"] == "textDocument/publishDiagnostics" && r["params"]["uri"] == view)
+        .map(|r| &r["params"])
+        .collect();
+    let unknown = &[
+        (r#""missing""#, "unknown theme_type"),
+        (r#""unknown-variant""#, "unknown theme_variant"),
+    ][..];
+    let phases = [
+        (1, text, &[][..]),
+        (1, text, unknown),
+        (1, text, &[]),
+        (1, text, unknown),
+        (1, text, &[]),
+        (2, invalid, &[(r#""Bad Role!""#, "invalid theme_type")]),
+        (3, text, &[]),
+    ];
+    assert_eq!(publications.len(), phases.len(), "{publications:?}");
+    for (publication, (version, source, expected)) in publications.iter().zip(phases) {
+        assert_eq!(publication["version"], version);
+        assert_role_errors(&publication["diagnostics"], source, expected)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_separate_workspace_resolves_a_renamed_path_builder() -> Result<(), Box<dyn Error>> {
     let project = example()?;

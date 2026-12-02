@@ -90,6 +90,35 @@ style header() {
 }
 ```
 
+#### Sparse layout and appearance patches `[Review-Only]`
+
+Use a Rust helper when a node overrides just a few theme properties. For example, this toolbar
+declares its spacing and bottom border width while inheriting the border color from its role.
+
+```rust
+use oxiview_style::{Alignment, Edges, LayoutPatch, Length::Points, StylePatch};
+
+fn toolbar_patch() -> StylePatch {
+    StylePatch::layout(
+        LayoutPatch::row(Points(12.0))
+            .height(Points(44.0))
+            .align_items(Alignment::Center)
+            .padding(Edges::horizontal(Points(16.0)))
+            .border_width(Edges::bottom(1.0)),
+    )
+}
+```
+
+`Edges::symmetric(x, y)` and `Edges::axes(x, y)` take horizontal spacing first.
+For `Length` and `f64` edges, `horizontal`, `vertical`, `left`, `right`, `top` and `bottom` set
+the other edges to zero logical points. `LayoutPatch::new()` starts empty. `row(gap)` and
+`column(gap)` set the flex direction and its gap. `fill()` grows from a zero basis with zero
+minimum dimensions, and `fixed()` disables flex shrinking. Chain `size`, `width`, `height`,
+`padding`, `margin`, `border_width`, `align_items` and `justify_content` as needed.
+`StylePatch::layout(...)` supports local overrides through `with_background`,
+`with_border_color`, `with_radii` and `with_opacity`. Use `inert()` on decorative geometry
+that should let pointer hits pass through.
+
 ### 1.4 Cohesive Component Inputs (`props={...}`) and *Why* Comments `[Review-Only]`
 
 Bundle multi-field or boolean-bearing component inputs into a named `*Props` or `*Options` struct in `.rs` (using domain enums in place of ambiguous booleans per [style-guide.md](style-guide.md)) and pass it via `props={...}`.
@@ -141,6 +170,44 @@ let action = ActionButtonProps::primary(ui, Action::StartGame, "Start game");
 - **Tag casing**: write the built-in retained container in PascalCase **`<Node>`** (the formatter normalizes the lowercase `<node>` alias) `[Tool: xtask fmt + oxiview-lsp]`. Write custom function component tags in lowercase `snake_case` `[Tool: oxiview-lsp + xtask style]`.
 - **Parameter caps**: limit `view` and `style` signatures to at most **`3` parameters** and forbid **`2` or more bare `bool` parameters** `[Tool: oxiview-lsp + xtask style]`.
 - **Facade path hygiene**: invoke the public facade macros (`oxiview::{view, oxi_view, oxi_module}`) in application crates rather than hardcoding internal `crate = ::oxiview_core;` directives `[Tool: xtask style]`.
+
+### Theme role literals and catalogs `[Tool: rustc + oxiview-lsp]`
+
+Write literal role names with lowercase ASCII letters, digits and interior hyphens. The
+compiler and language server check `theme_type={"toolbar"}` and each literal in
+`theme_variant={("button", "button-primary")}`, including a literal paired with a dynamic
+expression. Constants and other Rust expressions retain their normal Builder semantics.
+Existing TOML rule names such as `button_label` can be referenced through generated constants.
+
+For a theme owned by the application, add `oxiview-macros` to its dependencies and both
+`oxiview-macros` and `oxiview-style` to its build-dependencies. Register the full theme in
+the application's `build.rs`. Cargo checks it with `Theme::from_toml`, including token
+references, palette overrides and numeric bounds, and reruns the build script on edits.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    oxiview_macros::prepare_oxi_theme!("theme.toml")
+}
+```
+
+Use the same package-relative path in application Rust to expose typed constants for its
+declared rules. For example, `[rules.toolbar]` supplies `roles::TOOLBAR` and
+`[rules.button-primary]` supplies `roles::BUTTON_PRIMARY`. A digit-leading role gets a
+`ROLE_` prefix. The macro reports both rule names if they produce the same Rust identifier.
+Group each catalog in its own Rust module when an application has multiple themes.
+
+```rust
+oxiview_macros::oxi_theme!("theme.toml");
+
+// The second path declares the complete catalog for this view, including both variant roles.
+oxiview::oxi_module!("src/screen.oxi", "theme.toml");
+```
+
+Use `node().theme_type(roles::TOOLBAR)` in Rust or import the constant in a view and write
+`<Node theme_type={TOOLBAR}/>`. Both file macros accept the optional theme path.
+With that association, compilation and editor diagnostics also check every literal role
+against the catalog. Omit the second path for views that obtain roles from a parent
+application, add rules in Rust, or compose several theme fragments at runtime.
 
 ---
 

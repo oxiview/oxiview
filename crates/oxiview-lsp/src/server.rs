@@ -3,7 +3,7 @@
 use crate::{
     document::{Change, Position, apply_changes},
     features,
-    workspace::{Workspace, file_path},
+    workspace::{Workspace, file_path, file_uri},
 };
 use lsp_server::{ErrorCode, Message, Notification, Request, Response};
 use oxiview_syntax::{format_oxi, release_span_cache};
@@ -88,6 +88,7 @@ fn params<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
 
 fn diagnostics(ws: &Workspace, path: &Path, uri: &str) -> Message {
     let entry = ws.files.get(path);
+    let theme = ws.theme_problems(path);
     let problems: Vec<_> = entry
         .into_iter()
         .flat_map(|e| {
@@ -95,6 +96,7 @@ fn diagnostics(ws: &Workspace, path: &Path, uri: &str) -> Message {
             doc.facts
                 .problems
                 .iter()
+                .chain(&theme)
                 .map(|d| (d, 1))
                 .chain(doc.style_problems.iter().map(|d| (d, 2)))
                 .map(|(d, severity)| {
@@ -110,7 +112,7 @@ fn diagnostics(ws: &Workspace, path: &Path, uri: &str) -> Message {
     Notification::new("textDocument/publishDiagnostics".into(), payload).into()
 }
 
-fn notify(ws: &mut Workspace, n: Notification) -> Result<Option<Message>, String> {
+fn document_notification(ws: &mut Workspace, n: Notification) -> Result<Option<Message>, String> {
     match n.method.as_str() {
         "textDocument/didOpen" => {
             let item = params::<Open>(n.params)?.text_document;
@@ -149,6 +151,36 @@ fn notify(ws: &mut Workspace, n: Notification) -> Result<Option<Message>, String
         _ => {}
     }
     Ok(None)
+}
+
+fn notify(ws: &mut Workspace, n: Notification) -> Result<Vec<Message>, String> {
+    let changed = n
+        .params
+        .pointer("/textDocument/uri")
+        .and_then(Value::as_str)
+        .and_then(file_path);
+    let refresh = matches!(
+        n.method.as_str(),
+        "textDocument/didSave" | "workspace/didChangeWatchedFiles"
+    );
+    if changed.is_none() && !refresh {
+        return Ok(Vec::new());
+    }
+    // A host edit can remove an association. Republish both sides of the change to
+    // clear stale underlines without waiting for another edit to the .oxi buffer.
+    let mut affected = ws.themed_views(changed.as_deref());
+    let reply = document_notification(ws, n)?;
+    if reply.is_none() && !refresh {
+        return Ok(Vec::new());
+    }
+    affected.extend(ws.themed_views(changed.as_deref()));
+    let mut messages: Vec<_> = reply.into_iter().collect();
+    for path in affected {
+        if let Some(uri) = file_uri(&path) {
+            messages.push(diagnostics(ws, &path, &uri));
+        }
+    }
+    Ok(messages)
 }
 
 fn query(ws: &mut Workspace, method: &str, args: Value) -> Result<Value, (ErrorCode, String)> {
@@ -292,8 +324,8 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
     let mut workspace = Workspace::default();
     let mut state = State::Starting;
     while let Some(message) = Message::read(&mut input)? {
-        let reply = match message {
-            Message::Request(req) => Some(request(&mut workspace, &mut state, req).into()),
+        let replies = match message {
+            Message::Request(req) => vec![request(&mut workspace, &mut state, req).into()],
             Message::Notification(n) if n.method == "exit" => {
                 return if state == State::Stopped {
                     Ok(())
@@ -306,13 +338,13 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                     Ok(message) => message,
                     Err(error) => {
                         log_protocol_error(&error);
-                        None
+                        Vec::new()
                     }
                 }
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(reply) = reply {
+        for reply in replies {
             reply.write(&mut output)?;
             output.flush()?;
         }

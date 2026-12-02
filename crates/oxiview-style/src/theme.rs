@@ -150,8 +150,15 @@ impl Theme {
     }
 
     /// Tests whether a widget type is valid in a theme rule.
+    /// Runtime rule keys can contain ASCII letters, digits, underscores, and hyphens.
+    /// Literal roles in markup use lowercase letters, digits, and interior hyphens.
     pub fn is_valid_widget_type(widget: &str) -> bool {
         file::valid_name(widget)
+    }
+
+    /// Iterates over the declared widget rule names in lexical order.
+    pub fn widget_types(&self) -> impl Iterator<Item = &str> {
+        self.rules.keys().map(String::as_str)
     }
 
     /// Returns whether this theme supplies Linear Precision rules for the widget.

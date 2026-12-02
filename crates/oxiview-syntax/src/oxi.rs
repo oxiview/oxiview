@@ -3,12 +3,17 @@
 use crate::view::{self, ViewInput};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
-use std::{env, fs, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path as FilePath, PathBuf},
+};
 use syn::{
     LitStr, Path, Result, Token,
     parse::{Parse, ParseStream, Parser},
 };
 
+mod diagnostics;
 pub(crate) mod grammar;
 use grammar::{Body, ModuleItem};
 
@@ -23,19 +28,26 @@ pub enum Source {
 
 /// Expands a package-relative `.oxi` file at a procedural macro invocation.
 ///
-/// Accepts `"relative/file.oxi"` or `crate = path; "relative/file.oxi"`.
+/// Accepts a package-relative source literal, optionally followed by a comma and
+/// a package-relative theme literal. The caller resolves roles from that explicit
+/// theme. A leading `crate = path;` sets the default Builder path.
 /// The plain form uses `::oxiview_core` and `::oxiview_style`. The facade form
 /// uses `path` for views and `path::style` for styles. An explicit
 /// `crate = ...;` inside the file overrides that default for the views it covers.
-pub fn include(input: proc_macro::TokenStream, kind: Source) -> proc_macro::TokenStream {
+pub fn include(
+    input: proc_macro::TokenStream,
+    kind: Source,
+    read_roles: fn(&FilePath) -> std::result::Result<BTreeSet<String>, String>,
+) -> proc_macro::TokenStream {
     syn::parse(input)
-        .and_then(|request: IncludeInput| expand_file(&request, kind))
+        .and_then(|request: IncludeInput| expand_file(&request, kind, read_roles))
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
 
 struct IncludeInput {
     name: LitStr,
+    theme: Option<LitStr>,
     core: Path,
     style: Path,
 }
@@ -50,46 +62,76 @@ impl Parse for IncludeInput {
             (default_core()?, default_style()?)
         };
         let name: LitStr = input.parse()?;
+        let theme = if input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            Some(input.parse()?)
+        } else {
+            None
+        };
         if !input.is_empty() {
-            return Err(input.error("unexpected tokens after the .oxi file path"));
+            return Err(input.error("unexpected tokens after the included file paths"));
         }
-        Ok(Self { name, core, style })
+        Ok(Self {
+            name,
+            theme,
+            core,
+            style,
+        })
     }
 }
 
-pub(crate) fn parse_include_literal(mac: &syn::Macro) -> Result<LitStr> {
-    mac.parse_body::<IncludeInput>().map(|input| input.name)
+pub(crate) fn parse_include_paths(mac: &syn::Macro) -> Result<(LitStr, Option<LitStr>)> {
+    mac.parse_body::<IncludeInput>()
+        .map(|input| (input.name, input.theme))
 }
 
-fn expand_file(request: &IncludeInput, kind: Source) -> Result<TokenStream> {
+fn expand_file(
+    request: &IncludeInput,
+    kind: Source,
+    read_roles: fn(&FilePath) -> std::result::Result<BTreeSet<String>, String>,
+) -> Result<TokenStream> {
     let name = &request.name;
     let relative = name.value();
     let dir = env::var_os("CARGO_MANIFEST_DIR")
         .ok_or_else(|| syn::Error::new(name.span(), "expected a Cargo package directory"))?;
-    let path = PathBuf::from(dir).join(&relative);
+    let dir = PathBuf::from(dir);
+    let path = dir.join(&relative);
     if path.extension().is_none_or(|ext| ext != "oxi") {
         return Err(syn::Error::new(name.span(), "expected an .oxi source file"));
     }
     let source = fs::read_to_string(&path)
         .map_err(|error| syn::Error::new(name.span(), format!("{relative}: {error}")))?;
+    let theme = request
+        .theme
+        .as_ref()
+        .map(|theme| {
+            let path = dir.join(theme.value());
+            let roles = read_roles(&path).map_err(|error| {
+                syn::Error::new(theme.span(), format!("{}: {error}", theme.value()))
+            })?;
+            let path = path.to_str().ok_or_else(|| {
+                syn::Error::new(theme.span(), "the theme path must be valid UTF-8")
+            })?;
+            Ok::<_, syn::Error>((roles, quote!(let _ = ::core::include_bytes!(#path);)))
+        })
+        .transpose()?;
+    let roles = theme.as_ref().map(|(roles, _)| roles);
+    let core = &request.core;
     let generated = match kind {
-        Source::Module if uses_builtin_paths(&request.core, &request.style)? => {
-            module.parse_str(&source)
-        }
-        Source::Module => {
-            let core = &request.core;
-            let style = &request.style;
-            (|input: ParseStream<'_>| module_with_paths(input, core, style, &mut |_| {}))
-                .parse_str(&source)
-        }
+        Source::Module => (|input: ParseStream<'_>| {
+            module_with_paths(input, core, &request.style, roles, &mut |_| {})
+        })
+        .parse_str(&source),
         Source::Fragment => {
-            let core = &request.core;
             (|input: ParseStream<'_>| ViewInput::parse_with_default_core(input, core))
                 .parse_str(&source)
-                .and_then(view::expand)
+                .and_then(|view| view::expand_with_roles(view, roles))
         }
     }
-    .map_err(|error| syn::Error::new(name.span(), format!("{relative}: {error}")))?;
+    .map_err(|error| {
+        diagnostics::file_error(&source, kind, roles, &relative, name.span(), error)
+    })?;
+    let theme_dependency = theme.map(|(_, dependency)| dependency);
     let path = path
         .to_str()
         .ok_or_else(|| syn::Error::new(name.span(), "the Cargo source path must be valid UTF-8"))?;
@@ -98,6 +140,7 @@ fn expand_file(request: &IncludeInput, kind: Source) -> Result<TokenStream> {
     let dependency = quote!(
         const _: () = {
             let _ = ::core::include_bytes!(#path);
+            #theme_dependency
         };
     );
     Ok(match kind {
@@ -106,6 +149,7 @@ fn expand_file(request: &IncludeInput, kind: Source) -> Result<TokenStream> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn module(input: ParseStream<'_>) -> Result<TokenStream> {
     module_with_views(input, &mut |_| {})
 }
@@ -114,13 +158,14 @@ pub(crate) fn module_with_views(
     input: ParseStream<'_>,
     observe: &mut impl FnMut(&ViewInput),
 ) -> Result<TokenStream> {
-    module_with_paths(input, &default_core()?, &default_style()?, observe)
+    module_with_paths(input, &default_core()?, &default_style()?, None, observe)
 }
 
 pub(crate) fn module_with_paths(
     input: ParseStream<'_>,
     core: &Path,
     style: &Path,
+    roles: Option<&BTreeSet<String>>,
     observe: &mut impl FnMut(&ViewInput),
 ) -> Result<TokenStream> {
     // A `crate = path;` written in the file wins over the caller's default.
@@ -157,7 +202,7 @@ pub(crate) fn module_with_paths(
                         let view_core = body.view.core.clone();
                         observe(&body.view);
                         let setup = body.setup;
-                        let root = view::expand(body.view)?;
+                        let root = view::expand_with_roles(body.view, roles)?;
                         (quote!(#view_core::View), quote!(#(#setup)* #root))
                     }
                     Body::Style(literal) => {
@@ -173,14 +218,6 @@ pub(crate) fn module_with_paths(
         }
     }
     Ok(items)
-}
-
-fn uses_builtin_paths(core: &Path, style: &Path) -> Result<bool> {
-    Ok(same_path(core, &default_core()?) && same_path(style, &default_style()?))
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    left.to_token_stream().to_string() == right.to_token_stream().to_string()
 }
 
 pub(crate) fn default_core() -> Result<Path> {

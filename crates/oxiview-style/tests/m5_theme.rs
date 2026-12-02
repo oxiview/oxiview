@@ -8,6 +8,19 @@ use oxiview_style::{
 };
 
 #[test]
+fn theme_widget_types_enumerates_only_declared_rules_in_lexical_order()
+-> Result<(), oxiview_style::ThemeError> {
+    let theme = Theme::from_toml(
+        "version = 1\n[tokens.spacing]\ngap = 4\n[rules.toolbar]\n[rules.button_label.focused]",
+    )?;
+    assert_eq!(
+        theme.widget_types().collect::<Vec<_>>(),
+        ["button_label", "toolbar"]
+    );
+    Ok(())
+}
+
+#[test]
 fn text_weight_accepts_only_open_type_integer_weights() {
     let theme = |value| {
         Theme::from_toml(&format!(

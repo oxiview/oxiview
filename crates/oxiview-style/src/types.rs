@@ -40,8 +40,23 @@ impl Default for TransformOrigin {
     }
 }
 
+/// A box-edge measurement with an explicit zero in logical points.
+pub trait EdgeLength: Copy {
+    /// Zero logical points on an edge omitted from a shorthand.
+    const ZERO: Self;
+}
+
+impl EdgeLength for Length {
+    const ZERO: Self = Self::Points(0.0);
+}
+
+impl EdgeLength for f64 {
+    const ZERO: Self = 0.0;
+}
+
 /// Four independently specified box edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[must_use]
 pub struct Edges<T> {
     /// Left edge.
     pub left: T,
@@ -55,16 +70,71 @@ pub struct Edges<T> {
 impl<T: Copy> Edges<T> {
     /// Uses one value on all four edges.
     pub const fn all(value: T) -> Self {
+        Self::symmetric(value, value)
+    }
+
+    /// Uses `horizontal` on the left and right and `vertical` on the top and bottom.
+    pub const fn symmetric(horizontal: T, vertical: T) -> Self {
         Self {
-            left: value,
-            right: value,
-            top: value,
-            bottom: value,
+            left: horizontal,
+            right: horizontal,
+            top: vertical,
+            bottom: vertical,
         }
     }
+
+    /// Pairs the horizontal and vertical edge values, as in [`Self::symmetric`].
+    pub const fn axes(x: T, y: T) -> Self {
+        Self::symmetric(x, y)
+    }
+
     /// Returns values in left, right, top, bottom order.
     pub const fn values(self) -> [T; 4] {
         [self.left, self.right, self.top, self.bottom]
+    }
+}
+
+impl<T: EdgeLength> Edges<T> {
+    /// Sets the left and right edges, with zero logical points on the other edges.
+    pub const fn horizontal(value: T) -> Self {
+        Self::symmetric(value, T::ZERO)
+    }
+
+    /// Sets the top and bottom edges, with zero logical points on the other edges.
+    pub const fn vertical(value: T) -> Self {
+        Self::symmetric(T::ZERO, value)
+    }
+
+    /// Sets the top edge, with zero logical points on the other edges.
+    pub const fn top(value: T) -> Self {
+        Self {
+            top: value,
+            ..Self::all(T::ZERO)
+        }
+    }
+
+    /// Sets the bottom edge, with zero logical points on the other edges.
+    pub const fn bottom(value: T) -> Self {
+        Self {
+            bottom: value,
+            ..Self::all(T::ZERO)
+        }
+    }
+
+    /// Sets the left edge, with zero logical points on the other edges.
+    pub const fn left(value: T) -> Self {
+        Self {
+            left: value,
+            ..Self::all(T::ZERO)
+        }
+    }
+
+    /// Sets the right edge, with zero logical points on the other edges.
+    pub const fn right(value: T) -> Self {
+        Self {
+            right: value,
+            ..Self::all(T::ZERO)
+        }
     }
 }
 

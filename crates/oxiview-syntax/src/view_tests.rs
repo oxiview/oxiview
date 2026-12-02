@@ -148,3 +148,50 @@ fn nesting_limit_accepts_64_levels_and_rejects_65() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn theme_role_errors_select_the_literal_in_inline_module_and_fragment_sources() {
+    let fragment =
+        r##"<Node theme_type={("Bad Role!")}><node theme_variant={("button", r#"@⚡"#)}/></Node>"##;
+    let module = format!("// 🐍\r\nview panel() {{ {fragment} }}");
+    let inline = format!("fn panel() {{ let _ = view! {{ {fragment} }}; }}");
+
+    for (source, mode) in [
+        (fragment, Some(crate::Source::Fragment)),
+        (module.as_str(), Some(crate::Source::Module)),
+        (inline.as_str(), None),
+    ] {
+        let errors = crate::analyze(source, mode).problems;
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(&source[errors[0].range.clone()], r#""Bad Role!""#);
+        assert_eq!(&source[errors[1].range.clone()], r##"r#"@⚡"#"##);
+        assert!(errors[0].message.contains("invalid theme_type"));
+        assert!(errors[1].message.contains("invalid theme_variant"));
+        if let Some(kind) = mode {
+            let lint = crate::lint_oxi(source, kind);
+            assert!(errors.iter().all(|problem| lint.contains(problem)));
+        }
+    }
+}
+
+#[test]
+fn theme_role_format_checks_decoded_strings_and_leaves_expressions_to_rust() -> Result<()> {
+    for value in ["", "Upper", "a_b", "-a", "a-", "a b", "@role", "é"] {
+        let source = format!(r#"<Node theme_type={{{value:?}}}/>"#);
+        let error = expand(syn::parse_str(&source)?).unwrap_err();
+        assert_eq!(&source[error.span().byte_range()], format!("{value:?}"));
+    }
+    for expression in [
+        r#""1""#,
+        r#""1-a2""#,
+        r#""a--b""#,
+        r#""\x62utton""#,
+        "roles::TOOLBAR",
+        r#"pick_role("Not a role")"#,
+    ] {
+        expand(syn::parse_str(&format!(
+            "<Node theme_type={{{expression}}}/>"
+        ))?)?;
+    }
+    Ok(())
+}

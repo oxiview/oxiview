@@ -4,20 +4,54 @@ use crate::{
     Problem, Source,
     oxi::grammar::{Body, ModuleItem, Signature, ViewBody},
     source::{Document, LexemeKind, Text},
-    view::ast::{Node, builtin},
+    view::{
+        ast::{Node, builtin},
+        roles,
+    },
 };
+use std::collections::BTreeSet;
 use syn::{Expr, FnArg, Item, Stmt, Type, Visibility, ext::IdentExt, spanned::Spanned};
 
 /// Checks the source-level .oxi style rules for the selected grammar.
 ///
 /// Each diagnostic range is a sliceable UTF-8 byte range in `source`.
 /// Comment and file-length checks also run on syntactically incomplete input.
-/// Syntax diagnostics are available separately from [`crate::analyze`].
+/// Literal role format errors are also compiler diagnostics in [`crate::analyze`].
 #[must_use]
 pub fn lint_oxi(source: &str, kind: Source) -> Vec<Problem> {
+    lint(source, kind, None)
+}
+
+/// Checks source rules and literal role names against the embedding application's
+/// explicitly associated theme. Dynamic Rust expressions retain their usual semantics.
+#[must_use]
+pub fn lint_oxi_with_roles(source: &str, kind: Source, roles: &BTreeSet<String>) -> Vec<Problem> {
+    lint(source, kind, Some(roles))
+}
+
+/// Reports just the well-formed literal roles missing from an explicitly associated
+/// theme. Editors can publish these as errors alongside source-level style warnings.
+#[must_use]
+pub fn unknown_theme_roles(source: &str, kind: Source, roles: &BTreeSet<String>) -> Vec<Problem> {
+    let text = Text::new(source);
+    let mut problems = Vec::new();
+    if let Ok(document) = text.parse(kind) {
+        document.visit_views(|view| {
+            roles::visit(&view.root, Some(roles), &mut |issue, _, error| {
+                if matches!(issue, roles::Issue::Unknown) {
+                    problems.push(text.problem(error.span().byte_range(), error.to_string()));
+                }
+            });
+        });
+    }
+    problems
+}
+
+fn lint(source: &str, kind: Source, roles: Option<&BTreeSet<String>>) -> Vec<Problem> {
     let text = Text::new(source);
     let mut lint = Lint {
         text: &text,
+        roles,
         problems: Vec::new(),
     };
     lint.lexical();
@@ -54,6 +88,7 @@ pub fn lint_oxi(source: &str, kind: Source) -> Vec<Problem> {
 
 struct Lint<'a> {
     text: &'a Text<'a>,
+    roles: Option<&'a BTreeSet<String>>,
     problems: Vec<Problem>,
 }
 
@@ -194,6 +229,11 @@ impl Lint<'_> {
             );
         }
         for attr in attributes {
+            if builtin(tag) {
+                roles::check_attribute(attr, self.roles, &mut |_, _, error| {
+                    self.report(error.span().byte_range(), &error.to_string());
+                });
+            }
             let range = attr.braces.join().byte_range();
             if attr.statement_block
                 && matches!(&attr.value, Expr::Block(block) if !block.block.stmts.is_empty())

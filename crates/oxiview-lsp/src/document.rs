@@ -136,7 +136,11 @@ impl Document {
             .extension()
             .is_some_and(|ext| ext == "oxi")
             .then(|| mode.unwrap_or_else(|| inferred_mode(&text)));
-        let facts = analyze(&text, grammar);
+        let facts = if path.extension().is_some_and(|ext| ext == "toml") {
+            Analysis::default()
+        } else {
+            analyze(&text, grammar)
+        };
         let style_problems = grammar
             .filter(|_| facts.problems.is_empty())
             .map_or_else(Vec::new, |kind| lint_oxi(&text, kind));

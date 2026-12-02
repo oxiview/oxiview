@@ -65,6 +65,7 @@ macro_rules! layout_patch {
     ($( $(#[$docs:meta])* $field:ident: $kind:ty ),+ $(,)?) => {
         /// Sparse layout declarations. `None` leaves a property unspecified.
         #[derive(Clone, Debug, Default, PartialEq)]
+        #[must_use]
         pub struct LayoutPatch {
             $( $(#[$docs])* pub $field: Option<$kind>, )+
         }
@@ -160,6 +161,100 @@ layout_patch! {
     grid_row_end: GridPlacement,
 }
 
+impl LayoutPatch {
+    /// Starts a patch with every layout property unspecified.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Lays out a flex row with the given logical length between columns.
+    pub fn row(column_gap: Length) -> Self {
+        Self {
+            display: Some(Display::Flex),
+            flex_direction: Some(FlexDirection::Row),
+            column_gap: Some(column_gap),
+            ..Self::new()
+        }
+    }
+
+    /// Lays out a flex column with the given logical length between rows.
+    pub fn column(row_gap: Length) -> Self {
+        Self {
+            display: Some(Display::Flex),
+            flex_direction: Some(FlexDirection::Column),
+            row_gap: Some(row_gap),
+            ..Self::new()
+        }
+    }
+
+    /// Grows into free flex space from a zero-point basis and minimum size.
+    pub fn fill() -> Self {
+        let zero = Length::Points(0.0);
+        Self {
+            flex_grow: Some(1.0),
+            flex_basis: Some(zero),
+            min_width: Some(zero),
+            min_height: Some(zero),
+            ..Self::new()
+        }
+    }
+
+    /// Prevents the flex item from shrinking below its flex basis.
+    pub fn fixed() -> Self {
+        Self {
+            flex_shrink: Some(0.0),
+            ..Self::new()
+        }
+    }
+
+    /// Sets the preferred border-box width and height in logical lengths.
+    pub fn size(self, width: Length, height: Length) -> Self {
+        self.width(width).height(height)
+    }
+
+    /// Sets the preferred border-box width in logical points, a fraction, or auto.
+    pub fn width(mut self, width: Length) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Sets the preferred border-box height in logical points, a fraction, or auto.
+    pub fn height(mut self, height: Length) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Sets the nonnegative lengths between the content and the inner border edges.
+    pub fn padding(mut self, edges: Edges<Length>) -> Self {
+        self.padding = Some(edges);
+        self
+    }
+
+    /// Sets the lengths outside each edge of the border box.
+    pub fn margin(mut self, edges: Edges<Length>) -> Self {
+        self.margin = Some(edges);
+        self
+    }
+
+    /// Sets the nonnegative widths of the four borders in logical points.
+    pub fn border_width(mut self, edges: Edges<f64>) -> Self {
+        self.border_width = Some(edges);
+        self
+    }
+
+    /// Sets the default cross-axis or grid block alignment for items.
+    pub fn align_items(mut self, alignment: Alignment) -> Self {
+        self.align_items = Some(alignment);
+        self
+    }
+
+    /// Sets the main-axis or grid inline distribution of items.
+    pub fn justify_content(mut self, alignment: ContentAlignment) -> Self {
+        self.justify_content = Some(alignment);
+        self
+    }
+}
+
 /// Sparse, typed local declarations. Explicit defaults are ordinary values.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[must_use]
@@ -201,6 +296,44 @@ pub struct StylePatch {
 }
 
 impl StylePatch {
+    /// Starts a sparse style patch with the given layout declarations.
+    pub fn layout(layout: LayoutPatch) -> Self {
+        Self {
+            layout,
+            ..Self::default()
+        }
+    }
+
+    /// Sets the solid background color in straight sRGB.
+    pub fn with_background(mut self, color: Color) -> Self {
+        self.background = Some(color);
+        self
+    }
+
+    /// Sets the solid border color in straight sRGB.
+    pub fn with_border_color(mut self, color: Color) -> Self {
+        self.border_color = Some(color);
+        self
+    }
+
+    /// Sets the circular corner radii of the border box in logical points.
+    pub fn with_radii(mut self, radii: CornerRadii) -> Self {
+        self.border_radii = Some(radii);
+        self
+    }
+
+    /// Sets group opacity as a unitless fraction from zero to one.
+    pub fn with_opacity(mut self, alpha: f64) -> Self {
+        self.opacity = Some(alpha);
+        self
+    }
+
+    /// Excludes this node from geometric hit selection.
+    pub fn inert(mut self) -> Self {
+        self.hit_test = Some(false);
+        self
+    }
+
     /// Layers later declarations over these declarations by property.
     pub fn overlay(&mut self, later: Self) {
         self.layout.overlay(later.layout);

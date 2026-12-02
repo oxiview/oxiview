@@ -77,7 +77,7 @@ fn facade_paths_rewrite_view_and_style_items() -> Result<()> {
     let core: Path = syn::parse_str("::oxiview")?;
     let style: Path = syn::parse_str("::oxiview::style")?;
     let from_paths =
-        (|input: ParseStream<'_>| module_with_paths(input, &core, &style, &mut |_| {}))
+        (|input: ParseStream<'_>| module_with_paths(input, &core, &style, None, &mut |_| {}))
             .parse_str(source)?;
     let from_directive = module.parse_str(&format!("crate = ::oxiview; {source}"))?;
     let expected = quote! {
@@ -103,8 +103,9 @@ fn facade_paths_rewrite_view_and_style_items() -> Result<()> {
 fn explicit_inner_crate_overrides_the_facade_default() -> Result<()> {
     let core: Path = syn::parse_str("::oxiview")?;
     let style: Path = syn::parse_str("::oxiview::style")?;
-    let named = (|input: ParseStream<'_>| module_with_paths(input, &core, &style, &mut |_| {}))
-        .parse_str("pub view sample() { crate = ::custom; <Node/> }")?;
+    let named =
+        (|input: ParseStream<'_>| module_with_paths(input, &core, &style, None, &mut |_| {}))
+            .parse_str("pub view sample() { crate = ::custom; <Node/> }")?;
     let expected = quote!(
         pub fn sample() -> ::custom::View {
             ::custom::node()
@@ -249,4 +250,57 @@ fn rejects_non_field_style_bodies_trailing_tokens_and_bad_directives() {
     }
     let trailing = module.parse_str("view demo() { <Node/> <Node/> }");
     assert!(matches!(trailing, Err(error) if error.to_string().contains("expects one root")));
+}
+
+#[test]
+fn explicit_theme_associations_validate_both_file_grammars() -> Result<()> {
+    let directive: IncludeInput =
+        syn::parse_str(r#"crate = ::oxiview; "src/main.oxi", r"theme.toml""#)?;
+    assert_eq!(
+        directive.theme.as_ref().map(LitStr::value).as_deref(),
+        Some("theme.toml")
+    );
+
+    let fragment = r#"<Node theme_variant={("button", "misspelled")}/>"#;
+    let module = format!("view panel() {{ {fragment} }}");
+    let roles = BTreeSet::from(["button".into()]);
+    let error = view::expand_with_roles(syn::parse_str(fragment)?, Some(&roles)).unwrap_err();
+    assert_eq!(&fragment[error.span().byte_range()], r#""misspelled""#);
+    let error = (|input: ParseStream<'_>| {
+        module_with_paths(
+            input,
+            &directive.core,
+            &directive.style,
+            Some(&roles),
+            &mut |_| {},
+        )
+    })
+    .parse_str(&module)
+    .unwrap_err();
+    assert_eq!(&module[error.span().byte_range()], r#""misspelled""#);
+    Ok(())
+}
+
+#[test]
+fn external_role_errors_locate_repeated_spelling_after_unicode_and_comments() -> Result<()> {
+    let fragment = "// \"Bad!\"\r\n<Node>\r\n    {\"🐍\"} {r#\"Bad!\"#}\r\n    <Node theme_type={r#\"Bad!\"#}/>\r\n    <Node theme_variant={(\"Bad!\", role())}/>\r\n</Node>";
+    let error = view::expand(syn::parse_str(fragment)?).unwrap_err();
+    let report = diagnostics::file_error(
+        fragment,
+        Source::Fragment,
+        None,
+        "card.oxi",
+        Span::call_site(),
+        error,
+    )
+    .to_string();
+    assert!(
+        report.contains("card.oxi:4:23: invalid theme_type"),
+        "{report}"
+    );
+    assert!(
+        report.contains("card.oxi:5:27: invalid theme_variant"),
+        "{report}"
+    );
+    Ok(())
 }

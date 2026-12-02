@@ -1,15 +1,17 @@
 //! Parses retained view markup and lowers it to Rust Builder calls.
 
-use proc_macro2::{TokenStream, extra::DelimSpan};
+use proc_macro2::{Span, TokenStream, extra::DelimSpan};
 use quote::{ToTokens, quote, quote_spanned};
 use std::collections::BTreeSet;
 use syn::{
     Expr, Ident, Path, Result, Stmt, Token, braced,
+    ext::IdentExt,
     parse::{Parse, ParseStream},
     spanned::Spanned,
 };
 
 pub(crate) mod ast;
+pub(crate) mod roles;
 pub(crate) use ast::ViewInput;
 use ast::{Attribute, Node, builtin};
 
@@ -157,6 +159,14 @@ fn parse_node(input: ParseStream<'_>, depth: usize) -> Result<Node> {
     })
 }
 pub(crate) fn expand(input: ViewInput) -> Result<TokenStream> {
+    expand_with_roles(input, None)
+}
+
+pub(crate) fn expand_with_roles(
+    input: ViewInput,
+    roles: Option<&BTreeSet<String>>,
+) -> Result<TokenStream> {
+    roles::validate(&input.root, roles)?;
     expand_node(input.root, &input.core)
 }
 fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
@@ -173,7 +183,11 @@ fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
                 for attribute in attributes {
                     let method = attribute.name;
                     let value = attribute.value;
-                    result = quote_spanned!(method.span()=>#result.#method(#value));
+                    result = if method.unraw() == "theme_variant" {
+                        expand_variant(result, &method, value)
+                    } else {
+                        quote_spanned!(method.span()=>#result.#method(#value))
+                    };
                 }
                 result
             } else {
@@ -196,6 +210,23 @@ fn expand_node(node: Node, core: &Path) -> Result<TokenStream> {
             Ok(result)
         }
     }
+}
+
+fn expand_variant(receiver: TokenStream, method: &Ident, value: Expr) -> TokenStream {
+    if let Expr::Tuple(pair) = &value
+        && pair.attrs.is_empty()
+        && pair.elems.len() == 2
+    {
+        let args = &pair.elems;
+        return quote!(#receiver.#method(#args));
+    }
+    // Matching evaluates the receiver and pair once, in call order, and keeps
+    // borrowed argument temporaries alive through the method call.
+    let [node, base, variant] = ["__oxi_node", "__oxi_base", "__oxi_variant"]
+        .map(|name| Ident::new(name, Span::mixed_site()));
+    quote!(match (#receiver, #value) {
+        (#node, (#base, #variant)) => #node.#method(#base, #variant)
+    })
 }
 
 pub(crate) fn validate_component_property(name: &Ident) -> Result<()> {

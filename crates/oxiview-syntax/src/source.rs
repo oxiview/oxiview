@@ -36,6 +36,23 @@ pub(crate) struct Module {
     pub(crate) items: Vec<ModuleItem>,
 }
 
+impl Document {
+    pub(crate) fn visit_views(&self, mut visit: impl FnMut(&ViewInput)) {
+        match self {
+            Self::Fragment(view) => visit(view),
+            Self::Module(module) => {
+                for item in &module.items {
+                    if let ModuleItem::Named(item) = item
+                        && let Body::View(body) = &item.body
+                    {
+                        visit(&body.view);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl<'a> Text<'a> {
     pub(crate) fn new(source: &'a str) -> Self {
         Self {

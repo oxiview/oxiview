@@ -50,6 +50,7 @@ struct Site {
     module: Vec<String>,
     offset: usize,
     mode: Source,
+    theme: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,6 +65,7 @@ type Slot = (PathBuf, usize);
 
 mod cargo;
 mod navigation;
+mod theme;
 
 fn manifest(path: &Path) -> Option<toml::Value> {
     toml::from_str(&fs::read_to_string(path.join("Cargo.toml")).ok()?).ok()
@@ -142,12 +144,17 @@ impl Workspace {
         let mut sites: BTreeMap<PathBuf, Vec<Site>> = BTreeMap::new();
         for (host, entry) in &self.files {
             for include in &entry.doc.facts.inclusions {
-                let target = normalize(&self.package(host).join(&include.path));
+                let package = self.package(host);
+                let target = normalize(&package.join(&include.path));
                 sites.entry(target).or_default().push(Site {
                     host: host.clone(),
                     module: include.module.clone(),
                     offset: include.range.start,
                     mode: include.mode,
+                    theme: include
+                        .theme
+                        .as_ref()
+                        .map(|theme| normalize(&package.join(theme))),
                 });
             }
         }
