@@ -12,7 +12,7 @@ pub use oxiview_app::{
     run_hosted_with_options, run_multi_window, run_multi_window_with_options, run_view,
     run_view as run, run_view_with_options, run_view_with_options as run_with_options, ui_error,
 };
-pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
+pub use oxiview_base::{Affine, Color, CornerRadii, Point, PointerCursor, Rect, Size};
 pub use oxiview_core::{
     AnchorPlacement, DismissReason, NodeId, OverlayLayer, OverlayOptions, OverlayPlacement,
     ScrollAxes, TextOverflow, UiCommands, UiError, UiTree, View, component, editable_text,
@@ -65,9 +65,9 @@ macro_rules! oxi_module {
     };
 }
 
-/// Safe geometry and color primitives.
+/// Safe geometry, color, and pointer cursor values.
 pub mod base {
-    pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
+    pub use oxiview_base::{Affine, Color, CornerRadii, Point, PointerCursor, Rect, Size};
 }
 
 /// Fine-grained reactive signals, memos, effects, scopes, and local tasks.

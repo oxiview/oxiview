@@ -8,6 +8,7 @@ mod theme;
 mod types;
 pub use gradient::BackgroundGradient::Linear as LinearGradient;
 pub use gradient::{BackgroundGradient, GradientStop};
+pub use oxiview_base::PointerCursor;
 use oxiview_base::{Affine, Color, CornerRadii};
 pub use patch::{FocusRing, InteractionState, LayoutPatch, StateVariant, StylePatch};
 pub use theme::{AppearanceMode, Theme, ThemeEnvironment, ThemeError, ThemeStyle};
@@ -107,6 +108,9 @@ pub struct Style {
     pub overflow: Overflow,
     /// Whether this node participates in geometric hit selection.
     pub hit_test: bool,
+    /// Explicit pointer shape. `None` resolves from this node's interaction or its ancestors.
+    /// `Some(PointerCursor::Default)` selects the arrow even when an ancestor requests a hand.
+    pub cursor: Option<PointerCursor>,
     /// Explicit opt-in to hover updates under a stationary pointer.
     pub stationary_hover_updates: bool,
 }
@@ -127,6 +131,7 @@ impl Default for Style {
             z_index: None,
             overflow: Overflow::Visible,
             hit_test: true,
+            cursor: None,
             stationary_hover_updates: false,
         }
     }

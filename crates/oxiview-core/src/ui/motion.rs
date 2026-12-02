@@ -87,6 +87,7 @@ impl StyleTarget {
             z_index,
             overflow,
             hit_test,
+            cursor,
             stationary_hover_updates,
         } = &self.style;
         let style = &other.style;
@@ -101,6 +102,7 @@ impl StyleTarget {
             && *z_index == style.z_index
             && *overflow == style.overflow
             && *hit_test == style.hit_test
+            && *cursor == style.cursor
             && *stationary_hover_updates == style.stationary_hover_updates
             && self.text == other.text
             && self.editor == other.editor
@@ -173,6 +175,7 @@ impl UiTree {
         let mut work = super::commands::Work::default();
         let changed = self.transition_local_style(id, style, spec, &mut handler, &mut work)?;
         self.settle_interaction_styles(&mut handler, &mut work)?;
+        self.publish_pointer_cursor();
         Ok(changed)
     }
 

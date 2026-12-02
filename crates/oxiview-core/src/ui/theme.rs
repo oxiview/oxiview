@@ -165,6 +165,7 @@ struct Consumer {
     reason = "local style patches can independently override each theme input"
 )]
 struct ThemeUsage {
+    cursor: bool,
     background: bool,
     background_gradient: bool,
     blend_mode: bool,
@@ -206,77 +207,31 @@ impl Consumer {
             .unwrap_or_default();
         let (defaults, default_offset) =
             fallback.resolve_with_focus_offset(&self.role.widget, self.state, environment);
+        macro_rules! property {
+            ($field:ident) => {
+                source
+                    .$field
+                    .or(base.$field)
+                    .or(defaults.$field)
+                    .filter(|_| self.usage.$field)
+            };
+        }
         let style = ThemeStyle {
-            background: source
-                .background
-                .or(base.background)
-                .or(defaults.background)
-                .filter(|_| self.usage.background),
-            background_gradient: source
-                .background_gradient
-                .or(base.background_gradient)
-                .or(defaults.background_gradient)
-                .filter(|_| self.usage.background_gradient),
-            blend_mode: source
-                .blend_mode
-                .or(base.blend_mode)
-                .or(defaults.blend_mode)
-                .filter(|_| self.usage.blend_mode),
-            box_shadow: source
-                .box_shadow
-                .or(base.box_shadow)
-                .or(defaults.box_shadow)
-                .filter(|_| self.usage.box_shadow),
-            border_color: source
-                .border_color
-                .or(base.border_color)
-                .or(defaults.border_color)
-                .filter(|_| self.usage.border_color),
-            border_width: source
-                .border_width
-                .or(base.border_width)
-                .or(defaults.border_width)
-                .filter(|_| self.usage.border_width),
-            border_radii: source
-                .border_radii
-                .or(base.border_radii)
-                .or(defaults.border_radii)
-                .filter(|_| self.usage.border_radii),
-            padding: source
-                .padding
-                .or(base.padding)
-                .or(defaults.padding)
-                .filter(|_| self.usage.padding),
-            scale: source
-                .scale
-                .or(base.scale)
-                .or(defaults.scale)
-                .filter(|_| self.usage.scale),
-            opacity: source
-                .opacity
-                .or(base.opacity)
-                .or(defaults.opacity)
-                .filter(|_| self.usage.opacity),
-            focus_ring: source
-                .focus_ring
-                .or(base.focus_ring)
-                .or(defaults.focus_ring)
-                .filter(|_| self.usage.focus_ring),
-            text_size: source
-                .text_size
-                .or(base.text_size)
-                .or(defaults.text_size)
-                .filter(|_| self.usage.text_size),
-            text_weight: source
-                .text_weight
-                .or(base.text_weight)
-                .or(defaults.text_weight)
-                .filter(|_| self.usage.text_weight),
-            text_color: source
-                .text_color
-                .or(base.text_color)
-                .or(defaults.text_color)
-                .filter(|_| self.usage.text_color),
+            cursor: property!(cursor),
+            background: property!(background),
+            background_gradient: property!(background_gradient),
+            blend_mode: property!(blend_mode),
+            box_shadow: property!(box_shadow),
+            border_color: property!(border_color),
+            border_width: property!(border_width),
+            border_radii: property!(border_radii),
+            padding: property!(padding),
+            scale: property!(scale),
+            opacity: property!(opacity),
+            focus_ring: property!(focus_ring),
+            text_size: property!(text_size),
+            text_weight: property!(text_weight),
+            text_color: property!(text_color),
         };
         let ring_offset = if style.focus_ring.is_none() {
             0.0
@@ -302,6 +257,7 @@ impl NodeStyles {
         let role = self.local.role.clone()?;
         let sparse = self.complete.is_none();
         let mut usage = ThemeUsage {
+            cursor: sparse,
             background: sparse,
             background_gradient: sparse,
             blend_mode: sparse,
@@ -319,6 +275,7 @@ impl NodeStyles {
             editor,
         };
         for local in self.local.active(state) {
+            usage.cursor &= local.cursor.is_none();
             usage.background &= local.background.is_none();
             usage.background_gradient &= local.background_gradient.is_none();
             usage.blend_mode &= local.blend_mode.is_none();
@@ -553,7 +510,9 @@ impl UiTree {
         // A theme revision cannot change `display`. All fallible style and
         // text preparation takes place before any of these commits.
         let mut changed = false;
+        let mut cursor_changed = false;
         for (id, target) in updates {
+            cursor_changed |= self.node(id)?.style.cursor != target.style.cursor;
             changed |= self.change_style_target(id, target, StyleChange::ThemeRevision)?;
         }
         for (consumer, values) in group_updates {
@@ -573,6 +532,9 @@ impl UiTree {
         if preferences != self.visual.theme.preferences {
             self.visual.theme.preferences = preferences;
             self.visual.theme.signals.publish(preferences)?;
+        }
+        if cursor_changed {
+            self.publish_pointer_cursor();
         }
         Ok(changed)
     }

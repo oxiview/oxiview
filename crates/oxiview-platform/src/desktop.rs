@@ -52,21 +52,6 @@ impl DesktopCapabilities {
     }
 }
 
-/// System pointer cursor requested for a window's content.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PointerCursor {
-    /// Allow the platform's default cursor.
-    #[default]
-    Default,
-    /// Indicate that the target does not allow the action.
-    NotAllowed,
-    /// Indicate a text insertion or selection target.
-    Text,
-    /// Indicate a target with a primary click Action.
-    Hand,
-}
-
 /// A desktop operation and the identity used for its reply on the same window.
 /// Panel replies can follow user interaction. Destroying the window retires
 /// outstanding requests.

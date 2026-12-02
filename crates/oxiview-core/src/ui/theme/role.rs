@@ -46,7 +46,7 @@ impl UiTree {
         widget: &str,
         base: Option<&str>,
     ) -> Result<bool, UiError> {
-        self.node(id)?;
+        let previous_cursor = self.node(id)?.style.cursor;
         ThemeRole::validate(widget, base)?;
         if self
             .visual
@@ -108,6 +108,8 @@ impl UiTree {
                     self.visual.node_styles.remove(id.slot);
                 }
             }
+        } else if self.node(id)?.style.cursor != previous_cursor {
+            self.publish_pointer_cursor();
         }
         result
     }

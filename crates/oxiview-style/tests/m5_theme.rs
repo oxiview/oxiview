@@ -3,7 +3,7 @@
 use oxiview_base::{Color, CornerRadii};
 use oxiview_style::linear::LinearPalette;
 use oxiview_style::{
-    BoxShadow, Edges, FocusRing, InteractionState, Length, Style, StylePatch, Theme,
+    BoxShadow, Edges, FocusRing, InteractionState, Length, PointerCursor, Style, StylePatch, Theme,
     ThemeEnvironment,
 };
 
@@ -17,6 +17,71 @@ fn theme_widget_types_enumerates_only_declared_rules_in_lexical_order()
         theme.widget_types().collect::<Vec<_>>(),
         ["button_label", "toolbar"]
     );
+    Ok(())
+}
+
+#[test]
+fn cursor_names_resolve_and_invalid_values_report_the_declaration()
+-> Result<(), oxiview_style::ThemeError> {
+    let theme =
+        |value: &str| Theme::from_toml(&format!("version = 1\n[rules.grip]\ncursor = {value}"));
+    for (name, expected) in [
+        ("default", Some(PointerCursor::Default)),
+        ("pointer", Some(PointerCursor::Hand)),
+        ("hand", Some(PointerCursor::Hand)),
+        ("text", Some(PointerCursor::Text)),
+        ("not-allowed", Some(PointerCursor::NotAllowed)),
+        ("col-resize", Some(PointerCursor::ColResize)),
+        ("row-resize", Some(PointerCursor::RowResize)),
+        ("crosshair", Some(PointerCursor::Crosshair)),
+        ("grab", Some(PointerCursor::Grab)),
+        ("grabbing", Some(PointerCursor::Grabbing)),
+        ("auto", None),
+    ] {
+        let resolved =
+            theme(&format!("'{name}'"))?.resolve("grip", Default::default(), Default::default());
+        assert_eq!(resolved.cursor, Some(expected), "{name}");
+    }
+    for invalid in ["'unknown'", "3"] {
+        assert_eq!(theme(invalid).unwrap_err().key(), "rules.grip.cursor");
+    }
+    Ok(())
+}
+
+#[test]
+fn cursor_state_rule_and_patch_can_restore_automatic_resolution()
+-> Result<(), oxiview_style::ThemeError> {
+    let theme = Theme::from_toml(
+        "version = 1\n[rules.grip]\ncursor = 'grab'\n[rules.grip.pressed]\ncursor = 'auto'",
+    )?;
+    let mut style = Style::default();
+    let environment = ThemeEnvironment::default();
+    theme
+        .resolve("grip", Default::default(), environment)
+        .apply_to(&mut style);
+    assert_eq!(style.cursor, Some(PointerCursor::Grab));
+    let pressed = InteractionState {
+        pressed: true,
+        ..Default::default()
+    };
+    theme
+        .resolve("grip", pressed, environment)
+        .apply_to(&mut style);
+    assert_eq!(style.cursor, None);
+
+    let mut patch = StylePatch {
+        cursor: Some(Some(PointerCursor::Default)),
+        ..Default::default()
+    };
+    patch.overlay(StylePatch::default());
+    patch.apply_to(&mut style);
+    assert_eq!(style.cursor, Some(PointerCursor::Default));
+    patch.overlay(StylePatch {
+        cursor: Some(None),
+        ..Default::default()
+    });
+    patch.apply_to(&mut style);
+    assert_eq!(style.cursor, None);
     Ok(())
 }
 

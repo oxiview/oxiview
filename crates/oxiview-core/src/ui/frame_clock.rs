@@ -61,10 +61,7 @@ impl UiTree {
         if !window.is_current() {
             return;
         }
-        let cursor = if (self.interaction.disabled_nodes != 0
-            || !self.interaction.editors.is_empty()
-            || self.interaction.activation_nodes != 0)
-            && let Some(position) = window.pointer_position()
+        let cursor = if let Some(position) = window.pointer_position()
             && position.x() >= 0.0
             && position.y() >= 0.0
             && position.x() < self.spatial.viewport.width()
@@ -79,15 +76,24 @@ impl UiTree {
     }
 
     pub(super) fn cursor_for_hit(&self, target: NodeId) -> Result<PointerCursor, UiError> {
-        if self.effectively_disabled(target)? {
+        if self.interaction.disabled_nodes != 0 && self.effectively_disabled(target)? {
             return Ok(PointerCursor::NotAllowed);
         }
-        for id in self.surface_path(target)?.into_iter().rev() {
-            if self.interaction.editors.contains(id.slot) {
+        for node in self.ancestors(target) {
+            let node = node?;
+            if let Some(cursor) = node.style.cursor {
+                return Ok(cursor);
+            }
+            if self.interaction.editors.contains(node.id.slot) {
                 return Ok(PointerCursor::Text);
             }
-            if self.activation_action(id)?.is_some() {
+            if self.interaction.activation_nodes != 0 && self.activation_action(node.id)?.is_some()
+            {
                 return Ok(PointerCursor::Hand);
+            }
+            // The overlay owns its hit surface independently of the mounting control.
+            if self.is_overlay_node(node.id) {
+                break;
             }
         }
         Ok(PointerCursor::Default)

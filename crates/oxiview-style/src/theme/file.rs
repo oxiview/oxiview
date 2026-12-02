@@ -7,7 +7,7 @@ use super::{
     WidgetRules,
 };
 use crate::{
-    BlendMode, Edges,
+    BlendMode, Edges, PointerCursor,
     linear::LinearPalette,
     patch::{valid_font_size, valid_number},
 };
@@ -173,6 +173,7 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
                 rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
             "blend_mode" => rule.blend_mode = Some(blend_mode(value, &key)?),
+            "cursor" => rule.cursor = Some(cursor(value, &key)?),
             "background_gradient" => {
                 rule.background_gradient = Some(gradient::parse(value, &key, tokens)?);
             }
@@ -231,6 +232,23 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
         }
     }
     Ok(rule)
+}
+
+fn cursor(value: Toml, key: &str) -> Result<Option<PointerCursor>, ThemeError> {
+    let cursor = match value.as_str() {
+        Some("auto") => return Ok(None),
+        Some("default") => PointerCursor::Default,
+        Some("pointer" | "hand") => PointerCursor::Hand,
+        Some("text") => PointerCursor::Text,
+        Some("not-allowed") => PointerCursor::NotAllowed,
+        Some("col-resize") => PointerCursor::ColResize,
+        Some("row-resize") => PointerCursor::RowResize,
+        Some("crosshair") => PointerCursor::Crosshair,
+        Some("grab") => PointerCursor::Grab,
+        Some("grabbing") => PointerCursor::Grabbing,
+        _ => return Err(ThemeError::new(key, "expected a supported cursor name")),
+    };
+    Ok(Some(cursor))
 }
 
 fn blend_mode(value: Toml, key: &str) -> Result<BlendMode, ThemeError> {

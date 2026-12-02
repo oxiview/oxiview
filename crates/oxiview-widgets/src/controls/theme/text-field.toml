@@ -1,5 +1,6 @@
 
 [rules.text-field]
+cursor = "text"
 background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 6
@@ -7,6 +8,7 @@ text_color = "@text_primary"
 [rules.text-field.hovered]
 border_color = "@border_strong"
 [rules.text-field.disabled]
+cursor = "not-allowed"
 border_color = "@border_subtle"
 opacity = 0.50
 
@@ -18,6 +20,7 @@ text_color = "@text_primary"
 
 # These roles mirror editor focus on the shell and its full perimeter.
 [rules.text-field-focused]
+cursor = "text"
 background = "@elevated"
 border_color = "@focus_ring"
 border_radii = 6
@@ -26,10 +29,12 @@ border_color = "@focus_ring"
 border_radii = 10
 
 [rules.text-field-error]
+cursor = "text"
 background = "@elevated"
 border_color = "@error"
 border_radii = 6
 [rules.text-field-error.disabled]
+cursor = "not-allowed"
 opacity = 0.50
 [rules.text-field-error-outline]
 border_color = "@error"

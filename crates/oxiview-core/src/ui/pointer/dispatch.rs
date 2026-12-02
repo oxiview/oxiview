@@ -39,6 +39,7 @@ impl UiTree {
         self.layout_for_input(self.spatial.viewport, &mut observer, &mut work)?;
         self.advance_scroll_motion(timestamp)?;
         self.finish_input(&mut observer, &mut work)?;
+        self.publish_pointer_cursor();
         work.result.changed = self.visual.paint_dirty;
         Ok(work.result)
     }

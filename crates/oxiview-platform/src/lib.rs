@@ -13,6 +13,7 @@ pub use dispatch::{EventLoopDispatcher, EventLoopQueue};
 pub use editor::*;
 pub use interface::*;
 pub use keyboard::{KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform};
+pub use oxiview_base::PointerCursor;
 
 /// Platform failures in owned, platform-neutral terms.
 #[derive(Debug, thiserror::Error)]

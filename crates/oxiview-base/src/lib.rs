@@ -26,6 +26,31 @@ pub use surface::{
     NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind, NativeSurfaceLease,
 };
 
+/// System pointer cursor requested for a window's content.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerCursor {
+    /// Use the platform's default cursor.
+    #[default]
+    Default,
+    /// Indicate that the target does not allow the action.
+    NotAllowed,
+    /// Indicate a text insertion or selection target.
+    Text,
+    /// Indicate a target with a primary click Action.
+    Hand,
+    /// Indicate a divider that can be dragged left or right to resize columns.
+    ColResize,
+    /// Indicate a divider that can be dragged up or down to resize rows.
+    RowResize,
+    /// Indicate precise pointing with a crosshair.
+    Crosshair,
+    /// Show an open hand over a target that can be grabbed.
+    Grab,
+    /// Show a closed hand while dragging a grabbed target.
+    Grabbing,
+}
+
 /// Recoverable foundation failures, independent of implementation libraries.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {

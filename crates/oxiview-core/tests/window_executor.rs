@@ -12,7 +12,7 @@ use oxiview_platform::{
     WindowId, WindowWake, WindowWaker,
 };
 use oxiview_reactive::{ReactiveError, Signal, signal, spawn_local};
-use oxiview_style::{Edges, Length, Position, Style};
+use oxiview_style::{Edges, LayoutPatch, Length, Position, Style, StylePatch, Theme};
 use oxiview_window::{
     Application, Error, FrameTiming, PaintedScene, PresentationOutcome, Presenter, Scheduler,
     WindowTask, WindowTurn, run_window,
@@ -325,7 +325,6 @@ fn resize() -> WindowEvent {
 
 const EDITOR_CHILD_ACTION: &str = "test.editor-child";
 
-#[derive(Clone, Copy)]
 enum CursorMutation {
     Enable,
     Disable,
@@ -333,7 +332,10 @@ enum CursorMutation {
     SetEditorDisabled(bool),
     ReplaceEditorText,
     BindEditorChildAction(bool),
+    Update(Box<CursorUpdate>),
 }
+
+type CursorUpdate = dyn FnOnce(&mut CursorApp) -> Result<(), Error>;
 
 struct CursorApp {
     tree: UiTree,
@@ -405,6 +407,7 @@ impl Application for CursorApp {
                 self.editor_child,
                 bind.then(|| EDITOR_CHILD_ACTION.into()),
             )?,
+            Some(CursorMutation::Update(update)) => update(self)?,
             None => {}
         }
         Ok(())
@@ -537,6 +540,15 @@ impl CursorWindow {
             position: Point::new(x, 5.0),
             timestamp: Duration::ZERO,
         })
+    }
+
+    fn update(
+        self,
+        update: impl FnOnce(&mut CursorApp) -> Result<(), Error> + 'static,
+    ) -> Result<Self, Error> {
+        self.mutation
+            .set(Some(CursorMutation::Update(Box::new(update))));
+        self.send(WindowEvent::Wake)
     }
 
     #[expect(
@@ -709,6 +721,82 @@ fn pointer_cursor_requires_a_registered_retained_tree() -> Result<(), Error> {
     window.assert_cursor_commands(&[]);
     let window = window.send(resize())?;
     window.assert_cursor_commands(&[PointerCursor::NotAllowed]);
+    Ok(())
+}
+
+#[test]
+fn stationary_cursor_follows_style_and_theme_changes_in_a_passive_tree()
+-> Result<(), Box<dyn std::error::Error>> {
+    use PointerCursor::{ColResize, Default, Grab, Hand, RowResize};
+    let window = CursorWindow::start(true)?
+        .update(|app| {
+            // Leave only passive nodes so cursor publication depends entirely on style.
+            app.tree.remove(app.disabled_parent)?;
+            app.tree.remove(app.editor_parent)?;
+            let mut shell = app.tree.style(app.enabled_control)?.clone();
+            shell.cursor = Some(Hand);
+            app.tree.set_style(app.enabled_control, shell)?;
+            app.tree.mount(
+                app.enabled_control,
+                node().theme_type("slot").style_patch(StylePatch {
+                    layout: LayoutPatch {
+                        width: Some(Length::Points(20.0)),
+                        height: Some(Length::Points(20.0)),
+                        ..LayoutPatch::default()
+                    },
+                    ..StylePatch::default()
+                }),
+            )?;
+            app.tree.layout(Size::new(200.0, 100.0))?;
+            Ok(())
+        })?
+        .move_to(65.0)?;
+    window.assert_cursor_commands(&[Hand]);
+
+    let fallback = Theme::from_toml("version=1\n[rules.slot]\ncursor='row-resize'")?;
+    let mut window = window.update(move |app| {
+        app.tree.set_theme_fallback(fallback)?;
+        Ok(())
+    })?;
+    let mut expected = vec![Hand, RowResize];
+    window.assert_cursor_commands(&expected);
+    for (declaration, cursor) in [("grab", Grab), ("default", Default), ("auto", Hand)] {
+        let theme = Theme::from_toml(&format!("version=1\n[rules.slot]\ncursor='{declaration}'"))?;
+        window = window.update(move |app| {
+            app.tree.set_theme(theme)?;
+            Ok(())
+        })?;
+        expected.push(cursor);
+        window.assert_cursor_commands(&expected);
+    }
+    let window = window.update(|app| {
+        let mut shell = app.tree.style(app.enabled_control)?.clone();
+        shell.cursor = Some(ColResize);
+        app.tree.set_style(app.enabled_control, shell)?;
+        Ok(())
+    })?;
+    window.assert_cursor_commands(&[Hand, RowResize, Grab, Default, Hand, ColResize]);
+    Ok(())
+}
+
+#[test]
+fn editor_cursor_uses_its_own_style_and_yields_to_a_disabled_ancestor() -> Result<(), Error> {
+    use PointerCursor::{Crosshair, NotAllowed, Text};
+    let window = CursorWindow::start(true)?.move_to(135.0)?;
+    window.assert_cursor_commands(&[Text]);
+    let window = window.update(|app| {
+        let field = app.editor.node().unwrap();
+        let mut style = app.tree.style(field)?.clone();
+        style.cursor = Some(Crosshair);
+        app.tree.set_style(field, style)?;
+        Ok(())
+    })?;
+    window.assert_cursor_commands(&[Text, Crosshair]);
+    let window = window.update(|app| {
+        app.tree.set_disabled(app.editor_parent, true)?;
+        Ok(())
+    })?;
+    window.assert_cursor_commands(&[Text, Crosshair, NotAllowed]);
     Ok(())
 }
 

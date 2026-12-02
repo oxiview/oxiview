@@ -2,7 +2,7 @@
 
 use crate::{
     BackgroundGradient, BlendMode, BoxShadow, Edges, FocusRing, InteractionState, Length,
-    StateVariant, Style,
+    PointerCursor, StateVariant, Style,
 };
 use oxiview_base::{Color, CornerRadii, Point};
 use std::collections::BTreeMap;
@@ -78,6 +78,8 @@ pub struct ThemeStyle {
     pub blend_mode: Option<BlendMode>,
     /// Group opacity between zero and one.
     pub opacity: Option<f64>,
+    /// Pointer shape override. `Some(None)` restores automatic cursor resolution.
+    pub cursor: Option<Option<PointerCursor>>,
     /// Optional independent focus ring paint.
     pub focus_ring: Option<FocusRing>,
     /// Logical paragraph font size.
@@ -104,6 +106,7 @@ impl ThemeStyle {
         style.layout.padding = self.padding.unwrap_or(style.layout.padding);
         style.blend_mode = self.blend_mode.unwrap_or(style.blend_mode);
         style.opacity = self.opacity.unwrap_or(style.opacity);
+        style.cursor = self.cursor.unwrap_or(style.cursor);
         style.scale = self.scale.unwrap_or(style.scale);
     }
 }
@@ -273,6 +276,7 @@ impl Theme {
         }
         style.blend_mode = rule.blend_mode.or(style.blend_mode);
         style.opacity = rule.opacity.or(style.opacity);
+        style.cursor = rule.cursor.or(style.cursor);
         style.scale = rule.scale.or(style.scale);
         if let Some(ring) = &rule.focus_ring {
             *focus_offset = ring.offset;
@@ -428,6 +432,7 @@ struct Rule {
     border_radii: Option<Value<f64>>,
     padding: Option<Value<f64>>,
     opacity: Option<f64>,
+    cursor: Option<Option<PointerCursor>>,
     scale: Option<f64>,
     focus_ring: Option<RingRule>,
     text_size: Option<Value<f64>>,

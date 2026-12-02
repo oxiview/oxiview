@@ -993,28 +993,35 @@ fn pointer_cursor_commands_update_only_their_window() {
         assert_eq!(driver.pointer_cursor(id).unwrap(), PointerCursor::Default);
         assert_eq!(driver.pointer_cursor_commands(id).unwrap(), 0);
 
-        let command = PlatformCommand::SetPointerCursor(PointerCursor::NotAllowed);
-        first.flush_platform(vec![command.clone()]).unwrap();
-        assert_eq!(
-            driver.pointer_cursor(id).unwrap(),
-            PointerCursor::NotAllowed
-        );
+        let cursors = [
+            PointerCursor::NotAllowed,
+            PointerCursor::Text,
+            PointerCursor::Hand,
+            PointerCursor::ColResize,
+            PointerCursor::RowResize,
+            PointerCursor::Crosshair,
+            PointerCursor::Grab,
+            PointerCursor::Grabbing,
+            PointerCursor::Default,
+        ];
+        for cursor in cursors {
+            first
+                .flush_platform(vec![PlatformCommand::SetPointerCursor(cursor)])
+                .unwrap();
+            assert_eq!(driver.pointer_cursor(id).unwrap(), cursor);
+        }
         assert_eq!(driver.pointer_cursor(peer).unwrap(), PointerCursor::Default);
         assert_eq!(driver.pointer_cursor_commands(peer).unwrap(), 0);
 
-        first
-            .flush_platform(vec![PlatformCommand::SetPointerCursor(
-                PointerCursor::Default,
-            )])
-            .unwrap();
-        assert_eq!(driver.pointer_cursor(id).unwrap(), PointerCursor::Default);
+        let command = PlatformCommand::SetPointerCursor(PointerCursor::NotAllowed);
         first
             .flush_platform(vec![command.clone(), command])
             .unwrap();
-        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), 4);
+        let commands = cursors.len() as u64 + 2;
+        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), commands);
         first.request_close().unwrap();
         assert_eq!(driver.pointer_cursor(id).unwrap(), PointerCursor::Default);
-        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), 4);
+        assert_eq!(driver.pointer_cursor_commands(id).unwrap(), commands);
     });
 }
 

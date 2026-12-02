@@ -3,7 +3,8 @@
 use crate::validation::valid_color;
 use crate::{
     Alignment, BoxShadow, ContentAlignment, Display, Edges, FlexDirection, FlexWrap, GridAutoFlow,
-    GridPlacement, LayoutStyle, Length, Overflow, Position, Style, StyleError, TrackSize,
+    GridPlacement, LayoutStyle, Length, Overflow, PointerCursor, Position, Style, StyleError,
+    TrackSize,
 };
 use oxiview_base::{Affine, Color, CornerRadii};
 
@@ -287,6 +288,8 @@ pub struct StylePatch {
     pub overflow: Option<Overflow>,
     /// Whether this node participates in geometric hit selection.
     pub hit_test: Option<bool>,
+    /// Pointer shape override. `Some(None)` restores automatic cursor resolution.
+    pub cursor: Option<Option<PointerCursor>>,
     /// Explicit opt-in to hover updates under a stationary pointer.
     pub stationary_hover_updates: Option<bool>,
     /// Optional independent focus ring paint.
@@ -356,6 +359,7 @@ impl StylePatch {
         self.z_index = later.z_index.or(self.z_index);
         self.overflow = later.overflow.or(self.overflow);
         self.hit_test = later.hit_test.or(self.hit_test);
+        self.cursor = later.cursor.or(self.cursor);
         self.stationary_hover_updates = later
             .stationary_hover_updates
             .or(self.stationary_hover_updates);
@@ -384,6 +388,7 @@ impl StylePatch {
         style.z_index = self.z_index.unwrap_or(style.z_index);
         style.overflow = self.overflow.unwrap_or(style.overflow);
         style.hit_test = self.hit_test.unwrap_or(style.hit_test);
+        style.cursor = self.cursor.unwrap_or(style.cursor);
         style.stationary_hover_updates = self
             .stationary_hover_updates
             .unwrap_or(style.stationary_hover_updates);

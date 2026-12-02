@@ -91,10 +91,16 @@ define_class!(
                 {
                     return;
                 }
+                #[expect(deprecated, reason = "The legacy divider cursors support macOS 14.")]
                 let cursor = match self.ivars().pointer_cursor.get() {
                     PointerCursor::NotAllowed => NSCursor::operationNotAllowedCursor(),
                     PointerCursor::Text => NSCursor::IBeamCursor(),
                     PointerCursor::Hand => NSCursor::pointingHandCursor(),
+                    PointerCursor::ColResize => NSCursor::resizeLeftRightCursor(),
+                    PointerCursor::RowResize => NSCursor::resizeUpDownCursor(),
+                    PointerCursor::Crosshair => NSCursor::crosshairCursor(),
+                    PointerCursor::Grab => NSCursor::openHandCursor(),
+                    PointerCursor::Grabbing => NSCursor::closedHandCursor(),
                     _ => return,
                 };
                 // Core has already resolved the retained hit. AppKit owns content exit.
