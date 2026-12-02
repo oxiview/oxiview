@@ -1,7 +1,9 @@
 //! Retained text nodes, measurement, and drawing for the UI tree.
 
 mod inlines;
+mod selection;
 pub use inlines::{InlineView, rich_text_inlines};
+use selection::TextSelection;
 
 use super::{NodeId, NodeMeasure, UiError, UiTree, View, node};
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
@@ -33,6 +35,8 @@ struct RasterCache {
     scale: f64,
     phase_x: f64,
     phase_y: f64,
+    paint_top: f64,
+    selection_index: usize,
     primitives: Vec<Primitive>,
     appearance: TextAppearance,
 }
@@ -79,6 +83,7 @@ pub(super) struct TextNode {
     overflow: Cell<TextOverflow>,
     max_lines: Cell<Option<usize>>,
     center_ink: Cell<bool>,
+    selection: Cell<Option<TextSelection>>,
     appearance: Cell<TextAppearance>,
     cached: RefCell<VecDeque<Cached>>,
     raster: RefCell<Option<RasterCache>>,
@@ -200,10 +205,8 @@ impl TextNode {
         window_origin: Point,
         scale: f64,
     ) -> Result<Vec<Primitive>, UiError> {
-        let left = geometry.border.left + geometry.padding.left;
-        let top = geometry.border.top + geometry.padding.top;
-        let width = (geometry.size.width() - left - geometry.border.right - geometry.padding.right)
-            .max(0.0);
+        let (origin, width) = content_geometry(geometry);
+        let (left, top) = (origin.x(), origin.y());
         let ink_target = self.center_ink.get().then(|| {
             let bottom = geometry.size.height() - geometry.border.bottom - geometry.padding.bottom;
             top.midpoint(bottom.max(top))
@@ -227,7 +230,7 @@ impl TextNode {
             && cached.phase_y == phase_y
             && cached.appearance == appearance
         {
-            return Ok(cached.primitives.clone());
+            return cached.with_selection(self);
         }
         let layout = self.paragraph(Some(width))?;
         let mut glyphs = self
@@ -250,17 +253,15 @@ impl TextNode {
         // A reserved view shares the paragraph baseline and keeps its layout position.
         let centerable = layout.line_count() == 1 && layout.inline_boxes().is_empty();
         let offset = align_raster_ink(&mut glyphs, ink_target, centerable, scale);
-        let primitives = paint_paragraph(
+        let paint_top = top + offset;
+        let (primitives, selection_index) = paint_paragraph(
             &layout,
             glyphs,
-            Point::new(left, top + offset),
+            Point::new(left, paint_top),
             Point::new(phase_x, phase_y),
             scale,
         );
-        *self
-            .raster
-            .try_borrow_mut()
-            .map_err(|_| UiError::HandlerBusy)? = Some(RasterCache {
+        let raster = RasterCache {
             width,
             left,
             top,
@@ -268,9 +269,16 @@ impl TextNode {
             scale,
             phase_x,
             phase_y,
-            primitives: primitives.clone(),
+            paint_top,
+            primitives,
+            selection_index,
             appearance,
-        });
+        };
+        let primitives = raster.with_selection(self)?;
+        *self
+            .raster
+            .try_borrow_mut()
+            .map_err(|_| UiError::HandlerBusy)? = Some(raster);
         Ok(primitives)
     }
 }
@@ -281,7 +289,7 @@ fn paint_paragraph(
     origin: Point,
     phase: Point,
     scale: f64,
-) -> Vec<Primitive> {
+) -> (Vec<Primitive>, usize) {
     let (left, paint_top) = (origin.x(), origin.y());
     let (phase_x, phase_y) = (phase.x(), phase.y());
     let glyphs = glyphs.into_iter().map(|draw| match draw {
@@ -303,6 +311,8 @@ fn paint_paragraph(
         );
         super::paint::paint_span_box(&mut primitives, rect, span);
     }
+    // Selection tints opaque span backgrounds while preserving the glyphs and decorations.
+    let selection_index = primitives.len();
     let mut strikethroughs = Vec::new();
     for decoration in layout.decorations() {
         let [x0, y0, x1, y1] = decoration.rect.edges();
@@ -318,7 +328,15 @@ fn paint_paragraph(
     }
     primitives.extend(glyphs);
     primitives.extend(strikethroughs);
-    primitives
+    (primitives, selection_index)
+}
+
+fn content_geometry(geometry: LayoutBox) -> (Point, f64) {
+    let left = geometry.border.left + geometry.padding.left;
+    let top = geometry.border.top + geometry.padding.top;
+    let width =
+        (geometry.size.width() - left - geometry.border.right - geometry.padding.right).max(0.0);
+    (Point::new(left, top), width)
 }
 
 fn align_raster_ink(
@@ -425,6 +443,7 @@ pub fn rich_text(source: RichText, style: TextStyle) -> View {
             max_lines: Cell::new(style.max_lines),
             style,
             center_ink: Cell::new(false),
+            selection: Cell::new(None),
             appearance: Cell::new(appearance),
             cached: RefCell::new(VecDeque::new()),
             raster: RefCell::new(None),
@@ -634,7 +653,8 @@ impl UiTree {
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?;
         if *old != source {
-            let layout_changed = old.as_str() != source.as_str()
+            let source_changed = old.as_str() != source.as_str();
+            let layout_changed = source_changed
                 || old.inline_boxes() != source.inline_boxes()
                 || !metric_overrides(&old).eq(metric_overrides(&source));
             text.invalidate()?;
@@ -644,7 +664,12 @@ impl UiTree {
                 self.dirty_paint();
             }
             *old = source;
+            drop(old);
             self.node_mut(id)?.painting = None;
+            if source_changed && text.selection.get().is_some() {
+                text.selection.set(Some(TextSelection::default()));
+                self.cancel_text_gesture(id)?;
+            }
         }
         Ok(())
     }

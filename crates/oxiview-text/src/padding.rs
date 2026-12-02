@@ -29,20 +29,38 @@ impl Edge {
 pub(super) fn items<'a>(
     line: Line<'a, TextBrush>,
 ) -> impl Iterator<Item = (PositionedLayoutItem<'a, TextBrush>, f64)> {
+    let mut shift = shifts(line);
+    line.items().map(move |item| {
+        let offset = shift(Edge::of(&item));
+        (item, offset)
+    })
+}
+
+/// Matches the glyph draw offset for clusters used in hit tests and selection geometry.
+pub(super) fn cluster_shifts(line: Line<'_, TextBrush>) -> impl FnMut(Option<TextBrush>) -> f64 {
+    let mut shift = shifts(line);
+    move |brush| {
+        shift(brush.map_or_else(Edge::default, |brush| Edge {
+            span: brush.span,
+            padding: brush.padding,
+        }))
+    }
+}
+
+fn shifts(line: Line<'_, TextBrush>) -> impl FnMut(Edge) -> f64 {
     let mut previous = Edge::default();
     let reserved = f64::from(line.metrics().inline_min_coord);
     let mut shift = -reserved;
-    line.items().map(move |item| {
+    move |edge| {
         if reserved == 0.0 {
-            return (item, 0.0);
+            return 0.0;
         }
-        let edge = Edge::of(&item);
         if previous != edge {
             shift += f64::from(previous.padding) + f64::from(edge.padding);
         }
         previous = edge;
-        (item, shift)
-    })
+        shift
+    }
 }
 
 #[derive(Clone, Copy, Default)]

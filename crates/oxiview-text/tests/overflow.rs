@@ -399,3 +399,75 @@ fn line_limit_fallback_periods_too_wide_stay_off_both_lines() -> Result<(), Erro
     );
     Ok(())
 }
+
+#[test]
+fn ellipsis_selection_maps_marker_to_source_prefix_and_restores_after_rewrap() -> Result<(), Error>
+{
+    let mut system = fonts()?;
+    let source = "A🐍\u{200d}🐍BCD";
+    let width = system.layout("A🐍…", &style(), None)?.size().width();
+    let short = system.layout(source, &ellipsis(), Some(width))?;
+    assert_eq!(short.hit_test_point(Point::new(width, 1.0)), 1);
+    assert_eq!(short.word_range_at(usize::MAX), 0..1);
+    assert!(short.selection_rects(1..usize::MAX).is_empty());
+    let restored = short.rewrap(None)?;
+    assert_eq!(
+        restored.hit_test_point(Point::new(restored.size().width() + 1.0, 1.0)),
+        source.len()
+    );
+    assert_eq!(restored.word_range_at(2), 1.."A🐍\u{200d}🐍".len());
+
+    let none = short.rewrap(Some(0.0))?;
+    assert_eq!(none.hit_test_point(Point::default()), 0);
+    assert!(none.word_range_at(usize::MAX).is_empty());
+    assert!(none.selection_rects(0..usize::MAX).is_empty());
+    Ok(())
+}
+
+#[test]
+fn selection_mixed_direction_range_has_two_separate_visual_fragments() -> Result<(), Error> {
+    let mut system = fonts()?;
+    let source = "abc مرحبا xyz";
+    let layout = system.layout(source, &style(), None)?;
+    let range = 2.."abc مر".len();
+    let rects = layout.selection_rects(range);
+    assert_eq!(rects.len(), 2);
+    assert!(rects[0].edges()[2] < rects[1].edges()[0]);
+    let [x0, y0, x1, y1] = rects[1].edges();
+    assert_eq!(
+        layout.hit_test_point(Point::new(x0 + 0.1, y0.midpoint(y1))),
+        "abc مر".len()
+    );
+    assert_eq!(
+        layout.hit_test_point(Point::new(x1 - 0.1, y0.midpoint(y1))),
+        "abc ".len()
+    );
+    Ok(())
+}
+
+#[test]
+fn selection_split_font_grapheme_has_only_its_two_outer_hit_targets() -> Result<(), Error> {
+    let mut system = fonts()?;
+    let source = "🐍\u{200d}🐍";
+    let rich = RichText::new(
+        source,
+        vec![TextSpan {
+            range: "🐍\u{200d}".len()..source.len(),
+            style: TextSpanStyle {
+                font_size: Some(26.0),
+                ..TextSpanStyle::default()
+            },
+        }],
+    )?;
+    let layout = system.layout_rich(&rich, &style(), None)?;
+    let w = layout.size().width();
+    for step in 1..100 {
+        let x = w * f64::from(step) / 100.0;
+        assert_eq!(
+            layout.hit_test_point(Point::new(x, 2.0)),
+            if step <= 50 { 0 } else { source.len() },
+            "step {step}"
+        );
+    }
+    Ok(())
+}

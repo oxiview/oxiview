@@ -5,7 +5,7 @@ mod history;
 mod native;
 mod types;
 
-pub(super) use boundaries::{grapheme_boundaries, paragraph_ranges, word_ranges};
+pub(super) use boundaries::{grapheme_boundaries, paragraph_ranges, word_ranges, word_segmenter};
 pub use types::{
     Affinity, Caret, EditCommand, EditError, EditMode, EditorPresentation, NativeEdit, Selection,
 };

@@ -93,11 +93,14 @@ pub(crate) fn grapheme_boundaries(text: &str) -> impl Iterator<Item = usize> + '
     GraphemeClusterSegmenter::new().segment_str(text)
 }
 
-pub(crate) fn word_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+pub(crate) fn word_segmenter() -> &'static WordSegmenterBorrowed<'static> {
     static WORDS: OnceLock<WordSegmenterBorrowed<'static>> = OnceLock::new();
+    WORDS.get_or_init(|| WordSegmenter::new_dictionary(Default::default()))
+}
+
+pub(crate) fn word_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut previous = 0;
-    WORDS
-        .get_or_init(|| WordSegmenter::new_dictionary(Default::default()))
+    word_segmenter()
         .segment_str(text)
         .iter_with_word_type()
         .filter_map(move |(end, kind)| {

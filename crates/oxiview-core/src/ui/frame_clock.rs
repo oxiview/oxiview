@@ -75,7 +75,11 @@ impl UiTree {
         slot.set_cursor(cursor);
     }
 
-    pub(super) fn cursor_for_hit(&self, target: NodeId) -> Result<PointerCursor, UiError> {
+    /// Resolves the window cursor for a hit-tested node and its containing surface.
+    ///
+    /// # Errors
+    /// Returns an error if the target is no longer live or belongs to another tree.
+    pub fn cursor_for_hit(&self, target: NodeId) -> Result<PointerCursor, UiError> {
         if self.interaction.disabled_nodes != 0 && self.effectively_disabled(target)? {
             return Ok(PointerCursor::NotAllowed);
         }
@@ -84,7 +88,7 @@ impl UiTree {
             if let Some(cursor) = node.style.cursor {
                 return Ok(cursor);
             }
-            if self.interaction.editors.contains(node.id.slot) {
+            if self.interaction.editors.contains(node.id.slot) || self.is_text_selectable(node.id) {
                 return Ok(PointerCursor::Text);
             }
             if self.interaction.activation_nodes != 0 && self.activation_action(node.id)?.is_some()

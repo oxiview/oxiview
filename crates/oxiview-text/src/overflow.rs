@@ -1,15 +1,15 @@
 //! Limits visible lines and reshapes grapheme-safe prefixes when a marker is needed.
 
 use super::{
-    Error, Paragraph, ParagraphSource, RichText, TextBrush, TextLayout, TextOverflow, TextShaping,
-    TextSpan, TextStyle, TextSystem, edit, valid_width,
+    Error, Paragraph, ParagraphSource, TextBrush, TextLayout, TextOverflow, TextShaping, TextStyle,
+    TextSystem, edit, selection::SelectionSource, valid_width,
 };
 use parley::{BaseDirection, Cluster, FontContext, Layout, LayoutContext};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub(super) enum Reflow {
-    Clip(Option<usize>, Option<RichText>),
+    Clip(Option<usize>, Arc<SelectionSource>),
     Ellipsis(Arc<EllipsisSource>),
 }
 
@@ -24,7 +24,7 @@ pub(super) struct ReflowContext {
 pub(super) struct EllipsisSource {
     original: Arc<Layout<TextBrush>>,
     context: Arc<Mutex<ReflowContext>>,
-    source: RichText,
+    source: Arc<SelectionSource>,
     style: TextStyle,
     shaping: TextShaping,
 }
@@ -43,13 +43,14 @@ impl TextSystem {
         if !style.valid() || !(shaping.tracking as f32).is_finite() || !valid_width(max_width) {
             return Err(Error::InvalidInput);
         }
-        let expanded = source.rich().and_then(RichText::with_object_characters);
-        let source = expanded.as_ref().map_or(source, ParagraphSource::Rich);
-        let (text, spans) = source.parts();
-        let boxes = source.rich().map_or(&[][..], RichText::inline_boxes);
+        let editable = matches!(source, ParagraphSource::Editable(_));
+        let source = Arc::new(SelectionSource::new(source.owned()));
+        let rich = source.shaped();
+        let text = rich.as_str();
+        let spans = rich.spans();
+        let boxes = rich.inline_boxes();
         let _span = tracing::debug_span!("text.shape", bytes = text.len()).entered();
-        let ellipsis = !matches!(source, ParagraphSource::Editable(_))
-            && style.overflow == TextOverflow::Ellipsis;
+        let ellipsis = !editable && style.overflow == TextOverflow::Ellipsis;
         let mut layout = Paragraph {
             text,
             spans,
@@ -61,10 +62,7 @@ impl TextSystem {
             overflow_wrap: wrap_mode(ellipsis, style.max_lines),
         }
         .shape(&mut self.fonts, &mut self.layouts);
-        let limit = match source {
-            ParagraphSource::Editable(_) => None,
-            _ => style.max_lines,
-        };
+        let limit = if editable { None } else { style.max_lines };
         // One lookahead line detects hidden content and bounds the candidate
         // range without measuring or positioning the entire tail.
         let break_limit = if ellipsis {
@@ -74,12 +72,11 @@ impl TextSystem {
         };
         break_lines(&mut layout, text, max_width, break_limit);
         let layout = Arc::new(layout);
-        let box_spans = source
-            .rich()
-            .filter(|rich| rich.spans().iter().any(|s| s.style.has_box()))
-            .cloned();
-        let mut result =
-            TextLayout::from_layout(Arc::clone(&layout), Reflow::Clip(limit, box_spans))?;
+        let mut result = TextLayout::from_layout(
+            Arc::clone(&layout),
+            Reflow::Clip(limit, Arc::clone(&source)),
+            text.len(),
+        )?;
         if result.glyph_count() == 0 {
             let end = if break_limit.is_some() && max_width.is_some() {
                 layout
@@ -114,16 +111,16 @@ impl TextSystem {
             let paragraph = Arc::new(EllipsisSource {
                 original: Arc::clone(&layout),
                 context: Arc::clone(context),
-                source: source.owned(),
+                source,
                 style: style.clone(),
                 shaping,
             });
             if let Some(width) = max_width
                 && let Some(line) = paragraph.overflow_line(&layout, width)
             {
-                let visible =
+                let (visible, prefix_len) =
                     paragraph.truncate(&layout, line, width, &mut self.fonts, &mut self.layouts)?;
-                return TextLayout::from_layout(visible, Reflow::Ellipsis(paragraph));
+                return TextLayout::from_layout(visible, Reflow::Ellipsis(paragraph), prefix_len);
             }
             result.reflow = Reflow::Ellipsis(paragraph);
         }
@@ -132,10 +129,10 @@ impl TextSystem {
 }
 
 impl Reflow {
-    pub(super) fn box_spans(&self) -> &[TextSpan] {
+    pub(super) fn source(&self) -> &SelectionSource {
         match self {
-            Self::Clip(_, rich) => rich.as_ref().map_or(&[], RichText::spans),
-            Self::Ellipsis(source) => source.source.spans(),
+            Self::Clip(_, source) => source,
+            Self::Ellipsis(paragraph) => &paragraph.source,
         }
     }
 
@@ -144,22 +141,17 @@ impl Reflow {
         displayed: &Layout<TextBrush>,
         width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        let layout = match self {
-            Self::Clip(limit, rich) => {
+        let (layout, prefix_len) = match self {
+            Self::Clip(limit, source) => {
                 let mut layout = displayed.clone();
-                break_lines(
-                    &mut layout,
-                    rich.as_ref().map_or("", RichText::as_str),
-                    width,
-                    *limit,
-                );
-                Arc::new(layout)
+                break_lines(&mut layout, source.shaped().as_str(), width, *limit);
+                (Arc::new(layout), usize::MAX)
             }
             Self::Ellipsis(source) => {
                 let mut layout = (*source.original).clone();
                 break_lines(
                     &mut layout,
-                    source.source.as_str(),
+                    source.source.shaped().as_str(),
                     width,
                     Some(source.style.max_lines.unwrap_or(1).saturating_add(1)),
                 );
@@ -174,11 +166,11 @@ impl Reflow {
                     let ReflowContext { fonts, layouts } = &mut *context;
                     source.truncate(&layout, line, width, fonts, layouts)?
                 } else {
-                    layout
+                    (layout, usize::MAX)
                 }
             }
         };
-        TextLayout::from_layout(layout, self.clone())
+        TextLayout::from_layout(layout, self.clone(), prefix_len)
     }
 }
 
@@ -236,7 +228,7 @@ impl EllipsisSource {
         width: f64,
         fonts: &mut FontContext,
         layouts: &mut LayoutContext<TextBrush>,
-    ) -> Result<Arc<Layout<TextBrush>>, Error> {
+    ) -> Result<(Arc<Layout<TextBrush>>, usize), Error> {
         let boundaries = self.boundaries(layout, line_index)?;
         let mut search = PrefixSearch {
             source: self,
@@ -252,19 +244,19 @@ impl EllipsisSource {
             .chunk_by(|a, b| self.marker_span(*a) == self.marker_span(*b))
             .rev()
         {
-            if let Some(result) = search.longest_fit(run) {
-                return Ok(Arc::new(result));
+            if let Some((result, end)) = search.longest_fit(run) {
+                return Ok((Arc::new(result), end));
             }
         }
         // Even the marker is too wide. Earlier lines already fit unmodified.
         let mut clipped = layout.clone();
         break_lines(
             &mut clipped,
-            self.source.as_str(),
+            self.source.shaped().as_str(),
             Some(width),
             Some(line_index),
         );
-        Ok(Arc::new(clipped))
+        Ok((Arc::new(clipped), usize::MAX))
     }
 
     fn boundaries(&self, layout: &Layout<TextBrush>, index: usize) -> Result<Vec<usize>, Error> {
@@ -275,7 +267,7 @@ impl EllipsisSource {
         let end = layout
             .get(index + 1)
             .map_or(range.end, |next| next.text_range().end);
-        let text = self.source.as_str();
+        let text = self.source.shaped().as_str();
         let tail = text.get(range.start..end).ok_or(Error::InvalidInput)?;
         let length = edit::paragraph_ranges(tail)
             .next()
@@ -289,7 +281,7 @@ impl EllipsisSource {
 
     fn marker_span(&self, end: usize) -> Option<usize> {
         let offset = end.saturating_sub(1);
-        let spans = self.source.spans();
+        let spans = self.source.shaped().spans();
         let idx = spans.partition_point(|s| s.range.end <= offset);
         spans
             .get(idx)
@@ -308,7 +300,7 @@ struct PrefixSearch<'a> {
 }
 
 impl PrefixSearch<'_> {
-    fn longest_fit(&mut self, boundaries: &[usize]) -> Option<Layout<TextBrush>> {
+    fn longest_fit(&mut self, boundaries: &[usize]) -> Option<(Layout<TextBrush>, usize)> {
         let mut range = 0..boundaries.len();
         let mut best = None;
         while !range.is_empty() {
@@ -330,7 +322,7 @@ impl PrefixSearch<'_> {
                 && f64::from(candidate.width()) <= self.width
                 && marker_on_last_line
             {
-                best = Some(candidate);
+                best = Some((candidate, end));
                 range.start = mid + 1;
             } else {
                 range.end = mid;
@@ -340,14 +332,14 @@ impl PrefixSearch<'_> {
     }
 
     fn candidate(&mut self, end: usize, marker: &str) -> Option<Layout<TextBrush>> {
-        let prefix = self.source.source.as_str().get(..end)?;
+        let prefix = self.source.source.shaped().as_str().get(..end)?;
         self.buffer.clear();
         self.buffer.push_str(prefix);
         self.buffer.push_str(marker);
         let mut layout = Paragraph {
             text: &self.buffer,
-            spans: self.source.source.spans(),
-            boxes: self.source.source.inline_boxes(),
+            spans: self.source.source.shaped().spans(),
+            boxes: self.source.source.shaped().inline_boxes(),
             prefix_len: end,
             style: &self.source.style,
             shaping: self.source.shaping,

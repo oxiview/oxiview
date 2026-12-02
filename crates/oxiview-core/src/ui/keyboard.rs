@@ -4,11 +4,20 @@ use super::{
     ActionSource, KeyChord, Keymap, NodeId, UiError, UiTree, View,
     interaction::{ArmedActivation, ArmedInput},
 };
-use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, WindowEvent};
-use std::time::Duration;
+use oxiview_platform::{
+    ClipboardRequest, KeyCode, KeyModifiers, LogicalKey, PlatformCommand, RequestId, WindowEvent,
+};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 /// Maximum time between strokes of a shortcut, measured on the backend clock.
 pub const KEY_SEQUENCE_TIMEOUT: Duration = Duration::from_secs(1);
+
+// Host-generated request sequences grow from zero. Framework copies count down
+// from the upper end and have distinct identities across trees in a window.
+static NEXT_TEXT_COPY_ID: AtomicU64 = AtomicU64::new(u64::MAX);
 
 #[derive(PartialEq, Eq)]
 pub(super) enum HeldKey {
@@ -34,6 +43,36 @@ struct KeyInput<'a> {
     timestamp: Duration,
 }
 
+enum TextShortcut {
+    Clear,
+    Copy,
+    SelectAll,
+}
+
+impl KeyInput<'_> {
+    fn text_shortcut(&self) -> Option<TextShortcut> {
+        let key = match self.logical {
+            LogicalKey::Named(key) => *key,
+            LogicalKey::Unidentified => self.code,
+            LogicalKey::Character(c) if c.eq_ignore_ascii_case("a") => KeyCode::KeyA,
+            LogicalKey::Character(c) if c.eq_ignore_ascii_case("c") => KeyCode::KeyC,
+            _ => return None,
+        };
+        let m = self.modifiers;
+        if key == KeyCode::Escape && m == KeyModifiers::default() {
+            return Some(TextShortcut::Clear);
+        }
+        if m.alt || m.shift || m.control == m.meta {
+            return None;
+        }
+        match key {
+            KeyCode::KeyC => Some(TextShortcut::Copy),
+            KeyCode::KeyA => Some(TextShortcut::SelectAll),
+            _ => None,
+        }
+    }
+}
+
 struct PendingSequence {
     context: NodeId,
     prefix: Vec<KeyChord>,
@@ -49,6 +88,7 @@ enum SequenceStep {
 pub(super) struct KeyboardState {
     sequence: Option<PendingSequence>,
     suppressed: Vec<HeldKey>,
+    clipboard: Vec<PlatformCommand>,
 }
 
 impl KeyboardState {
@@ -86,6 +126,12 @@ impl View {
 }
 
 impl UiTree {
+    /// Appends queued static-text copies to the window host's platform command batch.
+    /// The selected UTF-8 text is captured at key-down, in dispatch order.
+    pub fn drain_text_clipboard_commands(&mut self, commands: &mut Vec<PlatformCommand>) {
+        commands.append(&mut self.interaction.state.keyboard.clipboard);
+    }
+
     /// Installs a validated Keymap. A Keymap on the root supplies window defaults.
     pub fn set_keymap(&mut self, id: NodeId, keymap: Keymap) -> Result<(), UiError> {
         let changed = {
@@ -193,10 +239,51 @@ impl UiTree {
             return Ok(true);
         }
         self.transition_focus(self.focused_node(), Some(true))?;
+        if self.route_text_shortcut(&input)? {
+            self.interaction.state.keyboard.clear_sequence();
+            self.interaction.state.keyboard.suppress(held);
+            return Ok(true);
+        }
         if self.route_shortcut(&input, held)? {
             return Ok(true);
         }
         self.activate_from_key(&input)
+    }
+
+    fn route_text_shortcut(&mut self, input: &KeyInput<'_>) -> Result<bool, UiError> {
+        let Some(id) = self
+            .focused_node()
+            .filter(|id| self.is_text_selectable(*id))
+        else {
+            return Ok(false);
+        };
+        match input.text_shortcut() {
+            Some(TextShortcut::Clear)
+                if self.text_selection(id)?.is_some() || self.capture_holder() == Some(id) =>
+            {
+                self.cancel_text_gesture(id)?;
+                self.clear_text_selection(id)?;
+            }
+            Some(TextShortcut::SelectAll) => self.select_all_text(id)?,
+            Some(TextShortcut::Copy) => {
+                let Some(text) = self.selected_text(id)? else {
+                    return Ok(false);
+                };
+                let id = NEXT_TEXT_COPY_ID
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_sub(1))
+                    .map_err(|_| UiError::IdentityExhausted)?;
+                self.interaction
+                    .state
+                    .keyboard
+                    .clipboard
+                    .push(PlatformCommand::Clipboard(ClipboardRequest::Write {
+                        id: RequestId(id),
+                        text,
+                    }));
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     fn route_shortcut(&mut self, input: &KeyInput<'_>, held: HeldKey) -> Result<bool, UiError> {

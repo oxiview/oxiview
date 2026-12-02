@@ -13,21 +13,7 @@ pub(super) enum ParagraphSource<'a> {
     Rich(&'a RichText),
 }
 
-impl<'a> ParagraphSource<'a> {
-    pub(super) fn parts(self) -> (&'a str, &'a [TextSpan]) {
-        match self {
-            Self::Plain(text) | Self::Editable(text) => (text, &[]),
-            Self::Rich(text) => (text.as_str(), text.spans()),
-        }
-    }
-
-    pub(super) fn rich(self) -> Option<&'a RichText> {
-        match self {
-            Self::Rich(text) => Some(text),
-            _ => None,
-        }
-    }
-
+impl ParagraphSource<'_> {
     pub(super) fn owned(self) -> RichText {
         match self {
             Self::Plain(text) | Self::Editable(text) => RichText::plain(text),

@@ -426,3 +426,36 @@ fn partially_styled_bidi_word_wraps_every_fragment_within_the_available_width() 
     );
     Ok(())
 }
+
+#[test]
+fn selection_inline_boxes_and_padding_keep_original_source_offsets() -> Result<(), Error> {
+    let (mut fonts, style) = fixture()?;
+    let content = RichText::new(
+        "AX",
+        vec![TextSpan {
+            range: 1..2,
+            style: TextSpanStyle {
+                horizontal_padding: 5.0,
+                ..capsule()
+            },
+        }],
+    )?
+    .with_inline_boxes(vec![InlineBoxSpec {
+        id: 1,
+        index: 1,
+        width: 24.0,
+        height: 14.0,
+    }])?;
+    let layout = fonts.layout_rich(&content, &style, None)?;
+    let [left, top, right, bottom] = layout.inline_boxes()[0].rect.edges();
+    assert_eq!(
+        layout.hit_test_point(Point::new(left.midpoint(right), top.midpoint(bottom))),
+        1
+    );
+    let [start, _, end, _] = layout.selection_rects(1..2)[0].edges();
+    close(start, right + 5.0);
+    close(end, layout.size().width() - 5.0);
+    assert_eq!(layout.word_range_at_point(Point::new(end - 0.1, 8.0)), 0..2);
+    assert_eq!(layout.hit_test_point(Point::new(end - 0.1, 8.0)), 2);
+    Ok(())
+}

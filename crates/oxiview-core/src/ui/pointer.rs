@@ -1,6 +1,7 @@
 //! Pointer event routing, hit testing, capture, and hover transitions.
 
 mod dispatch;
+mod text_selection;
 
 use super::commands::{UiCommands, Work};
 use super::{
@@ -68,6 +69,7 @@ pub(super) struct PointerDelivery {
 
 #[derive(Default)]
 pub(super) struct PointerState {
+    text_gesture: text_selection::TextGesture,
     pub(super) capture: Option<NodeId>,
     pub(super) hover: Vec<NodeId>,
     pub(super) position: Point,
@@ -152,7 +154,11 @@ impl UiTree {
         route.reverse();
         self.check_budget(work, self.hover_cost(&path) + route.len())?;
         self.reconcile(path, handler, work)?;
-        let activation = self.update_pointer_activation(kind, button, &route)?;
+        let activation = if self.route_text_selection(kind, button, &route, handler, work)? {
+            None
+        } else {
+            self.update_pointer_activation(kind, button, &route)?
+        };
         if let Some(target) = target {
             self.emit(
                 PointerDelivery {
@@ -217,7 +223,10 @@ impl UiTree {
                     break;
                 }
             }
-            self.transition_focus(focus.or(self.focused_node()), Some(false))?;
+            let retained = self
+                .focused_node()
+                .filter(|id| !self.is_text_selectable(*id));
+            self.transition_focus(focus.or(retained), Some(false))?;
             self.set_armed(armed)?;
         } else if kind == PointerEventKind::Up && primary {
             let press = self.take_arm(|source| matches!(source, ArmedInput::Pointer { .. }))?;
@@ -392,6 +401,12 @@ impl UiTree {
         work: &mut Work,
     ) -> Result<(), UiError> {
         self.interrupt_scroll();
+        self.interaction.pointer.text_gesture = Default::default();
+        if !self.accepts_input()
+            && let Some(id) = self.focused_node()
+        {
+            self.clear_text_selection(id)?;
+        }
         let route = if let Some(holder) = self.interaction.pointer.capture {
             let mut path = self.surface_path(holder)?;
             path.reverse();
@@ -461,6 +476,7 @@ impl UiTree {
             }
         }
         if let Some(holder) = cancel {
+            self.interaction.pointer.text_gesture = Default::default();
             self.emit(
                 PointerDelivery {
                     kind: PointerEventKind::Cancel,

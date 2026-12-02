@@ -1,6 +1,6 @@
 //! Focus traversal and deferred focus changes in the retained UI tree.
 
-use super::{NodeId, UiCommands, UiError, UiTree, View, interaction::ArmedInput};
+use super::{Node, NodeId, UiCommands, UiError, UiTree, View, interaction::ArmedInput};
 use oxiview_reactive::{ReactiveError, Signal, signal};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
@@ -191,8 +191,18 @@ impl UiTree {
         id: NodeId,
         departing: Option<FocusScope<'_>>,
     ) -> Result<bool, UiError> {
-        Ok(self.node(id)?.focus_policy != FocusPolicy::None
-            && self.interaction_available_with_departing(id, departing)?)
+        Ok(
+            self.effective_focus_policy(self.node(id)?) != FocusPolicy::None
+                && self.interaction_available_with_departing(id, departing)?,
+        )
+    }
+
+    fn effective_focus_policy(&self, node: &Node) -> FocusPolicy {
+        if node.focus_policy == FocusPolicy::None && self.is_text_selectable(node.id) {
+            FocusPolicy::Programmatic
+        } else {
+            node.focus_policy
+        }
     }
 
     pub(super) fn change_focus_policy(
@@ -204,7 +214,10 @@ impl UiTree {
         if old == policy {
             return Ok(());
         }
-        if policy == FocusPolicy::None && self.focused_node() == Some(id) {
+        if policy == FocusPolicy::None
+            && !self.is_text_selectable(id)
+            && self.focused_node() == Some(id)
+        {
             self.lose_interaction(FocusScope::Node(id))?;
         }
         self.node_mut(id)?.focus_policy = policy;
@@ -294,11 +307,9 @@ impl UiTree {
         if id != surface_root && self.is_overlay_node(id) {
             return Ok(());
         }
-        if node.focus_policy != FocusPolicy::None {
-            entries.push(FocusEntry {
-                id,
-                policy: node.focus_policy,
-            });
+        let policy = self.effective_focus_policy(node);
+        if policy != FocusPolicy::None {
+            entries.push(FocusEntry { id, policy });
         }
         for &child in &node.children {
             self.collect_surface_focus_order(surface_root, child, entries)?;
@@ -316,11 +327,9 @@ impl UiTree {
             return Ok(());
         }
         // Programmatic targets mark a position in preorder whenever they have focus.
-        if node.focus_policy != FocusPolicy::None {
-            entries.push(FocusEntry {
-                id,
-                policy: node.focus_policy,
-            });
+        let policy = self.effective_focus_policy(node);
+        if policy != FocusPolicy::None {
+            entries.push(FocusEntry { id, policy });
         }
         for &child in &node.children {
             self.collect_focus_order(child, entries)?;
@@ -481,6 +490,10 @@ impl UiTree {
         self.interaction.state.focused = next;
         let mut canceled = None;
         if old != next {
+            if let Some(id) = old {
+                self.blur_text_gesture(id)?;
+                self.clear_text_selection(id)?;
+            }
             self.interaction.state.keyboard.clear_sequence();
             if self
                 .interaction

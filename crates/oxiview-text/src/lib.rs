@@ -12,6 +12,7 @@ mod inline;
 mod overflow;
 mod padding;
 mod paragraph;
+mod selection;
 
 pub use drawing::{GlyphDraw, TextDecoration, TextDecorationKind};
 pub use edit::{
@@ -205,6 +206,7 @@ pub struct TextLayout {
     glyphs: usize,
     missing: usize,
     reflow: Reflow,
+    visible_end: usize,
     inline: Option<Arc<inline::InlineGeometry>>,
 }
 
@@ -231,7 +233,11 @@ impl TextLayout {
         self.reflow.rewrap(&self.layout, max_width)
     }
 
-    fn from_layout(layout: Arc<Layout<TextBrush>>, reflow: Reflow) -> Result<Self, Error> {
+    fn from_layout(
+        layout: Arc<Layout<TextBrush>>,
+        reflow: Reflow,
+        prefix_len: usize,
+    ) -> Result<Self, Error> {
         let mut glyphs = 0;
         let mut missing = 0;
         for line in layout.lines() {
@@ -248,9 +254,14 @@ impl TextLayout {
         if !size.width().is_finite() || !size.height().is_finite() {
             return Err(Error::InvalidInput);
         }
-        let inline = inline::InlineGeometry::collect(&layout, reflow.box_spans());
+        let source = reflow.source();
+        let visible_end = layout.lines().next_back().map_or(0, |line| {
+            source.offset(line.text_range().end.min(prefix_len))
+        });
+        let inline = inline::InlineGeometry::collect(&layout, source.shaped().spans());
         Ok(Self {
             inline,
+            visible_end,
             layout,
             reflow,
             size,

@@ -315,6 +315,7 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
     ) -> Result<(), oxiview_window::Error> {
         self.host
             .flush_platform(&mut self.tree, self.viewport, commands)?;
+        self.tree.drain_text_clipboard_commands(commands);
         let input = self
             .tree
             .focused_text_input_snapshot(self.viewport)
