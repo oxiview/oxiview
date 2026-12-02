@@ -1,5 +1,6 @@
 //! Deterministic scalar motion and timeline scheduling using caller-supplied timestamps.
 
+mod bezier;
 mod drag;
 mod spring;
 mod timed;
@@ -10,6 +11,7 @@ mod tests;
 
 use std::time::Duration;
 
+pub use bezier::CubicBezier;
 pub use drag::DragMotion;
 use spring::SpringLeg;
 use timed::TimedLeg;
@@ -24,6 +26,9 @@ pub enum MotionError {
     /// A spring parameter was nonfinite or was not strictly positive.
     #[error("spring parameters must be finite and strictly positive")]
     InvalidSpring,
+    /// A Bézier control point is nonfinite or its time coordinate is outside [0, 1].
+    #[error("cubic Bézier easing requires finite control points with x1 and x2 in [0, 1]")]
+    InvalidBezier,
     /// The initial state or derived coefficients exceed the representable range.
     #[error("motion exceeds the numeric range")]
     NumericRange,
@@ -92,6 +97,19 @@ pub enum Easing {
     EaseOut,
     /// Symmetric cubic smoothstep `u²(3 - 2u)`.
     EaseInOut,
+    /// Cubic Bézier progress from (0, 0) to (1, 1) with two authored control points.
+    CubicBezier(CubicBezier),
+}
+
+impl Easing {
+    /// Creates a cubic Bézier easing from unitless `[x1, y1, x2, y2]`.
+    /// Time coordinates are in [0, 1]. Progress coordinates may overshoot.
+    ///
+    /// # Errors
+    /// Returns an error for invalid control points or unrepresentable slopes.
+    pub fn cubic_bezier(points: [f64; 4]) -> Result<Self, MotionError> {
+        CubicBezier::new(points).map(Self::CubicBezier)
+    }
 }
 
 /// Position, instantaneous velocity, and activity at a sampled timestamp.

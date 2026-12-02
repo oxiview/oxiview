@@ -2,7 +2,7 @@
 
 use crate::{
     BackgroundGradient, BlendMode, BoxShadow, Edges, FocusRing, InteractionState, Length,
-    PointerCursor, StateVariant, Style,
+    PointerCursor, StateVariant, Style, motion::MotionSpec,
 };
 use oxiview_base::{Color, CornerRadii, Point};
 use std::collections::BTreeMap;
@@ -58,6 +58,10 @@ impl ThemeError {
 #[derive(Clone, Debug, Default, PartialEq)]
 #[must_use]
 pub struct ThemeStyle {
+    /// Motion for entering the resolved state. `Some(Some(spec))` selects a curve,
+    /// `Some(None)` settles immediately, and `None` inherits the lower-priority
+    /// transition or framework default. Reduce Motion settles every state immediately.
+    pub transition: Option<Option<MotionSpec>>,
     /// Solid background color.
     pub background: Option<Color>,
     /// Gradient over the background. `Some(None)` clears a lower-priority gradient.
@@ -98,6 +102,35 @@ pub struct ThemeStyle {
 }
 
 impl ThemeStyle {
+    /// Layers later declarations over these declarations by property.
+    pub fn overlay(&mut self, later: Self) {
+        self.transition = later.transition.or(self.transition);
+        self.background = later.background.or(self.background);
+        if later.background_gradient.is_some() {
+            self.background_gradient = later.background_gradient;
+        }
+        if later.box_shadow.is_some() {
+            self.box_shadow = later.box_shadow;
+        }
+        self.border_color = later.border_color.or(self.border_color);
+        self.border_width = later.border_width.or(self.border_width);
+        self.border_radii = later.border_radii.or(self.border_radii);
+        self.padding = later.padding.or(self.padding);
+        self.scale = later.scale.or(self.scale);
+        self.blur = later.blur.or(self.blur);
+        self.backdrop_blur = later.backdrop_blur.or(self.backdrop_blur);
+        self.blend_mode = later.blend_mode.or(self.blend_mode);
+        self.opacity = later.opacity.or(self.opacity);
+        self.cursor = later.cursor.or(self.cursor);
+        if later.focus_ring.is_some() {
+            self.focus_ring = later.focus_ring;
+            self.focus_ring_on_focus_within = later.focus_ring_on_focus_within;
+        }
+        self.text_size = later.text_size.or(self.text_size);
+        self.text_weight = later.text_weight.or(self.text_weight);
+        self.text_color = later.text_color.or(self.text_color);
+    }
+
     /// Applies the declarations represented by [`Style`] as defaults for a node.
     pub fn apply_to(&self, style: &mut Style) {
         style.background = self.background.unwrap_or(style.background);
@@ -135,6 +168,14 @@ impl Theme {
     /// Set `palette = "linear"` to preload the official color tokens. A base
     /// color declaration replaces its seed in both appearances unless a dark
     /// or high-contrast declaration supplies a more specific value.
+    ///
+    /// Role and state rules can declare `transition = "none"`, a timed transition
+    /// such as `{ duration_ms = 120, easing = "ease-out" }`, or a spring with
+    /// `{ response_ms = 220, damping_ratio = 0.82 }`. Easing accepts `linear`,
+    /// `ease-in`, `ease-out`, `ease-in-out` or the four unitless cubic Bézier
+    /// coordinates `[x1, y1, x2, y2]`. Response is the undamped oscillation period
+    /// in milliseconds. The preset `{ spring = "snappy" }` uses the spring values
+    /// shown here. The destination state supplies the transition.
     ///
     /// ```
     /// use oxiview_style::{InteractionState, Theme, ThemeEnvironment};
@@ -221,61 +262,53 @@ impl Theme {
             let active = StateSelector::from(state);
             for (selector, rule) in &rules.declarations {
                 if selector.matches(active) {
-                    self.apply(rule, environment, &mut style, &mut focus_offset);
-                    if rule.focus_ring.is_some() {
-                        style.focus_ring_on_focus_within =
+                    let mut declarations = self.resolve_rule(rule, environment);
+                    if let Some(ring) = &rule.focus_ring {
+                        focus_offset = ring.offset;
+                        declarations.focus_ring_on_focus_within =
                             selector.includes(StateVariant::FocusWithin);
                     }
+                    style.overlay(declarations);
                 }
             }
         }
         (style, focus_offset)
     }
 
-    fn apply(
-        &self,
-        rule: &Rule,
-        environment: ThemeEnvironment,
-        style: &mut ThemeStyle,
-        focus_offset: &mut f64,
-    ) {
-        if let Some(color) = &rule.background {
-            style.background = Some(self.color(color, environment));
-        }
-        if let Some(gradient) = &rule.background_gradient {
-            style.background_gradient = Some(gradient.as_ref().map(|gradient| {
-                let stops = gradient
-                    .stops
-                    .iter()
-                    .map(|(position, color)| crate::GradientStop {
-                        position: *position,
-                        color: self.color(color, environment),
-                    })
-                    .collect();
-                gradient.geometry.with_stops(stops)
-            }));
-        }
-        if let Some(shadow) = &rule.box_shadow {
-            style.box_shadow = Some(
-                shadow
+    fn resolve_rule(&self, rule: &Rule, environment: ThemeEnvironment) -> ThemeStyle {
+        let color = |value: &Value<Color>| self.color(value, environment);
+        let spacing = |value: &Value<f64>| self.token(value, environment, |tokens| &tokens.spacing);
+        ThemeStyle {
+            transition: rule.transition,
+            background: rule.background.as_ref().map(color),
+            background_gradient: rule.background_gradient.as_ref().map(|declaration| {
+                declaration.as_ref().map(|gradient| {
+                    let stops = gradient
+                        .stops
+                        .iter()
+                        .map(|(position, ink)| crate::GradientStop {
+                            position: *position,
+                            color: color(ink),
+                        })
+                        .collect();
+                    gradient.geometry.with_stops(stops)
+                })
+            }),
+            box_shadow: rule.box_shadow.as_ref().map(|shadows| {
+                shadows
                     .iter()
                     .map(|shadow| BoxShadow {
-                        color: self.color(&shadow.color, environment),
+                        color: color(&shadow.color),
                         offset_x: shadow.offset_x,
                         offset_y: shadow.offset_y,
                         blur: shadow.blur,
                         spread: shadow.spread,
                         inset: shadow.inset,
                     })
-                    .collect(),
-            );
-        }
-        if let Some(color) = &rule.border_color {
-            style.border_color = Some(self.color(color, environment));
-        }
-        if let Some(width) = &rule.border_width {
-            let spacing = |value| self.token(value, environment, |tokens| &tokens.spacing);
-            style.border_width = Some(match width {
+                    .collect()
+            }),
+            border_color: rule.border_color.as_ref().map(color),
+            border_width: rule.border_width.as_ref().map(|width| match width {
                 BorderWidths::Uniform(value) => Edges::all(spacing(value)),
                 BorderWidths::Individual(edges) => Edges {
                     left: spacing(&edges.left),
@@ -283,35 +316,31 @@ impl Theme {
                     top: spacing(&edges.top),
                     bottom: spacing(&edges.bottom),
                 },
-            });
-        }
-        if let Some(radius) = &rule.border_radii {
-            let radius = self.token(radius, environment, |tokens| &tokens.radii);
-            style.border_radii = Some(CornerRadii::uniform(radius));
-        }
-        if let Some(padding) = &rule.padding {
-            let padding = self.token(padding, environment, |tokens| &tokens.spacing);
-            style.padding = Some(Edges::all(Length::Points(padding)));
-        }
-        style.blur = rule.blur.or(style.blur);
-        style.backdrop_blur = rule.backdrop_blur.or(style.backdrop_blur);
-        style.blend_mode = rule.blend_mode.or(style.blend_mode);
-        style.opacity = rule.opacity.or(style.opacity);
-        style.cursor = rule.cursor.or(style.cursor);
-        style.scale = rule.scale.or(style.scale);
-        if let Some(ring) = &rule.focus_ring {
-            *focus_offset = ring.offset;
-            style.focus_ring = Some(FocusRing {
-                color: self.color(&ring.color, environment),
-                width: self.token(&ring.width, environment, |tokens| &tokens.spacing),
-            });
-        }
-        if let Some(size) = &rule.text_size {
-            style.text_size = Some(self.token(size, environment, |tokens| &tokens.font_sizes));
-        }
-        style.text_weight = rule.text_weight.or(style.text_weight);
-        if let Some(color) = &rule.text_color {
-            style.text_color = Some(self.color(color, environment));
+            }),
+            border_radii: rule.border_radii.as_ref().map(|value| {
+                CornerRadii::uniform(self.token(value, environment, |tokens| &tokens.radii))
+            }),
+            padding: rule
+                .padding
+                .as_ref()
+                .map(|value| Edges::all(Length::Points(spacing(value)))),
+            scale: rule.scale,
+            blur: rule.blur,
+            backdrop_blur: rule.backdrop_blur,
+            blend_mode: rule.blend_mode,
+            opacity: rule.opacity,
+            cursor: rule.cursor,
+            focus_ring: rule.focus_ring.as_ref().map(|ring| FocusRing {
+                color: color(&ring.color),
+                width: spacing(&ring.width),
+            }),
+            focus_ring_on_focus_within: false,
+            text_size: rule
+                .text_size
+                .as_ref()
+                .map(|value| self.token(value, environment, |tokens| &tokens.font_sizes)),
+            text_weight: rule.text_weight,
+            text_color: rule.text_color.as_ref().map(color),
         }
     }
 
@@ -444,6 +473,7 @@ struct ShadowRule {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rule {
+    transition: Option<Option<MotionSpec>>,
     background: Option<Value<Color>>,
     blur: Option<f64>,
     backdrop_blur: Option<f64>,

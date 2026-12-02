@@ -1,6 +1,7 @@
 //! Compiles theme TOML supplied by the caller into validated rules and tokens.
 
 mod gradient;
+mod transition;
 
 use super::{
     BorderWidths, RingRule, Rule, ShadowRule, StateSelector, StateVariant, Theme, ThemeError,
@@ -216,6 +217,7 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
             "background" => {
                 rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
+            "transition" => rule.transition = Some(transition::parse(value, &key)?),
             "blur" => rule.blur = Some(blur_sigma(value, &key)?),
             "backdrop_blur" => rule.backdrop_blur = Some(blur_sigma(value, &key)?),
             "blend_mode" => rule.blend_mode = Some(blend_mode(value, &key)?),

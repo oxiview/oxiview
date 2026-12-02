@@ -155,7 +155,7 @@ impl UiTree {
         } else {
             InteractionState::default()
         };
-        if matches!(change, StyleChange::StateVariant)
+        if matches!(change, StyleChange::StateVariant(_))
             && let Some(styles) = self.visual.node_styles.get(id.slot)
         {
             if styles.state == state {
@@ -191,20 +191,19 @@ impl UiTree {
             .node_styles
             .get(id.slot)
             .and_then(|styles| styles.consumer(state, has_text, has_editor));
-        if matches!(change, StyleChange::StateVariant)
-            && consumer.as_ref().is_some_and(|consumer| {
-                consumer
-                    .role
-                    .uses_linear_palette(&self.visual.theme.theme, &self.visual.theme.fallback)
-            })
-        {
-            change = StyleChange::LinearStateVariant;
-        }
         let values = consumer
             .as_ref()
             .map_or_else(ResolvedTheme::default, |key| {
                 self.visual.theme.values_for(key)
             });
+        if matches!(change, StyleChange::StateVariant(_)) {
+            let linear = consumer.as_ref().is_some_and(|consumer| {
+                consumer
+                    .role
+                    .uses_linear_palette(&self.visual.theme.theme, &self.visual.theme.fallback)
+            });
+            change = StyleChange::for_state(values.style.transition, linear);
+        }
         let target = self.resolve_style_target(
             id,
             state,
@@ -296,7 +295,7 @@ impl UiTree {
                 if let Some(styles) = self.visual.node_styles.get_mut(id.slot) {
                     styles.pending = false;
                 }
-                self.refresh_resolved_style(id, StyleChange::StateVariant, handler, work)?;
+                self.refresh_resolved_style(id, StyleChange::StateVariant(None), handler, work)?;
             }
         }
         Ok(self.visual.theme.has_pending_styles())

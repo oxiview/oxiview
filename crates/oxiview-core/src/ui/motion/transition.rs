@@ -31,8 +31,8 @@ pub(super) struct Transition {
     pub(super) kind: TransitionKind,
     pub(super) target: StyleTarget,
     channels: HashMap<Property, Channel>,
-    pub(super) state_variant: bool,
-    pub(super) step_layout: bool,
+    pub(super) change: StyleChange,
+    prepared_at: Option<Duration>,
 }
 
 impl Transition {
@@ -72,7 +72,7 @@ impl Transition {
                 }
             }
             TransitionKind::Mixed { from } => {
-                let sample = interpolate(from, &self.target, self.step_layout, channel);
+                let sample = interpolate(from, &self.target, self.change, channel);
                 tree.apply_style_target(id, sample)?
             }
         };
@@ -120,8 +120,20 @@ impl UiTree {
         });
         let mut channels = HashMap::new();
         let mut error = None;
-        let step_layout = matches!(change, StyleChange::LinearStateVariant);
-        let initial = interpolate(&from, &target, step_layout, |key, from, to| {
+        let retime = previous.is_some_and(|old| change.retimes(old.change));
+        let sample_at = if change.declared_spec().is_some() || retime {
+            start.or(self.visual.style_motion.prediction)
+        } else {
+            self.visual.style_motion.prediction
+        };
+        // Untimed updates may follow a newer input event before its first presentation.
+        let sample_at = sample_at.max(previous.and_then(|old| old.prepared_at));
+        let timing = ChannelTiming {
+            start,
+            sample_at,
+            retime,
+        };
+        let initial = interpolate(&from, &target, change, |key, from, to| {
             if error.is_some() {
                 return to;
             }
@@ -130,8 +142,7 @@ impl UiTree {
                 to,
                 spec,
                 previous.and_then(|transition| transition.channels.get(&key)),
-                start,
-                self.visual.style_motion.prediction,
+                timing,
             ) {
                 Ok(Some((value, channel))) => {
                     channels.insert(key, channel);
@@ -163,11 +174,8 @@ impl UiTree {
                 kind,
                 target,
                 channels,
-                state_variant: matches!(
-                    change,
-                    StyleChange::StateVariant | StyleChange::LinearStateVariant
-                ),
-                step_layout,
+                change,
+                prepared_at: sample_at,
             },
         ))
     }
@@ -184,20 +192,28 @@ fn motion_error(error: impl std::fmt::Display) -> UiError {
     UiError::Style(error.to_string())
 }
 
+#[derive(Clone, Copy)]
+struct ChannelTiming {
+    start: Option<Duration>,
+    sample_at: Option<Duration>,
+    retime: bool,
+}
+
 fn prepare_channel(
     from: f64,
     to: f64,
     spec: MotionSpec,
     previous: Option<&Channel>,
-    start: Option<Duration>,
-    prediction: Option<Duration>,
+    timing: ChannelTiming,
 ) -> Result<Option<(f64, Channel)>, UiError> {
     if let Some(previous) = previous {
         let mut channel = previous.clone();
         // Retarget existing motion at the latest known time so the solver keeps its velocity.
-        channel.origin = channel.origin.or(start);
-        let elapsed = prediction.map_or(Duration::ZERO, |at| channel.elapsed(at));
-        if channel.target != to {
+        channel.origin = channel.origin.or(timing.start);
+        let elapsed = timing
+            .sample_at
+            .map_or(Duration::ZERO, |at| channel.elapsed(at));
+        if channel.target != to || timing.retime {
             channel
                 .motion
                 .retarget(to, spec, elapsed)
@@ -219,7 +235,7 @@ fn prepare_channel(
         sample.value,
         Channel {
             motion,
-            origin: start,
+            origin: timing.start,
             target: to,
         },
     )))

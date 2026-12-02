@@ -223,6 +223,61 @@ fn retargets_preserve_value_and_velocity_across_curves_and_equal_targets() -> Re
 }
 
 #[test]
+fn cubic_bezier_inverts_time_and_can_overshoot() -> Result<(), MotionError> {
+    let mut motion = Motion::new(0.0)?;
+    let easing = Easing::cubic_bezier([0.75, -0.25, 0.25, 1.5])?;
+    motion.retarget(1.0, timed(ms(1024), easing), Duration::ZERO)?;
+    // At curve parameter 1/4, the time coordinate is 376/1024 and progress is 31/256.
+    let sample = motion.sample(ms(376));
+    close(sample.value, 31.0 / 256.0, 1e-14);
+    close(sample.velocity, (31.0 / 18.0) / 1.024, 1e-13);
+
+    let overshoot = Easing::cubic_bezier([0.25, 2.0, 0.75, 2.0])?;
+    motion.retarget(2.0, timed(ms(1000), overshoot), ms(1024))?;
+    assert_eq!(motion.sample(ms(1524)).value, 2.625);
+    assert_eq!(motion.sample(ms(2024)), MotionSample::resting(2.0));
+    Ok(())
+}
+
+#[test]
+fn cubic_bezier_live_splice_preserves_incoming_velocity() -> Result<(), MotionError> {
+    let duration = ms(1000);
+    let at = ms(250);
+    for points in [[0.2, 0.7, 0.8, 1.0], [0.0, 1.0, 0.0, 1.0]] {
+        let mut motion = Motion::new(0.0)?;
+        motion.retarget(1.0, timed(duration, Easing::Linear), Duration::ZERO)?;
+        let incoming = motion.sample(at);
+        motion.retarget(-1.0, timed(duration, Easing::cubic_bezier(points)?), at)?;
+        assert_eq!(motion.sample(at), incoming);
+        let tick = Duration::from_nanos(1);
+        close(
+            (motion.sample(at + tick).value - incoming.value) / tick.as_secs_f64(),
+            incoming.velocity,
+            0.01,
+        );
+        assert_eq!(motion.sample(at + duration), MotionSample::resting(-1.0));
+    }
+    let mut motion = Motion::new(0.0)?;
+    motion.retarget(1.0, timed(duration, Easing::Linear), Duration::ZERO)?;
+    let steep = Easing::cubic_bezier([0.02, 1.0, 0.2, 1.0])?;
+    motion.retarget(2.0, timed(duration, steep), at)?;
+    assert!((0.25..2.0).contains(&motion.sample(at + ms(200)).value));
+    Ok(())
+}
+
+#[test]
+fn cubic_bezier_retarget_at_vertical_tangent_stays_bounded() -> Result<(), MotionError> {
+    let mut motion = Motion::new(0.0)?;
+    let easing = Easing::cubic_bezier([1.0, 0.0, 0.0, 1.0])?;
+    motion.retarget(1.0, timed(ms(1000), easing), Duration::ZERO)?;
+    let at = ms(500);
+    assert_eq!(motion.sample(at).value, 0.5);
+    motion.retarget(0.0, timed(ms(1000), Easing::Linear), at)?;
+    assert!((0.0..0.5).contains(&motion.sample(at + ms(16)).value));
+    Ok(())
+}
+
+#[test]
 fn fresh_timed_curves_match_named_positions_and_slopes() -> Result<(), MotionError> {
     let start = ms(100);
     let duration = ms(1000);

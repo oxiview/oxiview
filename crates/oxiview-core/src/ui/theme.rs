@@ -235,6 +235,10 @@ impl Consumer {
         let focus_ring_on_focus_within =
             ring_source.is_some_and(|(style, _)| style.focus_ring_on_focus_within);
         let style = ThemeStyle {
+            transition: source
+                .transition
+                .or(base.transition)
+                .or(defaults.transition),
             cursor: property!(cursor),
             background: property!(background),
             background_gradient: property!(background_gradient),

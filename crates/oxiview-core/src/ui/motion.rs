@@ -122,9 +122,38 @@ impl StyleTarget {
 pub(super) enum StyleChange {
     Immediate,
     ThemeRevision,
-    StateVariant,
-    LinearStateVariant,
+    StateVariant(Option<MotionSpec>),
+    LinearStateVariant(Option<MotionSpec>),
     Explicit(MotionSpec),
+}
+
+impl StyleChange {
+    pub(super) fn for_state(declaration: Option<Option<MotionSpec>>, linear: bool) -> Self {
+        match declaration {
+            Some(None) => Self::Immediate,
+            _ if linear => Self::LinearStateVariant(declaration.flatten()),
+            _ => Self::StateVariant(declaration.flatten()),
+        }
+    }
+
+    fn steps_layout(self) -> bool {
+        matches!(self, Self::LinearStateVariant(_))
+    }
+
+    fn declared_spec(self) -> Option<MotionSpec> {
+        match self {
+            Self::StateVariant(spec) | Self::LinearStateVariant(spec) => spec,
+            _ => None,
+        }
+    }
+
+    fn is_state_variant(self) -> bool {
+        matches!(self, Self::StateVariant(_) | Self::LinearStateVariant(_))
+    }
+
+    fn retimes(self, previous: Self) -> bool {
+        self.is_state_variant() && self.declared_spec() != previous.declared_spec()
+    }
 }
 
 impl UiTree {
@@ -163,10 +192,9 @@ impl UiTree {
             Ok(false)
         } else {
             let layout_changed = self.settle_layout_motion()?;
-            Ok(
-                self.finish_style_transitions(|_, _, transition| Ok(transition.state_variant))?
-                    || layout_changed,
-            )
+            Ok(self.finish_style_transitions(|_, _, transition| {
+                Ok(transition.change.is_state_variant())
+            })? || layout_changed)
         }
     }
 
@@ -353,23 +381,26 @@ impl UiTree {
         target: StyleTarget,
         change: StyleChange,
     ) -> Result<bool, UiError> {
+        let change = if change.is_state_variant() && !self.state_transitions_enabled() {
+            StyleChange::Immediate
+        } else {
+            change
+        };
         let old = self.visual.style_motion.transitions.get(&id);
         // A Linear state change must settle layout channels even when their targets match.
         if !matches!(change, StyleChange::Immediate)
             && old.is_some_and(|transition| {
                 transition.target == target
-                    && (transition.step_layout
-                        || !matches!(change, StyleChange::LinearStateVariant))
+                    && (transition.change.steps_layout() || !change.steps_layout())
+                    && !change.retimes(transition.change)
             })
         {
             return Ok(false);
         }
 
         let spec = match change {
-            StyleChange::StateVariant if self.state_transitions_enabled() => Some(STATE_TRANSITION),
-            StyleChange::LinearStateVariant if self.state_transitions_enabled() => {
-                Some(LINEAR_STATE_TRANSITION)
-            }
+            StyleChange::StateVariant(spec) => Some(spec.unwrap_or(STATE_TRANSITION)),
+            StyleChange::LinearStateVariant(spec) => Some(spec.unwrap_or(LINEAR_STATE_TRANSITION)),
             StyleChange::Explicit(spec) => Some(spec),
             _ => None,
         };

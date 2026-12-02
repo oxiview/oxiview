@@ -29,16 +29,20 @@ impl TimedLeg {
         let seconds = duration.as_secs_f64();
         let rate = in_range(distance / seconds)?;
 
-        // The base progress, with its starting slope removed for live splices,
-        // stays within [0, 1]. The incoming velocity term u*q² has slope at
-        // most 1 and magnitude at most 4/27.
+        // Named curves stay within [0, 1]. Bézier ordinates and their splice
+        // correction can overshoot either endpoint.
+        let correction = initial.velocity * (seconds / 6.0);
         let slope_limit = match (easing, initial.active) {
+            (Easing::CubicBezier(curve), _) => {
+                let excursion = distance.abs() * curve.progress_bound();
+                in_range(initial.value.abs().max(target.abs()) + excursion + correction.abs())?;
+                curve.slope_bound()
+            }
             (Easing::Linear, false) => 1.0,
             (Easing::EaseIn, _) | (Easing::EaseOut, false) => 2.0,
             _ => 1.5,
         };
         in_range(slope_limit * rate.abs() + initial.velocity.abs())?;
-        let correction = initial.velocity * (seconds / 6.0);
         let edge = if correction.is_sign_negative() {
             initial.value.min(target)
         } else {
@@ -85,8 +89,11 @@ impl TimedLeg {
             self.distance.mul_add(progress, initial.value)
         } else {
             self.distance.mul_add(-rest, target)
-        }
-        .clamp(initial.value.min(target), initial.value.max(target));
+        };
+        let base = match self.easing {
+            Easing::CubicBezier(_) => base,
+            _ => base.clamp(initial.value.min(target), initial.value.max(target)),
+        };
         let offset_time = elapsed_seconds * q * q;
         MotionSample {
             value: initial.velocity.mul_add(offset_time, base),
@@ -105,6 +112,7 @@ impl Easing {
         // part into progress, its complement, and slope to avoid cancellation
         // near the start. The sampler adds the incoming part separately.
         match (self, live) {
+            (Self::CubicBezier(curve), _) => curve.sample(u, q, live),
             (Self::Linear, false) => (u, q, 1.0),
             (Self::Linear, true) => (u * u * (1.0 + q), q * (1.0 + u * q), u * (1.0 + 3.0 * q)),
             (Self::EaseIn, _) => (u * u, q * (1.0 + u), 2.0 * u),

@@ -1,6 +1,8 @@
 //! Interpolates retained style properties with per-channel bounds.
 
-use super::StyleTarget;
+mod gradient;
+
+use super::{StyleChange, StyleTarget};
 use crate::ui::{composition::CompositeStyle, text::TextAppearance, theme::PositionedFocusRing};
 use oxiview_base::{Affine, Color, CornerRadii};
 use oxiview_style::{BoxShadow, Edges, FocusRing, LayoutStyle, Length, TrackBreadth, TrackSize};
@@ -20,12 +22,12 @@ impl Property {
 pub(super) fn interpolate(
     from: &StyleTarget,
     to: &StyleTarget,
-    step_layout: bool,
+    change: StyleChange,
     channel: impl FnMut(Property, f64, f64) -> f64,
 ) -> StyleTarget {
     let mut mix = Mixer { channel };
     let mut result = to.clone();
-    if !step_layout {
+    if !change.steps_layout() {
         mix.layout(
             &mut result.style.layout,
             &from.style.layout,
@@ -35,6 +37,13 @@ pub(super) fn interpolate(
 
     let a = &from.style;
     let b = &to.style;
+    if change.declared_spec().is_some() {
+        mix.gradient(
+            &mut result.style.background_gradient,
+            a.background_gradient.as_ref(),
+            b.background_gradient.as_ref(),
+        );
+    }
     result.style.background = mix.color("background", a.background, b.background);
     result.style.border_color = mix.color("border_color", a.border_color, b.border_color);
     result.style.blur = mix.number(Property("blur", 0, 0), a.blur, b.blur, 0.0, f64::MAX);
@@ -82,7 +91,7 @@ pub(super) fn interpolate(
         result.text = Some(TextAppearance {
             weight: b.weight,
             color: mix.color("text_color", a.color, b.color),
-            font_size: if step_layout {
+            font_size: if change.steps_layout() {
                 b.font_size
             } else {
                 mix.number(
