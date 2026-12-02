@@ -1,0 +1,67 @@
+
+[rules.overlay-panel]
+background = "@overlay_surface"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 8
+backdrop_blur = 12
+box_shadow = [
+    { color = "@shadow_control", offset_y = 1, blur = 3 },
+    { color = "#00000014", offset_y = 4, blur = 16 },
+]
+
+[rules.overlay-select]
+cursor = "pointer"
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+box_shadow = { color = "@shadow_control", offset_y = 1, blur = 2 }
+[rules.overlay-select.hovered]
+background = "@container"
+border_color = "@border_strong"
+[rules.overlay-select.pressed]
+background = "@container_high"
+box_shadow = "none"
+[rules.overlay-select.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.overlay-select.disabled]
+cursor = "not-allowed"
+opacity = 0.5
+box_shadow = "none"
+
+[rules.overlay-select-label]
+text_color = "@text_primary"
+[rules.overlay-select-placeholder]
+text_color = "@text_secondary"
+[rules.overlay-label]
+text_color = "@text_primary"
+[rules.overlay-danger]
+text_color = "@error"
+[rules.overlay-row]
+border_width = { left = 2 }
+border_color = "@transparent"
+cursor = "pointer"
+border_radii = 4
+[rules.overlay-row.hovered]
+background = "@container"
+[rules.overlay-row.pressed]
+background = "@container_high"
+[rules.overlay-row.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.overlay-row.disabled]
+cursor = "not-allowed"
+opacity = 0.5
+
+[rules.overlay-option-selected]
+border_width = { left = 2 }
+border_color = "@accent"
+cursor = "pointer"
+background = "@accent_container"
+border_radii = 4
+[rules.overlay-option-selected.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.overlay-option-selected.disabled]
+cursor = "not-allowed"
+opacity = 0.5
+[rules.overlay-divider]
+background = "@border_subtle"

@@ -10,7 +10,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["button", "toggle", "segmented", "tabs", "text-field", "scrollbar", "split-pane", "collection", "icon"]
+default = ["button", "toggle", "segmented", "tabs", "text-field", "scrollbar", "split-pane", "collection", "icon", "overlay"]
+overlay = ["button", "icon", "dep:oxiview-platform"]
 icon = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-scene", "dep:oxiview-style"]
 button = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style"]
 toggle = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style"]

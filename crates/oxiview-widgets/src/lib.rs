@@ -2,8 +2,8 @@
 //!
 //! The default features include all standard controls. A downstream dependency can set
 //! `default-features = false` and enable `button`, `toggle`, `segmented`, `tabs`, `text-field`,
-//! `scrollbar`, `split-pane`, `collection`, or `icon` individually. The Linear Precision theme includes
-//! rules for the enabled controls. Mounting a visual control installs the fallback
+//! `scrollbar`, `split-pane`, `collection`, `icon`, or `overlay` individually.
+//! The Linear Precision theme includes rules for the enabled controls. Mounting a visual control installs the fallback
 //! theme when the tree does not already have one. `oxiview_widgets::theme::install_theme`
 //! is available for eager installation. The `button` feature also supplies keycaps,
 //! and `toggle` supplies multi-select filter chips.
@@ -25,6 +25,8 @@ pub mod controls;
 mod glyph;
 #[cfg(feature = "icon")]
 pub mod icon;
+#[cfg(feature = "overlay")]
+pub mod overlay;
 #[cfg(any(
     feature = "button",
     feature = "toggle",
@@ -35,7 +37,8 @@ pub mod icon;
     feature = "split-pane",
     feature = "icon",
 ))]
-#[path = "controls/theme.rs"]
+#[cfg_attr(feature = "overlay", path = "overlay/theme.rs")]
+#[cfg_attr(not(feature = "overlay"), path = "controls/theme.rs")]
 pub mod theme;
 
 #[cfg(feature = "toggle")]
@@ -50,3 +53,6 @@ pub use controls::{SplitAxis, SplitPane};
 pub use controls::{TabItem, TabOrientation, TabStyleVariant, Tabs};
 #[cfg(feature = "icon")]
 pub use icon::{Icon, IconName, IconTone, icon};
+
+#[cfg(feature = "overlay")]
+pub use overlay::{ContextMenu, DropdownMenu, MenuEntry, Select, SelectOption, Tooltip};
