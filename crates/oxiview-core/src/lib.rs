@@ -12,13 +12,13 @@ pub use oxiview_text::{
 pub use ui::{
     Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, CheckedState,
     DismissReason, Editable, EditorInputError, EditorWindowState, FocusEvent, FocusEventKind,
-    FocusPolicy, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap, KeymapError, NodeId,
-    NodeMeasure, NodeSemantics, NumericSemantics, OverlayLayer, OverlayOptions, OverlayPlacement,
-    PointPlacement, PointerEventKind, PreferenceSignals, ReducedMotionPolicy, ScrollAxes,
-    ScrollState, SemanticRole, ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender,
-    UiCommands, UiDiagnostics, UiDispatchResult, UiError, UiPointerEvent, UiTree, View,
-    ViewportAlign, ViewportPlacement, component, editable_text, for_each, keyed_for, node,
-    rich_text, show, text,
+    FocusPolicy, ImageFit, ImageView, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap,
+    KeymapError, NodeId, NodeMeasure, NodeSemantics, NumericSemantics, OverlayLayer,
+    OverlayOptions, OverlayPlacement, PointPlacement, PointerEventKind, PreferenceSignals,
+    ReducedMotionPolicy, ScrollAxes, ScrollState, SemanticRole, ShortcutKey, UiBatchReport,
+    UiCommandOutcome, UiCommandSender, UiCommands, UiDiagnostics, UiDispatchResult, UiError,
+    UiPointerEvent, UiTree, View, ViewportAlign, ViewportPlacement, component, editable_text,
+    for_each, image, image_mask, keyed_for, node, rich_text, show, text,
 };
 
 /// Builds a Linear Precision paragraph style with logical-pixel size and tracking

@@ -8,6 +8,7 @@ mod diagnostics;
 mod editable;
 mod focus;
 mod frame_clock;
+mod image;
 mod interaction;
 mod keyboard;
 mod keymap;
@@ -30,6 +31,7 @@ pub use commands::{UiBatchReport, UiCommandOutcome, UiCommands, UiDispatchResult
 pub use diagnostics::UiDiagnostics;
 pub use editable::{Editable, EditorInputError, EditorWindowState, editable_text};
 pub use focus::{FocusEvent, FocusEventKind, FocusPolicy};
+pub use image::{ImageFit, ImageView, image, image_mask};
 pub use keyboard::KEY_SEQUENCE_TIMEOUT;
 pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
@@ -224,6 +226,7 @@ where
 /// command buffer supplied by [`UiTree::dispatch`] so lifecycle notifications
 /// and mutation ordering remain observable by the same callback.
 pub struct UiTree {
+    pending_mask: Option<NodeId>,
     arena: arena::Arena,
     visual: visual::VisualState,
     spatial: spatial::SpatialState,
@@ -276,6 +279,7 @@ impl UiTree {
         };
         let mailbox = UiCommandSender::new(Rc::clone(&identities));
         Ok(Self {
+            pending_mask: None,
             arena: arena::Arena {
                 owner,
                 root,
@@ -398,6 +402,8 @@ impl UiTree {
         let composite = self.style_composite_changed(node, &style);
         let old = &node.style;
         let layout = old.layout != style.layout;
+        let insets_changed = old.layout.padding != style.layout.padding
+            || old.layout.border_width != style.layout.border_width;
         let box_geometry = old.border_radii != style.border_radii
             || old.layout.border_width != style.layout.border_width
             || old.overflow != style.overflow;
@@ -408,6 +414,7 @@ impl UiTree {
         let shadow = old.box_shadow != style.box_shadow;
         let draws_changed = background || border || shadow;
         if !(layout || rebuild || draws_changed || composite) && old == &style {
+            self.image_style_applied(id, false, false)?;
             return Ok(false);
         }
         let suppression_changed =
@@ -435,6 +442,7 @@ impl UiTree {
                 draws.box_shadow |= shadow;
             }
         }
+        self.image_style_applied(id, box_geometry, insets_changed)?;
         Ok(layout || rebuild || draws_changed || composite)
     }
     /// Sets intrinsic leaf content size, invalidating its layout.
@@ -605,10 +613,16 @@ impl UiTree {
         &self.interaction.pointer.hover
     }
     fn dirty_paint(&mut self) {
+        if let Err(error) = self.refresh_pending_mask() {
+            tracing::error!(%error, "mask foreground update failed");
+        }
         self.set_paint_dirty(true);
         self.visual.paint_cache = None;
     }
     fn bump_measure_revision(&mut self, id: NodeId) -> Result<(), UiError> {
+        if self.pending_mask == Some(id) {
+            self.refresh_pending_mask()?;
+        }
         let revision = self
             .node(id)?
             .content_revision
