@@ -48,6 +48,29 @@ fn checkerboard() -> RgbaImage {
 }
 
 #[test]
+fn text_snapshot_labels_meet_normal_text_contrast_at_all_scales()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_base::Rect;
+    use oxiview_testing::assert_region_min_contrast;
+
+    let snapshots =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/oxiview-app/tests/snapshots");
+    for (suffix, scale) in [("1x", 1.0), ("1_5x", 1.5), ("2x", 2.0)] {
+        let image = RgbaImage::read_png(&snapshots.join(format!("m4-text-{suffix}.png")))?;
+        // Isolate the small "points" label and the teal Arabic run from their darker neighbours.
+        for (label, logical) in [
+            ("points", [95.0, 59.0, 149.0, 82.0]),
+            ("Arabic", [116.0, 96.0, 169.0, 121.0]),
+        ] {
+            let [left, top, right, bottom] = logical.map(|edge| edge * scale);
+            assert_region_min_contrast(&image, Rect::new(left, top, right, bottom), 4.5)
+                .map_err(|error| format!("m4-text-{suffix} {label}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_review_accept_and_overwrite_round_trip() {
     let fixture = Fixture::new();
     let harness = fixture.harness("oxiview-example");

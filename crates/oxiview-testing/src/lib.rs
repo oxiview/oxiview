@@ -1,6 +1,29 @@
-//! Compares owned RGBA8 images with pixel snapshot baselines at explicit workspace paths.
-//! Snapshot assertions read baselines and write review artifacts on mismatch.
-//! Each caller supplies its own paths and can compare independent images from any thread.
+//! Audits encoded scenes for missing glyphs and measures contrast in colors and rendered pixels.
+//! Snapshot assertions compare straight-sRGB images against baselines at explicit workspace paths.
+//! Independent scenes and images can be checked from any thread.
+//!
+//! A headless render test can check the shaped glyph draws and the pixels of a single label.
+//!
+//! ```
+//! use oxiview_base::{Rect, RgbaImage};
+//! use oxiview_scene::{NodeId, Scene};
+//! use oxiview_testing::{AuditError, assert_no_missing_glyphs, assert_region_min_contrast};
+//!
+//! fn audit_label(scene: &Scene, root: NodeId, rendered: &RgbaImage, pixels: Rect)
+//!     -> Result<(), AuditError>
+//! {
+//!     assert_no_missing_glyphs(scene, root)?;
+//!     assert_region_min_contrast(rendered, pixels, 4.5)
+//! }
+//! ```
+
+mod audit;
+
+pub use audit::{
+    AuditError, AuditImage, MissingGlyph, RegionContrast, apca_contrast_lc,
+    assert_no_missing_glyphs, assert_region_min_contrast, find_missing_glyphs,
+    sample_region_contrast, wcag_contrast_ratio,
+};
 
 use serde::Serialize;
 use std::{

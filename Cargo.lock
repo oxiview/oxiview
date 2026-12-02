@@ -1906,6 +1906,8 @@ name = "oxiview-testing"
 version = "0.0.0"
 dependencies = [
  "divan",
+ "oxiview-base",
+ "oxiview-scene",
  "png",
  "serde",
  "serde_json",
@@ -3687,6 +3689,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "oxiview-base",
  "oxiview-syntax",
  "oxiview-testing",
  "proc-macro2",

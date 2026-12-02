@@ -44,7 +44,7 @@ enum Task {
     Lint,
     /// Check cross-platform compilation and Clippy lints for non-host targets.
     Targets,
-    /// Run workspace tests.
+    /// Run workspace tests, including missing-glyph and rendered text contrast audits.
     Test,
     /// Check dependency direction, licenses, advisories, and sources.
     Deps,

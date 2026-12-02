@@ -19,4 +19,5 @@ syn = { workspace = true, features = ["visit"] }
 toml.workspace = true
 
 [dev-dependencies]
+oxiview-base.workspace = true
 oxiview-testing.workspace = true
