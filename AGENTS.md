@@ -5,11 +5,11 @@ oxiview is a self-drawn Rust UI framework exclusively for native macOS / Windows
 ## Hard rules
 
 - Target native platforms only; do not use WebView, HTML/CSS, WASM, or browser targets. Implement only the specified milestone step.
-- Follow the [Rust style guide](docs/conventions/style-guide.md). Mechanical limits run in verify; focus authoring and review on its `[Review-Only]` rules: deep module seams with SRP/SLA and port-only dependency inversion, CQS unidirectional data flow and closed `enum` state sums, explicit pixel/coordinate/color-space units in Rustdoc, why/invariant comments, canonical `*Style`/`*Patch`/`*Options`/`*Spec` naming, scalar stage tracing with finite/ordered clamp bounds, and hermetic behavioral tests. When authoring or reviewing `.oxi` files, `view!` / `oxi_view!` / `oxi_module!` macros, or `oxiview-syntax` / `oxiview-lsp`, also follow the [.oxi style guide](docs/conventions/oxi-style-guide.md).
+- Follow the [Rust style guide](docs/conventions/style-guide.md). Mechanical limits run in verify; focus authoring and review on its `[Review-Only]` rules (`RO-RS-*`). When authoring or reviewing `.oxi` files, `view!` / `oxi_view!` / `oxi_module!` macros, or `oxiview-syntax` / `oxiview-lsp`, also follow the [.oxi style guide](docs/conventions/oxi-style-guide.md) (`RO-OXI-*`).
 - Follow [Linear Precision](docs/conventions/ui-design.md) when creating, modifying or reviewing any official control, extension component or first-party application chrome. Use its native semantic tokens, light and dark palettes, typography, state geometry and keyboard, IME and Reduce Motion rules.
 - Use Rust stable 1.97 and edition 2024; framework builds must not use nightly or unstable features.
 - `cargo xtask verify` must pass before committing. Run verification locally only ([ADR-0019](docs/adr/0019-local-only-verification.md)).
-- Before opening native measurement windows on the owner's desktop, give the expected duration and wait for the owner to confirm readiness. This applies to full benchmark runs, including `bench --record` and `verify --full`, the M5 and M6 AppKit input probes, both `bench --m7-native` and `bench --m7-hitches`, the M8 Motion Lab native smoke, and the M9 AppKit and workbench native probes. Ordinary `verify` and the numbered `--m2` through `--m9` benchmark scopes run without a visible window.
+- Before opening native measurement windows on the owner's desktop, give the expected duration and wait for the owner to confirm readiness. This applies to full benchmark runs, including `bench --record` and `verify --full`, the M5 and M6 AppKit input probes, both `bench --m7-native` and `bench --m7-hitches`, the M8 Motion Lab native smoke, and the M9 AppKit and workbench native probes. Ordinary `verify` and the numbered `--m2` through `--m9` benchmark scopes run without a visible window. The repository PreToolUse hook [confirm_gates.py](.agents/hooks/confirm_gates.py) prompts for these commands and for snapshot or baseline updates in Antigravity, Claude Code, and Codex; after the owner confirms, Codex reruns with `OXIVIEW_CONFIRMED=1`.
 - Library code must not use unwrap/expect/panic. See the [error conventions](docs/conventions/unsafe-panic-errors.md) for limited exceptions in tests, xtask, examples, and compile-time assertions.
 - Restrict unsafe to platform and rendering adapters, except the single native surface handle constructor declaration in `oxiview-base` ([ADR-0048](docs/adr/0048-reclaimable-native-surface-handles.md)). Every unsafe block needs `// SAFETY:` and every unsafe function needs `# Safety`; see [safety boundaries](docs/conventions/unsafe-panic-errors.md).
 - Follow [xtask/layers.toml](xtask/layers.toml) for dependency direction. Convert third-party types through an anti-corruption layer instead of exposing them in public APIs.
@@ -52,7 +52,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 
 Exit codes: `0` for success; `1` for failed checks; `2` for missing environment requirements, invalid arguments, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated.
 Each invocation overwrites `target/xtask/report.json`, recording each check's name, status, duration, failure summary, and artifact paths. Logs are in `target/xtask/<check-name>.log`.
-`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, workspace READMEs, and skill directories; it also checks the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks, translation parity, and skill frontmatter. It does not validate anchors.
+`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, workspace READMEs, and skill directories; it also checks the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks, translation parity, skill frontmatter, that the review checklist cites every `RO-*` rule identifier, and that all three harness hook files wire the confirmation hook. It does not validate anchors.
 Skill frontmatter uses single-line unquoted values and must contain name and description, plus an optional boolean disable-model-invocation (`true` or `false`); name must match the directory name.
 
 ## Documentation index
@@ -62,14 +62,16 @@ Skill frontmatter uses single-line unquoted values and must contain name and des
 - [Rust style guide](docs/conventions/style-guide.md), [.oxi style guide](docs/conventions/oxi-style-guide.md), [Unsafe, panic, and errors](docs/conventions/unsafe-panic-errors.md), [API stability](docs/conventions/api-stability.md)
 - [Dependency management](docs/conventions/dependencies.md), [Git workflow](docs/conventions/git-workflow.md)
 - [Pixel snapshots](docs/conventions/testing-snapshots.md), [Benchmarks and performance baselines](docs/conventions/testing-performance.md)
+- [AI governance and multi-agent protocol](docs/conventions/ai-governance.md), [global skill adapters](docs/agents/standards.md)
 
 ## Skill index
 
-Canonical skills live in `.agents/skills/`; Claude Code reads them through the `.claude/skills` relative symlink, while Codex and Gemini discover `.agents/skills/` directly. Repository skills override global skills on overlapping domains (use `adr-glossary` over global `domain-modeling` and `review-checklist` over global `code-review`).
+Canonical skills live in `.agents/skills/`; Claude Code reads them through the `.claude/skills` relative symlink, while Codex and Gemini discover `.agents/skills/` directly. Repository skills override global skills on overlapping domains: use `adr-glossary` instead of global `domain-modeling`; global `code-review` may orchestrate a review but takes its Standards axis from `review-checklist` through [docs/agents/](docs/agents/standards.md).
 
 | Name | Purpose |
 | --- | --- |
 | [adr-glossary](.agents/skills/adr-glossary/SKILL.md) | Maintain ADR criteria, numbering, the index, and canonical terminology. |
+| [milestone](.agents/skills/milestone/SKILL.md) | Plan, execute, and accept a milestone: plan skeleton, acceptance record, roadmap, and performance history. |
 | [scaffold](.agents/skills/scaffold/SKILL.md) | Create crates under workspace and dependency rules; provide widget, `.oxi`, desktop capability, and adapter boundary checklists. |
-| [review-checklist](.agents/skills/review-checklist/SKILL.md) | Review dependencies, safety boundaries, APIs, tests, and observability. |
+| [review-checklist](.agents/skills/review-checklist/SKILL.md) | Review against `RO-*` judgment rules and boundary gates. |
 | [verify](.agents/skills/verify/SKILL.md) | Select verification commands, interpret reports, and follow baseline approval rules. |

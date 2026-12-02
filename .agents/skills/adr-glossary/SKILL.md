@@ -1,6 +1,6 @@
 ---
 name: adr-glossary
-description: Use when deciding whether an ADR is needed, creating or superseding ADRs, maintaining the glossary, or resolving conflicts between user terminology and project definitions.
+description: Use when deciding whether an ADR is needed, creating or superseding ADRs, maintaining the glossary, or resolving conflicts between user terminology and project definitions. In this repository use it instead of the global domain-modeling skill.
 ---
 
 # ADRs and terminology

@@ -22,7 +22,7 @@ Run all commands from the repository root. Verify locally only.
 
 ## Read results
 
-Each invocation overwrites `target/xtask/report.json`; preserve results needed for reporting before the next run. Read each check's `name`, `status`, `duration_ms`, `failure_summary`, and `artifacts`, then inspect `target/xtask/<check-name>.log` as needed. `--json` restricts xtask stdout to JSON.
+Each invocation overwrites `target/xtask/report.json`; preserve results needed for reporting before the next run. When several agents work at once, follow the [multi-agent protocol](../../../docs/conventions/ai-governance.md#multi-agent-protocol): one writer per worktree, scoped checks in subagents, and full `verify` only in the coordinator. Read each check's `name`, `status`, `duration_ms`, `failure_summary`, and `artifacts`, then inspect `target/xtask/<check-name>.log` as needed. `--json` restricts xtask stdout to JSON.
 
 Exit codes: 0 for success; 1 for failed checks; 2 for environment, argument, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated. Benchmark details are in `performance` and `bench-results.json`, with raw measurements in `bench-1.log` through `bench-3.log`.
 

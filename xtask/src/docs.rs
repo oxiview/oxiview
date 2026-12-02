@@ -1,9 +1,10 @@
-//! Check convention entry points, Markdown relative links, and translation parity.
+//! Check convention entry points, Markdown relative links, translation parity, and agent governance.
 
 use std::{fs, io, path::Path};
 
 use crate::{check::Check, report::Status};
 
+mod agent_governance;
 mod translation;
 
 pub(crate) struct DocsCheck;
@@ -32,6 +33,7 @@ impl Check for DocsCheck {
             })
             .and_then(|()| check_skills(root, &mut failures))
             .and_then(|()| check_workspace_markdown(root, &mut failures))
+            .and_then(|()| agent_governance::check(root, &mut failures))
         {
             failures.push(format!("Cannot read documentation: {error}"));
             return (Status::Error, failures.join("\n"));
@@ -44,7 +46,7 @@ impl Check for DocsCheck {
         if failures.is_empty() {
             (
                 Status::Pass,
-                "Documentation relative links, translation parity, skill frontmatter, and convention symlinks passed.\n".into(),
+                "Documentation relative links, translation parity, skill frontmatter, review rule citations, hook wiring, and convention symlinks passed.\n".into(),
             )
         } else {
             (Status::Fail, failures.join("\n"))

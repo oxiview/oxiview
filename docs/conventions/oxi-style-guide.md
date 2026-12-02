@@ -5,14 +5,14 @@ All Rust rules in [style-guide.md](style-guide.md) govern embedded Rust expressi
 
 Every rule carries an explicit enforcement badge:
 
-- **`[Review-Only]`** — Semantic or architectural judgment that static tools cannot verify. All `[Review-Only]` rules are co-located in Section 1 so authors and reviewers spend cognitive and context budget where tools cannot help.
+- **`[Review-Only]`** — Semantic or architectural judgment that static tools cannot verify. All `[Review-Only]` rules are co-located in Section 1 so authors and reviewers spend cognitive and context budget where tools cannot help. Each rule heading carries a stable `RO-OXI-<n>` identifier; review findings and the [review checklist](../../.agents/skills/review-checklist/SKILL.md) cite rules by identifier, and `xtask docs` checks that the checklist cites every identifier.
 - **`[Tool: <check>]`** — Active enforcement by the named tool. `cargo xtask verify` checks formatting with `xtask fmt` and source-level `.oxi` rules with `xtask style`. `oxiview-lsp` provides the same formatting and publishes source-level style warnings in the editor.
 
 ---
 
 ## 1. Judgment Rules (`[Review-Only]`)
 
-### 1.1 Selection Matrix: Rust Builder vs. `view!` vs. `.oxi` Module vs. `.oxi` Fragment `[Review-Only]`
+### 1.1 Selection Matrix: Rust Builder vs. `view!` vs. `.oxi` Module vs. `.oxi` Fragment `[Review-Only]` `RO-OXI-1`
 
 Choose the authoring form from the structural role of the UI code:
 
@@ -23,7 +23,7 @@ Choose the authoring form from the structural role of the UI code:
 | **`.oxi` module (`oxi_module!`)** | Application-level persistent window or panel shell topology with explicit `view` function signatures and module visibility. |
 | **`.oxi` fragment (`oxi_view!`)** | Strictly restricted: because fragments capture caller locals implicitly at the embedding site, reserve them for single-use leaf slots (`<= 15` lines, capturing at most `3` explicit local bindings). Promote reused or larger fragments to a named `view` or Rust function component. |
 
-### 1.2 Thin Markup, Thick Rust `[Review-Only]`
+### 1.2 Thin Markup, Thick Rust `[Review-Only]` `RO-OXI-2`
 
 Keep `view` bodies limited to binding named child handles and declaring static node hierarchy. Move state calculations, `Signal` text or style derivations, collection mapping, and side effects (`Atomic*` counters, command queues) into `.rs` helper functions and call them by name. Omit pass-through wrapper views (`view wrapper(p: Ui) { <inner props={p}/> }`); invoke `<inner props={p}/>` or the Rust component function directly.
 
@@ -46,7 +46,7 @@ view footer_branch(ui: Ui) {
 }
 ```
 
-### 1.3 Linear Precision Styling Split `[Review-Only]`
+### 1.3 Linear Precision Styling Split `[Review-Only]` `RO-OXI-3`
 
 Express colors, typography, corner radii, and interactive state visuals through `theme_type` and Linear Precision semantic tokens ([ui-design.md](ui-design.md)). Restrict `.oxi` `style` declarations to structural box geometry (`LayoutStyle` direction, sizing, `flex_*`, alignment, `padding`, `*_gap`, positioning, and container `hit_test: false`), avoiding hardcoded RGBA literals or ad-hoc pressed opacity math in `.oxi`.
 
@@ -119,7 +119,7 @@ minimum dimensions, and `fixed()` disables flex shrinking. Chain `size`, `width`
 `with_border_color`, `with_radii` and `with_opacity`. Use `inert()` on decorative geometry
 that should let pointer hits pass through.
 
-### 1.4 Cohesive Component Inputs (`props={...}`) and *Why* Comments `[Review-Only]`
+### 1.4 Cohesive Component Inputs (`props={...}`) and *Why* Comments `[Review-Only]` `RO-OXI-4`
 
 Bundle multi-field or boolean-bearing component inputs into a named `*Props` or `*Options` struct in `.rs` (using domain enums in place of ambiguous booleans per [style-guide.md](style-guide.md)) and pass it via `props={...}`.
 

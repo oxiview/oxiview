@@ -6,7 +6,7 @@ Spend authoring and review attention where static tools cannot judge: deep modul
 
 Every rule carries an explicit enforcement badge:
 
-- **`[Review-Only]`** — Semantic or architectural judgment that static tools cannot verify. All `[Review-Only]` rules are co-located in Section 1 so authors and reviewers focus cognitive and context budget where tools cannot help.
+- **`[Review-Only]`** — Semantic or architectural judgment that static tools cannot verify. All `[Review-Only]` rules are co-located in Section 1 so authors and reviewers focus cognitive and context budget where tools cannot help. Each rule heading carries a stable `RO-RS-<n>` identifier; review findings and the [review checklist](../../.agents/skills/review-checklist/SKILL.md) cite rules by identifier, and `xtask docs` checks that the checklist cites every identifier.
 - **`[Tool: <check>]`** — Enforced automatically today on every `cargo xtask verify` (`rustc`, `clippy`, `xtask fmt`, `xtask style`, `xtask deps`, `xtask targets`, `xtask docs`, and boundary tests).
 
 Pure Rust Builders and function components are the primary API surface ([ADR-0059](../adr/0059-rust-builder-primary-and-frozen-oxi-sugar.md)); when authoring or reviewing optional `.oxi` files (`oxi_module!`, `oxi_view!`) or inline `view!` markup, also follow the [.oxi and view! style guide](oxi-style-guide.md).
@@ -15,7 +15,7 @@ Pure Rust Builders and function components are the primary API surface ([ADR-005
 
 ## 1. Judgment Rules (`[Review-Only]`)
 
-### 1.1 Deep Modules, Single Responsibility, and Port-Only Dependency Inversion `[Review-Only]`
+### 1.1 Deep Modules, Single Responsibility, and Port-Only Dependency Inversion `[Review-Only]` `RO-RS-1`
 
 - **Deep modules and narrow seams**: absorb platform lifecycle, layout protocol details, reactive binding wiring, and GPU resource state behind small, self-contained interfaces ([architecture](../architecture.md), [api-stability.md](api-stability.md)). Expose owned domain types and complete domain operations rather than pass-through wrappers, shallow getter/setter bags, or leaked third-party vocabulary (`kurbo`, `peniko`, `taffy`, `parley`, `wgpu`, `objc2`).
 - **Single Responsibility Principle (SRP)**: give each module a single axis of change—such as `UiTree`'s separate `arena`, `visual`, `spatial`, `interaction`, and `commands` pipeline subdomains ([ADR-0054](../adr/0054-window-runtime-and-open-node-attachments.md)).
@@ -30,7 +30,7 @@ pub fn editor_buffer_mut(&mut self, id: NodeId) -> Option<&mut parley::PlainEdit
 pub fn mark_text_layout_dirty(&mut self, id: NodeId);
 ```
 
-### 1.2 Single Level of Abstraction, CQS Unidirectional Flow, and Closed State Sums `[Review-Only]`
+### 1.2 Single Level of Abstraction, CQS Unidirectional Flow, and Closed State Sums `[Review-Only]` `RO-RS-2`
 
 - **Single Level of Abstraction (SLA)**: keep high-level pipeline and window-turn functions focused on sequencing named domain steps (`resolve -> layout -> overlay -> encode`) rather than inlining low-level bit manipulation, index arithmetic, or coordinate math.
 - **Command-Query Separation (CQS) and unidirectional data flow**: `&self` queries and `*State` / `*Snapshot` readers perform zero hidden mutations or queued side effects. State transitions flow strictly `Input -> Action / Signal -> Deferred UiCommands -> Flush -> Scene`.
@@ -51,7 +51,7 @@ pub struct PointerRouting {
 }
 ```
 
-### 1.3 Physical Units, Coordinate Spaces, and Failure Contracts in Rustdoc `[Review-Only]`
+### 1.3 Physical Units, Coordinate Spaces, and Failure Contracts in Rustdoc `[Review-Only]` `RO-RS-3`
 
 Public APIs that accept or return geometry, scale, color, or time state their physical contract explicitly in Rustdoc:
 
@@ -73,7 +73,7 @@ Public APIs that accept or return geometry, scale, color, or time state their ph
 pub fn hit_test_viewport(&self, point: Point) -> Result<Option<NodeId>, UiError>;
 ```
 
-### 1.4 Comments, Module Headers, and File Item Order `[Review-Only]`
+### 1.4 Comments, Module Headers, and File Item Order `[Review-Only]` `RO-RS-4`
 
 Write `//!` module headers of 1–4 sentences stating the module's single responsibility, thread affinity, and structural invariants. Write inline comments to explain *why*—non-obvious trade-offs, OS/GPU protocol quirks, or ordering invariants—and omit comments that narrate syntax.
 
@@ -98,7 +98,7 @@ editor.staged_external = Some(next_value);
 editor.staged_external = Some(next_value);
 ```
 
-### 1.5 Canonical Type Roles and Method Verbs `[Review-Only]`
+### 1.5 Canonical Type Roles and Method Verbs `[Review-Only]` `RO-RS-5`
 
 Encode ownership, mutability, and lifecycle semantics directly in type suffixes and method prefixes:
 
@@ -134,7 +134,7 @@ impl ScrollArea {
 }
 ```
 
-### 1.6 Hot-Path Discipline, Tracing Levels, Buffer Reuse, and Safe Float Bounds `[Review-Only]`
+### 1.6 Hot-Path Discipline, Tracing Levels, Buffer Reuse, and Safe Float Bounds `[Review-Only]` `RO-RS-6`
 
 Keep steady-state window turns deterministic, allocation-free on inner loops, and resilient to hostile floating-point inputs:
 
@@ -158,7 +158,7 @@ pub fn clamp_scroll_offset(raw_offset: f64, content_height: f64, viewport_height
 }
 ```
 
-### 1.7 Behavioral, Hermetic Tests `[Review-Only]`
+### 1.7 Behavioral, Hermetic Tests `[Review-Only]` `RO-RS-7`
 
 Name unit and integration tests `<subject>_<scenario>_<expected_outcome>` (for example, `overlay_escape_key_dismisses_topmost_modal`). Test observable contracts, boundary values, and error branches through public APIs rather than private struct fields so internal refactors keep tests intact. Drive time, motion sampling, and input replay deterministically with virtual `Duration`s, the headless platform backend (`HeadlessPlatform`), and `Driver`.
 

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|exec_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/confirm_gates.py\" --harness codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
