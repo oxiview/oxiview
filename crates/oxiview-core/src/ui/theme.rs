@@ -75,7 +75,7 @@ impl PreferenceSignals {
 pub(super) struct ViewStyles {
     pub(super) role: Option<ThemeRole>,
     pub(super) base: Option<Box<StylePatch>>,
-    pub(super) variants: [Option<Box<StylePatch>>; 4],
+    pub(super) variants: [Option<Box<StylePatch>>; StateVariant::PRIORITY.len()],
 }
 
 impl ViewStyles {
@@ -89,16 +89,22 @@ impl ViewStyles {
         }
     }
 
-    fn active(&self, state: InteractionState) -> impl Iterator<Item = &StylePatch> {
+    fn active(
+        &self,
+        state: InteractionState,
+    ) -> impl Iterator<Item = (Option<StateVariant>, &StylePatch)> {
         self.base
             .as_deref()
+            .map(|patch| (None, patch))
             .into_iter()
             .chain(
                 StateVariant::PRIORITY
                     .into_iter()
                     .filter_map(move |variant| {
                         if variant.applies(state) {
-                            self.variants[variant as usize].as_deref()
+                            self.variants[variant as usize]
+                                .as_deref()
+                                .map(|patch| (Some(variant), patch))
                         } else {
                             None
                         }
@@ -218,6 +224,16 @@ impl Consumer {
                     .filter(|_| self.usage.$field)
             };
         }
+        let ring_source = [
+            (&source, offset),
+            (&base, base_offset),
+            (&defaults, default_offset),
+        ]
+        .into_iter()
+        .find(|(style, _)| self.usage.focus_ring && style.focus_ring.is_some());
+        let ring_offset = ring_source.map_or(0.0, |(_, offset)| offset);
+        let focus_ring_on_focus_within =
+            ring_source.is_some_and(|(style, _)| style.focus_ring_on_focus_within);
         let style = ThemeStyle {
             cursor: property!(cursor),
             background: property!(background),
@@ -233,18 +249,10 @@ impl Consumer {
             scale: property!(scale),
             opacity: property!(opacity),
             focus_ring: property!(focus_ring),
+            focus_ring_on_focus_within,
             text_size: property!(text_size),
             text_weight: property!(text_weight),
             text_color: property!(text_color),
-        };
-        let ring_offset = if style.focus_ring.is_none() {
-            0.0
-        } else if source.focus_ring.is_some() {
-            offset
-        } else if base.focus_ring.is_some() {
-            base_offset
-        } else {
-            default_offset
         };
         let editor = (self.usage.editor && self.role.uses_linear_palette(theme, fallback))
             .then(|| EditorDecorations::linear(LinearPalette::for_dark(environment.dark)));
@@ -274,13 +282,13 @@ impl NodeStyles {
             padding: sparse,
             opacity: sparse,
             scale: sparse,
-            focus_ring: state.focused,
+            focus_ring: state.focused || state.focus_within,
             text_size: text,
             text_weight: text || editor,
             text_color: text || editor,
             editor,
         };
-        for local in self.local.active(state) {
+        for (_, local) in self.local.active(state) {
             usage.cursor &= local.cursor.is_none();
             usage.background &= local.background.is_none();
             usage.background_gradient &= local.background_gradient.is_none();
@@ -306,10 +314,11 @@ impl NodeStyles {
         if self.complete.is_none() {
             theme.style.apply_to(&mut style);
         }
-        for local in self.local.active(state) {
+        for (variant, local) in self.local.active(state) {
             local.apply_to(&mut style);
             if let Some(ring) = local.focus_ring {
                 theme.style.focus_ring = Some(ring);
+                theme.style.focus_ring_on_focus_within = variant == Some(StateVariant::FocusWithin);
                 theme.ring_offset = 0.0;
             }
             theme.style.text_size = local.text_size.or(theme.style.text_size);
@@ -334,6 +343,8 @@ pub(super) struct ThemeState {
     consumers: HashMap<Consumer, Consumers>,
     text_nodes: HashSet<NodeId>,
     pending: VecDeque<NodeId>,
+    pub(super) focus_path_dirty: bool,
+    pub(super) group_topology_pending: bool,
 }
 
 impl ThemeState {
@@ -354,11 +365,13 @@ impl ThemeState {
             consumers: HashMap::new(),
             text_nodes: HashSet::new(),
             pending: VecDeque::new(),
+            focus_path_dirty: false,
+            group_topology_pending: false,
         })
     }
 
     pub(super) fn has_pending_styles(&self) -> bool {
-        !self.pending.is_empty()
+        self.focus_path_dirty || self.group_topology_pending || !self.pending.is_empty()
     }
 
     pub(super) fn system_reduced_motion(&self) -> bool {

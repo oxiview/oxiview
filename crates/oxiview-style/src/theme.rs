@@ -86,6 +86,9 @@ pub struct ThemeStyle {
     pub cursor: Option<Option<PointerCursor>>,
     /// Optional independent focus ring paint.
     pub focus_ring: Option<FocusRing>,
+    /// The winning ring declaration explicitly selects `focus_within` and
+    /// can paint while a descendant owns keyboard focus.
+    pub focus_ring_on_focus_within: bool,
     /// Logical paragraph font size.
     pub text_size: Option<f64>,
     /// OpenType paragraph weight from 1 through 1000.
@@ -181,7 +184,18 @@ impl Theme {
         self.linear && self.rules.contains_key(widget)
     }
 
-    /// Resolves the widget rule and its active state variants in ascending priority.
+    /// Whether any declaration for this widget requires the given state,
+    /// including declarations with additional state conditions.
+    pub fn uses_state(&self, widget: &str, state: StateVariant) -> bool {
+        self.rules
+            .get(widget)
+            .is_some_and(|rules| rules.dependencies.includes(state))
+    }
+
+    /// Resolves the widget's matching declarations in ascending specificity.
+    /// Disabled selectors override all enabled selectors. Equal-specificity
+    /// ties within either group use the highest differing state in
+    /// [`StateVariant::PRIORITY`].
     pub fn resolve(
         &self,
         widget: &str,
@@ -204,15 +218,14 @@ impl Theme {
         let mut style = ThemeStyle::default();
         let mut focus_offset = 0.0;
         if let Some(rules) = self.rules.get(widget) {
-            self.apply(&rules.base, environment, &mut style, &mut focus_offset);
-            for variant in StateVariant::PRIORITY {
-                if variant.applies(state) {
-                    self.apply(
-                        &rules.variants[variant as usize],
-                        environment,
-                        &mut style,
-                        &mut focus_offset,
-                    );
+            let active = StateSelector::from(state);
+            for (selector, rule) in &rules.declarations {
+                if selector.matches(active) {
+                    self.apply(rule, environment, &mut style, &mut focus_offset);
+                    if rule.focus_ring.is_some() {
+                        style.focus_ring_on_focus_within =
+                            selector.includes(StateVariant::FocusWithin);
+                    }
                 }
             }
         }
@@ -452,6 +465,49 @@ struct Rule {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct WidgetRules {
-    base: Rule,
-    variants: [Rule; 4],
+    declarations: Vec<(StateSelector, Rule)>,
+    dependencies: StateSelector,
 }
+
+/// A conjunction of required states. Zero matches the widget's base rule.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StateSelector(u16);
+
+impl StateSelector {
+    fn with(self, variant: StateVariant) -> Self {
+        Self(self.0 | (1 << variant as u16))
+    }
+
+    fn includes(self, variant: StateVariant) -> bool {
+        self.0 & (1 << variant as u16) != 0
+    }
+
+    fn matches(self, active: Self) -> bool {
+        self.0 & active.0 == self.0
+    }
+
+    fn precedence(self) -> (bool, u32, u16) {
+        let mut rank = 0;
+        for (index, variant) in StateVariant::PRIORITY.into_iter().enumerate() {
+            rank |= u16::from(self.includes(variant)) << index;
+        }
+        (
+            self.includes(StateVariant::Disabled),
+            self.0.count_ones(),
+            rank,
+        )
+    }
+}
+
+impl From<InteractionState> for StateSelector {
+    fn from(state: InteractionState) -> Self {
+        let mut bits = 0;
+        for variant in StateVariant::PRIORITY {
+            bits |= u16::from(variant.applies(state)) << variant as u16;
+        }
+        Self(bits)
+    }
+}
+
+#[cfg(test)]
+mod tests;

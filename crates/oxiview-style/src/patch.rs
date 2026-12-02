@@ -23,6 +23,16 @@ pub struct InteractionState {
     pub focused: bool,
     /// The node or an ancestor disables interaction.
     pub disabled: bool,
+    /// The control is checked or has a mixed check state.
+    pub checked: bool,
+    /// The control is selected.
+    pub selected: bool,
+    /// The control has an invalid value.
+    pub invalid: bool,
+    /// This node or one of its descendants owns keyboard focus.
+    pub focus_within: bool,
+    /// The nearest ancestor marked as an interaction group is hovered.
+    pub group_hovered: bool,
 }
 
 /// A declaration that applies during one built-in interaction state.
@@ -36,11 +46,31 @@ pub enum StateVariant {
     Pressed,
     /// The control is disabled.
     Disabled,
+    /// The control is checked or has a mixed check state.
+    Checked,
+    /// The control is selected.
+    Selected,
+    /// The control has an invalid value.
+    Invalid,
+    /// This node or one of its descendants owns keyboard focus.
+    FocusWithin,
+    /// The nearest interaction group ancestor is hovered.
+    GroupHovered,
 }
 
 impl StateVariant {
     /// State variants in increasing priority within one declaration layer.
-    pub const PRIORITY: [Self; 4] = [Self::Hovered, Self::Focused, Self::Pressed, Self::Disabled];
+    pub const PRIORITY: [Self; 9] = [
+        Self::GroupHovered,
+        Self::FocusWithin,
+        Self::Checked,
+        Self::Selected,
+        Self::Invalid,
+        Self::Hovered,
+        Self::Focused,
+        Self::Pressed,
+        Self::Disabled,
+    ];
 
     /// Whether this variant applies to the combined interaction state.
     pub const fn applies(self, state: InteractionState) -> bool {
@@ -49,6 +79,11 @@ impl StateVariant {
             Self::Focused => state.focused,
             Self::Pressed => state.pressed,
             Self::Disabled => state.disabled,
+            Self::Checked => state.checked,
+            Self::Selected => state.selected,
+            Self::Invalid => state.invalid,
+            Self::FocusWithin => state.focus_within,
+            Self::GroupHovered => state.group_hovered,
         }
     }
 }

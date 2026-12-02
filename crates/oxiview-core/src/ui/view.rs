@@ -35,6 +35,7 @@ pub struct View {
     content: Option<Vec<Primitive>>,
     measure: Option<Box<dyn NodeMeasure>>,
     semantics: Option<NodeSemantics>,
+    interaction_group: Option<bool>,
     pub(super) overlay: Option<super::OverlayOptions>,
     pub(super) dismiss_handler: Option<Box<super::overlay::DismissHandler>>,
     pub(super) text_system: Option<Rc<RefCell<TextSystem>>>,
@@ -53,6 +54,7 @@ pub fn node() -> View {
         content: None,
         measure: None,
         semantics: None,
+        interaction_group: None,
         overlay: None,
         dismiss_handler: None,
         text_system: None,
@@ -139,6 +141,12 @@ impl View {
         self.semantics = Some(semantics);
         self
     }
+    /// Makes this node the source of `group_hovered` for its descendants.
+    /// A nested interaction group supplies the state for its own descendants.
+    pub fn interaction_group(mut self, marked: bool) -> Self {
+        self.interaction_group = Some(marked);
+        self
+    }
     /// Overrides the `TextSystem` used by this view and its descendants during mount.
     pub fn text_system(mut self, system: Rc<RefCell<TextSystem>>) -> Self {
         self.text_system = Some(system);
@@ -222,6 +230,7 @@ impl View {
         if outer.semantics.is_some() {
             inner.semantics = outer.semantics.take();
         }
+        inner.interaction_group = outer.interaction_group.or(inner.interaction_group);
         if outer.overlay.is_some() {
             inner.overlay = outer.overlay.take();
         }
@@ -345,6 +354,9 @@ impl UiTree {
             .take()
             .map(|system| self.visual.mounting_text_system.replace(system));
         let result = in_owner(owner, || {
+            if let Some(marked) = view.interaction_group {
+                self.change_interaction_group(root, marked)?;
+            }
             if let Some(styles) = view.theme.take() {
                 self.install_node_styles(root, *styles, complete)?;
             }

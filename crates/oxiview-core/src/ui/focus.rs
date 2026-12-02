@@ -75,6 +75,30 @@ pub(super) struct FocusOrder {
     valid: bool,
 }
 
+/// The retained ancestor path of logical focus, independent of ring visibility.
+#[derive(Default)]
+pub(super) struct FocusPath {
+    nodes: Vec<NodeId>,
+    members: HashSet<NodeId>,
+    scratch: Vec<NodeId>,
+}
+
+impl FocusPath {
+    fn replace(&mut self, next: Vec<NodeId>, changed: &mut Vec<NodeId>) {
+        // Keep publication in path order, including when reparenting preserves
+        // both the focused leaf and the root but changes the middle of the path.
+        for &id in &next {
+            if !self.members.remove(&id) {
+                changed.push(id);
+            }
+        }
+        changed.extend(self.nodes.iter().filter(|id| self.members.contains(id)));
+        self.members.clear();
+        self.members.extend(&next);
+        self.scratch = std::mem::replace(&mut self.nodes, next);
+    }
+}
+
 struct FocusEntry {
     id: NodeId,
     policy: FocusPolicy,
@@ -261,6 +285,42 @@ impl UiTree {
 
     pub(super) fn invalidate_focus_order(&mut self) {
         self.interaction.state.focus_order.valid = false;
+        // A retained subtree may have moved without changing logical focus.
+        self.visual.theme.focus_path_dirty = self.focused_node().is_some();
+        self.invalidate_group_topology();
+    }
+
+    pub(super) fn focus_within(&self, id: NodeId) -> Result<bool, UiError> {
+        if self.visual.theme.focus_path_dirty
+            && let Some(focused) = self.focused_node()
+        {
+            return self.descendant(focused, id);
+        }
+        Ok(self.interaction.state.focus_path.members.contains(&id))
+    }
+
+    fn update_focus_path(&mut self, changed: &mut Vec<NodeId>) -> Result<(), UiError> {
+        let mut path = std::mem::take(&mut self.interaction.state.focus_path.scratch);
+        path.clear();
+        if let Some(focused) = self.focused_node() {
+            for node in self.ancestors(focused) {
+                path.push(node?.id);
+            }
+        }
+        self.interaction.state.focus_path.replace(path, changed);
+        self.visual.theme.focus_path_dirty = false;
+        Ok(())
+    }
+
+    pub(super) fn sync_focus_path(&mut self) -> Result<(), UiError> {
+        if self.visual.theme.focus_path_dirty {
+            let mut changed = Vec::new();
+            self.update_focus_path(&mut changed)?;
+            if !changed.is_empty() {
+                self.publish_node_states(changed)?;
+            }
+        }
+        Ok(())
     }
 
     fn refresh_focus_order(&mut self) -> Result<(), UiError> {
@@ -468,7 +528,7 @@ impl UiTree {
         if let Some(target) = canceled
             && (Some(target) != old || self.interaction.state.focused == old)
         {
-            self.publish_interaction([target])?;
+            self.publish_node_states([target])?;
         }
         Ok(())
     }
@@ -513,7 +573,16 @@ impl UiTree {
         let mut commands = UiCommands::new(self);
         {
             let _active = self.commands.mailbox.activate(&commands)?;
-            self.publish_interaction(old.into_iter().chain(next).chain(canceled))?;
+            let mut changed = Vec::new();
+            if old != next {
+                self.update_focus_path(&mut changed)?;
+            }
+            for id in [old, next, canceled].into_iter().flatten() {
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+            }
+            self.publish_node_states(changed)?;
             if old != next {
                 if let Some(target) = old {
                     self.deliver_focus(target, FocusEventKind::Blur, next, &mut commands)?;

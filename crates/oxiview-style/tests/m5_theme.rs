@@ -243,7 +243,7 @@ fn resolves_typed_palette_and_state_layers() -> Result<(), oxiview_style::ThemeE
         hovered: true,
         pressed: true,
         focused: true,
-        disabled: false,
+        ..idle
     };
     let pressed = theme.resolve("button", combined, environment);
     assert_eq!(

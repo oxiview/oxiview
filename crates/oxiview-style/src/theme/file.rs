@@ -3,8 +3,8 @@
 mod gradient;
 
 use super::{
-    BorderWidths, RingRule, Rule, ShadowRule, StateVariant, Theme, ThemeError, Tokens, Value,
-    WidgetRules,
+    BorderWidths, RingRule, Rule, ShadowRule, StateSelector, StateVariant, Theme, ThemeError,
+    Tokens, Value, WidgetRules,
 };
 use crate::{
     BlendMode, Edges, PointerCursor,
@@ -143,25 +143,69 @@ fn token_set<T>(
         .collect()
 }
 
-fn widget_rules(
-    mut table: Table,
-    prefix: &str,
-    tokens: &Tokens,
-) -> Result<WidgetRules, ThemeError> {
+fn widget_rules(table: Table, prefix: &str, tokens: &Tokens) -> Result<WidgetRules, ThemeError> {
     let mut rules = WidgetRules::default();
-    for (name, state) in [
-        ("hovered", StateVariant::Hovered),
-        ("focused", StateVariant::Focused),
-        ("pressed", StateVariant::Pressed),
-        ("disabled", StateVariant::Disabled),
-    ] {
-        if let Some(variant) = table.remove(name) {
-            let key = format!("{prefix}.{name}");
-            rules.variants[state as usize] = rule(into_table(variant, &key)?, &key, tokens)?;
-        }
-    }
-    rules.base = rule(table, prefix, tokens)?;
+    compile_selector(table, prefix, tokens, StateSelector::default(), &mut rules)?;
+    rules
+        .declarations
+        .sort_unstable_by_key(|(selector, _)| selector.precedence());
     Ok(rules)
+}
+
+fn compile_selector(
+    table: Table,
+    path: &str,
+    tokens: &Tokens,
+    selector: StateSelector,
+    rules: &mut WidgetRules,
+) -> Result<(), ThemeError> {
+    let mut properties = Table::new();
+    for (name, value) in table {
+        let Some(variant) = state_variant(&name) else {
+            properties.insert(name, value);
+            continue;
+        };
+        let key = format!("{path}.{name}");
+        if selector.includes(variant) {
+            return Err(ThemeError::new(key, "repeated state in theme selector"));
+        }
+        compile_selector(
+            into_table(value, &key)?,
+            &key,
+            tokens,
+            selector.with(variant),
+            rules,
+        )?;
+    }
+    if !properties.is_empty() {
+        if rules
+            .declarations
+            .iter()
+            .any(|(other, _)| *other == selector)
+        {
+            return Err(ThemeError::new(path, "duplicate theme selector"));
+        }
+        rules
+            .declarations
+            .push((selector, rule(properties, path, tokens)?));
+        rules.dependencies.0 |= selector.0;
+    }
+    Ok(())
+}
+
+fn state_variant(name: &str) -> Option<StateVariant> {
+    match name {
+        "hovered" => Some(StateVariant::Hovered),
+        "focused" => Some(StateVariant::Focused),
+        "pressed" => Some(StateVariant::Pressed),
+        "disabled" => Some(StateVariant::Disabled),
+        "checked" => Some(StateVariant::Checked),
+        "selected" => Some(StateVariant::Selected),
+        "invalid" => Some(StateVariant::Invalid),
+        "focus_within" | "focus-within" => Some(StateVariant::FocusWithin),
+        "group_hovered" | "group-hovered" => Some(StateVariant::GroupHovered),
+        _ => None,
+    }
 }
 
 fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError> {

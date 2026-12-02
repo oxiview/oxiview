@@ -1,9 +1,11 @@
 //! Retained input state and deferred interaction work for the UI tree.
 
+mod group;
+
 use super::{
     Keymap, Node, NodeId, UiError, UiTree, View,
     action::RegisteredAction,
-    focus::{FocusHandler, FocusOrder, FocusScope},
+    focus::{FocusHandler, FocusOrder, FocusPath, FocusScope},
     keyboard::{HeldKey, KeyboardState},
 };
 use oxiview_reactive::{ReactiveError, Signal, batch, effect, signal};
@@ -15,6 +17,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct NodeInteraction {
+    interaction_group: bool,
     pub(super) focus_handler: Option<Rc<RefCell<Box<FocusHandler>>>>,
     pub(super) return_target: Option<NodeId>,
     pub(super) actions: Vec<RegisteredAction>,
@@ -41,6 +44,9 @@ pub(super) struct Interaction {
     pub(super) focused: Option<NodeId>,
     pub(super) focused_signal: Cell<Option<Signal<Option<NodeId>>>>,
     pub(super) focus_order: FocusOrder,
+    pub(super) focus_path: FocusPath,
+    groups: group::HoveredGroups,
+    hover_changes: Vec<NodeId>,
     pub(super) keyboard_visible: bool,
     pub(super) armed: Option<ArmedActivation>,
     pub(super) keyboard: KeyboardState,
@@ -54,6 +60,9 @@ impl Default for Interaction {
             focused: None,
             focused_signal: Cell::default(),
             focus_order: FocusOrder::default(),
+            focus_path: FocusPath::default(),
+            groups: group::HoveredGroups::default(),
+            hover_changes: Vec::new(),
             keyboard_visible: true,
             armed: None,
             keyboard: KeyboardState::default(),
@@ -114,6 +123,9 @@ impl UiTree {
                 && self.interaction.state.keyboard_visible
                 && self.accepts_input(),
             disabled: self.effectively_disabled(id)?,
+            focus_within: self.focus_within(id)?,
+            group_hovered: self.group_hovered(id)?,
+            ..self.semantic_interaction_state(id)
         })
     }
 
@@ -147,6 +159,10 @@ impl UiTree {
     }
 
     pub(super) fn effectively_disabled(&self, id: NodeId) -> Result<bool, UiError> {
+        if self.interaction.disabled_nodes == 0 {
+            self.node(id)?;
+            return Ok(false);
+        }
         for node in self.ancestors(id) {
             if node?.disabled {
                 return Ok(true);
@@ -194,10 +210,27 @@ impl UiTree {
     }
 
     pub(super) fn publish_subtree_interaction(&mut self, subtree: NodeId) -> Result<(), UiError> {
-        self.publish_interaction(self.postorder(subtree)?)
+        self.publish_node_states(self.postorder(subtree)?)
     }
 
+    // Pointer reconciliation supplies the difference between the old and new
+    // hover paths. Expand group changes before sampling any node's signal.
     pub(super) fn publish_interaction(
+        &mut self,
+        changed: impl IntoIterator<Item = NodeId>,
+    ) -> Result<(), UiError> {
+        let mut nodes = std::mem::take(&mut self.interaction.state.hover_changes);
+        nodes.clear();
+        for id in changed {
+            nodes.push(id);
+            self.collect_group_hover_change(id, &mut nodes)?;
+        }
+        let result = self.publish_node_states(nodes.iter().copied());
+        self.interaction.state.hover_changes = nodes;
+        result
+    }
+
+    pub(super) fn publish_node_states(
         &mut self,
         changed: impl IntoIterator<Item = NodeId>,
     ) -> Result<(), UiError> {
@@ -273,13 +306,13 @@ impl UiTree {
                 .map(|press| press.target);
             self.interaction.state.keyboard.clear_sequence();
         }
-        self.publish_interaction(self.interaction.state.focused.into_iter().chain(canceled))
+        self.publish_node_states(self.interaction.state.focused.into_iter().chain(canceled))
     }
 
     pub(super) fn set_armed(&mut self, armed: Option<ArmedActivation>) -> Result<(), UiError> {
         let next_target = armed.as_ref().map(|press| press.target);
         let old = std::mem::replace(&mut self.interaction.state.armed, armed);
-        self.publish_interaction(old.map(|press| press.target).into_iter().chain(next_target))
+        self.publish_node_states(old.map(|press| press.target).into_iter().chain(next_target))
     }
 
     pub(super) fn cancel_activation_for(&mut self, id: NodeId) -> Result<(), UiError> {
@@ -307,7 +340,7 @@ impl UiTree {
             .is_some_and(|press| matches(&press.input))
         {
             let armed = self.interaction.state.armed.take();
-            self.publish_interaction(armed.iter().map(|press| press.target))?;
+            self.publish_node_states(armed.iter().map(|press| press.target))?;
             Ok(armed)
         } else {
             Ok(None)
@@ -321,7 +354,7 @@ impl UiTree {
         {
             *inside = !*inside;
             let target = press.target;
-            self.publish_interaction([target])?;
+            self.publish_node_states([target])?;
         }
         Ok(())
     }

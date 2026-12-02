@@ -1,6 +1,8 @@
 //! Maintains per-node style consumers and applies resolved style targets.
 
-use super::{Consumers, NodeStyles, PositionedFocusRing, ResolvedTheme, ThemeRole, ViewStyles};
+use super::{
+    Consumer, Consumers, NodeStyles, PositionedFocusRing, ResolvedTheme, ThemeRole, ViewStyles,
+};
 use crate::ui::{
     NodeId, UiError, UiTree,
     commands::Work,
@@ -8,7 +10,7 @@ use crate::ui::{
     pointer::Handler,
     text::TextAppearance,
 };
-use oxiview_style::{InteractionState, Style, motion::MotionSpec};
+use oxiview_style::{InteractionState, StateVariant, Style, motion::MotionSpec};
 use std::collections::HashSet;
 
 impl UiTree {
@@ -159,15 +161,29 @@ impl UiTree {
             if styles.state == state {
                 return Ok(false);
             }
+            if styles.state
+                == (InteractionState {
+                    group_hovered: styles.state.group_hovered,
+                    ..state
+                })
+                && !self.uses_group_hover_style(styles)
+            {
+                // A future theme revision can introduce this selector. Move the
+                // cache key without resolving or interrupting the current style.
+                let consumer = styles.consumer.clone().map(|key| Consumer { state, ..key });
+                let values = styles
+                    .consumer
+                    .as_ref()
+                    .map_or_else(ResolvedTheme::default, |key| {
+                        self.visual.theme.values_for(key)
+                    });
+                self.track_resolved_state(id, state, consumer, values);
+                return Ok(false);
+            }
             if !styles.painted {
                 change = StyleChange::Immediate;
             }
         }
-        let old_consumer = self
-            .visual
-            .node_styles
-            .get(id.slot)
-            .and_then(|styles| styles.consumer.clone());
         let has_text = self.arena.texts.contains(id.slot);
         let has_editor = self.interaction.editors.contains(id.slot);
         let consumer = self
@@ -198,28 +214,53 @@ impl UiTree {
         self.prepare_display_suppression(id, target.style.layout.display, handler, work)?;
         let changed = self.change_style_target(id, target, change)?;
         self.sync_overlay_activations(handler, work)?;
-        if consumer != old_consumer {
-            if let Some(old) = old_consumer {
-                self.visual.theme.remove_consumer(id, &old);
-            }
-            if let Some(key) = &consumer {
-                self.visual
-                    .theme
-                    .consumers
-                    .entry(key.clone())
-                    .or_insert_with(|| Consumers {
-                        values,
-                        nodes: HashSet::new(),
-                    })
-                    .nodes
-                    .insert(id);
-            }
-        }
-        if let Some(styles) = self.visual.node_styles.get_mut(id.slot) {
-            styles.state = state;
-            styles.consumer = consumer;
-        }
+        self.track_resolved_state(id, state, consumer, values);
         Ok(changed)
+    }
+
+    fn uses_group_hover_style(&self, styles: &NodeStyles) -> bool {
+        let variant = StateVariant::GroupHovered;
+        styles.local.variants[variant as usize].is_some()
+            || styles.local.role.as_ref().is_some_and(|role| {
+                let theme = &self.visual.theme;
+                theme.theme.uses_state(&role.widget, variant)
+                    || role
+                        .base
+                        .as_ref()
+                        .is_some_and(|base| theme.theme.uses_state(base, variant))
+                    || theme.fallback.uses_state(&role.widget, variant)
+            })
+    }
+
+    fn track_resolved_state(
+        &mut self,
+        id: NodeId,
+        state: InteractionState,
+        consumer: Option<Consumer>,
+        values: ResolvedTheme,
+    ) {
+        let Some(styles) = self.visual.node_styles.get_mut(id.slot) else {
+            return;
+        };
+        styles.state = state;
+        if styles.consumer == consumer {
+            return;
+        }
+        if let Some(old) = std::mem::replace(&mut styles.consumer, consumer.clone()) {
+            self.visual.theme.remove_consumer(id, &old);
+        }
+        if let Some(key) = consumer {
+            self.visual
+                .theme
+                .consumers
+                .entry(key)
+                .or_insert_with(|| Consumers {
+                    values,
+                    nodes: HashSet::new(),
+                })
+                .nodes
+                .insert(id);
+        }
     }
 
     pub(in crate::ui) fn mark_interaction_style(&mut self, id: NodeId) -> Result<(), UiError> {
@@ -245,6 +286,8 @@ impl UiTree {
         handler: &mut Handler<'_>,
         work: &mut Work,
     ) -> Result<bool, UiError> {
+        self.sync_focus_path()?;
+        self.refresh_group_topology()?;
         for _ in 0..self.visual.theme.pending.len() {
             let Some(id) = self.visual.theme.pending.pop_front() else {
                 break;
@@ -256,7 +299,7 @@ impl UiTree {
                 self.refresh_resolved_style(id, StyleChange::StateVariant, handler, work)?;
             }
         }
-        Ok(!self.visual.theme.pending.is_empty())
+        Ok(self.visual.theme.has_pending_styles())
     }
 
     pub(in crate::ui) fn untrack_node_styles(&mut self, id: NodeId) -> Result<(), UiError> {
@@ -319,7 +362,11 @@ impl UiTree {
         let ring = values
             .style
             .focus_ring
-            .filter(|ring| state.focused && ring.width > 0.0)
+            .filter(|ring| {
+                ring.width > 0.0
+                    && (state.focused
+                        || (state.focus_within && values.style.focus_ring_on_focus_within))
+            })
             .map(|ring| PositionedFocusRing {
                 ring,
                 offset: values.ring_offset,

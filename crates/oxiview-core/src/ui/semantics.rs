@@ -1,9 +1,12 @@
 //! Strongly-typed retained node semantics for native accessibility projection.
 
 use super::{
-    NodeId, UiCommandSender, UiCommands, UiError, UiTree, View, commands::Command, reactive_error,
+    NodeId, UiCommandSender, UiCommands, UiError, UiTree, View,
+    commands::{Command, Work},
+    reactive_error,
 };
 use oxiview_reactive::{ReactiveError, effect};
+use oxiview_style::InteractionState;
 
 /// Canonical semantic role of a retained UI node.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -317,25 +320,118 @@ impl View {
 }
 
 impl UiTree {
-    /// Stores optional owned semantics without requesting a visual frame.
+    /// Replaces the node's semantics and refreshes selectors affected by its new state.
+    ///
+    /// # Errors
+    /// Returns an error if the node is unavailable or its interaction update fails.
     pub fn set_semantics(
         &mut self,
         id: NodeId,
         semantics: Option<NodeSemantics>,
     ) -> Result<(), UiError> {
-        self.node(id)?;
-        if let Some(semantics) = semantics {
-            self.arena.semantics.insert(id.slot, semantics);
-        } else {
-            self.arena.semantics.remove(id.slot);
-        }
-        self.sync_action_semantics(id)
+        let changed = self.replace_semantics(id, semantics)?;
+        self.settle_semantic_styles(changed)
+    }
+
+    /// Sets the semantic checked state. Both checked and mixed match the checked selector.
+    ///
+    /// # Errors
+    /// Returns an error if the node is unavailable or its interaction update fails.
+    pub fn set_checked(
+        &mut self,
+        id: NodeId,
+        checked: impl Into<CheckedState>,
+    ) -> Result<(), UiError> {
+        self.edit_semantic_state(id, |semantics| semantics.checked = Some(checked.into()))
+    }
+
+    /// Sets the node's semantic selection and its selected selector.
+    ///
+    /// # Errors
+    /// Returns an error if the node is unavailable or its interaction update fails.
+    pub fn set_selected(&mut self, id: NodeId, selected: bool) -> Result<(), UiError> {
+        self.edit_semantic_state(id, |semantics| semantics.selected = Some(selected))
+    }
+
+    /// Sets the node's semantic validation state and its invalid selector.
+    ///
+    /// # Errors
+    /// Returns an error if the node is unavailable or its interaction update fails.
+    pub fn set_invalid(&mut self, id: NodeId, invalid: bool) -> Result<(), UiError> {
+        self.edit_semantic_state(id, |semantics| semantics.invalid = invalid)
     }
 
     /// Reads retained semantic data and the node's supported Action names.
     pub fn semantics(&self, id: NodeId) -> Result<Option<&NodeSemantics>, UiError> {
         self.node(id)?;
         Ok(self.arena.semantics.get(id.slot))
+    }
+
+    pub(super) fn semantic_interaction_state(&self, id: NodeId) -> InteractionState {
+        let Some(semantics) = self.arena.semantics.get(id.slot) else {
+            return InteractionState::default();
+        };
+        InteractionState {
+            checked: matches!(
+                semantics.checked,
+                Some(CheckedState::Checked | CheckedState::Mixed)
+            ),
+            selected: semantics.selected == Some(true),
+            invalid: semantics.invalid,
+            ..InteractionState::default()
+        }
+    }
+
+    fn replace_semantics(
+        &mut self,
+        id: NodeId,
+        semantics: Option<NodeSemantics>,
+    ) -> Result<bool, UiError> {
+        self.node(id)?;
+        let previous = self.semantic_interaction_state(id);
+        if let Some(semantics) = semantics {
+            self.arena.semantics.insert(id.slot, semantics);
+        } else {
+            self.arena.semantics.remove(id.slot);
+        }
+        self.sync_action_semantics(id)?;
+        self.publish_semantic_change(id, previous)
+    }
+
+    fn edit_semantic_state(
+        &mut self,
+        id: NodeId,
+        edit: impl FnOnce(&mut NodeSemantics),
+    ) -> Result<(), UiError> {
+        self.node(id)?;
+        let previous = self.semantic_interaction_state(id);
+        edit(
+            self.arena
+                .semantics
+                .get_or_insert_with(id.slot, NodeSemantics::default)?,
+        );
+        let changed = self.publish_semantic_change(id, previous)?;
+        self.settle_semantic_styles(changed)
+    }
+
+    fn publish_semantic_change(
+        &mut self,
+        id: NodeId,
+        previous: InteractionState,
+    ) -> Result<bool, UiError> {
+        if self.semantic_interaction_state(id) == previous {
+            return Ok(false);
+        }
+        self.publish_node_states([id])?;
+        Ok(true)
+    }
+
+    fn settle_semantic_styles(&mut self, changed: bool) -> Result<(), UiError> {
+        if changed && self.visual.theme.has_pending_styles() {
+            self.settle_interaction_styles(&mut |_, _, _| {}, &mut Work::default())?;
+            self.publish_pointer_cursor();
+        }
+        Ok(())
     }
 }
 
@@ -344,7 +440,7 @@ impl UiCommands {
     pub fn set_semantics(&mut self, id: NodeId, semantics: Option<NodeSemantics>) {
         self.push(Command::Mutation(
             id,
-            Box::new(move |tree, _, _| tree.set_semantics(id, semantics)),
+            Box::new(move |tree, _, _| tree.replace_semantics(id, semantics).map(|_| ())),
         ));
     }
 }
@@ -358,7 +454,7 @@ impl UiCommandSender {
     ) -> Result<(), UiError> {
         self.mutate(
             node,
-            Box::new(move |tree, _, _| tree.set_semantics(node, semantics)),
+            Box::new(move |tree, _, _| tree.replace_semantics(node, semantics).map(|_| ())),
         )
     }
 }
