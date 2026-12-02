@@ -6,8 +6,8 @@ use oxiview_layout::{AvailableSpace, Dimensions, LayoutBox};
 use oxiview_reactive::{ReactiveError, effect};
 use oxiview_scene::{Brush, FillRule, Primitive};
 use oxiview_text::{
-    GlyphDraw, RichText, TextDecorationKind, TextLayout, TextSpan, TextSpanStyle, TextStyle,
-    TextSystem,
+    GlyphDraw, RichText, TextDecorationKind, TextLayout, TextOverflow, TextSpan, TextSpanStyle,
+    TextStyle, TextSystem,
 };
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -18,7 +18,7 @@ use std::{
 const PARAGRAPH_CACHE_CAPACITY: usize = 4;
 
 struct Cached {
-    width: Option<f32>,
+    width: Option<f64>,
     layout: TextLayout,
     appearance: TextAppearance,
 }
@@ -72,6 +72,8 @@ pub(super) struct TextNode {
     system: Rc<RefCell<TextSystem>>,
     source: RefCell<RichText>,
     style: TextStyle,
+    overflow: Cell<TextOverflow>,
+    max_lines: Cell<Option<usize>>,
     center_ink: Cell<bool>,
     appearance: Cell<TextAppearance>,
     cached: RefCell<VecDeque<Cached>>,
@@ -140,7 +142,6 @@ impl TextNode {
         Ok(())
     }
     fn paragraph(&self, width: Option<f64>) -> Result<TextLayout, UiError> {
-        let width_key = width.map(|width| width as f32);
         let appearance = self.appearance();
         let mut cache = self
             .cached
@@ -152,7 +153,7 @@ impl TextNode {
         {
             cache.clear();
         }
-        if let Some(cached) = cache.iter().find(|cached| cached.width == width_key) {
+        if let Some(cached) = cache.iter().find(|cached| cached.width == width) {
             return Ok(cached.layout.clone());
         }
         let layout = if let Some(cached) = cache.back() {
@@ -164,6 +165,8 @@ impl TextNode {
                 weight: appearance.weight,
                 tracking: self.style.tracking * appearance.scale,
                 color: appearance.color,
+                overflow: self.overflow.get(),
+                max_lines: self.max_lines.get(),
                 ..self.style.clone()
             };
             let scaled = scaled_spans(&source, appearance.scale)?;
@@ -177,7 +180,7 @@ impl TextNode {
             cache.pop_front();
         }
         cache.push_back(Cached {
-            width: width_key,
+            width,
             layout: layout.clone(),
             appearance,
         });
@@ -377,6 +380,8 @@ pub fn rich_text(source: RichText, style: TextStyle) -> View {
         let text = Rc::new(TextNode {
             system,
             source: RefCell::new(source),
+            overflow: Cell::new(style.overflow),
+            max_lines: Cell::new(style.max_lines),
             style,
             center_ink: Cell::new(false),
             appearance: Cell::new(appearance),
@@ -420,19 +425,35 @@ fn scaled_spans(source: &RichText, scale: f64) -> Result<Option<RichText>, UiErr
         .map_err(|error| UiError::Text(error.to_string()))
 }
 impl View {
+    /// Selects overflow handling for a plain or rich text node at a finite
+    /// content width. Ellipsis uses one visible line unless a limit is set.
+    pub fn text_overflow(self, overflow: TextOverflow) -> Self {
+        self.on_setup(move |tree, id| tree.set_text_overflow(id, overflow))
+    }
+
+    /// Limits a plain or rich text node to this many visible lines at a finite
+    /// content width. A zero limit returns an error when the view is mounted.
+    pub fn max_lines(self, lines: usize) -> Self {
+        self.on_setup(move |tree, id| tree.set_max_lines(id, Some(lines)))
+    }
+
+    /// Shows one line of plain or rich text, with an ellipsis on overflow.
+    pub fn ellipsis(self) -> Self {
+        self.line_clamp(1)
+    }
+
+    /// Shows up to `lines` of plain or rich text, with an ellipsis on overflow.
+    pub fn line_clamp(self, lines: usize) -> Self {
+        self.max_lines(lines).text_overflow(TextOverflow::Ellipsis)
+    }
+
     /// Centers single-line raster ink in the text node's content box. Glyphs and
     /// decorations move together by whole device pixels. Empty, wrapped, and
     /// vector-containing labels use their ordinary placement. Intrinsic size and
     /// the layout baseline are preserved.
     pub fn center_single_line_ink(mut self) -> Self {
         self.setup.push(Box::new(|tree, id, _| {
-            tree.node(id)?;
-            let text = tree
-                .arena
-                .texts
-                .get(id.slot)
-                .ok_or_else(|| UiError::Text("node has no text content".into()))?;
-            text.center_ink.set(true);
+            tree.text_node(id)?.center_ink.set(true);
             Ok(())
         }));
         self
@@ -504,6 +525,48 @@ impl UiTree {
             .unwrap_or_else(|| self.text_system())
     }
 
+    fn text_node(&self, id: NodeId) -> Result<&Rc<TextNode>, UiError> {
+        self.node(id)?;
+        self.arena
+            .texts
+            .get(id.slot)
+            .ok_or_else(|| UiError::Text("node has no text content".into()))
+    }
+
+    /// Changes how the retained text node handles overflow at a finite content width.
+    ///
+    /// # Errors
+    /// Returns an error if the ID does not identify a live text node or its
+    /// measurement and painting caches cannot be invalidated.
+    pub fn set_text_overflow(&mut self, id: NodeId, overflow: TextOverflow) -> Result<(), UiError> {
+        let text = Rc::clone(self.text_node(id)?);
+        if text.overflow.get() != overflow {
+            self.invalidate_measure(id)?;
+            text.overflow.set(overflow);
+        }
+        Ok(())
+    }
+
+    /// Changes the visible line limit at a finite content width. Passing `None`
+    /// restores the overflow policy's default.
+    ///
+    /// # Errors
+    /// Returns an error for a zero limit, an ID that does not identify a live
+    /// text node, or a failure to invalidate measurement and painting caches.
+    pub fn set_max_lines(&mut self, id: NodeId, lines: Option<usize>) -> Result<(), UiError> {
+        let text = Rc::clone(self.text_node(id)?);
+        if lines == Some(0) {
+            return Err(UiError::Text(
+                "the maximum line count must be positive".into(),
+            ));
+        }
+        if text.max_lines.get() != lines {
+            self.invalidate_measure(id)?;
+            text.max_lines.set(lines);
+        }
+        Ok(())
+    }
+
     /// Replaces the text source with plain content and clears any span overrides.
     pub fn set_text(&mut self, id: NodeId, source: impl Into<String>) -> Result<(), UiError> {
         self.set_rich_text(id, RichText::plain(source.into()))
@@ -512,13 +575,7 @@ impl UiTree {
     /// Replaces the paragraph's content and invalidates affected layout and painting caches.
     /// Foreground and decoration edits reuse the committed geometry.
     pub fn set_rich_text(&mut self, id: NodeId, source: RichText) -> Result<(), UiError> {
-        self.node(id)?;
-        let text = self
-            .arena
-            .texts
-            .get(id.slot)
-            .cloned()
-            .ok_or_else(|| UiError::Text("node has no text content".into()))?;
+        let text = Rc::clone(self.text_node(id)?);
         let mut old = text
             .source
             .try_borrow_mut()
@@ -545,12 +602,7 @@ impl UiTree {
 
     /// Reads a text node's current source and validated spans.
     pub fn rich_text_source(&self, id: NodeId) -> Result<RichText, UiError> {
-        self.node(id)?;
-        let text = self
-            .arena
-            .texts
-            .get(id.slot)
-            .ok_or_else(|| UiError::Text("node has no text content".into()))?;
+        let text = self.text_node(id)?;
         Ok(text
             .source
             .try_borrow()

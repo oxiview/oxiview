@@ -8,6 +8,8 @@ mod coverage;
 mod drawing;
 mod edit;
 mod edit_layout;
+mod overflow;
+mod paragraph;
 
 pub use drawing::{GlyphDraw, TextDecoration, TextDecorationKind};
 pub use edit::{
@@ -16,11 +18,10 @@ pub use edit::{
 };
 pub use edit_layout::EditLayout;
 
+use overflow::{Reflow, ReflowContext};
 use oxiview_base::{Color, PixelSize, Rect, RgbaImage, Size};
-use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, FontFeatures, FontStyle, FontWeight,
-    Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
-};
+use paragraph::{Paragraph, ParagraphSource};
+use parley::{FontContext, Layout, LayoutContext, PositionedLayoutItem};
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 use swash::{
     FontRef,
@@ -50,6 +51,16 @@ pub enum TextAlign {
     End,
 }
 
+/// Inline overflow handling when text exceeds its available width or line limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextOverflow {
+    /// Keep laid-out glyphs without inserting an ellipsis.
+    #[default]
+    Clip,
+    /// Truncate overflowing content on the final visible line and append `…`.
+    Ellipsis,
+}
+
 /// Owned paragraph style with geometric dimensions in logical points.
 #[derive(Clone, Debug, PartialEq)]
 #[must_use]
@@ -70,6 +81,12 @@ pub struct TextStyle {
     pub tabular_nums: bool,
     /// Direction-aware alignment.
     pub align: TextAlign,
+    /// Overflow handling for static paragraphs with a finite logical width.
+    /// Ellipsis defaults to one visible line when `max_lines` is absent.
+    pub overflow: TextOverflow,
+    /// Maximum visible lines at a finite logical width. Zero is invalid.
+    /// Editable layouts always retain all source lines for caret navigation.
+    pub max_lines: Option<usize>,
 }
 impl Default for TextStyle {
     fn default() -> Self {
@@ -82,6 +99,8 @@ impl Default for TextStyle {
             tracking: 0.0,
             tabular_nums: false,
             align: TextAlign::Start,
+            overflow: TextOverflow::Clip,
+            max_lines: None,
         }
     }
 }
@@ -124,6 +143,9 @@ pub enum Error {
     /// Non-finite or out-of-range style, width, origin, or scale.
     #[error("invalid text style, width, position, or scale")]
     InvalidInput,
+    /// A paragraph requested a zero-line limit.
+    #[error("maximum line count must be positive")]
+    InvalidLineLimit,
     /// A range splits a UTF-8 code point, overlaps another span, or is empty or out of bounds.
     #[error("invalid text span {start}..{end}")]
     InvalidSpan {
@@ -170,6 +192,7 @@ pub struct TextLayout {
     size: Size,
     glyphs: usize,
     missing: usize,
+    reflow: Reflow,
 }
 
 /// One rasterized glyph positioned in logical local coordinates.
@@ -182,7 +205,8 @@ pub struct GlyphImage {
     pub image: RgbaImage,
 }
 impl TextLayout {
-    /// Reuses shaped glyphs and styles to lay out the paragraph at a new width.
+    /// Rewraps the complete source at a new width in logical points. Shaped
+    /// glyphs are reused unless a new ellipsized prefix needs shaping.
     ///
     /// # Errors
     /// Returns an error for an invalid width in logical points or unrepresentable layout
@@ -191,11 +215,10 @@ impl TextLayout {
         if !valid_width(max_width) {
             return Err(Error::InvalidInput);
         }
-        Self::wrap((*self.layout).clone(), max_width)
+        self.reflow.rewrap(&self.layout, max_width)
     }
 
-    fn wrap(mut layout: Layout<TextBrush>, max_width: Option<f64>) -> Result<Self, Error> {
-        layout.break_all_lines(max_width.map(|width| width as f32));
+    fn from_layout(layout: Arc<Layout<TextBrush>>, reflow: Reflow) -> Result<Self, Error> {
         let mut glyphs = 0;
         let mut missing = 0;
         for line in layout.lines() {
@@ -213,7 +236,8 @@ impl TextLayout {
             return Err(Error::InvalidInput);
         }
         Ok(Self {
-            layout: Arc::new(layout),
+            layout,
+            reflow,
             size,
             glyphs,
             missing,
@@ -295,6 +319,7 @@ struct CachedGlyph {
 /// Reusable window-thread font, shaping, rasterization, and bounded LRU resources.
 pub struct TextSystem {
     fonts: FontContext,
+    reflow_context: Option<Arc<std::sync::Mutex<ReflowContext>>>,
     layouts: LayoutContext<TextBrush>,
     scales: ScaleContext,
     glyphs: HashMap<GlyphKey, CachedGlyph>,
@@ -326,6 +351,7 @@ impl TextSystem {
     fn with_fonts(fonts: FontContext) -> Self {
         Self {
             fonts,
+            reflow_context: None,
             layouts: LayoutContext::new(),
             scales: ScaleContext::new(),
             glyphs: HashMap::new(),
@@ -350,6 +376,7 @@ impl TextSystem {
         if count == 0 {
             Err(Error::InvalidFont)
         } else {
+            self.reflow_context = None;
             Ok(count)
         }
     }
@@ -373,7 +400,12 @@ impl TextSystem {
         style: &TextStyle,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        self.layout_spans(text, &[], style, TextShaping::default(), max_width)
+        self.layout_paragraph(
+            ParagraphSource::Plain(text),
+            style,
+            TextShaping::default(),
+            max_width,
+        )
     }
 
     /// Shapes and wraps a paragraph with validated per-span overrides.
@@ -401,104 +433,7 @@ impl TextSystem {
         shaping: TextShaping,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        self.layout_spans(text.as_str(), text.spans(), style, shaping, max_width)
-    }
-
-    fn layout_spans(
-        &mut self,
-        text: &str,
-        spans: &[TextSpan],
-        style: &TextStyle,
-        shaping: TextShaping,
-        max_width: Option<f64>,
-    ) -> Result<TextLayout, Error> {
-        if !style.valid() || !(shaping.tracking as f32).is_finite() || !valid_width(max_width) {
-            return Err(Error::InvalidInput);
-        }
-        let _span = tracing::debug_span!("text.shape", bytes = text.len()).entered();
-        let mut builder = self
-            .layouts
-            .ranged_builder(&mut self.fonts, text, 1.0, false);
-        builder.push_default(StyleProperty::FontSize(style.font_size as f32));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
-            style.weight,
-        ))));
-        let families = style.font_families();
-        builder.push_default(StyleProperty::FontFamily(FontFamily::from(
-            families.as_ref(),
-        )));
-        builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
-            style.line_height as f32,
-        )));
-        builder.push_default(StyleProperty::Brush(TextBrush(style.color)));
-        let tracking = if shaping.tracking != 0.0 {
-            shaping.tracking
-        } else {
-            style.tracking
-        };
-        if tracking != 0.0 {
-            builder.push_default(StyleProperty::LetterSpacing(tracking as f32));
-        }
-        if style.tabular_nums || shaping.tabular_nums {
-            builder.push_default(StyleProperty::FontFeatures(FontFeatures::from("\"tnum\"")));
-        }
-        for span in spans {
-            let range = &span.range;
-            let style = &span.style;
-            if let Some(family) = &style.family {
-                builder.push(
-                    StyleProperty::FontFamily(FontFamily::from(family.as_str())),
-                    range.clone(),
-                );
-            }
-            if let Some(size) = style.font_size {
-                builder.push(StyleProperty::FontSize(size as f32), range.clone());
-            }
-            if let Some(weight) = style.weight {
-                builder.push(
-                    StyleProperty::FontWeight(FontWeight::new(f32::from(weight))),
-                    range.clone(),
-                );
-            }
-            if let Some(color) = style.color {
-                builder.push(StyleProperty::Brush(TextBrush(color)), range.clone());
-            }
-            if style.italic {
-                builder.push(StyleProperty::FontStyle(FontStyle::Italic), range.clone());
-            }
-            if style.underline {
-                builder.push(StyleProperty::Underline(true), range.clone());
-            }
-            if style.strikethrough {
-                builder.push(StyleProperty::Strikethrough(true), range.clone());
-            }
-            if let Some(spacing) = style.letter_spacing {
-                builder.push(StyleProperty::LetterSpacing(spacing as f32), range.clone());
-            }
-            if let Some(spacing) = style.word_spacing {
-                builder.push(StyleProperty::WordSpacing(spacing as f32), range.clone());
-            }
-            if let Some(height) = style.line_height {
-                builder.push(
-                    StyleProperty::LineHeight(LineHeight::FontSizeRelative(height as f32)),
-                    range.clone(),
-                );
-            }
-        }
-        let mut layout: Layout<TextBrush> = builder.build(text);
-        layout.set_alignment(
-            match style.align {
-                TextAlign::Start => Alignment::Start,
-                TextAlign::Center => Alignment::Center,
-                TextAlign::End => Alignment::End,
-            },
-            AlignmentOptions::default(),
-        );
-        let layout = TextLayout::wrap(layout, max_width)?;
-        if layout.glyph_count() == 0 && text.chars().any(|ch| !ch.is_whitespace()) {
-            return Err(Error::MissingFont);
-        }
-        Ok(layout)
+        self.layout_paragraph(ParagraphSource::Rich(text), style, shaping, max_width)
     }
 
     fn raster_glyph(

@@ -5,8 +5,14 @@ Language: **English**
 Parley, fontique and Harfrust shape and wrap Unicode text in logical units.
 Keep one `TextSystem` per window. Call `layout` for a plain paragraph or
 `layout_rich` for styled spans. The returned `TextLayout` exposes logical
-size, first-line baseline and counts of lines and glyphs. `rewrap` reuses
-shaping at a different width.
+size, first-line baseline and counts of lines and glyphs. `rewrap` lays
+out the original paragraph at a new width, including previously hidden text.
+
+At a finite width, `TextStyle::max_lines` limits both measured height and
+drawn lines. The default `TextOverflow::Clip` keeps the visible lines as
+shaped. `TextOverflow::Ellipsis` appends `…` on overflow and defaults to
+one visible line when no limit is set. On retained plain and rich text
+views, use `.ellipsis()` for one line or `.line_clamp(2)` for two.
 
 `RichText::new` takes the full paragraph and a list of `TextSpan` values.
 Each span specifies a nonempty UTF-8 byte range and per-span style. Spans can

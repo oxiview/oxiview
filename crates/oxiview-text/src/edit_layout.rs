@@ -203,7 +203,12 @@ impl TextSystem {
                     style,
                 )),
                 None => Arc::new(ParagraphShape::new(
-                    self.layout_spans(paragraph_text, &[], style, shaping, width)?,
+                    self.layout_paragraph(
+                        crate::ParagraphSource::Editable(paragraph_text),
+                        style,
+                        shaping,
+                        width,
+                    )?,
                     paragraph_text,
                     style,
                 )),

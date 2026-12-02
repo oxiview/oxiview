@@ -15,8 +15,8 @@ pub use oxiview_app::{
 pub use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 pub use oxiview_core::{
     AnchorPlacement, DismissReason, NodeId, OverlayLayer, OverlayOptions, OverlayPlacement,
-    ScrollAxes, UiCommands, UiError, UiTree, View, component, editable_text, for_each, keyed_for,
-    node, rich_text, show, text,
+    ScrollAxes, TextOverflow, UiCommands, UiError, UiTree, View, component, editable_text,
+    for_each, keyed_for, node, rich_text, show, text,
 };
 pub use oxiview_macros::Props;
 pub use oxiview_platform::WindowAttributes;

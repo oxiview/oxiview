@@ -7,7 +7,7 @@ mod ui_projection;
 
 pub use oxiview_text::{
     Affinity, Caret, EditCommand, EditError, EditMode, Editor, NativeEdit, RichText, Selection,
-    TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem,
+    TextAlign, TextOverflow, TextSpan, TextSpanStyle, TextStyle, TextSystem,
 };
 pub use ui::{
     Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, CheckedState,
@@ -36,7 +36,7 @@ pub fn linear_text_style(
         line_height: metrics.line_height / metrics.size,
         tracking: metrics.tracking,
         tabular_nums: metrics.tabular_nums,
-        align: TextAlign::Start,
+        ..TextStyle::default()
     }
 }
 
