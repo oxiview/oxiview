@@ -22,6 +22,8 @@ mod scroll_area;
 mod scrollbar;
 #[cfg(feature = "segmented")]
 mod segmented;
+#[cfg(feature = "split-pane")]
+mod split_pane;
 #[cfg(feature = "tabs")]
 mod tabs;
 #[cfg(feature = "text-field")]
@@ -40,6 +42,8 @@ pub use scroll_area::{ScrollArea, ScrollViewport};
 pub use scrollbar::{Scrollbar, ScrollbarAxis, ScrollbarMetrics};
 #[cfg(feature = "segmented")]
 pub use segmented::{SegmentOption, Segmented};
+#[cfg(feature = "split-pane")]
+pub use split_pane::{SplitAxis, SplitPane};
 #[cfg(feature = "tabs")]
 pub use tabs::{TabItem, TabOrientation, TabStyleVariant, Tabs};
 #[cfg(feature = "text-field")]
@@ -200,6 +204,7 @@ fn update_semantics(
     feature = "segmented",
     feature = "tabs",
     feature = "text-field",
+    feature = "split-pane",
     feature = "toggle"
 ))]
 fn ui_reactive_error(error: oxiview_reactive::ReactiveError) -> UiError {
@@ -211,6 +216,7 @@ fn ui_reactive_error(error: oxiview_reactive::ReactiveError) -> UiError {
     feature = "segmented",
     feature = "tabs",
     feature = "text-field",
+    feature = "split-pane",
     feature = "toggle"
 ))]
 fn reactive_ui_error(error: UiError) -> oxiview_reactive::ReactiveError {
@@ -258,5 +264,15 @@ fn activating(view: View, name: &str, mut callback: impl FnMut() + 'static) -> V
         .activate_with(ACTIVATE)
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        feature = "button",
+        feature = "toggle",
+        feature = "segmented",
+        feature = "tabs",
+        feature = "text-field",
+        feature = "scrollbar"
+    )
+))]
 mod tests;

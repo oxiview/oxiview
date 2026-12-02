@@ -1,0 +1,18 @@
+
+[rules.split-pane-line]
+background = "@border_subtle"
+[rules.split-pane-line.hovered]
+background = "@accent"
+[rules.split-pane-line.disabled]
+background = "@border_subtle"
+opacity = 0.50
+
+[rules.split-pane-col-handle]
+cursor = "col-resize"
+[rules.split-pane-col-handle.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+
+[rules.split-pane-row-handle]
+cursor = "row-resize"
+[rules.split-pane-row-handle.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }

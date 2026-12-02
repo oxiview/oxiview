@@ -30,6 +30,7 @@ fragment!(segmented, "segmented", "theme/segmented.toml");
 fragment!(tabs, "tabs", "theme/tabs.toml");
 fragment!(text_field, "text-field", "theme/text-field.toml");
 fragment!(scrollbar, "scrollbar", "theme/scrollbar.toml");
+fragment!(split_pane, "split-pane", "theme/split-pane.toml");
 
 const STANDARD_THEME: &str = concat!(
     include_str!("theme.toml"),
@@ -42,6 +43,7 @@ const STANDARD_THEME: &str = concat!(
     tabs!(),
     text_field!(),
     scrollbar!(),
+    split_pane!(),
 );
 
 /// Adaptive Linear Precision rules for the controls enabled in this build.
