@@ -45,7 +45,7 @@ impl UiTree {
         {
             return Ok(());
         }
-        self.run_base_and_overlay_layout(viewport)?;
+        self.run_base_and_overlay_layout(viewport, handler, work)?;
         if self.spatial.scroll_input.auto_viewports != 0 {
             self.sync_auto_scroll_extents()?;
         }
@@ -54,7 +54,7 @@ impl UiTree {
             self.settle_interaction_styles(handler, work)?;
         }
         if self.spatial.layout_dirty || self.spatial.overlays.dirty {
-            self.run_base_and_overlay_layout(viewport)?;
+            self.run_base_and_overlay_layout(viewport, handler, work)?;
             if self.spatial.scroll_input.auto_viewports != 0 {
                 self.sync_auto_scroll_extents()?;
             }
@@ -64,7 +64,13 @@ impl UiTree {
         Ok(())
     }
 
-    fn run_base_and_overlay_layout(&mut self, viewport: Size) -> Result<(), UiError> {
+    fn run_base_and_overlay_layout(
+        &mut self,
+        viewport: Size,
+        handler: &mut pointer::Handler<'_>,
+        work: &mut commands::Work,
+    ) -> Result<(), UiError> {
+        let inlines = self.measure_inline_paragraphs(viewport)?;
         if self.spatial.layout_dirty || self.spatial.viewport != viewport {
             let mut engine = std::mem::take(&mut self.spatial.engine);
             let mut output = Vec::new();
@@ -103,7 +109,7 @@ impl UiTree {
         } else {
             self.spatial.overlays.dirty = false;
         }
-        Ok(())
+        self.place_inline_paragraphs(inlines, handler, work)
     }
 
     /// Prepares geometry with a caller-selected owned layout implementation.
@@ -134,7 +140,13 @@ impl UiTree {
             if self.spatial.layout_dirty {
                 self.run_external_layout(engine, viewport)?;
             } else if !self.spatial.overlays.is_empty() {
+                let inlines = self.measure_inline_paragraphs(viewport)?;
                 self.layout_active_overlays(viewport)?;
+                self.place_inline_paragraphs(
+                    inlines,
+                    &mut |_, _, _| {},
+                    &mut commands::Work::default(),
+                )?;
             } else {
                 self.spatial.overlays.dirty = false;
             }
@@ -152,6 +164,7 @@ impl UiTree {
         engine: &mut impl LayoutEngine<NodeId>,
         viewport: Size,
     ) -> Result<LayoutStats, UiError> {
+        let inlines = self.measure_inline_paragraphs(viewport)?;
         let mut output = Vec::new();
         let mut adapter = TreeLayout {
             tree: self,
@@ -180,6 +193,7 @@ impl UiTree {
             self.layout_active_overlays(viewport)?;
         }
         self.commands.diagnostics.record_layout(stats);
+        self.place_inline_paragraphs(inlines, &mut |_, _, _| {}, &mut commands::Work::default())?;
         Ok(stats)
     }
 
@@ -263,12 +277,47 @@ impl UiTree {
     }
 }
 
-pub(super) struct TreeLayout<'a> {
+pub(super) struct TreeLayout<'a, Root = Size> {
     pub(super) tree: &'a UiTree,
     pub(super) output: &'a mut Vec<(NodeId, LayoutBox)>,
-    pub(super) viewport: Size,
+    pub(super) viewport: Root,
 }
-impl LayoutTree for TreeLayout<'_> {
+
+trait RootProjection {
+    fn project(&self, id: NodeId, tree: &UiTree, input: &mut LayoutInput);
+}
+
+impl RootProjection for Size {
+    fn project(&self, id: NodeId, tree: &UiTree, input: &mut LayoutInput) {
+        if id == tree.arena.root {
+            if input.width == oxiview_layout::Length::Auto {
+                input.width = oxiview_layout::Length::Points(self.width());
+            }
+            if input.height == oxiview_layout::Length::Auto {
+                input.height = oxiview_layout::Length::Points(self.height());
+            }
+        }
+    }
+}
+
+/// Measures the framework-owned absolute box even when a previous
+/// finite-width layout truncated the run. Its descendants retain their styles.
+pub(super) struct IntrinsicInlineRoot(pub(super) NodeId);
+
+impl RootProjection for IntrinsicInlineRoot {
+    fn project(&self, id: NodeId, tree: &UiTree, input: &mut LayoutInput) {
+        if id == self.0 {
+            input.display = oxiview_layout::Display::Flex;
+        } else if tree.parent(id) == Ok(Some(self.0)) {
+            // The paragraph owns the root view's position. Keep its containing
+            // block for absolute descendants while measuring the root in flow.
+            input.position = oxiview_layout::Position::Relative;
+            input.inset = oxiview_layout::Edges::all(oxiview_layout::Length::Auto);
+        }
+    }
+}
+
+impl<Root: RootProjection> LayoutTree for TreeLayout<'_, Root> {
     type NodeId = NodeId;
     fn children(&self, id: NodeId) -> &[NodeId] {
         if self.tree.is_overlay_node(id) {
@@ -295,14 +344,7 @@ impl LayoutTree for TreeLayout<'_> {
                 input
             },
         );
-        if id == self.tree.arena.root {
-            if input.width == oxiview_layout::Length::Auto {
-                input.width = oxiview_layout::Length::Points(self.viewport.width());
-            }
-            if input.height == oxiview_layout::Length::Auto {
-                input.height = oxiview_layout::Length::Points(self.viewport.height());
-            }
-        }
+        self.viewport.project(id, self.tree, &mut input);
         input
     }
     fn set_layout(&mut self, id: NodeId, layout: LayoutBox) {

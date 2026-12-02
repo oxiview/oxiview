@@ -43,7 +43,7 @@ pub use overlay::{
 pub use pointer::{PointerEventKind, UiPointerEvent};
 pub use scroll::{ScrollAxes, ScrollState};
 pub use semantics::{CheckedState, NodeSemantics, NumericSemantics, SemanticRole};
-pub use text::{rich_text, text};
+pub use text::{InlineView, rich_text, rich_text_inlines, text};
 pub use theme::PreferenceSignals;
 pub use view::{View, component, for_each, keyed_for, node, show};
 
@@ -227,6 +227,7 @@ where
 /// and mutation ordering remain observable by the same callback.
 pub struct UiTree {
     pending_mask: Option<NodeId>,
+    inline_paragraphs: HashMap<usize, NodeId>,
     arena: arena::Arena,
     visual: visual::VisualState,
     spatial: spatial::SpatialState,
@@ -280,6 +281,7 @@ impl UiTree {
         let mailbox = UiCommandSender::new(Rc::clone(&identities));
         Ok(Self {
             pending_mask: None,
+            inline_paragraphs: HashMap::new(),
             arena: arena::Arena {
                 owner,
                 root,
@@ -629,6 +631,7 @@ impl UiTree {
             .checked_add(1)
             .ok_or(UiError::RevisionExhausted)?;
         self.node_mut(id)?.content_revision = revision;
+        self.invalidate_inline_measure_proxy(id)?;
         self.dirty_layout(id, false, false)
     }
     fn validate_style(&self, style: &Style) -> Result<(), UiError> {

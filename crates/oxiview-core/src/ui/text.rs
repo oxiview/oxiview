@@ -1,5 +1,8 @@
 //! Retained text nodes, measurement, and drawing for the UI tree.
 
+mod inlines;
+pub use inlines::{InlineView, rich_text_inlines};
+
 use super::{NodeId, NodeMeasure, UiError, UiTree, View, node};
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions, LayoutBox};
@@ -71,6 +74,7 @@ pub(super) struct TextAppearance {
 pub(super) struct TextNode {
     system: Rc<RefCell<TextSystem>>,
     source: RefCell<RichText>,
+    inlines: OnceCell<Box<inlines::MountedParagraph>>,
     style: TextStyle,
     overflow: Cell<TextOverflow>,
     max_lines: Cell<Option<usize>>,
@@ -118,9 +122,11 @@ impl TextNode {
                 .spans()
                 .iter()
                 .any(|span| {
-                    span.style.font_size.is_some_and(|size| {
-                        scale_font_size(size, old.scale) != scale_font_size(size, appearance.scale)
-                    })
+                    span.style.horizontal_padding != 0.0
+                        || span.style.font_size.is_some_and(|size| {
+                            scale_font_size(size, old.scale)
+                                != scale_font_size(size, appearance.scale)
+                        })
                 }))
     }
 
@@ -170,10 +176,12 @@ impl TextNode {
                 ..self.style.clone()
             };
             let scaled = scaled_spans(&source, appearance.scale)?;
+            let source = scaled.as_ref().unwrap_or(&source);
+            let measured = self.inline_source(source)?;
             self.system
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?
-                .layout_rich(scaled.as_ref().unwrap_or(&source), &style, width)
+                .layout_rich(measured.as_ref().unwrap_or(source), &style, width)
         }
         .map_err(|error| UiError::Text(error.to_string()))?;
         if cache.len() == PARAGRAPH_CACHE_CAPACITY {
@@ -239,31 +247,16 @@ impl TextNode {
                 ]),
             )
             .map_err(|error| UiError::Text(error.to_string()))?;
-        let offset = align_raster_ink(&mut glyphs, ink_target, layout.line_count() == 1, scale);
-        let glyphs = glyphs.into_iter().map(|draw| match draw {
-            GlyphDraw::Image(glyph) => Primitive::Image(glyph.rect, glyph.image),
-            GlyphDraw::Vector(glyph) => Primitive::Glyph(glyph),
-            GlyphDraw::Path(path, color) => {
-                Primitive::FillPath(path, FillRule::NonZero, Brush::Solid(color))
-            }
-        });
-        let paint_top = top + offset;
-        let mut primitives = Vec::new();
-        let mut strikethroughs = Vec::new();
-        for decoration in layout.decorations() {
-            let [x0, y0, x1, y1] = decoration.rect.edges();
-            let primitive = Primitive::Fill(
-                Rect::new(x0 + left, y0 + paint_top, x1 + left, y1 + paint_top),
-                CornerRadii::default(),
-                Brush::Solid(decoration.color),
-            );
-            match decoration.kind {
-                TextDecorationKind::Underline => primitives.push(primitive),
-                TextDecorationKind::Strikethrough => strikethroughs.push(primitive),
-            }
-        }
-        primitives.extend(glyphs);
-        primitives.extend(strikethroughs);
+        // A reserved view shares the paragraph baseline and keeps its layout position.
+        let centerable = layout.line_count() == 1 && layout.inline_boxes().is_empty();
+        let offset = align_raster_ink(&mut glyphs, ink_target, centerable, scale);
+        let primitives = paint_paragraph(
+            &layout,
+            glyphs,
+            Point::new(left, top + offset),
+            Point::new(phase_x, phase_y),
+            scale,
+        );
         *self
             .raster
             .try_borrow_mut()
@@ -281,6 +274,53 @@ impl TextNode {
         Ok(primitives)
     }
 }
+
+fn paint_paragraph(
+    layout: &TextLayout,
+    glyphs: Vec<GlyphDraw>,
+    origin: Point,
+    phase: Point,
+    scale: f64,
+) -> Vec<Primitive> {
+    let (left, paint_top) = (origin.x(), origin.y());
+    let (phase_x, phase_y) = (phase.x(), phase.y());
+    let glyphs = glyphs.into_iter().map(|draw| match draw {
+        GlyphDraw::Image(glyph) => Primitive::Image(glyph.rect, glyph.image),
+        GlyphDraw::Vector(glyph) => Primitive::Glyph(glyph),
+        GlyphDraw::Path(path, color) => {
+            Primitive::FillPath(path, FillRule::NonZero, Brush::Solid(color))
+        }
+    });
+    let mut primitives = Vec::new();
+    for span in layout.span_boxes() {
+        let [x0, y0, x1, y1] = span.rect.edges();
+        let snap = |edge: f64, phase: f64| ((edge * scale + phase).round() - phase) / scale;
+        let rect = Rect::new(
+            left + snap(x0, phase_x),
+            paint_top + snap(y0, phase_y),
+            left + snap(x1, phase_x),
+            paint_top + snap(y1, phase_y),
+        );
+        super::paint::paint_span_box(&mut primitives, rect, span);
+    }
+    let mut strikethroughs = Vec::new();
+    for decoration in layout.decorations() {
+        let [x0, y0, x1, y1] = decoration.rect.edges();
+        let primitive = Primitive::Fill(
+            Rect::new(x0 + left, y0 + paint_top, x1 + left, y1 + paint_top),
+            CornerRadii::default(),
+            Brush::Solid(decoration.color),
+        );
+        match decoration.kind {
+            TextDecorationKind::Underline => primitives.push(primitive),
+            TextDecorationKind::Strikethrough => strikethroughs.push(primitive),
+        }
+    }
+    primitives.extend(glyphs);
+    primitives.extend(strikethroughs);
+    primitives
+}
+
 fn align_raster_ink(
     glyphs: &mut [GlyphDraw],
     ink_target: Option<f64>,
@@ -380,6 +420,7 @@ pub fn rich_text(source: RichText, style: TextStyle) -> View {
         let text = Rc::new(TextNode {
             system,
             source: RefCell::new(source),
+            inlines: OnceCell::new(),
             overflow: Cell::new(style.overflow),
             max_lines: Cell::new(style.max_lines),
             style,
@@ -406,10 +447,13 @@ fn scale_font_size(size: f64, scale: f64) -> f64 {
 
 fn scaled_spans(source: &RichText, scale: f64) -> Result<Option<RichText>, UiError> {
     if scale == 1.0
-        || source
-            .spans()
-            .iter()
-            .all(|span| span.style.font_size.is_none())
+        || source.spans().iter().all(|span| {
+            let style = &span.style;
+            style.font_size.is_none()
+                && style.horizontal_padding == 0.0
+                && style.border_width == 0.0
+                && style.corner_radii == CornerRadii::default()
+        })
     {
         return Ok(None);
     }
@@ -419,8 +463,17 @@ fn scaled_spans(source: &RichText, scale: f64) -> Result<Option<RichText>, UiErr
             .style
             .font_size
             .map(|size| scale_font_size(size, scale));
+        span.style.horizontal_padding *= scale;
+        span.style.border_width *= scale;
+        let [tl, tr, br, bl] = span
+            .style
+            .corner_radii
+            .values()
+            .map(|radius| radius * scale);
+        span.style.corner_radii = CornerRadii::new(tl, tr, br, bl);
     }
     RichText::new(source.as_str(), spans)
+        .and_then(|scaled| scaled.with_inline_boxes(source.inline_boxes()))
         .map(Some)
         .map_err(|error| UiError::Text(error.to_string()))
 }
@@ -582,6 +635,7 @@ impl UiTree {
             .map_err(|_| UiError::HandlerBusy)?;
         if *old != source {
             let layout_changed = old.as_str() != source.as_str()
+                || old.inline_boxes() != source.inline_boxes()
                 || !metric_overrides(&old).eq(metric_overrides(&source));
             text.invalidate()?;
             if layout_changed {
@@ -634,6 +688,11 @@ fn metric_overrides(
                 color: _,
                 underline: _,
                 strikethrough: _,
+                background: _,
+                border_color: _,
+                border_width: _,
+                corner_radii: _,
+                horizontal_padding,
                 letter_spacing,
                 word_spacing,
                 line_height,
@@ -646,6 +705,7 @@ fn metric_overrides(
                 letter_spacing: *letter_spacing,
                 word_spacing: *word_spacing,
                 line_height: *line_height,
+                horizontal_padding: *horizontal_padding,
             };
             (metrics != SpanMetrics::default()).then_some((range, metrics))
         })
@@ -660,6 +720,7 @@ struct SpanMetrics<'a> {
     letter_spacing: Option<f64>,
     word_spacing: Option<f64>,
     line_height: Option<f64>,
+    horizontal_padding: f64,
 }
 
 #[cfg(test)]

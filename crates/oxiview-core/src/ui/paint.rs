@@ -11,6 +11,7 @@ mod stacking;
 use border::BorderPainting;
 use drawing::composite_kind;
 use geometry::append;
+pub(super) use geometry::paint_span_box;
 
 use super::{
     Node, NodeId, UiError, UiTree, editable::EditorDraws, sparse::SparseColumn,

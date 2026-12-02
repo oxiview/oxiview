@@ -8,7 +8,9 @@ mod coverage;
 mod drawing;
 mod edit;
 mod edit_layout;
+mod inline;
 mod overflow;
+mod padding;
 mod paragraph;
 
 pub use drawing::{GlyphDraw, TextDecoration, TextDecorationKind};
@@ -17,6 +19,7 @@ pub use edit::{
     Selection, TYPING_GROUP_INTERVAL,
 };
 pub use edit_layout::EditLayout;
+pub use inline::{InlineBoxSpec, PositionedInlineBox, TextSpanBox};
 
 use overflow::{Reflow, ReflowContext};
 use oxiview_base::{Color, PixelSize, Rect, RgbaImage, Size};
@@ -178,10 +181,19 @@ pub enum Error {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct TextBrush(Color);
+struct TextBrush {
+    color: Color,
+    // Index plus one in the validated span list; zero is undecorated.
+    span: u16,
+    padding: f32,
+}
 impl Default for TextBrush {
     fn default() -> Self {
-        Self(Color::from_rgba8(0, 0, 0, 255))
+        Self {
+            color: Color::from_rgba8(0, 0, 0, 255),
+            span: 0,
+            padding: 0.0,
+        }
     }
 }
 
@@ -193,6 +205,7 @@ pub struct TextLayout {
     glyphs: usize,
     missing: usize,
     reflow: Reflow,
+    inline: Option<Arc<inline::InlineGeometry>>,
 }
 
 /// One rasterized glyph positioned in logical local coordinates.
@@ -235,7 +248,9 @@ impl TextLayout {
         if !size.width().is_finite() || !size.height().is_finite() {
             return Err(Error::InvalidInput);
         }
+        let inline = inline::InlineGeometry::collect(&layout, reflow.box_spans());
         Ok(Self {
+            inline,
             layout,
             reflow,
             size,

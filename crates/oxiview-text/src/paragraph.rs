@@ -1,6 +1,6 @@
 //! Shapes source prefixes and their inherited typography into owned Parley layouts.
 
-use super::{RichText, TextAlign, TextBrush, TextShaping, TextSpan, TextStyle};
+use super::{InlineBoxSpec, RichText, TextAlign, TextBrush, TextShaping, TextSpan, TextStyle};
 use parley::{
     Alignment, AlignmentOptions, BaseDirection, FontContext, FontFamily, FontFeatures, FontStyle,
     FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap, RangedBuilder, StyleProperty,
@@ -21,6 +21,13 @@ impl<'a> ParagraphSource<'a> {
         }
     }
 
+    pub(super) fn rich(self) -> Option<&'a RichText> {
+        match self {
+            Self::Rich(text) => Some(text),
+            _ => None,
+        }
+    }
+
     pub(super) fn owned(self) -> RichText {
         match self {
             Self::Plain(text) | Self::Editable(text) => RichText::plain(text),
@@ -32,6 +39,7 @@ impl<'a> ParagraphSource<'a> {
 pub(super) struct Paragraph<'a> {
     pub(super) text: &'a str,
     pub(super) spans: &'a [TextSpan],
+    pub(super) boxes: &'a [InlineBoxSpec],
     pub(super) prefix_len: usize,
     pub(super) style: &'a TextStyle,
     pub(super) shaping: TextShaping,
@@ -63,7 +71,10 @@ impl Paragraph<'_> {
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             style.line_height as f32,
         )));
-        builder.push_default(StyleProperty::Brush(TextBrush(style.color)));
+        builder.push_default(StyleProperty::Brush(TextBrush {
+            color: style.color,
+            ..TextBrush::default()
+        }));
         let tracking = if shaping.tracking != 0.0 {
             shaping.tracking
         } else {
@@ -76,6 +87,17 @@ impl Paragraph<'_> {
             builder.push_default(StyleProperty::FontFeatures(FontFeatures::from("\"tnum\"")));
         }
         self.apply_spans(&mut builder);
+        for spec in self.boxes.iter().take_while(|b| b.index < self.prefix_len) {
+            builder.push_inline_box(parley::InlineBox {
+                id: spec.id,
+                kind: parley::InlineBoxKind::InFlow,
+                index: spec.index,
+                width: spec.width as f32,
+                height: spec.height as f32,
+                baseline: None,
+                vertical_align: parley::VerticalAlign::BASELINE,
+            });
+        }
         let mut layout: Layout<TextBrush> = builder.build(self.text);
         layout.set_alignment(
             match style.align {
@@ -88,7 +110,7 @@ impl Paragraph<'_> {
         layout
     }
     fn apply_spans(&self, builder: &mut RangedBuilder<'_, TextBrush>) {
-        for span in self.spans {
+        for (index, span) in self.spans.iter().enumerate() {
             let start = span.range.start;
             let end = if span.range.contains(&self.prefix_len.saturating_sub(1)) {
                 self.text.len()
@@ -115,8 +137,20 @@ impl Paragraph<'_> {
                     range.clone(),
                 );
             }
-            if let Some(color) = style.color {
-                builder.push(StyleProperty::Brush(TextBrush(color)), range.clone());
+            if style.has_box() || style.color.is_some() {
+                let box_id = if style.has_box() {
+                    (index + 1) as u16
+                } else {
+                    0
+                };
+                builder.push(
+                    StyleProperty::Brush(TextBrush {
+                        color: style.color.unwrap_or(self.style.color),
+                        span: box_id,
+                        padding: style.horizontal_padding as f32,
+                    }),
+                    range.clone(),
+                );
             }
             if style.italic {
                 builder.push(StyleProperty::FontStyle(FontStyle::Italic), range.clone());

@@ -6,19 +6,19 @@ mod ui;
 mod ui_projection;
 
 pub use oxiview_text::{
-    Affinity, Caret, EditCommand, EditError, EditMode, Editor, NativeEdit, RichText, Selection,
-    TextAlign, TextOverflow, TextSpan, TextSpanStyle, TextStyle, TextSystem,
+    Affinity, Caret, EditCommand, EditError, EditMode, Editor, InlineBoxSpec, NativeEdit, RichText,
+    Selection, TextAlign, TextOverflow, TextSpan, TextSpanStyle, TextStyle, TextSystem,
 };
 pub use ui::{
     Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, CheckedState,
     DismissReason, Editable, EditorInputError, EditorWindowState, FocusEvent, FocusEventKind,
-    FocusPolicy, ImageFit, ImageView, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap,
-    KeymapError, NodeId, NodeMeasure, NodeSemantics, NumericSemantics, OverlayLayer,
+    FocusPolicy, ImageFit, ImageView, InlineView, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord,
+    Keymap, KeymapError, NodeId, NodeMeasure, NodeSemantics, NumericSemantics, OverlayLayer,
     OverlayOptions, OverlayPlacement, PointPlacement, PointerEventKind, PreferenceSignals,
     ReducedMotionPolicy, ScrollAxes, ScrollState, SemanticRole, ShortcutKey, UiBatchReport,
     UiCommandOutcome, UiCommandSender, UiCommands, UiDiagnostics, UiDispatchResult, UiError,
     UiPointerEvent, UiTree, View, ViewportAlign, ViewportPlacement, component, editable_text,
-    for_each, image, image_mask, keyed_for, node, rich_text, show, text,
+    for_each, image, image_mask, keyed_for, node, rich_text, rich_text_inlines, show, text,
 };
 
 /// Builds a Linear Precision paragraph style with logical-pixel size and tracking

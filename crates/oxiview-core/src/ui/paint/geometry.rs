@@ -5,6 +5,40 @@ use super::UiError;
 use oxiview_base::{CornerRadii, PathCommand, Point, Rect};
 use oxiview_scene::{Brush, Clip, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
 use oxiview_style::Edges;
+use oxiview_text::TextSpanBox;
+
+pub(in crate::ui) fn paint_span_box(
+    primitives: &mut Vec<Primitive>,
+    rect: Rect,
+    span: &TextSpanBox,
+) {
+    let size = rect.size();
+    let shortest = size.width().min(size.height());
+    if shortest <= 0.0 {
+        return;
+    }
+    let radii = normalized_radii(rect, span.corner_radii);
+    if let Some(background) = span.background {
+        primitives.push(Primitive::Fill(rect, radii, Brush::Solid(background)));
+    }
+    if let Some(color) = span.border_color
+        && span.border_width > 0.0
+    {
+        let brush = Brush::Solid(color);
+        let half = span.border_width / 2.0;
+        // A border that consumes the interior has no centerline to stroke.
+        primitives.push(if span.border_width >= shortest / 2.0 {
+            Primitive::Fill(rect, radii, brush)
+        } else {
+            Primitive::Stroke(
+                inset(rect, half),
+                reduce_radii(radii, half),
+                span.border_width,
+                brush,
+            )
+        });
+    }
+}
 
 pub(super) fn focus_ring_shape(
     rect: Rect,

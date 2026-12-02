@@ -2,14 +2,14 @@
 
 use super::{
     Error, Paragraph, ParagraphSource, RichText, TextBrush, TextLayout, TextOverflow, TextShaping,
-    TextStyle, TextSystem, edit, valid_width,
+    TextSpan, TextStyle, TextSystem, edit, valid_width,
 };
 use parley::{BaseDirection, Cluster, FontContext, Layout, LayoutContext};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub(super) enum Reflow {
-    Clip(Option<usize>),
+    Clip(Option<usize>, Option<RichText>),
     Ellipsis(Arc<EllipsisSource>),
 }
 
@@ -43,13 +43,17 @@ impl TextSystem {
         if !style.valid() || !(shaping.tracking as f32).is_finite() || !valid_width(max_width) {
             return Err(Error::InvalidInput);
         }
+        let expanded = source.rich().and_then(RichText::with_object_characters);
+        let source = expanded.as_ref().map_or(source, ParagraphSource::Rich);
         let (text, spans) = source.parts();
+        let boxes = source.rich().map_or(&[][..], RichText::inline_boxes);
         let _span = tracing::debug_span!("text.shape", bytes = text.len()).entered();
         let ellipsis = !matches!(source, ParagraphSource::Editable(_))
             && style.overflow == TextOverflow::Ellipsis;
         let mut layout = Paragraph {
             text,
             spans,
+            boxes,
             prefix_len: text.len(),
             style,
             shaping,
@@ -68,9 +72,14 @@ impl TextSystem {
         } else {
             limit
         };
-        break_lines(&mut layout, max_width, break_limit);
+        break_lines(&mut layout, text, max_width, break_limit);
         let layout = Arc::new(layout);
-        let mut result = TextLayout::from_layout(Arc::clone(&layout), Reflow::Clip(limit))?;
+        let box_spans = source
+            .rich()
+            .filter(|rich| rich.spans().iter().any(|s| s.style.has_box()))
+            .cloned();
+        let mut result =
+            TextLayout::from_layout(Arc::clone(&layout), Reflow::Clip(limit, box_spans))?;
         if result.glyph_count() == 0 {
             let end = if break_limit.is_some() && max_width.is_some() {
                 layout
@@ -80,11 +89,17 @@ impl TextSystem {
             } else {
                 text.len()
             };
-            if text
-                .get(..end)
-                .unwrap_or(text)
-                .chars()
-                .any(|ch| !ch.is_whitespace())
+            // Fontless shaping can also discard object clusters. Only reservations
+            // in the displayed prefix need a corresponding positioned box.
+            if boxes.partition_point(|spec| spec.index < end) != result.inline_boxes().len()
+                || text
+                    .get(..end)
+                    .unwrap_or(text)
+                    .char_indices()
+                    .any(|(index, ch)| {
+                        !ch.is_whitespace()
+                            && boxes.binary_search_by_key(&index, |b| b.index).is_err()
+                    })
             {
                 return Err(Error::MissingFont);
             }
@@ -117,21 +132,34 @@ impl TextSystem {
 }
 
 impl Reflow {
+    pub(super) fn box_spans(&self) -> &[TextSpan] {
+        match self {
+            Self::Clip(_, rich) => rich.as_ref().map_or(&[], RichText::spans),
+            Self::Ellipsis(source) => source.source.spans(),
+        }
+    }
+
     pub(super) fn rewrap(
         &self,
         displayed: &Layout<TextBrush>,
         width: Option<f64>,
     ) -> Result<TextLayout, Error> {
         let layout = match self {
-            Self::Clip(limit) => {
+            Self::Clip(limit, rich) => {
                 let mut layout = displayed.clone();
-                break_lines(&mut layout, width, *limit);
+                break_lines(
+                    &mut layout,
+                    rich.as_ref().map_or("", RichText::as_str),
+                    width,
+                    *limit,
+                );
                 Arc::new(layout)
             }
             Self::Ellipsis(source) => {
                 let mut layout = (*source.original).clone();
                 break_lines(
                     &mut layout,
+                    source.source.as_str(),
                     width,
                     Some(source.style.max_lines.unwrap_or(1).saturating_add(1)),
                 );
@@ -154,7 +182,20 @@ impl Reflow {
     }
 }
 
-fn break_lines(layout: &mut Layout<TextBrush>, width: Option<f64>, limit: Option<usize>) {
+fn break_lines(
+    layout: &mut Layout<TextBrush>,
+    text: &str,
+    width: Option<f64>,
+    limit: Option<usize>,
+) {
+    if layout
+        .styles()
+        .iter()
+        .any(|style| style.brush.padding > 0.0)
+    {
+        super::padding::break_lines(layout, text, width, limit);
+        return;
+    }
     if let (Some(limit), Some(width)) = (limit, width) {
         let mut breaker = layout.break_lines();
         breaker.state_mut().set_layout_max_advance(width as f32);
@@ -182,7 +223,8 @@ impl EllipsisSource {
             .take(limit)
             .position(|line| {
                 let metrics = line.metrics();
-                f64::from(metrics.advance - metrics.hanging_advance) > width
+                f64::from(metrics.inline_min_coord + metrics.advance - metrics.hanging_advance)
+                    > width
             })
             .or_else(|| limit.checked_sub(1))
     }
@@ -216,7 +258,12 @@ impl EllipsisSource {
         }
         // Even the marker is too wide. Earlier lines already fit unmodified.
         let mut clipped = layout.clone();
-        break_lines(&mut clipped, Some(width), Some(line_index));
+        break_lines(
+            &mut clipped,
+            self.source.as_str(),
+            Some(width),
+            Some(line_index),
+        );
         Ok(Arc::new(clipped))
     }
 
@@ -300,6 +347,7 @@ impl PrefixSearch<'_> {
         let mut layout = Paragraph {
             text: &self.buffer,
             spans: self.source.source.spans(),
+            boxes: self.source.source.inline_boxes(),
             prefix_len: end,
             style: &self.source.style,
             shaping: self.source.shaping,
@@ -311,7 +359,7 @@ impl PrefixSearch<'_> {
             },
         }
         .shape(self.fonts, self.layouts);
-        layout.break_all_lines(Some(self.width as f32));
+        break_lines(&mut layout, &self.buffer, Some(self.width), None);
         Some(layout)
     }
 }

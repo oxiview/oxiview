@@ -80,12 +80,12 @@ impl TextLayout {
                 } else {
                     (start, end - hanging)
                 };
-                line.items()
-                    .filter_map(|item| match item {
-                        PositionedLayoutItem::GlyphRun(run) => Some(run),
+                crate::padding::items(line)
+                    .filter_map(|(item, shift)| match item {
+                        PositionedLayoutItem::GlyphRun(run) => Some((run, shift)),
                         PositionedLayoutItem::InlineBox(_) => None,
                     })
-                    .flat_map(move |run| run_decorations(run, start, end))
+                    .flat_map(move |(run, shift)| run_decorations(run, start, end, shift))
             })
     }
 }
@@ -94,6 +94,7 @@ fn run_decorations(
     run: GlyphRun<'_, TextBrush>,
     line_start: f64,
     line_end: f64,
+    shift: f64,
 ) -> impl Iterator<Item = TextDecoration> {
     let style = run.style();
     let metrics = run.run().font_metrics();
@@ -124,8 +125,8 @@ fn run_decorations(
         (left < right && top < bottom && [left, top, right, bottom].into_iter().all(f64::is_finite))
             .then_some(TextDecoration {
                 kind,
-                rect: Rect::new(left, top, right, bottom),
-                color: decoration.brush.0,
+                rect: Rect::new(left + shift, top, right + shift, bottom),
+                color: decoration.brush.color,
             })
     })
 }
@@ -294,8 +295,9 @@ impl TextSystem {
         let _span = tracing::debug_span!("text.draw", glyphs, hybrid = placement.hybrid).entered();
         let mut output = Vec::new();
         for line in lines {
-            for item in line.items() {
+            for (item, shift) in crate::padding::items(line) {
                 if let PositionedLayoutItem::GlyphRun(run) = item {
+                    let origin = Point::new(origin.x() + shift, origin.y());
                     self.draw_run(run, origin, &placement, &mut output)?;
                 }
             }
@@ -325,7 +327,7 @@ impl TextSystem {
         if !hybrid && display_size > MAX_RASTER_SIZE {
             return Err(Error::RasterLimit);
         }
-        let color = foreground.unwrap_or(glyph_run.style().brush.0);
+        let color = foreground.unwrap_or(glyph_run.style().brush.color);
         let srgb = color.to_srgb();
         let rgba = srgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
         let variations: Arc<[i16]> = run

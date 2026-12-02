@@ -204,3 +204,65 @@ fn view_text_system_overrides_a_subtree_without_replacing_the_tree_system() {
     let after_failure = tree.mount(tree.root(), text("after", style)).unwrap();
     assert!(Rc::ptr_eq(&system_of(&tree, after_failure), &tree_fonts));
 }
+
+#[test]
+fn span_box_text_scaling_preserves_reservations_and_scales_border_geometry() {
+    use oxiview_base::{Color, CornerRadii};
+    use oxiview_platform::SystemPreferences;
+    use oxiview_scene::{Brush, NodeKind, Primitive};
+    use oxiview_text::{InlineBoxSpec, TextSpan, TextSpanStyle};
+
+    let fill = Color::from_rgba8(120, 40, 180, 255);
+    let content = RichText::new(
+        "xrun",
+        vec![TextSpan {
+            range: 1..4,
+            style: TextSpanStyle {
+                background: Some(fill),
+                border_color: Some(fill),
+                border_width: 1.0,
+                corner_radii: CornerRadii::uniform(3.0),
+                horizontal_padding: 2.0,
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap()
+    .with_inline_boxes([InlineBoxSpec {
+        id: 9,
+        index: 0,
+        width: 12.0,
+        height: 8.0,
+    }])
+    .unwrap();
+    let mut tree = UiTree::with_text_system(registered_fonts()).unwrap();
+    let id = tree
+        .mount(tree.root(), rich_text(content, noto(16.0)))
+        .unwrap();
+    let viewport = Size::new(400.0, 100.0);
+    for text_scale in [1.0, 1.5] {
+        tree.set_system_preferences(SystemPreferences {
+            text_scale: Some(text_scale),
+            ..Default::default()
+        })
+        .unwrap();
+        let painted = tree.paint(viewport, 1.0).unwrap();
+        let root = tree.painted_content_node(id).unwrap();
+        let children = painted.scene.children(Some(root)).unwrap();
+        let NodeKind::Draw(Primitive::Fill(rect, radii, Brush::Solid(color))) =
+            painted.scene.content(children[0]).unwrap()
+        else {
+            panic!("missing capsule fill")
+        };
+        assert_eq!(*color, fill);
+        assert_eq!(*radii, CornerRadii::uniform(3.0 * text_scale));
+        assert!(
+            rect.origin().x() > 12.0,
+            "leading reservation survives text scaling"
+        );
+        assert!(matches!(
+            painted.scene.content(children[1]).unwrap(),
+            NodeKind::Draw(Primitive::Stroke(_, _, width, _)) if *width == text_scale
+        ));
+    }
+}
