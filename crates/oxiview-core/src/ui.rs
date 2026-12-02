@@ -269,6 +269,7 @@ impl UiTree {
             children: Vec::new(),
             style: Style::default(),
             layout: LayoutBox::default(),
+            mounted_at_layout: 0,
             intrinsic: Size::default(),
             content_revision: 1,
             content: Vec::new(),
@@ -421,6 +422,10 @@ impl UiTree {
         }
         let suppression_changed =
             (old.layout.display == Display::None) != (style.layout.display == Display::None);
+        let hiding = suppression_changed && style.layout.display == Display::None;
+        if hiding {
+            self.prepare_layout_motion()?;
+        }
         let node = self.node_mut(id)?;
         node.style = style;
         if box_geometry {
@@ -431,6 +436,9 @@ impl UiTree {
             if suppression_changed {
                 self.invalidate_focus_order();
                 self.refresh_repeating_rotations()?;
+                if hiding {
+                    self.capture_hidden_layout_motion()?;
+                }
             }
         } else if rebuild {
             self.dirty_paint();
@@ -576,6 +584,7 @@ impl UiTree {
             self.outer_scope_owner(id)?
                 .adopt(self.lifetime_owner(parent)?)
                 .map_err(reactive_error)?;
+            self.prepare_layout_reparent(id)?;
         }
         self.node_mut(old_parent)?.children.remove(old_index);
         self.node_mut(parent)?.children.insert(index, id);

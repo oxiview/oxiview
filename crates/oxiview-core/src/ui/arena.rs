@@ -126,6 +126,7 @@ pub(super) struct Node {
     pub(super) children: Vec<NodeId>,
     pub(super) style: Style,
     pub(super) layout: LayoutBox,
+    pub(super) mounted_at_layout: u64,
     pub(super) intrinsic: Size,
     pub(super) content_revision: u64,
     pub(super) content: Vec<Primitive>,
@@ -236,6 +237,7 @@ impl UiTree {
             children: Vec::new(),
             style,
             layout: LayoutBox::default(),
+            mounted_at_layout: self.visual.style_motion.layout_epoch(),
             intrinsic: Size::default(),
             content_revision: 1,
             content: Vec::new(),
@@ -468,6 +470,7 @@ impl UiTree {
         // Release the cache's drawing resources before disposing the nodes.
         self.visual.paint_cache = None;
         for current in order {
+            self.forget_layout_motion(current)?;
             self.interaction
                 .pointer
                 .hover

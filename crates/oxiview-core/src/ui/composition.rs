@@ -1,7 +1,10 @@
 //! Retained composition state and transform sampling for the UI tree.
 
-use super::{Node, NodeId, UiCommandSender, UiCommands, UiError, UiTree, commands::Command};
-use oxiview_base::{Affine, Point, Size};
+use super::{
+    Node, NodeId, UiCommandSender, UiCommands, UiError, UiTree, commands::Command,
+    motion::inverse_box,
+};
+use oxiview_base::{Affine, Point, Rect, Size};
 use oxiview_style::{BlendMode, Length, Style, TransformOrigin};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,11 +62,15 @@ pub(super) struct Overrides {
     explicit: Option<Composite>,
     animated: Option<CompositeStyle>,
     repeating: Option<Affine>,
+    layout: Option<Affine>,
 }
 
 impl Overrides {
     fn is_empty(&self) -> bool {
-        self.explicit.is_none() && self.animated.is_none() && self.repeating.is_none()
+        self.explicit.is_none()
+            && self.animated.is_none()
+            && self.repeating.is_none()
+            && self.layout.is_none()
     }
 }
 
@@ -89,6 +96,10 @@ impl UiTree {
     }
 
     pub(super) fn composite(&self, node: &Node) -> Composite {
+        self.resolve_composite(node, true)
+    }
+
+    fn resolve_composite(&self, node: &Node, include_layout: bool) -> Composite {
         let overrides = self.visual.composites.get(node.id.slot);
         let mut composite = overrides
             .and_then(|state| state.explicit)
@@ -103,6 +114,12 @@ impl UiTree {
         {
             let transform = rotation.then(composite.transform);
             // An extreme finite pivot or base transform can overflow the product.
+            if transform.coefficients().into_iter().all(f64::is_finite) {
+                composite.transform = transform;
+            }
+        }
+        if include_layout && let Some(layout) = overrides.and_then(|state| state.layout) {
+            let transform = composite.transform.then(layout);
             if transform.coefficients().into_iter().all(f64::is_finite) {
                 composite.transform = transform;
             }
@@ -171,6 +188,83 @@ impl UiTree {
         self.update_composite(id, transform, |state| &mut state.repeating)
     }
 
+    /// Logical window border box after authored transforms and, optionally, layout motion.
+    pub(super) fn layout_motion_bounds(
+        &self,
+        id: NodeId,
+        include_flip: bool,
+    ) -> Result<Rect, UiError> {
+        let node = self.node(id)?;
+        let parent_space = self.layout_motion_space(id, include_flip)?;
+        let local = self.resolve_composite(node, include_flip).transform;
+        Ok(project_box(local.then(parent_space), node.layout.size))
+    }
+
+    /// A faster child transition must hold its final window box while its parent still moves.
+    pub(super) fn has_layout_motion_ancestor(&self, id: NodeId) -> Result<bool, UiError> {
+        for node in self.ancestors(id) {
+            let node = node?;
+            if node.id != id
+                && self
+                    .visual
+                    .composites
+                    .get(node.id.slot)
+                    .is_some_and(|entry| entry.layout.is_some())
+            {
+                return Ok(true);
+            }
+            if self.is_overlay_node(node.id) {
+                break;
+            }
+        }
+        Ok(false)
+    }
+
+    /// Fits the node to a sampled window box after its moving ancestors have been sampled.
+    pub(super) fn set_layout_presentation(
+        &mut self,
+        id: NodeId,
+        desired: Option<Rect>,
+    ) -> Result<bool, UiError> {
+        let transform = if let Some(desired) = desired {
+            let node = self.node(id)?;
+            let parent_space = self.layout_motion_space(id, true)?;
+            let local = self.resolve_composite(node, false).transform;
+            let current = project_box(local.then(parent_space), node.layout.size);
+            // Conjugation expresses the window-space correction just outside the
+            // node's authored transform. A singular parent cannot project it back.
+            local_box_correction(parent_space, current, desired)
+        } else {
+            None
+        };
+        self.update_composite(id, transform, |state| &mut state.layout)
+    }
+
+    /// Maps the node's local border box into the window, excluding its own transform.
+    fn layout_motion_space(&self, id: NodeId, include_flip: bool) -> Result<Affine, UiError> {
+        let mut transform = Affine::IDENTITY;
+        for node in self.ancestors(id) {
+            let node = node?;
+            if node.id != id {
+                transform = transform.then(self.resolve_composite(node, include_flip).transform);
+            }
+            let location = node.layout.location;
+            if self.is_overlay_node(node.id) {
+                transform = transform.then(translation(location.x(), location.y()));
+                break;
+            }
+            let offset = node
+                .parent
+                .and_then(|parent| self.spatial.viewports.get(parent.slot))
+                .map_or(Point::default(), |view| view.offset);
+            transform = transform.then(translation(
+                location.x() - offset.x(),
+                location.y() - offset.y(),
+            ));
+        }
+        Ok(transform)
+    }
+
     fn update_composite<T: Copy + PartialEq>(
         &mut self,
         id: NodeId,
@@ -208,6 +302,34 @@ impl UiTree {
         }
         Ok(changed)
     }
+}
+
+fn project_box(transform: Affine, size: Size) -> Rect {
+    let [a, b, c, d, x, y] = transform.coefficients();
+    let (ax, cy) = (a * size.width(), c * size.height());
+    let (bx, dy) = (b * size.width(), d * size.height());
+    Rect::new(
+        x + ax.min(0.0) + cy.min(0.0),
+        y + bx.min(0.0) + dy.min(0.0),
+        x + ax.max(0.0) + cy.max(0.0),
+        y + bx.max(0.0) + dy.max(0.0),
+    )
+}
+
+fn local_box_correction(parent_space: Affine, current: Rect, desired: Rect) -> Option<Affine> {
+    let delta = inverse_box(desired, current);
+    if delta == Affine::IDENTITY {
+        // A running parent can cross its destination with nonzero velocity.
+        return Some(Affine::IDENTITY);
+    }
+    let inverse = parent_space.inverse().ok()?;
+    let correction = place_transform(delta, current.origin());
+    let transform = parent_space.then(correction).then(inverse);
+    transform
+        .coefficients()
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some(transform)
 }
 
 /// Scene draws and clips use scroll-adjusted logical geometry. Conjugating

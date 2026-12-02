@@ -1,9 +1,12 @@
 //! Window-thread motion sampling and application to retained nodes.
 
+mod flip;
+mod flip_sample;
 mod interpolation;
 mod repeating;
 mod transition;
 
+pub(super) use flip_sample::inverse_box;
 pub(super) use transition::validate_transition_spec;
 use transition::{Transition, TransitionKind};
 
@@ -47,6 +50,7 @@ pub(super) struct StyleMotion {
     event_time: Option<Duration>,
     transitions: HashMap<NodeId, Transition>,
     repeating: HashMap<NodeId, repeating::RepeatingRotation>,
+    layout: flip::LayoutMotion,
 }
 
 impl StyleMotion {
@@ -145,20 +149,24 @@ impl UiTree {
         self.apply_reduced_motion()
     }
 
-    /// Whether automatic interaction-state transitions are enabled for the whole tree.
+    /// Whether automatic interaction-state and layout transitions are enabled for the whole tree.
     pub fn state_transitions_enabled(&self) -> bool {
         !self.visual.style_motion.state_transitions_disabled
     }
 
-    /// Enables or disables automatic interaction-state transitions for the whole tree.
-    /// Disabling them immediately commits active state-variant targets.
+    /// Enables or disables automatic interaction-state and layout transitions for the whole tree.
+    /// Disabling them immediately commits their active targets.
     pub fn set_state_transitions_enabled(&mut self, enabled: bool) -> Result<bool, UiError> {
         self.ensure_motion_open()?;
         self.visual.style_motion.state_transitions_disabled = !enabled;
         if enabled {
             Ok(false)
         } else {
-            self.finish_style_transitions(|_, _, transition| Ok(transition.state_variant))
+            let layout_changed = self.settle_layout_motion()?;
+            Ok(
+                self.finish_style_transitions(|_, _, transition| Ok(transition.state_variant))?
+                    || layout_changed,
+            )
         }
     }
 
@@ -195,7 +203,7 @@ impl UiTree {
         }
     }
 
-    /// Samples style transitions and repeating rotations at a predicted presentation time.
+    /// Samples style transitions, layout motion and repeating rotations at a predicted presentation time.
     /// Frame and nonzero resize dispatch and window-scoped paint sample automatically.
     /// Standalone frame paths can call this before layout and paint. Older predictions are ignored.
     pub fn advance_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
@@ -212,8 +220,9 @@ impl UiTree {
             && !self.visual.style_motion.transitions.is_empty()
             && self.sample_style_transitions(at)?;
         let rotated = self.advance_repeating_rotations(at)?;
+        let layout_changed = self.advance_layout_motion(at)?;
         self.visual.style_motion.prediction = Some(at);
-        Ok(transitioned || rotated)
+        Ok(transitioned || rotated || layout_changed)
     }
 
     fn sample_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
@@ -301,6 +310,7 @@ impl UiTree {
 
     pub(super) fn clear_style_transitions(&mut self) {
         self.visual.style_motion.transitions.clear();
+        self.visual.style_motion.layout = flip::LayoutMotion::default();
         self.publish_style_demand();
     }
 
@@ -311,13 +321,21 @@ impl UiTree {
     }
 
     fn style_animation_active(&self) -> bool {
-        !self.visual.style_motion.transitions.is_empty() || self.repeating_rotation_active()
+        !self.visual.style_motion.transitions.is_empty()
+            || self.visual.style_motion.layout.active()
+            || self.repeating_rotation_active()
     }
 
     pub(super) fn finish_invisible_style_transitions(&mut self) -> Result<bool, UiError> {
-        self.finish_style_transitions(|tree, id, _| {
+        let changed = if self.interaction.state.visible {
+            self.prepare_layout_motion()?;
+            self.capture_hidden_layout_motion()?
+        } else {
+            self.settle_layout_motion()?
+        };
+        Ok(self.finish_style_transitions(|tree, id, _| {
             Ok(!tree.interaction.state.visible || tree.suppressed(id)?)
-        })
+        })? || changed)
     }
 
     pub(super) fn apply_reduced_motion(&mut self) -> Result<bool, UiError> {
@@ -325,7 +343,8 @@ impl UiTree {
         self.set_scroll_reduced_motion(reduced);
         let rotation_changed = self.refresh_repeating_rotations()?;
         let transition_changed = reduced && self.finish_style_transitions(|_, _, _| Ok(true))?;
-        Ok(rotation_changed || transition_changed)
+        let layout_changed = reduced && self.settle_layout_motion()?;
+        Ok(rotation_changed || transition_changed || layout_changed)
     }
 
     pub(super) fn change_style_target(

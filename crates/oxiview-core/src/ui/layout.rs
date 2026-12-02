@@ -45,6 +45,7 @@ impl UiTree {
         {
             return Ok(());
         }
+        self.prepare_layout_motion()?;
         self.run_base_and_overlay_layout(viewport, handler, work)?;
         if self.spatial.scroll_input.auto_viewports != 0 {
             self.sync_auto_scroll_extents()?;
@@ -60,6 +61,7 @@ impl UiTree {
             }
             self.notify_changed_scroll_viewports()?;
         }
+        self.commit_layout_motion()?;
         self.invalidate_paint_geometry();
         Ok(())
     }
@@ -128,6 +130,7 @@ impl UiTree {
         if self.visual.theme.has_pending_styles() {
             self.settle_interaction_styles(&mut |_, _, _| {}, &mut commands::Work::default())?;
         }
+        self.prepare_layout_motion()?;
         let stats = self.run_external_layout(engine, viewport)?;
         if self.spatial.scroll_input.auto_viewports != 0 {
             self.sync_auto_scroll_extents()?;
@@ -155,6 +158,7 @@ impl UiTree {
             }
             self.notify_changed_scroll_viewports()?;
         }
+        self.commit_layout_motion()?;
         self.invalidate_paint_geometry();
         Ok(stats)
     }
