@@ -79,7 +79,7 @@ impl PaintCache {
             let placement = group.placement.node;
             let node = tree.node(id)?;
             let resolved = tree.composite(node);
-            let kind = composite_kind(resolved, origin);
+            let kind = composite_kind(resolved, origin, node.style.blend_mode);
             if self.scene.content(placement)? != &kind {
                 self.scene.replace(placement, kind)?;
             }

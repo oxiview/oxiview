@@ -11,7 +11,8 @@ use crate::ui::{
 };
 use oxiview_base::{Affine, CornerRadii, Point, Rect};
 use oxiview_layout::LayoutBox;
-use oxiview_scene::{NodeId as SceneNodeId, NodeKind, Primitive, Scene};
+use oxiview_scene::{BlendMode, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
+use oxiview_style::BlendMode as StyleBlendMode;
 use std::rc::Rc;
 
 impl UiTree {
@@ -101,7 +102,7 @@ impl UiTree {
             parent,
             id,
             context,
-            composite_kind(self.composite(node), origin),
+            composite_kind(self.composite(node), origin, node.style.blend_mode),
         )?;
         let group = placement.node;
         // Absolute logical origin is part of rect. A fractional ancestor
@@ -213,10 +214,20 @@ impl UiTree {
 pub(super) fn composite_kind(
     composite: crate::ui::composition::Composite,
     origin: Point,
+    mode: StyleBlendMode,
 ) -> NodeKind {
     NodeKind::Composite {
         transform: place_transform(composite.transform, origin),
         opacity: composite.opacity,
+        blend_mode: match mode {
+            StyleBlendMode::Normal => BlendMode::Normal,
+            StyleBlendMode::Multiply => BlendMode::Multiply,
+            StyleBlendMode::Screen => BlendMode::Screen,
+            StyleBlendMode::Overlay => BlendMode::Overlay,
+            StyleBlendMode::Darken => BlendMode::Darken,
+            StyleBlendMode::Lighten => BlendMode::Lighten,
+            StyleBlendMode::PlusLighter => BlendMode::PlusLighter,
+        },
     }
 }
 

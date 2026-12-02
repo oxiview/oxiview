@@ -3,7 +3,7 @@
 use super::{NodePainting, SceneNodeId, UiError, append};
 use oxiview_base::{Point, Rect};
 use oxiview_scene::{Brush, ColorStop, NodeKind, Primitive, Scene};
-use oxiview_style::{LinearGradient, Style};
+use oxiview_style::{BackgroundGradient, Style};
 
 pub(super) struct Background {
     base: Primitive,
@@ -61,8 +61,51 @@ impl Background {
     }
 }
 
-fn gradient_brush(rect: Rect, gradient: &LinearGradient) -> Brush {
-    let (dx, dy) = match gradient.angle_deg.rem_euclid(360.0) {
+fn gradient_brush(rect: Rect, gradient: &BackgroundGradient) -> Brush {
+    let origin = rect.origin();
+    let point = |p: Point| Point::new(origin.x() + p.x(), origin.y() + p.y());
+    let stops = gradient
+        .stops()
+        .iter()
+        .map(|stop| ColorStop {
+            position: stop.position,
+            color: stop.color,
+        })
+        .collect();
+    match gradient {
+        BackgroundGradient::Linear { angle_deg, .. } => {
+            let (start, end) = linear_endpoints(rect, *angle_deg);
+            Brush::LinearGradient(start, end, stops)
+        }
+        BackgroundGradient::Radial {
+            start_center,
+            start_radius,
+            end_center,
+            end_radius,
+            ..
+        } => Brush::RadialGradient {
+            start_center: point(*start_center),
+            start_radius: *start_radius,
+            end_center: point(*end_center),
+            end_radius: *end_radius,
+            stops,
+        },
+        BackgroundGradient::Sweep {
+            center,
+            start_angle,
+            end_angle,
+            ..
+        } => Brush::SweepGradient {
+            center: point(*center),
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+            stops,
+        },
+    }
+}
+
+fn linear_endpoints(rect: Rect, angle_deg: f64) -> (Point, Point) {
+    let (dx, dy) = match angle_deg.rem_euclid(360.0) {
         0.0 => (0.0, -1.0),
         90.0 => (1.0, 0.0),
         180.0 => (0.0, 1.0),
@@ -77,16 +120,8 @@ fn gradient_brush(rect: Rect, gradient: &LinearGradient) -> Brush {
     let [left, top, right, bottom] = rect.edges();
     let half = ((right - left) * dx.abs() + (bottom - top) * dy.abs()) * 0.5;
     let (cx, cy) = (left.midpoint(right), top.midpoint(bottom));
-    Brush::LinearGradient(
+    (
         Point::new(cx - half * dx, cy - half * dy),
         Point::new(cx + half * dx, cy + half * dy),
-        gradient
-            .stops
-            .iter()
-            .map(|stop| ColorStop {
-                position: stop.position,
-                color: stop.color,
-            })
-            .collect(),
     )
 }

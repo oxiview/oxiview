@@ -24,6 +24,9 @@ pub(crate) struct Commands {
 }
 impl Commands {
     pub(crate) fn new(scene: &EncodedScene, size: PixelSize) -> Result<Self, Error> {
+        if scene.has_blend_modes() {
+            return Err(invalid("blend layers require Vello"));
+        }
         let mut result = Self {
             words: vec![size.width, size.height, 0, 0],
             depth: 0,
@@ -165,6 +168,9 @@ impl Commands {
                     return Err(invalid("non-finite or out-of-range GPU transform"));
                 }
                 self.solid_brush(*color)?;
+            }
+            Brush::RadialGradient { .. } | Brush::SweepGradient { .. } => {
+                return Err(invalid("radial and sweep gradients require Vello"));
             }
             Brush::LinearGradient(a, b, stops) => {
                 self.brush_transform(inverse)?;

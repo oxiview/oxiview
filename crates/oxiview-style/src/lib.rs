@@ -6,7 +6,8 @@ pub mod motion;
 mod patch;
 mod theme;
 mod types;
-pub use gradient::{GradientStop, LinearGradient};
+pub use gradient::BackgroundGradient::Linear as LinearGradient;
+pub use gradient::{BackgroundGradient, GradientStop};
 use oxiview_base::{Affine, Color, CornerRadii};
 pub use patch::{FocusRing, InteractionState, LayoutPatch, StateVariant, StylePatch};
 pub use theme::{AppearanceMode, Theme, ThemeEnvironment, ThemeError, ThemeStyle};
@@ -20,6 +21,26 @@ pub enum Overflow {
     Visible,
     /// Clip descendants to the rounded padding box.
     Clip,
+}
+
+/// How a composited subtree blends with its backdrop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlendMode {
+    /// Ordinary source-over compositing.
+    #[default]
+    Normal,
+    /// Multiply the source and backdrop color channels.
+    Multiply,
+    /// Multiply the complements of the source and backdrop channels and invert the result.
+    Screen,
+    /// Multiply or screen according to each backdrop channel's brightness.
+    Overlay,
+    /// Select the darker value in each channel.
+    Darken,
+    /// Select the lighter value in each channel.
+    Lighten,
+    /// Add premultiplied source and backdrop channels, including alpha, up to saturation.
+    PlusLighter,
 }
 
 /// Shadow in node-local logical points and straight sRGB.
@@ -63,7 +84,7 @@ pub struct Style {
     /// Solid background, including alpha.
     pub background: Color,
     /// Optional gradient drawn over the solid background in the same rounded border box.
-    pub background_gradient: Option<LinearGradient>,
+    pub background_gradient: Option<BackgroundGradient>,
     /// Node-local shadows, front to back within each outer or inset stack.
     pub box_shadow: Vec<BoxShadow>,
     /// Straight-sRGB border color, including alpha.
@@ -76,6 +97,8 @@ pub struct Style {
     pub transform_origin: TransformOrigin,
     /// Nonnegative unitless uniform scale about `transform_origin`.
     pub scale: f64,
+    /// How the flattened node and its descendants blend with their backdrop.
+    pub blend_mode: BlendMode,
     /// Group opacity between zero and one.
     pub opacity: f64,
     /// Optional stacking level; none is auto.
@@ -99,6 +122,7 @@ impl Default for Style {
             transform: Affine::IDENTITY,
             transform_origin: TransformOrigin::TOP_LEFT,
             scale: 1.0,
+            blend_mode: BlendMode::Normal,
             opacity: 1.0,
             z_index: None,
             overflow: Overflow::Visible,

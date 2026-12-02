@@ -645,6 +645,30 @@ fn map_primitive(
         Brush::LinearGradient(start, end, stops) => {
             Brush::LinearGradient(point(*start), point(*end), stops.clone())
         }
+        Brush::RadialGradient {
+            start_center,
+            start_radius,
+            end_center,
+            end_radius,
+            stops,
+        } => Brush::RadialGradient {
+            start_center: point(*start_center),
+            start_radius: start_radius * scale,
+            end_center: point(*end_center),
+            end_radius: end_radius * scale,
+            stops: stops.clone(),
+        },
+        Brush::SweepGradient {
+            center,
+            start_angle,
+            end_angle,
+            stops,
+        } => Brush::SweepGradient {
+            center: point(*center),
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+            stops: stops.clone(),
+        },
     };
     let map_path = |path: &BezierPath| -> Result<BezierPath, Error> {
         let commands = path

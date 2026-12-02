@@ -18,7 +18,7 @@ pub(super) fn fill(
         return Ok(());
     }
     let geometry = geometry(path.commands(), transform)?;
-    paint(context, brush);
+    paint(context, brush)?;
     context.set_fill_rule(match rule {
         FillRule::NonZero => peniko::Fill::NonZero,
         FillRule::EvenOdd => peniko::Fill::EvenOdd,
@@ -66,7 +66,7 @@ pub(super) fn stroke(
         check_dash_precision(&geometry, dash)?;
         stroke = stroke.with_dashes(dash.offset, dash.intervals());
     }
-    paint(context, brush);
+    paint(context, brush)?;
     context.set_stroke(stroke);
     context.stroke_path(&geometry);
     context.set_stroke(kurbo::Stroke::default());

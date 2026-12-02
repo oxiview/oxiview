@@ -2,7 +2,7 @@
 //! Scenes contain owned values and need no thread-local services.
 //! Edits preserve an acyclic forest with stable node identities and reusable subtree references.
 
-use oxiview_base::{Affine, Color, CornerRadii, Glyph, Point, Rect};
+use oxiview_base::{Affine, CornerRadii, Glyph, Rect};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
@@ -11,36 +11,17 @@ use std::{
 pub use oxiview_base::{BezierPath, PathCommand, PixelSize, RgbaImage};
 
 mod arena;
+mod brush;
 mod encoding;
 mod stroke;
 mod trim;
-pub use encoding::{EncodedNode, EncodedScene, ResolvedClip};
+pub use brush::{Brush, ColorStop};
+pub use encoding::{EncodedNode, EncodedNodes, EncodedOperation, EncodedScene, ResolvedClip};
 pub use stroke::{StrokeCap, StrokeDash, StrokeJoin, StrokeStyle};
 
 /// Stable identity within the scene that allocated it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(u64);
-
-/// One linear-gradient stop, validated when inserted into a scene.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ColorStop {
-    /// Position in the inclusive unit interval.
-    pub position: f64,
-    /// Straight-alpha color.
-    pub color: Color,
-}
-
-/// Paint in the local coordinate space of its primitive.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Brush {
-    /// Uniform color.
-    Solid(Color),
-    /// Start, end, and at least two stops in nondecreasing position order.
-    /// Equal positions represent a hard transition; values outside the first
-    /// and last stop extend the respective endpoint color.
-    /// Coincident endpoints sample position zero, including its last equal stop.
-    LinearGradient(Point, Point, Vec<ColorStop>),
-}
 
 /// A clipping shape in local coordinates.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,15 +72,38 @@ pub enum NodeKind {
     Clip(Clip),
     /// Composite the entire group once with this opacity.
     Opacity(f64),
-    /// A retained transform and opacity group. Unit opacity passes through.
+    /// Apply a retained transform and composite the subtree as a group.
+    /// Normal blending at unit opacity passes through without an isolated layer.
     Composite {
         /// Transform applied to the entire subtree.
         transform: Affine,
         /// Group opacity in the inclusive unit interval.
         opacity: f64,
+        /// How the group's pixels combine with the backdrop.
+        blend_mode: BlendMode,
     },
     /// Visit an existing subtree under a placement transform.
     Reference(NodeId, Affine),
+}
+
+/// How an isolated group's color combines with its backdrop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlendMode {
+    /// Composite the source over the backdrop.
+    #[default]
+    Normal,
+    /// Multiply each source and backdrop color channel.
+    Multiply,
+    /// Multiply the complements of the channels, then take the complement.
+    Screen,
+    /// Multiply over darker backdrop channels and screen over lighter ones.
+    Overlay,
+    /// Select the darker of each source and backdrop color channel.
+    Darken,
+    /// Select the lighter of each source and backdrop color channel.
+    Lighten,
+    /// Add premultiplied color and alpha channels, saturating at one.
+    PlusLighter,
 }
 
 /// A rejected scene edit or lookup.
@@ -131,8 +135,8 @@ pub enum Error {
     /// A surviving reference targets a node being removed.
     #[error("subtree is still referenced: {0:?}")]
     SubtreeReferenced(NodeId),
-    /// Gradient stops must be ordered, in range, and number at least two.
-    #[error("gradient requires at least two ordered stops in 0..=1")]
+    /// Invalid gradient geometry or fewer than two ordered stops in the unit interval.
+    #[error("invalid gradient geometry or stops (requires at least two ordered stops in 0..=1)")]
     InvalidGradient,
     /// Opacity must be finite and in range.
     #[error("opacity must lie in 0..=1")]
@@ -501,17 +505,7 @@ impl Scene {
                         return Ok(());
                     }
                 };
-                if let Brush::LinearGradient(_, _, stops) = brush
-                    && (stops.len() < 2
-                        || stops
-                            .iter()
-                            .any(|stop| !(0.0..=1.0).contains(&stop.position))
-                        || stops
-                            .windows(2)
-                            .any(|pair| pair[0].position > pair[1].position))
-                {
-                    return Err(Error::InvalidGradient);
-                }
+                brush.validate()?;
             }
             _ => {}
         }

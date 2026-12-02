@@ -1,6 +1,7 @@
 //! Exercises Scene edits, validation and painter-order encoding.
 
 use super::*;
+use oxiview_base::{Color, Point};
 
 fn draw(value: u8) -> NodeKind {
     NodeKind::Draw(Primitive::Fill(
@@ -254,7 +255,7 @@ fn glyph_encoding_preserves_local_coordinates_and_owned_font() -> Result<(), Err
     let encoded = scene.encode(root)?;
     drop(scene);
     assert_eq!(
-        encoded.nodes,
+        encoded.nodes.as_slice(),
         [EncodedNode::Draw {
             primitive: Primitive::Glyph(glyph),
             transform: child_transform.then(parent_transform),
@@ -413,7 +414,7 @@ fn instances_resolve_transforms_clips_and_group_boundaries() -> Result<(), Error
         }
         expected.push(EncodedNode::EndOpacity);
     }
-    assert_eq!(encoded.nodes, expected);
+    assert_eq!(encoded.nodes.as_slice(), expected);
     assert_eq!(
         scale.then(shift).transform_point(Point::new(1.0, 1.0)),
         Point::new(9.0, 14.0)
@@ -590,6 +591,7 @@ fn retained_composite_replacement_and_child_order_preserve_the_snapshot() -> Res
         NodeKind::Composite {
             transform: Affine::IDENTITY,
             opacity: 1.0,
+            blend_mode: BlendMode::Normal,
         },
     )?;
     let a = scene.insert(Some(root), 0, NodeKind::Transform(Affine::IDENTITY))?;
@@ -607,6 +609,7 @@ fn retained_composite_replacement_and_child_order_preserve_the_snapshot() -> Res
             NodeKind::Composite {
                 transform: Affine::new([1.0, 0.0, 0.0, 1.0, f64::INFINITY, 0.0]),
                 opacity: 1.0,
+                blend_mode: BlendMode::Normal,
             }
         ),
         Err(Error::InvalidTransform)
@@ -618,10 +621,11 @@ fn retained_composite_replacement_and_child_order_preserve_the_snapshot() -> Res
         NodeKind::Composite {
             transform: Affine::IDENTITY,
             opacity: 0.5,
+            blend_mode: BlendMode::Normal,
         },
     )?;
     assert_eq!(
-        scene.encode(root)?.nodes,
+        scene.encode(root)?.nodes.as_slice(),
         [EncodedNode::BeginOpacity(0.5), EncodedNode::EndOpacity]
     );
     assert_eq!(scene.children(Some(root))?, &[b, a]);

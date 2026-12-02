@@ -2,7 +2,7 @@
 
 use super::{Node, NodeId, UiCommandSender, UiCommands, UiError, UiTree, commands::Command};
 use oxiview_base::{Affine, Point, Size};
-use oxiview_style::{Length, Style, TransformOrigin};
+use oxiview_style::{BlendMode, Length, Style, TransformOrigin};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Composite {
@@ -69,6 +69,10 @@ impl Overrides {
 
 impl UiTree {
     pub(super) fn style_composite_changed(&self, node: &Node, next: &Style) -> bool {
+        // An explicit transform and opacity still use the node's styled blend mode.
+        if node.style.blend_mode != next.blend_mode {
+            return true;
+        }
         let overrides = self.visual.composites.get(node.id.slot);
         if overrides.is_some_and(|state| state.explicit.is_some()) {
             return false;
@@ -106,6 +110,7 @@ impl UiTree {
     pub(super) fn is_composited(&self, node: &Node) -> bool {
         let composite = self.composite(node);
         composite.opacity < 1.0
+            || node.style.blend_mode != BlendMode::Normal
             || composite.transform != Affine::IDENTITY
             || self.repeating_transform(node.id).is_some()
     }

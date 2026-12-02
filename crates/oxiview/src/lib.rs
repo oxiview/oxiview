@@ -23,7 +23,9 @@ pub use oxiview_platform::WindowAttributes;
 pub use oxiview_reactive::{
     Memo, Owner, ReactiveError, Scope, Signal, batch, effect, memo, signal, spawn_local,
 };
-pub use oxiview_style::{GradientStop, LinearGradient, TransformOrigin};
+pub use oxiview_style::{
+    BackgroundGradient, BlendMode, GradientStop, LinearGradient, TransformOrigin,
+};
 
 #[doc(hidden)]
 pub mod __macros {
@@ -120,9 +122,9 @@ pub mod desktop {
 /// Low-level window scheduling, turn execution, and retained Scene primitives.
 pub mod window {
     pub use oxiview_scene::{
-        BezierPath, Brush, Clip, ColorStop, EncodedNode, EncodedScene, FillRule,
-        NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive, RgbaImage, Scene,
-        StrokeCap, StrokeJoin, StrokeStyle,
+        BezierPath, BlendMode, Brush, Clip, ColorStop, EncodedNode, EncodedNodes, EncodedOperation,
+        EncodedScene, FillRule, NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive,
+        RgbaImage, Scene, StrokeCap, StrokeJoin, StrokeStyle,
     };
     pub use oxiview_window::*;
 }

@@ -1,11 +1,13 @@
 //! Compiles theme TOML supplied by the caller into validated rules and tokens.
 
+mod gradient;
+
 use super::{
     BorderWidths, RingRule, Rule, ShadowRule, StateVariant, Theme, ThemeError, Tokens, Value,
     WidgetRules,
 };
 use crate::{
-    Edges,
+    BlendMode, Edges,
     linear::LinearPalette,
     patch::{valid_font_size, valid_number},
 };
@@ -170,8 +172,9 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
             "background" => {
                 rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
+            "blend_mode" => rule.blend_mode = Some(blend_mode(value, &key)?),
             "background_gradient" => {
-                rule.background_gradient = Some(background_gradient(value, &key, tokens)?);
+                rule.background_gradient = Some(gradient::parse(value, &key, tokens)?);
             }
             "box_shadow" => rule.box_shadow = Some(box_shadow(value, &key, tokens)?),
             "border_color" => {
@@ -230,65 +233,17 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
     Ok(rule)
 }
 
-fn background_gradient(
-    value: Toml,
-    prefix: &str,
-    tokens: &Tokens,
-) -> Result<Option<super::GradientRule>, ThemeError> {
-    if value.as_str() == Some("none") {
-        return Ok(None);
+fn blend_mode(value: Toml, key: &str) -> Result<BlendMode, ThemeError> {
+    match value.as_str() {
+        Some("normal") => Ok(BlendMode::Normal),
+        Some("multiply") => Ok(BlendMode::Multiply),
+        Some("screen") => Ok(BlendMode::Screen),
+        Some("overlay") => Ok(BlendMode::Overlay),
+        Some("darken") => Ok(BlendMode::Darken),
+        Some("lighten") => Ok(BlendMode::Lighten),
+        Some("plus-lighter") => Ok(BlendMode::PlusLighter),
+        _ => Err(ThemeError::new(key, "expected a supported blend mode name")),
     }
-    let mut table = into_table(value, prefix)?;
-    let angle_key = format!("{prefix}.angle");
-    let angle_deg = number(
-        required(&mut table, "angle", &angle_key)?,
-        &angle_key,
-        f64::is_finite,
-        "expected a finite angle in degrees",
-    )?;
-    let stops_key = format!("{prefix}.stops");
-    let Toml::Array(entries) = required(&mut table, "stops", &stops_key)? else {
-        return Err(ThemeError::new(
-            stops_key,
-            "expected an array of gradient stops",
-        ));
-    };
-    if entries.len() < 2 {
-        return Err(ThemeError::new(
-            stops_key,
-            "expected at least two gradient stops",
-        ));
-    }
-    let mut stops = Vec::with_capacity(entries.len());
-    for (index, entry) in entries.into_iter().enumerate() {
-        let key = format!("{stops_key}.{index}");
-        let mut stop = into_table(entry, &key)?;
-        let at_key = format!("{key}.at");
-        let at = number(
-            required(&mut stop, "at", &at_key)?,
-            &at_key,
-            |at| (0.0..=1.0).contains(&at),
-            "expected a stop position between zero and one",
-        )?;
-        if stops.last().is_some_and(|(previous, _)| *previous > at) {
-            return Err(ThemeError::new(
-                at_key,
-                "gradient stops must be in nondecreasing order",
-            ));
-        }
-        let color_key = format!("{key}.color");
-        let ink = reference(
-            required(&mut stop, "color", &color_key)?,
-            &color_key,
-            &tokens.colors,
-            "color",
-            color,
-        )?;
-        no_unknown_keys(stop, &key)?;
-        stops.push((at, ink));
-    }
-    no_unknown_keys(table, prefix)?;
-    Ok(Some(super::GradientRule { angle_deg, stops }))
 }
 
 fn border_widths(value: Toml, prefix: &str, tokens: &Tokens) -> Result<BorderWidths, ThemeError> {

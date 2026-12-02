@@ -66,3 +66,4 @@ Language: **English**
 | [0060](0060-clean-architecture-invariants-and-pure-domain-gates.md) | Architecture: concentric role rings, anti-corruption public signatures, and pure domain isolation | Engineering / 2 Platform abstraction / 5 Components and API |
 | [0061](0061-linear-precision-visual-and-typography-refinements.md) | Refine Linear Precision state colors, typography and node shadows | 7 Styling and themes / 9 Text stack / 11 Rendering |
 | [0062](0062-vector-path-strokes-and-rich-box-styling.md) | Stroke open vector paths and resolve box borders per edge | 7 Styling and themes / 8 Layout / 11 Rendering |
+| [0063](0063-radial-sweep-gradients-and-blend-modes.md) | Paint radial and sweep gradients and blend retained subtrees | 7 Styling and themes / 11 Rendering |

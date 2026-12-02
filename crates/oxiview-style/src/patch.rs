@@ -264,7 +264,7 @@ pub struct StylePatch {
     /// Solid background color.
     pub background: Option<Color>,
     /// Rounded background gradient. `Some(None)` clears an earlier gradient.
-    pub background_gradient: Option<Option<crate::LinearGradient>>,
+    pub background_gradient: Option<Option<crate::BackgroundGradient>>,
     /// Front-to-back shadow stack. An explicit empty stack clears an earlier declaration.
     pub box_shadow: Option<Vec<BoxShadow>>,
     /// Solid border color.
@@ -277,6 +277,8 @@ pub struct StylePatch {
     pub transform_origin: Option<crate::TransformOrigin>,
     /// Nonnegative unitless uniform scale about the transform origin.
     pub scale: Option<f64>,
+    /// How the flattened node and its descendants blend with their backdrop.
+    pub blend_mode: Option<crate::BlendMode>,
     /// Group opacity between zero and one.
     pub opacity: Option<f64>,
     /// Stacking level. `Some(None)` restores automatic stacking.
@@ -349,6 +351,7 @@ impl StylePatch {
         self.transform = later.transform.or(self.transform);
         self.transform_origin = later.transform_origin.or(self.transform_origin);
         self.scale = later.scale.or(self.scale);
+        self.blend_mode = later.blend_mode.or(self.blend_mode);
         self.opacity = later.opacity.or(self.opacity);
         self.z_index = later.z_index.or(self.z_index);
         self.overflow = later.overflow.or(self.overflow);
@@ -376,6 +379,7 @@ impl StylePatch {
         style.transform = self.transform.unwrap_or(style.transform);
         style.transform_origin = self.transform_origin.unwrap_or(style.transform_origin);
         style.scale = self.scale.unwrap_or(style.scale);
+        style.blend_mode = self.blend_mode.unwrap_or(style.blend_mode);
         style.opacity = self.opacity.unwrap_or(style.opacity);
         style.z_index = self.z_index.unwrap_or(style.z_index);
         style.overflow = self.overflow.unwrap_or(style.overflow);

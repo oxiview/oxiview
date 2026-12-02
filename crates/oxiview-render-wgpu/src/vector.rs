@@ -8,8 +8,8 @@ use crate::{
 };
 use oxiview_base::{Color, CornerRadii, GlyphKind, Point, Rect};
 use oxiview_scene::{
-    Brush, Clip, EncodedNode, EncodedScene, FillRule, PathCommand, Primitive, ResolvedClip,
-    StrokeCap, StrokeDash, StrokeJoin, StrokeStyle,
+    BlendMode, Brush, Clip, ColorStop, EncodedNode, EncodedOperation, EncodedScene, FillRule,
+    PathCommand, Primitive, ResolvedClip, StrokeCap, StrokeDash, StrokeJoin, StrokeStyle,
 };
 use std::{
     collections::HashSet,
@@ -20,23 +20,28 @@ use vello_gpu::{Image, RenderOptions, RenderTarget, RenderTargetConfig, kurbo, p
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
-    scene.nodes.iter().any(|node| match node {
-        EncodedNode::Draw {
-            primitive,
-            transform,
-            clips,
-        } => {
-            matches!(
+    scene.has_blend_modes()
+        || scene.nodes.iter().any(|node| match node {
+            EncodedNode::Draw {
                 primitive,
-                Primitive::Image(..)
+                transform,
+                clips,
+            } => {
+                let brush = match primitive {
+                    Primitive::Fill(_, _, brush) | Primitive::Stroke(_, _, _, brush) => brush,
+                    Primitive::Image(..)
                     | Primitive::Glyph(_)
                     | Primitive::FillPath(..)
-                    | Primitive::StrokePath(..)
-            ) || sdf_scale(*transform).is_none()
-                || clips.iter().any(|clip| sdf_scale(clip.transform).is_none())
-        }
-        _ => false,
-    })
+                    | Primitive::StrokePath(..) => return true,
+                };
+                matches!(
+                    brush,
+                    Brush::RadialGradient { .. } | Brush::SweepGradient { .. }
+                ) || sdf_scale(*transform).is_none()
+                    || clips.iter().any(|clip| sdf_scale(clip.transform).is_none())
+            }
+            _ => false,
+        })
 }
 
 pub(crate) struct Target<'a> {
@@ -88,7 +93,10 @@ impl Backend {
 
         let mut nodes = input.nodes.as_slice();
         let mut options = RenderOptions::default();
-        while let Some((first, remaining)) = nodes.split_first()
+        // Root blends sample Vello's intermediate layer. A target clear would
+        // only reach the output attachment after that layer had been blended.
+        while !input.has_blend_modes()
+            && let Some((first, remaining)) = nodes.split_first()
             && let Some(color) = viewport_background(first, size)?
         {
             options.target_init =
@@ -110,19 +118,29 @@ impl Backend {
             queue,
         };
         let mut active_clips: &[ResolvedClip] = &[];
-        for node in nodes {
+        let first_index = input.nodes.len() - nodes.len();
+        for node in input.operations().skip(first_index) {
             match node {
-                EncodedNode::BeginOpacity(opacity) => {
+                EncodedOperation::BeginLayer {
+                    opacity,
+                    blend_mode,
+                } => {
                     paint.set_clips(active_clips, &[])?;
                     active_clips = &[];
-                    paint.scene.push_opacity_layer(*opacity as f32);
+                    paint.scene.push_layer(
+                        None,
+                        Some(blend(blend_mode)),
+                        Some(opacity as f32),
+                        None,
+                        None,
+                    );
                 }
-                EncodedNode::EndOpacity => {
+                EncodedOperation::EndLayer => {
                     paint.set_clips(active_clips, &[])?;
                     active_clips = &[];
                     paint.scene.pop_layer();
                 }
-                EncodedNode::Draw {
+                EncodedOperation::Draw {
                     primitive,
                     transform,
                     clips,
@@ -357,22 +375,72 @@ impl Paint<'_> {
                 }
             }
             Brush::LinearGradient(start, end, stops) => {
-                let positions = [start.x(), start.y(), end.x(), end.y()];
-                checked(positions)?;
-                let mut gradient =
-                    peniko::Gradient::new_linear((start.x(), start.y()), (end.x(), end.y()));
-                for stop in stops {
-                    gradient.stops.push(peniko::ColorStop::from((
-                        stop.position as f32,
-                        peniko::color::AlphaColor::<peniko::color::Srgb>::new(valid_color(
-                            stop.color,
-                        )?),
-                    )));
-                }
-                self.scene.set_paint(gradient);
+                checked([start.x(), start.y(), end.x(), end.y()])?;
+                self.gradient(
+                    peniko::Gradient::new_linear((start.x(), start.y()), (end.x(), end.y())),
+                    stops,
+                )?;
+            }
+            Brush::RadialGradient {
+                start_center,
+                start_radius,
+                end_center,
+                end_radius,
+                stops,
+            } => {
+                checked([
+                    start_center.x(),
+                    start_center.y(),
+                    *start_radius,
+                    end_center.x(),
+                    end_center.y(),
+                    *end_radius,
+                ])?;
+                self.gradient(
+                    peniko::Gradient::new_two_point_radial(
+                        (start_center.x(), start_center.y()),
+                        *start_radius as f32,
+                        (end_center.x(), end_center.y()),
+                        *end_radius as f32,
+                    ),
+                    stops,
+                )?;
+            }
+            Brush::SweepGradient {
+                center,
+                start_angle,
+                end_angle,
+                stops,
+            } => {
+                let span = end_angle - start_angle;
+                checked([center.x(), center.y(), span])?;
+                // Rotate Vello's +x seam to the requested start direction.
+                self.scene.set_paint_transform(
+                    kurbo::Affine::translate((center.x(), center.y()))
+                        * kurbo::Affine::rotate(*start_angle),
+                );
+                self.gradient(
+                    peniko::Gradient::new_sweep((0.0, 0.0), 0.0, span as f32),
+                    stops,
+                )?;
             }
         }
         Ok(true)
+    }
+
+    fn gradient(
+        &mut self,
+        mut gradient: peniko::Gradient,
+        stops: &[ColorStop],
+    ) -> Result<(), Error> {
+        for stop in stops {
+            gradient.stops.push(peniko::ColorStop::from((
+                stop.position as f32,
+                peniko::color::AlphaColor::<peniko::color::Srgb>::new(valid_color(stop.color)?),
+            )));
+        }
+        self.scene.set_paint(gradient);
+        Ok(())
     }
 
     fn texture(&mut self, source: Source<'_>) -> Result<(), Error> {
@@ -388,6 +456,18 @@ impl Paint<'_> {
             sampler: peniko::ImageSampler::default().with_quality(quality),
         });
         Ok(())
+    }
+}
+
+fn blend(mode: BlendMode) -> peniko::BlendMode {
+    match mode {
+        BlendMode::Normal => peniko::Mix::Normal.into(),
+        BlendMode::Multiply => peniko::Mix::Multiply.into(),
+        BlendMode::Screen => peniko::Mix::Screen.into(),
+        BlendMode::Overlay => peniko::Mix::Overlay.into(),
+        BlendMode::Darken => peniko::Mix::Darken.into(),
+        BlendMode::Lighten => peniko::Mix::Lighten.into(),
+        BlendMode::PlusLighter => peniko::Compose::PlusLighter.into(),
     }
 }
 

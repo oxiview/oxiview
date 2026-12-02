@@ -76,6 +76,7 @@ impl StyleTarget {
             layout,
             background,
             background_gradient,
+            blend_mode,
             box_shadow,
             border_color,
             border_radii,
@@ -92,6 +93,7 @@ impl StyleTarget {
         *layout == style.layout
             && *background == style.background
             && *background_gradient == style.background_gradient
+            && *blend_mode == style.blend_mode
             && *box_shadow == style.box_shadow
             && *border_color == style.border_color
             && *border_radii == style.border_radii

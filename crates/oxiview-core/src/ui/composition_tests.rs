@@ -155,7 +155,11 @@ fn samples_update_only_stable_scene_groups_and_keep_previous_snapshots() {
         assert_eq!(tree.painted_content_node(child), Some(content));
         assert_eq!(
             snapshot.scene.content(parent_group).unwrap(),
-            &NodeKind::Composite { transform, opacity },
+            &NodeKind::Composite {
+                transform,
+                opacity,
+                blend_mode: oxiview_scene::BlendMode::Normal,
+            },
         );
         for handle in [content, sibling_group] {
             assert!(std::ptr::eq(

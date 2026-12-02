@@ -167,6 +167,7 @@ struct Consumer {
 struct ThemeUsage {
     background: bool,
     background_gradient: bool,
+    blend_mode: bool,
     box_shadow: bool,
     border_color: bool,
     border_width: bool,
@@ -216,6 +217,11 @@ impl Consumer {
                 .or(base.background_gradient)
                 .or(defaults.background_gradient)
                 .filter(|_| self.usage.background_gradient),
+            blend_mode: source
+                .blend_mode
+                .or(base.blend_mode)
+                .or(defaults.blend_mode)
+                .filter(|_| self.usage.blend_mode),
             box_shadow: source
                 .box_shadow
                 .or(base.box_shadow)
@@ -298,6 +304,7 @@ impl NodeStyles {
         let mut usage = ThemeUsage {
             background: sparse,
             background_gradient: sparse,
+            blend_mode: sparse,
             box_shadow: sparse,
             border_color: sparse,
             border_width: sparse,
@@ -314,6 +321,7 @@ impl NodeStyles {
         for local in self.local.active(state) {
             usage.background &= local.background.is_none();
             usage.background_gradient &= local.background_gradient.is_none();
+            usage.blend_mode &= local.blend_mode.is_none();
             usage.box_shadow &= local.box_shadow.is_none();
             usage.border_color &= local.border_color.is_none();
             usage.border_width &= local.layout.border_width.is_none();

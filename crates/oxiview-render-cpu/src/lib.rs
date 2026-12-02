@@ -6,7 +6,9 @@
 
 use kurbo::Shape;
 use oxiview_base::{Color, CornerRadii, Rect};
-use oxiview_scene::{Brush, Clip, EncodedNode, EncodedScene, NodeId, Primitive, Scene};
+use oxiview_scene::{
+    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, NodeId, Primitive, Scene,
+};
 use std::{
     collections::{HashMap, hash_map::Entry},
     f64::consts::{FRAC_PI_2, PI},
@@ -133,20 +135,89 @@ fn solid(value: Color) -> color::AlphaColor<color::Srgb> {
     color::AlphaColor::new(value.to_linear().map(|channel| channel.clamp(0.0, 1.0)))
 }
 
-fn paint(context: &mut RenderContext, brush: &Brush) {
-    match brush {
-        Brush::Solid(value) => context.set_paint(solid(*value)),
-        Brush::LinearGradient(start, end, stops) => {
-            // Interpolate the already-linear stop values in the working space.
-            let mut gradient =
-                peniko::Gradient::new_linear((start.x(), start.y()), (end.x(), end.y()));
-            gradient.stops.extend(
-                stops
-                    .iter()
-                    .map(|stop| peniko::ColorStop::from((stop.position as f32, solid(stop.color)))),
-            );
-            context.set_paint(gradient);
+fn paint(context: &mut RenderContext, brush: &Brush) -> Result<(), Error> {
+    let (mut gradient, stops) = match brush {
+        Brush::Solid(value) => {
+            context.set_paint(solid(*value));
+            return Ok(());
         }
+        Brush::LinearGradient(start, end, stops) => (
+            peniko::Gradient::new_linear((start.x(), start.y()), (end.x(), end.y())),
+            stops,
+        ),
+        Brush::RadialGradient {
+            start_center,
+            start_radius,
+            end_center,
+            end_radius,
+            stops,
+        } => {
+            check_gradient_geometry([
+                start_center.x(),
+                start_center.y(),
+                *start_radius,
+                end_center.x(),
+                end_center.y(),
+                *end_radius,
+            ])?;
+            (
+                peniko::Gradient::new_two_point_radial(
+                    (start_center.x(), start_center.y()),
+                    *start_radius as f32,
+                    (end_center.x(), end_center.y()),
+                    *end_radius as f32,
+                ),
+                stops,
+            )
+        }
+        Brush::SweepGradient {
+            center,
+            start_angle,
+            end_angle,
+            stops,
+        } => {
+            let span = end_angle - start_angle;
+            check_gradient_geometry([center.x(), center.y(), span])?;
+            // Vello measures a single turn from +x. Rotate that seam into the
+            // requested start direction so a sweep can cross +x continuously.
+            context.set_paint_transform(
+                kurbo::Affine::translate((center.x(), center.y()))
+                    * kurbo::Affine::rotate(*start_angle),
+            );
+            (
+                peniko::Gradient::new_sweep((0.0, 0.0), 0.0, span as f32),
+                stops,
+            )
+        }
+    };
+    // Interpolate the already-linear stop values in the working space.
+    gradient.stops.extend(
+        stops
+            .iter()
+            .map(|stop| peniko::ColorStop::from((stop.position as f32, solid(stop.color)))),
+    );
+    context.set_paint(gradient);
+    Ok(())
+}
+
+fn check_gradient_geometry(values: impl IntoIterator<Item = f64>) -> Result<(), Error> {
+    if values.into_iter().any(|value| !(value as f32).is_finite()) {
+        return Err(Error::SceneEncoding(
+            "out-of-range CPU gradient geometry".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn blend(mode: BlendMode) -> peniko::BlendMode {
+    match mode {
+        BlendMode::Normal => peniko::Mix::Normal.into(),
+        BlendMode::Multiply => peniko::Mix::Multiply.into(),
+        BlendMode::Screen => peniko::Mix::Screen.into(),
+        BlendMode::Overlay => peniko::Mix::Overlay.into(),
+        BlendMode::Darken => peniko::Mix::Darken.into(),
+        BlendMode::Lighten => peniko::Mix::Lighten.into(),
+        BlendMode::PlusLighter => peniko::Compose::PlusLighter.into(),
     }
 }
 
@@ -157,11 +228,22 @@ fn paint_scene<'a>(
 ) -> Result<(), Error> {
     let mut image_paints = HashMap::new();
     let mut glyphs = glyph::GlyphPainter::default();
-    for node in &scene.nodes {
+    for node in scene.operations() {
         match node {
-            EncodedNode::BeginOpacity(opacity) => context.push_opacity_layer(*opacity as f32),
-            EncodedNode::EndOpacity => context.pop_layer(),
-            EncodedNode::Draw {
+            EncodedOperation::BeginLayer {
+                opacity,
+                blend_mode,
+            } => {
+                context.push_layer(
+                    None,
+                    Some(blend(blend_mode)),
+                    Some(opacity as f32),
+                    None,
+                    None,
+                );
+            }
+            EncodedOperation::EndLayer => context.pop_layer(),
+            EncodedOperation::Draw {
                 primitive,
                 transform,
                 clips,
@@ -176,6 +258,7 @@ fn paint_scene<'a>(
                     context.push_clip_path(&clip_path);
                 }
                 context.set_transform(kurbo::Affine::new(transform.coefficients()));
+                context.reset_paint_transform();
                 match primitive {
                     Primitive::Glyph(glyph) => glyphs.paint(context, images, glyph)?,
                     Primitive::FillPath(path, rule, brush) => {
@@ -185,11 +268,11 @@ fn paint_scene<'a>(
                         vector_path::stroke(context, path, *style, brush)?;
                     }
                     Primitive::Fill(rect, radii, brush) => {
-                        paint(context, brush);
+                        paint(context, brush)?;
                         context.fill_path(&path(*rect, *radii));
                     }
                     Primitive::Stroke(rect, radii, width, brush) => {
-                        paint(context, brush);
+                        paint(context, brush)?;
                         context.set_stroke(kurbo::Stroke::new(*width));
                         context.stroke_path(&path(*rect, *radii));
                     }

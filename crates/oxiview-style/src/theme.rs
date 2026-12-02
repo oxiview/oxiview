@@ -1,7 +1,10 @@
 //! Resolves compiled theme rules into owned styles from explicit widget and appearance inputs.
 
-use crate::{BoxShadow, Edges, FocusRing, InteractionState, Length, StateVariant, Style};
-use oxiview_base::{Color, CornerRadii};
+use crate::{
+    BackgroundGradient, BlendMode, BoxShadow, Edges, FocusRing, InteractionState, Length,
+    StateVariant, Style,
+};
+use oxiview_base::{Color, CornerRadii, Point};
 use std::collections::BTreeMap;
 
 mod file;
@@ -58,7 +61,7 @@ pub struct ThemeStyle {
     /// Solid background color.
     pub background: Option<Color>,
     /// Gradient over the background. `Some(None)` clears a lower-priority gradient.
-    pub background_gradient: Option<Option<crate::LinearGradient>>,
+    pub background_gradient: Option<Option<BackgroundGradient>>,
     /// Front-to-back shadow stack. An explicit empty stack clears lower-priority shadows.
     pub box_shadow: Option<Vec<BoxShadow>>,
     /// Solid border color.
@@ -71,6 +74,8 @@ pub struct ThemeStyle {
     pub padding: Option<Edges<Length>>,
     /// Unitless uniform scale about the node's transform origin.
     pub scale: Option<f64>,
+    /// How the flattened node and its descendants blend with their backdrop.
+    pub blend_mode: Option<BlendMode>,
     /// Group opacity between zero and one.
     pub opacity: Option<f64>,
     /// Optional independent focus ring paint.
@@ -97,6 +102,7 @@ impl ThemeStyle {
         style.layout.border_width = self.border_width.unwrap_or(style.layout.border_width);
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
         style.layout.padding = self.padding.unwrap_or(style.layout.padding);
+        style.blend_mode = self.blend_mode.unwrap_or(style.blend_mode);
         style.opacity = self.opacity.unwrap_or(style.opacity);
         style.scale = self.scale.unwrap_or(style.scale);
     }
@@ -216,17 +222,15 @@ impl Theme {
         }
         if let Some(gradient) = &rule.background_gradient {
             style.background_gradient = Some(gradient.as_ref().map(|gradient| {
-                crate::LinearGradient {
-                    angle_deg: gradient.angle_deg,
-                    stops: gradient
-                        .stops
-                        .iter()
-                        .map(|(position, color)| crate::GradientStop {
-                            position: *position,
-                            color: self.color(color, environment),
-                        })
-                        .collect(),
-                }
+                let stops = gradient
+                    .stops
+                    .iter()
+                    .map(|(position, color)| crate::GradientStop {
+                        position: *position,
+                        color: self.color(color, environment),
+                    })
+                    .collect();
+                gradient.geometry.with_stops(stops)
             }));
         }
         if let Some(shadow) = &rule.box_shadow {
@@ -267,6 +271,7 @@ impl Theme {
             let padding = self.token(padding, environment, |tokens| &tokens.spacing);
             style.padding = Some(Edges::all(Length::Points(padding)));
         }
+        style.blend_mode = rule.blend_mode.or(style.blend_mode);
         style.opacity = rule.opacity.or(style.opacity);
         style.scale = rule.scale.or(style.scale);
         if let Some(ring) = &rule.focus_ring {
@@ -350,8 +355,56 @@ struct RingRule {
 
 #[derive(Clone, Debug, PartialEq)]
 struct GradientRule {
-    angle_deg: f64,
+    geometry: GradientGeometry,
     stops: Vec<(f64, Value<Color>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GradientGeometry {
+    Linear {
+        angle_deg: f64,
+    },
+    Radial {
+        start_center: Point,
+        start_radius: f64,
+        end_center: Point,
+        end_radius: f64,
+    },
+    Sweep {
+        center: Point,
+        start_angle: f64,
+        end_angle: f64,
+    },
+}
+
+impl GradientGeometry {
+    fn with_stops(self, stops: Vec<crate::GradientStop>) -> BackgroundGradient {
+        match self {
+            Self::Linear { angle_deg } => BackgroundGradient::Linear { angle_deg, stops },
+            Self::Radial {
+                start_center,
+                start_radius,
+                end_center,
+                end_radius,
+            } => BackgroundGradient::Radial {
+                start_center,
+                start_radius,
+                end_center,
+                end_radius,
+                stops,
+            },
+            Self::Sweep {
+                center,
+                start_angle,
+                end_angle,
+            } => BackgroundGradient::Sweep {
+                center,
+                start_angle,
+                end_angle,
+                stops,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -367,6 +420,7 @@ struct ShadowRule {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rule {
     background: Option<Value<Color>>,
+    blend_mode: Option<BlendMode>,
     background_gradient: Option<Option<GradientRule>>,
     box_shadow: Option<Vec<ShadowRule>>,
     border_color: Option<Value<Color>>,

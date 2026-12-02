@@ -1,6 +1,6 @@
 //! Validates owned style inputs before they enter the layout or painting pipeline.
 
-use crate::{GridPlacement, LayoutStyle, Length, TrackBreadth, TrackSize};
+use crate::{BackgroundGradient, GridPlacement, LayoutStyle, Length, TrackBreadth, TrackSize};
 use oxiview_base::Color;
 
 /// A property value outside the supported finite domain.
@@ -142,6 +142,47 @@ impl LayoutStyle {
     }
 }
 
+fn valid_gradient(gradient: &BackgroundGradient) -> bool {
+    let finite_point = |point: oxiview_base::Point| point.x().is_finite() && point.y().is_finite();
+    let geometry_valid = match *gradient {
+        BackgroundGradient::Linear { angle_deg, .. } => angle_deg.is_finite(),
+        BackgroundGradient::Radial {
+            start_center,
+            start_radius,
+            end_center,
+            end_radius,
+            ..
+        } => {
+            finite_point(start_center)
+                && finite_point(end_center)
+                && start_radius.is_finite()
+                && start_radius >= 0.0
+                && end_radius.is_finite()
+                && end_radius >= 0.0
+        }
+        BackgroundGradient::Sweep {
+            center,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            finite_point(center)
+                && start_angle.is_finite()
+                && end_angle.is_finite()
+                && start_angle < end_angle
+        }
+    };
+    let stops = gradient.stops();
+    geometry_valid
+        && stops.len() >= 2
+        && stops
+            .iter()
+            .all(|stop| (0.0..=1.0).contains(&stop.position) && valid_color(stop.color))
+        && stops
+            .windows(2)
+            .all(|pair| pair[0].position <= pair[1].position)
+}
+
 impl crate::Style {
     /// Validates layout, painting, and compositing properties without changing this style.
     ///
@@ -151,16 +192,7 @@ impl crate::Style {
     pub fn validate(&self) -> Result<(), StyleError> {
         self.layout.validate()?;
         if let Some(gradient) = &self.background_gradient
-            && (!gradient.angle_deg.is_finite()
-                || gradient.stops.len() < 2
-                || !gradient
-                    .stops
-                    .iter()
-                    .all(|stop| (0.0..=1.0).contains(&stop.position) && valid_color(stop.color))
-                || gradient
-                    .stops
-                    .windows(2)
-                    .any(|pair| pair[0].position > pair[1].position))
+            && !valid_gradient(gradient)
         {
             return Err(StyleError {
                 property: "background_gradient",
