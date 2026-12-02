@@ -1,0 +1,42 @@
+
+[rules.productivity-modal-backdrop]
+background = "@modal_scrim"
+backdrop_blur = 6
+
+[rules.productivity-modal-card]
+background = "@elevated"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 12
+box_shadow = { color = "@modal_shadow", offset_y = 16, blur = 40 }
+
+[rules.productivity-modal-title]
+text_color = "@text_primary"
+
+[rules.productivity-modal-description]
+text_color = "@text_secondary"
+
+[rules.productivity-command-row]
+border_width = { left = 2 }
+border_color = "@transparent"
+border_radii = 4
+cursor = "pointer"
+[rules.productivity-command-row.hovered]
+background = "@container"
+[rules.productivity-command-row.pressed]
+background = "@container_high"
+[rules.productivity-command-row.selected]
+background = "@accent_container"
+border_color = "@accent"
+box_shadow = { color = "@focus_ring", spread = 1, inset = true }
+
+[rules.productivity-command-card]
+background = "@elevated"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 8
+box_shadow = { color = "@modal_shadow", offset_y = 16, blur = 40 }
+
+[rules.productivity-command-match]
+text_color = "@accent"
+text_weight = 600

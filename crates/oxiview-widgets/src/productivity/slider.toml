@@ -1,0 +1,24 @@
+
+[rules.slider]
+cursor = "pointer"
+border_radii = 6
+[rules.slider.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.slider.disabled]
+opacity = 0.50
+cursor = "not-allowed"
+
+[rules.slider-track]
+background = "@bg_muted"
+border_radii = 2
+
+[rules.slider-fill]
+background = "@accent"
+border_radii = 2
+
+[rules.slider-thumb]
+background = "@on_accent"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 8
+box_shadow = { color = "@shadow_thumb", offset_y = 1, blur = 2 }

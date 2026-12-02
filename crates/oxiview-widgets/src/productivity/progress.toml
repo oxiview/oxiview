@@ -1,0 +1,11 @@
+
+[rules.progress-track]
+background = "@bg_muted"
+[rules.progress-info]
+background = "@accent"
+[rules.progress-success]
+background = "@diff_add_accent"
+[rules.progress-warning]
+background = "@warning_border"
+[rules.progress-error]
+background = "@error"

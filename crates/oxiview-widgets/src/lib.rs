@@ -2,7 +2,7 @@
 //!
 //! The default features include all standard controls. A downstream dependency can set
 //! `default-features = false` and enable `button`, `toggle`, `segmented`, `tabs`, `text-field`,
-//! `scrollbar`, `split-pane`, `collection`, `icon`, or `overlay` individually.
+//! `scrollbar`, `split-pane`, `collection`, `icon`, `overlay`, or `productivity` individually.
 //! The Linear Precision theme includes rules for the enabled controls. Mounting a visual control installs the fallback
 //! theme when the tree does not already have one. `oxiview_widgets::theme::install_theme`
 //! is available for eager installation. The `button` feature also supplies keycaps,
@@ -27,6 +27,8 @@ mod glyph;
 pub mod icon;
 #[cfg(feature = "overlay")]
 pub mod overlay;
+#[cfg(feature = "productivity")]
+pub mod productivity;
 #[cfg(any(
     feature = "button",
     feature = "toggle",
@@ -37,7 +39,11 @@ pub mod overlay;
     feature = "split-pane",
     feature = "icon",
 ))]
-#[cfg_attr(feature = "overlay", path = "overlay/theme.rs")]
+#[cfg_attr(feature = "productivity", path = "productivity/theme.rs")]
+#[cfg_attr(
+    all(feature = "overlay", not(feature = "productivity")),
+    path = "overlay/theme.rs"
+)]
 #[cfg_attr(not(feature = "overlay"), path = "controls/theme.rs")]
 pub mod theme;
 
@@ -56,3 +62,8 @@ pub use icon::{Icon, IconName, IconTone, icon};
 
 #[cfg(feature = "overlay")]
 pub use overlay::{ContextMenu, DropdownMenu, MenuEntry, Select, SelectOption, Tooltip};
+#[cfg(feature = "productivity")]
+pub use productivity::{
+    CommandItem, CommandPalette, Dialog, Progress, Slider, ToastHost, ToastId, ToastQueue,
+    ToastSpec, ToastTone,
+};
