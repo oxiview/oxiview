@@ -72,9 +72,10 @@ fn check_skills(root: &Path, failures: &mut Vec<String>) -> io::Result<()> {
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let file = entry.path().join("SKILL.md");
+        let skill_dir = entry.path();
+        let file = skill_dir.join("SKILL.md");
         if !file.is_file() {
-            failures.push(format!("{}: missing SKILL.md", entry.path().display()));
+            failures.push(format!("{}: missing SKILL.md", skill_dir.display()));
             continue;
         }
         let source = fs::read_to_string(&file)?;
@@ -84,12 +85,28 @@ fn check_skills(root: &Path, failures: &mut Vec<String>) -> io::Result<()> {
                 file.strip_prefix(root).unwrap_or(&file).display()
             ));
         }
-        check_file(root, &file, failures)?;
+        check_skill_markdown(root, &skill_dir, failures)?;
     }
     Ok(())
 }
 
-/// Repository skills use YAML's single-line unquoted string subset, avoiding a full YAML parser.
+fn check_skill_markdown(
+    root: &Path,
+    directory: &Path,
+    failures: &mut Vec<String>,
+) -> io::Result<()> {
+    for entry in sorted_entries(directory)? {
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            check_skill_markdown(root, &path, failures)?;
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            check_file(root, &path, failures)?;
+        }
+    }
+    Ok(())
+}
+
+/// Repository skills use YAML's single-line unquoted subset, avoiding a full YAML parser.
 /// Reject nesting, quotes, block strings, and aliases explicitly instead of guessing field semantics.
 fn skill_frontmatter(source: &str, directory: &str) -> Result<(), String> {
     let mut lines = source.lines();
@@ -98,6 +115,7 @@ fn skill_frontmatter(source: &str, directory: &str) -> Result<(), String> {
     }
     let mut name = None;
     let mut description = None;
+    let mut disable_model_invocation = None;
     let mut closed = false;
     for line in lines {
         if line == "---" {
@@ -106,19 +124,30 @@ fn skill_frontmatter(source: &str, directory: &str) -> Result<(), String> {
         }
         let Some((key, value)) = line.split_once(": ") else {
             return Err(
-                "frontmatter supports only name: value and description: value (single-line unquoted strings)".into(),
+                "frontmatter supports only single-line key: value pairs for name, description, and optional disable-model-invocation".into(),
             );
         };
+        let value = value.trim();
+        if key == "disable-model-invocation" {
+            if !matches!(value, "true" | "false") {
+                return Err(
+                    "frontmatter disable-model-invocation must be unquoted true or false".into(),
+                );
+            }
+            if disable_model_invocation.replace(value == "true").is_some() {
+                return Err("Duplicate frontmatter field: disable-model-invocation".into());
+            }
+            continue;
+        }
         let slot = match key {
             "name" => &mut name,
             "description" => &mut description,
             _ => {
                 return Err(format!(
-                    "frontmatter allows only name and description; found {key}"
+                    "frontmatter allows only name, description, and optional disable-model-invocation; found {key}"
                 ));
             }
         };
-        let value = value.trim();
         if value.is_empty()
             || value.starts_with([
                 '\'', '"', '|', '>', '&', '*', '!', '{', '[', '#', '@', '`', '%', ',', ']', '}',
@@ -473,6 +502,14 @@ pub(crate) mod tests {
         let fixture = Fixture::new();
         fixture.link("AGENTS.md");
         let file = fixture.0.join(".agents/skills/verify/SKILL.md");
+        for valid in ["true", "false"] {
+            fs::write(
+                &file,
+                format!("---\nname: verify\ndescription: Verification\ndisable-model-invocation: {valid}\n---\n"),
+            )
+            .expect("write valid optional boolean");
+            assert_eq!(DocsCheck.run(&fixture.0).0, Status::Pass);
+        }
         for source in [
             "name: verify\ndescription: Verification",
             "---\nname: verify\ndescription: Verification\n",
@@ -483,6 +520,9 @@ pub(crate) mod tests {
             "---\nname: verify\ndescription: Verification\nextra: true\n---",
             "---\nname: verify\ndescription: Verification\nmetadata:\n  extra: true\n---",
             "---\nname: verify\ndescription: true\n---",
+            "---\nname: verify\ndescription: Verification\ndisable-model-invocation: yes\n---",
+            "---\nname: verify\ndescription: Verification\ndisable-model-invocation: \"true\"\n---",
+            "---\nname: verify\ndescription: Verification\ndisable-model-invocation: true\ndisable-model-invocation: false\n---",
         ] {
             fs::write(&file, source).expect("write invalid skill");
             let (status, log) = DocsCheck.run(&fixture.0);
@@ -496,6 +536,15 @@ pub(crate) mod tests {
         let fixture = Fixture::new();
         fixture.link("AGENTS.md");
         let file = fixture.0.join(".agents/skills/verify/SKILL.md");
+        fixture.write_markdown(
+            ".agents/skills/verify/references/guide.md",
+            "# Reference\n[Broken](missing-ref.md)\n",
+        );
+        let (status, log) = DocsCheck.run(&fixture.0);
+        assert_eq!(status, Status::Fail);
+        assert!(log.contains(".agents/skills/verify/references/guide.md:2"));
+        fs::remove_dir_all(fixture.0.join(".agents/skills/verify/references"))
+            .expect("remove nested skill docs");
         fs::write(
             &file,
             "---\nname: verify\ndescription: Verification\n---\n[Error](missing.md)",

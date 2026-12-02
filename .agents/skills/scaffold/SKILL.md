@@ -1,6 +1,6 @@
 ---
 name: scaffold
-description: Use when creating an oxiview crate, retained control or desktop capability and its backend fixtures.
+description: Use when creating an oxiview crate, retained control, .oxi view, desktop capability, or platform and rendering adapter boundary.
 ---
 
 # Scaffolding
@@ -42,3 +42,15 @@ if context.capabilities().desktop.open_folders {
     }));
 }
 ```
+
+## Author or update .oxi views and styles
+
+1. Default to pure Rust Builders for state-heavy, imperative, or reusable framework controls. Reach for `.oxi` module files or compact `oxi_view!` fragments (`<= 15` lines and `<= 3` captures) only when declarative view topology clarifies application UI under the [.oxi style guide](../../../docs/conventions/oxi-style-guide.md).
+2. Keep `.oxi` markup thin: move `Signal` derivations, formatting, and side effects into `.rs` helpers, bind semantic `theme_type` tokens from [Linear Precision](../../../docs/conventions/ui-design.md) ahead of structural `LayoutStyle` fields, and pass cohesive `props={...}` structs.
+3. When modifying `.oxi` grammar, expansion, or editor diagnostics, keep [oxiview-syntax](../../../crates/oxiview-syntax/src/lib.rs), [oxiview-macros](../../../crates/oxiview-macros/src/lib.rs), and [oxiview-lsp](../../../crates/oxiview-lsp/src/lib.rs) synchronized on original span byte ranges, then run `cargo xtask style` and `cargo xtask test`.
+
+## Add a platform or rendering adapter boundary
+
+1. Define owned capability queries, commands, surface/image descriptors, and structured `Error` types in the port crate first, keeping third-party and OS types private behind anti-corruption seams in [layers.toml](../../../xtask/layers.toml).
+2. Confine `unsafe` and FFI to eligible adapters under the [safety boundaries](../../../docs/conventions/unsafe-panic-errors.md) and the single handle exception in [ADR-0048](../../../docs/adr/0048-reclaimable-native-surface-handles.md): opt in with `#![expect(unsafe_code, reason = "...")]`, document `# Safety` and adjacent `// SAFETY:` invariants, and catch unwinds across FFI callbacks.
+3. Mirror observable behavior in the deterministic [headless platform](../../../crates/oxiview-platform-headless/src/lib.rs) or [CPU renderer](../../../crates/oxiview-render-cpu/src/lib.rs), and run `cargo xtask targets` to verify Linux and Windows cross-target Clippy gates ([ADR-0058](../../../docs/adr/0058-local-cross-target-gates-and-parallel-verification.md)).

@@ -2,7 +2,7 @@
 
 ## Unsafe boundaries
 
-The workspace defaults to `unsafe_code = "deny"`. Under [ADR-0021](../adr/0021-crate-layout-strategic-ddd.md) and the [dependency rules](../../xtask/layers.toml), only the following planned platform and rendering adapters may use unsafe for necessary system calls or resource handoffs:
+The workspace defaults to `unsafe_code = "deny"`. Under [ADR-0021](../adr/0021-crate-layout-strategic-ddd.md) and the [dependency rules](../../xtask/layers.toml), only the following platform and rendering adapters may use unsafe for necessary system calls or resource handoffs:
 
 - `oxiview-platform-macos`
 - `oxiview-platform-headless`
@@ -29,12 +29,12 @@ Library production paths prohibit `unwrap`, `expect`, and `panic!`, as well as e
 
 Limited exceptions cover tests (including test-only modules and benchmarks), xtask, examples, and const assertions **guaranteed to be evaluated at compile time**. Explicitly allow the relevant Clippy lint in the smallest scope and explain its purpose; never relax it at a library root. A const fn may still execute at runtime, so const alone does not permit panics. Example shorthand must not become production error handling; test assertions are not a runtime recovery strategy.
 
-The future runtime will catch unexpected unwindable panics at explicit outer boundaries such as window-thread entry points and FFI callbacks, record context, notify the application to terminate the affected window or process, and release only resources known to be safe to release. Do not resume the frame loop after catching a panic or use AssertUnwindSafe to conceal invariant problems. If safe state cannot be maintained, terminate the process with a nonzero status, prioritizing avoidance of repeated unwinding or deadlock. These constrain later implementation; M-1 has no runtime panic handler.
+The runtime catches unexpected unwindable panics at explicit outer boundaries such as window-thread entry points and FFI callbacks, records context, notifies the application to terminate the affected window or process, and releases only resources known to be safe to release. Do not resume the frame loop after catching a panic or use AssertUnwindSafe to conceal invariant problems. If safe state cannot be maintained, terminate the process with a nonzero status, prioritizing avoidance of repeated unwinding or deadlock.
 
 ## Error categories and types
 
-Return recoverable errors as `Result<T, Error>` so callers can retry, choose alternatives, or display errors. Libraries define structured errors with `thiserror`. Propagate fatal errors explicitly to the composition root; the application boundary reports the cause and window/operation context with `tracing::error!` and exits safely. Without logging facilities, the application boundary provides stderr fallback. Never silently swallow errors or use panic as an error channel. Observability arrives at the relevant milestone; this step adds no dependencies or runtime code.
+Return recoverable errors as `Result<T, Error>` so callers can retry, choose alternatives, or display errors. Libraries define structured errors with `thiserror`. Propagate fatal errors explicitly to the composition root; the application boundary reports the cause and window/operation context with `tracing::error!` and exits safely. Without logging facilities, the application boundary provides stderr fallback. Never silently swallow errors or use panic as an error channel.
 
 Crates returning errors use one top-level `Error` enum as their common entry point, optionally wrapping private categories; name variants in the context's own terms. Map upstream errors to owned errors through an anti-corruption layer. Public variant fields, aliases, generic bounds, and return types must not leak third-party error types. Preserve causes through private wrappers or standard-library error chains without making other contexts depend on concrete upstream errors. Crates that return no errors need not create empty enums for formality.
 
-Existing named S4 harness errors such as `SnapshotError` remain compatible and are not refactored in this step. Handle migration separately when unifying entry points later. `anyhow` is limited to engineering tools, tests, and examples; it does not enter library production APIs ([ADR-0022](../adr/0022-foundation-libraries.md)).
+`SnapshotError` remains dedicated to the dev-only snapshot harness. `anyhow` is limited to engineering tools, tests, and examples; it does not enter library production APIs ([ADR-0022](../adr/0022-foundation-libraries.md)).

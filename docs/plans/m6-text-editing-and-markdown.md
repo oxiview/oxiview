@@ -72,7 +72,7 @@ Proposed window-free workloads for `cargo xtask bench --m6` are replace-and-undo
 
 ## Acceptance record
 
-The example parses Markdown with pulldown-cmark. Fermaid lays out flowcharts, sequence and state diagrams in Rust, and resvg produces the diagram image. RaTeX supplies mathematical glyph positions, paths and rules, including the baseline for inline formulas. Native CPU tests cover each format, local images, changed and reused blocks, and source locations in erroneous Markdown. [Implementation and dependency review](../conventions/dependencies.md#m6-markdown-preview) · [Preview tests](../../examples/markdown-editor-oxi/src/preview/tests.rs)
+The example parses Markdown with pulldown-cmark. Fermaid lays out flowcharts, sequence and state diagrams in Rust, and resvg produces the diagram image. RaTeX supplies mathematical glyph positions, paths and rules, including the baseline for inline formulas. Native CPU tests cover each format, local images, changed and reused blocks, and source locations in erroneous Markdown. [Implementation and dependency review](../conventions/dependencies-history.md#m6-markdown-preview) · [Preview tests](../../examples/markdown-editor-oxi/src/preview/tests.rs)
 
 The design preflight found stable Rust 1.97 on the owner's Mac and an older nightly. A direct build of the two libFuzzer targets with LLVM coverage works with the stable compiler. The isolated nightly tooling path supports sanitizer campaigns. Both targets share their oracles with ordinary stable regression tests. [Build and reproduction commands](../../fuzz/README.md)
 

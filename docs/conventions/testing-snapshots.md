@@ -1,6 +1,6 @@
 # Pixel snapshots
 
-`oxiview-testing` is the M-1 test harness. It handles only generated or caller-provided RGBA8 images, without window or renderer dependencies. Callers inherit `oxiview-testing.workspace = true` in dev-dependencies.
+`oxiview-testing` is the workspace pixel snapshot harness. It compares generated, CPU-rendered, or GPU-readback straight-sRGB RGBA8 images without depending directly on window or renderer crates. Callers inherit `oxiview-testing.workspace = true` in dev-dependencies.
 
 ```rust
 use std::path::Path;

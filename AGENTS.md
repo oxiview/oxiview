@@ -1,8 +1,6 @@
 # oxiview engineering conventions
 
-oxiview is a self-drawn Rust UI framework exclusively for native macOS / Windows / Linux desktop platforms. M-1 through M9 are complete, including M3+1. Consult the [M2 execution record](docs/plans/m2-node-tree-and-layout.md#execution-record) for Layout Lab, the [M3 acceptance record](docs/plans/m3-reactivity-and-components.md#acceptance-record) for reactivity and components, the [M4 acceptance record](docs/plans/m4-text-and-snake.md#acceptance-record) for text and rendering, the [M5 acceptance record](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record) for focus and themes, the [M6 acceptance record](docs/plans/m6-text-editing-and-markdown.md#acceptance-record) for editing, IME and the Markdown demo, and the [M7 acceptance record](docs/plans/m7-widgets-and-scrolling.md#acceptance-record) for the log viewer and its native scrolling follow-up. The [roadmap](docs/roadmap.md) lists later milestones.
-
-The [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-record) covers interruptible animation and retained composition. The [M9 acceptance record](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record) covers multiple windows and desktop services.
+oxiview is a self-drawn Rust UI framework exclusively for native macOS / Windows / Linux desktop platforms. M-1 through M9 (including M3+1) are complete: see [M2](docs/plans/m2-node-tree-and-layout.md#execution-record) (layout), [M3](docs/plans/m3-reactivity-and-components.md#acceptance-record) (reactivity/components), [M4](docs/plans/m4-text-and-snake.md#acceptance-record) (text/rendering), [M5](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record) (focus/themes), [M6](docs/plans/m6-text-editing-and-markdown.md#acceptance-record) (editing/IME/Markdown), [M7](docs/plans/m7-widgets-and-scrolling.md#acceptance-record) (widgets/scrolling), [M8](docs/plans/m8-interruptible-animation.md#acceptance-record) (interruptible animation), [M9](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record) (multiple windows/desktop services), and the [roadmap](docs/roadmap.md).
 
 ## Hard rules
 
@@ -42,16 +40,9 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | `snapshot --review` | List pending snapshots for human review of actual / diff images |
 | `snapshot --accept <name\|crate/name\|all>` | Update snapshot baselines after human confirmation |
 | `bench` / `bench --record` | Compare this machine's performance baseline / record it after human confirmation |
-| `bench --m2` / `bench --m2 --record` | Compare or record the eight M2 tree and layout metrics without opening a window. Recording requires human confirmation. |
-| `bench --m3` / `bench --m3 --record` | Compare or record the four reactive and component metrics without opening a window. Recording requires human confirmation. |
-| `bench --m4` / `bench --m4 --record` | Compare or record four text shaping and raster cache metrics without opening a window. Recording requires human confirmation. |
-| `bench --m5` / `bench --m5 --record` | Compare or record three focus, Action and theme workloads without opening a window. Recording requires human confirmation. |
-| `bench --m6` / `bench --m6 --record` | Compare or record three Unicode editing, selection geometry and preedit workloads without opening a window. Recording requires human confirmation. |
-| `bench --m7` / `bench --m7 --record` | Compare or record three virtual collection workloads without opening a window. Recording requires human confirmation. |
+| `bench --m2` .. `--m9` (`--record`) | Compare or record window-free milestone workloads: `--m2` layout, `--m3` reactivity/components, `--m4` text/raster cache, `--m5` focus/Actions/themes, `--m6` Unicode editing/IME, `--m7` virtual collections, `--m8` interrupted motion/timelines/retained layers, `--m9` menus/panels. Recording requires human confirmation. |
 | `bench --m7-native` / `bench --m7-native --record` | Measure the native 100,000-row list on this display. Recording requires human confirmation and a zero-drop result. |
 | `bench --m7-hitches` | Measure Apple hitch time during the same native scroll. The target is at most 1.2 ms/s. |
-| `bench --m8` / `bench --m8 --record` | Compare or record three window-free workloads for interrupted motion, timelines and retained transform and opacity. Recording requires human confirmation. |
-| `bench --m9` / `bench --m9 --record` | Compare or record the two window-free M9 menu and panel workloads. Recording requires human confirmation. |
 | `perf-report` / `perf-report --check` | Render or check the latest five measurement campaigns in both READMEs and the complete [performance history](docs/performance/history.md). Use `--start` and `--add` for [new measurements](docs/conventions/testing-performance.md). |
 | `new-crate <name> --context <context>` | Create a registered crate with inherited workspace settings; refuse overwrites |
 | `install-hooks` / `install-hooks --uninstall` | Optionally install a pre-push verify hook; `--force` backs up before overwriting; uninstall removes only matching hooks |
@@ -61,8 +52,8 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 
 Exit codes: `0` for success; `1` for failed checks; `2` for missing environment requirements, invalid arguments, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated.
 Each invocation overwrites `target/xtask/report.json`, recording each check's name, status, duration, failure summary, and artifact paths. Logs are in `target/xtask/<check-name>.log`.
-`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, and skill bodies; it also checks the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks and skill frontmatter. It does not validate anchors.
-Skill frontmatter uses single-line unquoted strings and must contain exactly name and description; name must match the directory name.
+`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, workspace READMEs, and skill directories; it also checks the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks, translation parity, and skill frontmatter. It does not validate anchors.
+Skill frontmatter uses single-line unquoted values and must contain name and description, plus an optional boolean disable-model-invocation (`true` or `false`); name must match the directory name.
 
 ## Documentation index
 
@@ -74,11 +65,11 @@ Skill frontmatter uses single-line unquoted strings and must contain exactly nam
 
 ## Skill index
 
-Canonical skills live in `.agents/skills/`; Claude Code reads them through the `.claude/skills` relative symlink, while Codex and Gemini discover `.agents/skills/` directly.
+Canonical skills live in `.agents/skills/`; Claude Code reads them through the `.claude/skills` relative symlink, while Codex and Gemini discover `.agents/skills/` directly. Repository skills override global skills on overlapping domains (use `adr-glossary` over global `domain-modeling` and `review-checklist` over global `code-review`).
 
 | Name | Purpose |
 | --- | --- |
 | [adr-glossary](.agents/skills/adr-glossary/SKILL.md) | Maintain ADR criteria, numbering, the index, and canonical terminology. |
-| [scaffold](.agents/skills/scaffold/SKILL.md) | Create crates under workspace and dependency rules; provide widget and capability checklists. |
+| [scaffold](.agents/skills/scaffold/SKILL.md) | Create crates under workspace and dependency rules; provide widget, `.oxi`, desktop capability, and adapter boundary checklists. |
 | [review-checklist](.agents/skills/review-checklist/SKILL.md) | Review dependencies, safety boundaries, APIs, tests, and observability. |
 | [verify](.agents/skills/verify/SKILL.md) | Select verification commands, interpret reports, and follow baseline approval rules. |

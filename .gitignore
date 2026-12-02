@@ -1,3 +1,5 @@
 /target/
 /.local/
+/.archify/
+/.scratch/
 .DS_Store
