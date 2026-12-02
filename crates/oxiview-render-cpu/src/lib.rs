@@ -5,9 +5,9 @@
 //! changes, including differences in coverage and gradient sampling.
 
 use kurbo::Shape;
-use oxiview_base::{Color, CornerRadii, Rect};
+use oxiview_base::{Affine, Color, CornerRadii, Rect};
 use oxiview_scene::{
-    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, NodeId, Primitive, Scene,
+    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, NodeId, Primitive, ResolvedClip, Scene,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -15,6 +15,7 @@ use std::{
 };
 use vello_cpu::{LinearImages, RenderContext, Resources, color, kurbo, peniko};
 
+mod blur;
 mod glyph;
 mod vector_path;
 
@@ -226,98 +227,133 @@ fn paint_scene<'a>(
     scene: &'a EncodedScene,
     images: &mut LinearImages<'a>,
 ) -> Result<(), Error> {
-    let mut image_paints = HashMap::new();
-    let mut glyphs = glyph::GlyphPainter::default();
-    for node in scene.operations() {
+    let mut paints = ScenePaints::default();
+    let mut effects = blur::Layers::new(scene);
+    for (index, node) in scene.operations().enumerate() {
         match node {
             EncodedOperation::BeginLayer {
                 opacity,
                 blend_mode,
             } => {
-                context.push_layer(
-                    None,
-                    Some(blend(blend_mode)),
-                    Some(opacity as f32),
-                    None,
-                    None,
-                );
+                effects.begin(context, index, opacity, blend_mode);
             }
-            EncodedOperation::EndLayer => context.pop_layer(),
+            EncodedOperation::BeginLayerBlur {
+                sigma,
+                transform,
+                clips,
+            } => {
+                effects.begin_blur(context, sigma, *transform, clips);
+            }
+            EncodedOperation::EndLayer => effects.end(context, images)?,
             EncodedOperation::Draw {
                 primitive,
                 transform,
                 clips,
             } => {
-                let previous = *context.transform();
-                for clip in clips {
-                    context.set_transform(kurbo::Affine::new(clip.transform.coefficients()));
-                    let clip_path = match clip.shape {
-                        Clip::Rect(rect) => path(rect, CornerRadii::default()),
-                        Clip::RoundedRect(rect, radii) => path(rect, radii),
-                    };
-                    context.push_clip_path(&clip_path);
-                }
-                context.set_transform(kurbo::Affine::new(transform.coefficients()));
-                context.reset_paint_transform();
-                match primitive {
-                    Primitive::Glyph(glyph) => glyphs.paint(context, images, glyph)?,
-                    Primitive::FillPath(path, rule, brush) => {
-                        vector_path::fill(context, path, *rule, brush)?;
-                    }
-                    Primitive::StrokePath(path, style, brush) => {
-                        vector_path::stroke(context, path, *style, brush)?;
-                    }
-                    Primitive::Fill(rect, radii, brush) => {
-                        paint(context, brush)?;
-                        context.fill_path(&path(*rect, *radii));
-                    }
-                    Primitive::Stroke(rect, radii, width, brush) => {
-                        paint(context, brush)?;
-                        context.set_stroke(kurbo::Stroke::new(*width));
-                        context.stroke_path(&path(*rect, *radii));
-                    }
-                    Primitive::Image(rect, image) => {
-                        let key = (
-                            image.pixels().as_ptr().addr(),
-                            image.width(),
-                            image.height(),
-                        );
-                        let paint = match image_paints.entry(key) {
-                            Entry::Occupied(entry) => entry.into_mut(),
-                            Entry::Vacant(entry) => {
-                                let size = PixelSize {
-                                    width: image.width(),
-                                    height: image.height(),
-                                };
-                                let (width, height) = dimensions(size)?;
-                                let paint = images
-                                    .insert_srgb(width, height, image.pixels())
-                                    .ok_or(Error::InvalidSize(size))?;
-                                entry.insert(paint)
-                            }
-                        };
-                        context.set_paint(paint.clone());
-                        let [left, top, right, bottom] = rect.edges();
-                        context.set_paint_transform(kurbo::Affine::new([
-                            (right - left) / f64::from(image.width()),
-                            0.0,
-                            0.0,
-                            (bottom - top) / f64::from(image.height()),
-                            left,
-                            top,
-                        ]));
-                        context.fill_path(&path(*rect, CornerRadii::default()));
-                        context.reset_paint_transform();
-                    }
-                }
-                for _ in clips {
-                    context.pop_clip();
-                }
-                context.set_transform(previous);
+                paints.draw(context, images, primitive, transform, clips)?;
             }
         }
     }
     Ok(())
+}
+
+fn push_clips(context: &mut RenderContext, clips: &[ResolvedClip]) {
+    for clip in clips {
+        context.set_transform(kurbo::Affine::new(clip.transform.coefficients()));
+        let clip_path = match clip.shape {
+            Clip::Rect(rect) => path(rect, CornerRadii::default()),
+            Clip::RoundedRect(rect, radii) => path(rect, radii),
+        };
+        context.push_clip_path(&clip_path);
+    }
+}
+
+#[derive(Default)]
+struct ScenePaints {
+    image_paints: HashMap<(usize, u32, u32), vello_cpu::Image>,
+    glyphs: glyph::GlyphPainter,
+}
+
+impl ScenePaints {
+    fn draw<'a>(
+        &mut self,
+        context: &mut RenderContext,
+        images: &mut LinearImages<'a>,
+        primitive: &'a Primitive,
+        transform: &Affine,
+        clips: &[ResolvedClip],
+    ) -> Result<(), Error> {
+        let previous = *context.transform();
+        push_clips(context, clips);
+        context.set_transform(kurbo::Affine::new(transform.coefficients()));
+        context.reset_paint_transform();
+        match primitive {
+            Primitive::BackdropBlur { rect, radii, sigma } => {
+                blur::backdrop(
+                    context,
+                    images,
+                    path(*rect, *radii),
+                    *sigma,
+                    *transform,
+                    clips,
+                )?;
+            }
+            Primitive::Glyph(glyph) => self.glyphs.paint(context, images, glyph)?,
+            Primitive::FillPath(path, rule, brush) => {
+                vector_path::fill(context, path, *rule, brush)?;
+            }
+            Primitive::StrokePath(path, style, brush) => {
+                vector_path::stroke(context, path, *style, brush)?;
+            }
+            Primitive::Fill(rect, radii, brush) => {
+                paint(context, brush)?;
+                context.fill_path(&path(*rect, *radii));
+            }
+            Primitive::Stroke(rect, radii, width, brush) => {
+                paint(context, brush)?;
+                context.set_stroke(kurbo::Stroke::new(*width));
+                context.stroke_path(&path(*rect, *radii));
+            }
+            Primitive::Image(rect, image) => {
+                let key = (
+                    image.pixels().as_ptr().addr(),
+                    image.width(),
+                    image.height(),
+                );
+                let paint = match self.image_paints.entry(key) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        let size = PixelSize {
+                            width: image.width(),
+                            height: image.height(),
+                        };
+                        let (width, height) = dimensions(size)?;
+                        let paint = images
+                            .insert_srgb(width, height, image.pixels())
+                            .ok_or(Error::InvalidSize(size))?;
+                        entry.insert(paint)
+                    }
+                };
+                context.set_paint(paint.clone());
+                let [left, top, right, bottom] = rect.edges();
+                context.set_paint_transform(kurbo::Affine::new([
+                    (right - left) / f64::from(image.width()),
+                    0.0,
+                    0.0,
+                    (bottom - top) / f64::from(image.height()),
+                    left,
+                    top,
+                ]));
+                context.fill_path(&path(*rect, CornerRadii::default()));
+                context.reset_paint_transform();
+            }
+        }
+        for _ in clips {
+            context.pop_clip();
+        }
+        context.set_transform(previous);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

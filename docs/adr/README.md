@@ -67,3 +67,4 @@ Language: **English**
 | [0061](0061-linear-precision-visual-and-typography-refinements.md) | Refine Linear Precision state colors, typography and node shadows | 7 Styling and themes / 9 Text stack / 11 Rendering |
 | [0062](0062-vector-path-strokes-and-rich-box-styling.md) | Stroke open vector paths and resolve box borders per edge | 7 Styling and themes / 8 Layout / 11 Rendering |
 | [0063](0063-radial-sweep-gradients-and-blend-modes.md) | Paint radial and sweep gradients and blend retained subtrees | 7 Styling and themes / 11 Rendering |
+| [0064](0064-layer-and-backdrop-gaussian-blur.md) | Filter retained subtrees and local backdrops in premultiplied linear light | 7 Styling and themes / 11 Rendering / 13 Accessibility |

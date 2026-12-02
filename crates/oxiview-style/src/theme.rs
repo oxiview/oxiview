@@ -74,6 +74,10 @@ pub struct ThemeStyle {
     pub padding: Option<Edges<Length>>,
     /// Unitless uniform scale about the node's transform origin.
     pub scale: Option<f64>,
+    /// Gaussian standard deviation for the entire subtree, in node-local logical points.
+    pub blur: Option<f64>,
+    /// Gaussian standard deviation for the backdrop inside the rounded border box, in logical points.
+    pub backdrop_blur: Option<f64>,
     /// How the flattened node and its descendants blend with their backdrop.
     pub blend_mode: Option<BlendMode>,
     /// Group opacity between zero and one.
@@ -104,6 +108,8 @@ impl ThemeStyle {
         style.layout.border_width = self.border_width.unwrap_or(style.layout.border_width);
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
         style.layout.padding = self.padding.unwrap_or(style.layout.padding);
+        style.blur = self.blur.unwrap_or(style.blur);
+        style.backdrop_blur = self.backdrop_blur.unwrap_or(style.backdrop_blur);
         style.blend_mode = self.blend_mode.unwrap_or(style.blend_mode);
         style.opacity = self.opacity.unwrap_or(style.opacity);
         style.cursor = self.cursor.unwrap_or(style.cursor);
@@ -274,6 +280,8 @@ impl Theme {
             let padding = self.token(padding, environment, |tokens| &tokens.spacing);
             style.padding = Some(Edges::all(Length::Points(padding)));
         }
+        style.blur = rule.blur.or(style.blur);
+        style.backdrop_blur = rule.backdrop_blur.or(style.backdrop_blur);
         style.blend_mode = rule.blend_mode.or(style.blend_mode);
         style.opacity = rule.opacity.or(style.opacity);
         style.cursor = rule.cursor.or(style.cursor);
@@ -424,6 +432,8 @@ struct ShadowRule {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rule {
     background: Option<Value<Color>>,
+    blur: Option<f64>,
+    backdrop_blur: Option<f64>,
     blend_mode: Option<BlendMode>,
     background_gradient: Option<Option<GradientRule>>,
     box_shadow: Option<Vec<ShadowRule>>,

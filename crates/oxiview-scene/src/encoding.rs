@@ -22,7 +22,7 @@ pub struct ResolvedClip {
     reason = "draws carry their stroke geometry inline to avoid a heap allocation per encoded primitive"
 )]
 pub enum EncodedNode {
-    /// Paint geometry with its resolved transform and complete clip intersection.
+    /// Paint geometry with its resolved transform and clips inside the current filter surface.
     Draw {
         /// Local geometry and brush, transformed together.
         primitive: Primitive,
@@ -37,7 +37,7 @@ pub enum EncodedNode {
     EndOpacity,
 }
 
-/// Complete painter-order operation, including group blending and opacity.
+/// Complete painter-order operation, including isolated groups and filter boundaries.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EncodedOperation<'a> {
     /// Paint local geometry under its composed transform and enclosing clips.
@@ -56,6 +56,15 @@ pub enum EncodedOperation<'a> {
         /// Blend the completed group with the enclosing backdrop.
         blend_mode: BlendMode,
     },
+    /// Begin an isolated subtree whose completed pixels are blurred before composition.
+    BeginLayerBlur {
+        /// Gaussian standard deviation in local logical points.
+        sigma: f64,
+        /// Fully composed transform at the filter declaration.
+        transform: &'a Affine,
+        /// Intersect these clips once when compositing the filtered result.
+        clips: &'a [ResolvedClip],
+    },
     /// Composite the completed layer into the enclosing group.
     EndLayer,
 }
@@ -64,16 +73,26 @@ pub enum EncodedOperation<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EncodedScene {
     /// Read-only structural stream for draw and opacity inspection.
-    /// Renderers use [`Self::operations`] to include the blend mode of each layer.
+    /// Renderers use [`Self::operations`] for blend modes and layer filters.
     pub nodes: EncodedNodes,
 }
 
-/// Owned structural stream whose layer indices stay aligned with their blend modes.
+/// Owned structural stream whose layer indices stay aligned with their compositing metadata.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EncodedNodes {
     items: Vec<EncodedNode>,
     // Entries appear in paint order; ordinary source-over scenes allocate no blend storage.
     blends: Vec<(usize, BlendMode)>,
+    // Filtered layers also appear as unit-opacity groups to structural readers.
+    blurs: Vec<(usize, LayerBlur)>,
+    has_backdrop_blur: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LayerBlur {
+    sigma: f64,
+    transform: Affine,
+    clips: Vec<ResolvedClip>,
 }
 
 impl EncodedNodes {
@@ -117,6 +136,11 @@ impl<'a> IntoIterator for &'a EncodedNodes {
 }
 
 impl EncodedScene {
+    /// Whether this stream requires sampling an isolated layer or backdrop for blur.
+    pub fn has_blurs(&self) -> bool {
+        self.nodes.has_backdrop_blur || !self.nodes.blurs.is_empty()
+    }
+
     /// Whether any isolated layer blends its contents with the backdrop.
     pub fn has_blend_modes(&self) -> bool {
         !self.nodes.blends.is_empty()
@@ -125,6 +149,7 @@ impl EncodedScene {
     /// Iterates resolved draws and balanced layer boundaries in paint order.
     pub fn operations(&self) -> impl ExactSizeIterator<Item = EncodedOperation<'_>> {
         let mut blends = self.nodes.blends.iter().copied().peekable();
+        let mut blurs = self.nodes.blurs.iter().peekable();
         self.nodes
             .iter()
             .enumerate()
@@ -139,6 +164,14 @@ impl EncodedScene {
                     clips,
                 },
                 EncodedNode::BeginOpacity(opacity) => {
+                    while blurs.next_if(|(opening, _)| *opening < index).is_some() {}
+                    if let Some((_, blur)) = blurs.next_if(|(opening, _)| *opening == index) {
+                        return EncodedOperation::BeginLayerBlur {
+                            sigma: blur.sigma,
+                            transform: &blur.transform,
+                            clips: &blur.clips,
+                        };
+                    }
                     // nth/skip may have advanced the structural iterator past some openings.
                     while blends.next_if(|(opening, _)| *opening < index).is_some() {}
                     let blend_mode = blends
@@ -159,6 +192,7 @@ enum Work {
     RestoreTransform(Affine),
     PopClip,
     EndOpacity,
+    EndBlur(usize),
 }
 
 fn resolve_primitive(primitive: &Primitive) -> Primitive {
@@ -168,7 +202,9 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
         | Primitive::Stroke(_, _, _, brush)
         | Primitive::StrokePath(_, _, brush)
         | Primitive::FillPath(_, _, brush) => brush,
-        Primitive::Glyph(_) | Primitive::Image(..) => return resolved,
+        Primitive::Glyph(_) | Primitive::Image(..) | Primitive::BackdropBlur { .. } => {
+            return resolved;
+        }
     };
     let stops = match brush {
         Brush::LinearGradient(start, end, stops) if start == end => stops,
@@ -195,8 +231,9 @@ impl Scene {
     /// Encodes the selected subtree, including every reference instance.
     ///
     /// Ancestors outside `root` do not contribute state. Later draws paint over
-    /// earlier draws. Transform and clip scopes are resolved into each draw;
-    /// opacity and blend boundaries remain explicit so each complete group
+    /// earlier draws. Transforms and clips are resolved into draws. A blur boundary
+    /// takes ownership of its inherited clips for the final filtered composite.
+    /// Opacity, blend and filter boundaries remain explicit so each complete group
     /// composites once, including overlapping children. Traversal is iterative.
     ///
     /// # Errors
@@ -206,6 +243,7 @@ impl Scene {
         let mut output = EncodedScene::default();
         let mut transform = Affine::IDENTITY;
         let mut clips = Vec::new();
+        let mut clip_start = 0;
         let mut stack = vec![Work::Visit(root)];
         while let Some(work) = stack.pop() {
             let id = match work {
@@ -222,14 +260,24 @@ impl Scene {
                     output.nodes.items.push(EncodedNode::EndOpacity);
                     continue;
                 }
+                Work::EndBlur(previous) => {
+                    output.nodes.items.push(EncodedNode::EndOpacity);
+                    clip_start = previous;
+                    continue;
+                }
             };
             let node = self.node(id)?;
             match &node.kind {
-                NodeKind::Draw(primitive) => output.nodes.items.push(EncodedNode::Draw {
-                    primitive: resolve_primitive(primitive),
-                    transform,
-                    clips: clips.clone(),
-                }),
+                NodeKind::Draw(Primitive::BackdropBlur { sigma: 0.0, .. }) => {}
+                NodeKind::Draw(primitive) => {
+                    output.nodes.has_backdrop_blur |=
+                        matches!(primitive, Primitive::BackdropBlur { .. });
+                    output.nodes.items.push(EncodedNode::Draw {
+                        primitive: resolve_primitive(primitive),
+                        transform,
+                        clips: clips[clip_start..].to_vec(),
+                    });
+                }
                 NodeKind::Transform(local) | NodeKind::Reference(_, local) => {
                     stack.push(Work::RestoreTransform(transform));
                     transform = local.then(transform);
@@ -244,6 +292,18 @@ impl Scene {
                 NodeKind::Opacity(opacity) => {
                     output.nodes.begin_layer(*opacity, BlendMode::Normal);
                     stack.push(Work::EndOpacity);
+                }
+                NodeKind::LayerBlur(0.0) => {}
+                NodeKind::LayerBlur(sigma) => {
+                    let layer = LayerBlur {
+                        sigma: *sigma,
+                        transform,
+                        clips: clips[clip_start..].to_vec(),
+                    };
+                    output.nodes.blurs.push((output.nodes.items.len(), layer));
+                    output.nodes.begin_layer(1.0, BlendMode::Normal);
+                    stack.push(Work::EndBlur(clip_start));
+                    clip_start = clips.len();
                 }
                 NodeKind::Composite {
                     transform: local,

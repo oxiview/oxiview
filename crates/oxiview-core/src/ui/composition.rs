@@ -69,8 +69,11 @@ impl Overrides {
 
 impl UiTree {
     pub(super) fn style_composite_changed(&self, node: &Node, next: &Style) -> bool {
-        // An explicit transform and opacity still use the node's styled blend mode.
-        if node.style.blend_mode != next.blend_mode {
+        // Explicit transform and opacity overrides leave the node’s filters and blend mode intact.
+        if node.style.blend_mode != next.blend_mode
+            || node.style.blur != next.blur
+            || node.style.backdrop_blur != next.backdrop_blur
+        {
             return true;
         }
         let overrides = self.visual.composites.get(node.id.slot);
@@ -110,6 +113,7 @@ impl UiTree {
     pub(super) fn is_composited(&self, node: &Node) -> bool {
         let composite = self.composite(node);
         composite.opacity < 1.0
+            || node.style.blur > 0.0
             || node.style.blend_mode != BlendMode::Normal
             || composite.transform != Affine::IDENTITY
             || self.repeating_transform(node.id).is_some()

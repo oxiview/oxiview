@@ -1,0 +1,101 @@
+//! Exercises filter scope, validation and device-space kernel resolution.
+
+use oxiview_base::{Affine, CornerRadii, Rect};
+use oxiview_scene::{Clip, EncodedOperation, Error, GaussianKernel, NodeKind, Primitive, Scene};
+
+fn backdrop(sigma: f64) -> NodeKind {
+    NodeKind::Draw(Primitive::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 20.0, 30.0),
+        radii: CornerRadii::uniform(4.0),
+        sigma,
+    })
+}
+
+#[test]
+fn blur_invalid_sigma_rejects_edits_atomically() -> Result<(), Error> {
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::LayerBlur(1.0))?;
+    for sigma in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for kind in [NodeKind::LayerBlur(sigma), backdrop(sigma)] {
+            assert_eq!(
+                scene.insert(Some(root), 0, kind.clone()),
+                Err(Error::InvalidBlur)
+            );
+            assert_eq!(scene.replace(root, kind), Err(Error::InvalidBlur));
+        }
+    }
+    assert!(scene.children(Some(root))?.is_empty());
+    assert_eq!(scene.content(root)?, &NodeKind::LayerBlur(1.0));
+    Ok(())
+}
+
+#[test]
+fn backdrop_invalid_mask_rejects_the_edit() {
+    for (rect, radii) in [
+        (Rect::new(f64::NAN, 0.0, 1.0, 1.0), CornerRadii::default()),
+        (Rect::default(), CornerRadii::uniform(f64::INFINITY)),
+        (Rect::default(), CornerRadii::uniform(-1.0)),
+    ] {
+        let kind = NodeKind::Draw(Primitive::BackdropBlur {
+            rect,
+            radii,
+            sigma: 1.0,
+        });
+        assert_eq!(
+            Scene::new().insert(None, 0, kind),
+            Err(Error::InvalidBackdropMask)
+        );
+    }
+}
+
+#[test]
+fn zero_blurs_leave_only_their_child_commands() -> Result<(), Error> {
+    let mut scene = Scene::new();
+    let layer = scene.insert(None, 0, NodeKind::LayerBlur(0.0))?;
+    let panel = scene.insert(Some(layer), 0, backdrop(-0.0))?;
+    let child = scene.insert(Some(panel), 0, NodeKind::Opacity(0.5))?;
+    let encoded = scene.encode(layer)?;
+    assert!(!encoded.has_blurs());
+    assert_eq!(encoded, scene.encode(child)?);
+    Ok(())
+}
+
+#[test]
+fn layer_blur_encloses_descendants_and_restores_sibling_clips() -> Result<(), Error> {
+    let transform = Affine::new([2.0, 0.0, 0.0, 3.0, 4.0, 5.0]);
+    let clip = Clip::Rect(Rect::new(1.0, 2.0, 18.0, 19.0));
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(transform))?;
+    let outer = scene.insert(Some(root), 0, NodeKind::Clip(clip.clone()))?;
+    let layer = scene.insert(Some(outer), 0, NodeKind::LayerBlur(2.0))?;
+    let inner = scene.insert(Some(layer), 0, NodeKind::LayerBlur(3.0))?;
+    scene.insert(Some(inner), 0, backdrop(4.0))?;
+    scene.insert(Some(outer), 1, backdrop(5.0))?;
+    let encoded = scene.encode(root)?;
+    assert!(encoded.has_blurs());
+    let ops: Vec<_> = encoded.operations().collect();
+    assert!(matches!(ops.as_slice(), [
+        EncodedOperation::BeginLayerBlur { sigma: 2.0, transform: resolved, clips: [first] },
+        EncodedOperation::BeginLayerBlur { sigma: 3.0, clips: [], .. },
+        EncodedOperation::Draw { clips: [], .. },
+        EncodedOperation::EndLayer, EncodedOperation::EndLayer,
+        EncodedOperation::Draw { clips: [last], .. },
+    ] if **resolved == transform && first == last && first.shape == clip && first.transform == transform));
+    Ok(())
+}
+
+#[test]
+fn gaussian_kernel_tracks_device_axes_and_limits_extreme_support() {
+    let transform = Affine::new([0.0, 2.0, -3.0, 0.0, 11.0, 7.0]);
+    let [x, y] = GaussianKernel::for_transform(2.0, transform);
+    assert_eq!((x.radius(), y.radius()), (18, 12));
+    assert!((x.weights()[6] / x.weights()[0] - (-0.5_f32).exp()).abs() < 1e-6);
+    for kernel in GaussianKernel::for_transform(f64::MAX, transform) {
+        assert_eq!(kernel.radius(), GaussianKernel::MAX_RADIUS);
+        let weights = kernel.weights();
+        assert!((weights[0] + 2.0 * weights[1..].iter().sum::<f32>() - 1.0).abs() < 1e-5);
+    }
+    for kernel in GaussianKernel::for_transform(0.0, transform) {
+        assert_eq!(kernel.weights(), &[1.0]);
+    }
+}

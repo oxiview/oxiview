@@ -123,8 +123,8 @@ pub mod desktop {
 pub mod window {
     pub use oxiview_scene::{
         BezierPath, BlendMode, Brush, Clip, ColorStop, EncodedNode, EncodedNodes, EncodedOperation,
-        EncodedScene, FillRule, NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive,
-        RgbaImage, Scene, StrokeCap, StrokeJoin, StrokeStyle,
+        EncodedScene, FillRule, GaussianKernel, NodeId as SceneNodeId, NodeKind, PathCommand,
+        PixelSize, Primitive, RgbaImage, Scene, StrokeCap, StrokeJoin, StrokeStyle,
     };
     pub use oxiview_window::*;
 }

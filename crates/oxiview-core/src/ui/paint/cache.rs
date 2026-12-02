@@ -1,6 +1,8 @@
 //! Retained Scene cache updates for paint-only edits.
 
-use super::{NodeId, PaintCache, SceneNodeId, UiError, UiTree, composite_kind};
+use super::{CompositeGroup, NodeId, PaintCache, SceneNodeId, UiError, UiTree, composite_kind};
+use crate::ui::Node;
+use oxiview_scene::{NodeKind, Scene};
 use oxiview_window::PaintedScene;
 use std::collections::HashSet;
 
@@ -35,20 +37,18 @@ impl PaintCache {
                 if changes.box_shadow
                     && let Some(painting) = &node.painting
                 {
+                    let scope = group.draw_scope();
                     let previous = group.draws.shadow_layers;
                     let had_inset = usize::from(group.draws.inset_shadow.is_some());
                     let layers = painting.update_outer_shadow(
                         &mut self.scene,
-                        group.placement.node,
+                        scope,
                         previous,
                         &node.style.box_shadow,
                     )?;
-                    group.draws.update_inset(
-                        &mut self.scene,
-                        group.placement.node,
-                        painting,
-                        &node.style,
-                    )?;
+                    group
+                        .draws
+                        .update_inset(&mut self.scene, scope, painting, &node.style)?;
                     let has_inset = usize::from(group.draws.inset_shadow.is_some());
                     group.own_draws = group.own_draws - previous - had_inset + layers + has_inset;
                     group.draws.shadow_layers = layers;
@@ -83,6 +83,7 @@ impl PaintCache {
             if self.scene.content(placement)? != &kind {
                 self.scene.replace(placement, kind)?;
             }
+            group.update_filters(&mut self.scene, node, tree)?;
             // A non-identity sample is already a stacking context. Skip the
             // second column lookup and z-index walk on that hot path.
             let context = id == tree.arena.root
@@ -118,7 +119,7 @@ impl PaintCache {
         id: NodeId,
     ) -> Result<(SceneNodeId, Vec<SceneNodeId>), UiError> {
         let group = self.groups.get(id.slot).ok_or(UiError::StaleNode)?;
-        let scope = group.placement.node;
+        let scope = group.draw_scope();
         let mut order: Vec<_> = self
             .scene
             .children(Some(scope))?
@@ -154,5 +155,32 @@ impl PaintCache {
             }
         }
         Ok((scope, order))
+    }
+}
+
+impl CompositeGroup {
+    fn update_filters(
+        &mut self,
+        scene: &mut Scene,
+        node: &Node,
+        tree: &UiTree,
+    ) -> Result<(), UiError> {
+        if let Some(layer) = self.blur_layer {
+            let kind = NodeKind::LayerBlur(node.style.blur);
+            if scene.content(layer)? != &kind {
+                scene.replace(layer, kind)?;
+            }
+        }
+        if (node.style.backdrop_blur > 0.0 || self.draws.backdrop.is_some())
+            && let Some(painting) = &node.painting
+        {
+            let scope = self.draw_scope();
+            let had_backdrop = usize::from(self.draws.backdrop.is_some());
+            let backdrop = painting.backdrop(node.style.backdrop_blur, tree.backdrop_surface());
+            self.draws.update_backdrop(scene, scope, backdrop)?;
+            self.own_draws =
+                self.own_draws - had_backdrop + usize::from(self.draws.backdrop.is_some());
+        }
+        Ok(())
     }
 }

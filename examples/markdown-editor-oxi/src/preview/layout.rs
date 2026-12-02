@@ -685,6 +685,15 @@ fn map_primitive(
         BezierPath::new(commands).map_err(|_| Error::InvalidInput)
     };
     Ok(match primitive {
+        Primitive::BackdropBlur {
+            rect: value,
+            radii: corners,
+            sigma,
+        } => Primitive::BackdropBlur {
+            rect: rect(*value),
+            radii: radii(*corners),
+            sigma: sigma * scale.abs(),
+        },
         Primitive::Fill(value, corners, color) => {
             Primitive::Fill(rect(*value), radii(*corners), brush(color))
         }

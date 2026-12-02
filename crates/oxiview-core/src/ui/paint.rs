@@ -17,7 +17,7 @@ use super::{
     Node, NodeId, UiError, UiTree, editable::EditorDraws, sparse::SparseColumn,
     theme::PositionedFocusRing,
 };
-use oxiview_base::{Affine, CornerRadii, Point, Rect, Size};
+use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_scene::{Brush, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
 use oxiview_window::{FrameKind, PaintedScene};
@@ -49,6 +49,7 @@ struct ContentPainting {
 #[derive(Default)]
 struct PaintFrame {
     scale: f64,
+    backdrop_surface: Option<Color>,
     scene: Scene,
     prepared: Vec<(NodeId, Box<NodePainting>)>,
     editors: HashMap<NodeId, EditorDraws>,
@@ -57,6 +58,7 @@ struct PaintFrame {
 
 struct CompositeGroup {
     placement: Placement,
+    blur_layer: Option<SceneNodeId>,
     ring: Option<Box<Placement>>,
     draws: DrawHandles,
     origin: Point,
@@ -76,6 +78,7 @@ struct Placement {
 struct DrawHandles {
     shadow_layers: usize,
     inset_shadow: Option<shadow::InsetGroup>,
+    backdrop: Option<SceneNodeId>,
     background: Option<SceneNodeId>,
     content_root: Option<SceneNodeId>,
     border: Option<SceneNodeId>,
@@ -105,6 +108,12 @@ pub(super) struct PaintCache {
     groups: SparseColumn<CompositeGroup>,
     changes: HashMap<NodeId, DrawChanges>,
     composites: Vec<NodeId>,
+}
+
+impl CompositeGroup {
+    fn draw_scope(&self) -> SceneNodeId {
+        self.blur_layer.unwrap_or(self.placement.node)
+    }
 }
 
 impl Placement {
@@ -321,12 +330,16 @@ impl UiTree {
     }
 
     pub(super) fn dirty_composite(&mut self, id: NodeId) {
+        let blur_layer = self.node(id).is_ok_and(|node| node.style.blur > 0.0);
         let mut mark_dirty = false;
         if let Some(cache) = &mut self.visual.paint_cache
             && !cache.geometry_stale
             && let Some(group) = cache.groups.get_mut(id.slot)
         {
-            if !group.composite_dirty {
+            if group.blur_layer.is_some() != blur_layer {
+                // Crossing zero changes the owner of every descendant draw and focus ring.
+                cache.geometry_stale = true;
+            } else if !group.composite_dirty {
                 group.composite_dirty = true;
                 cache.composites.push(id);
             }
@@ -335,6 +348,19 @@ impl UiTree {
         if mark_dirty {
             self.set_paint_dirty(true);
         }
+    }
+
+    pub(super) fn repaint_backdrops(&mut self) -> bool {
+        if self.current_paint_cache().is_some_and(|cache| {
+            cache
+                .groups
+                .iter()
+                .any(|(_, group)| group.draws.backdrop.is_some())
+        }) {
+            self.invalidate_paint_geometry();
+            return true;
+        }
+        false
     }
 
     pub(super) fn invalidate_paint_geometry(&mut self) {
@@ -355,6 +381,7 @@ impl UiTree {
         let _entered = span.enter();
         let mut frame = PaintFrame {
             scale,
+            backdrop_surface: self.backdrop_surface(),
             ..PaintFrame::default()
         };
         let root = frame.scene.insert(
@@ -388,6 +415,7 @@ impl UiTree {
         }
         let PaintFrame {
             scale: _,
+            backdrop_surface: _,
             scene,
             prepared,
             editors,

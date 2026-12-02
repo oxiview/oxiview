@@ -37,6 +37,14 @@ pub(super) fn interpolate(
     let b = &to.style;
     result.style.background = mix.color("background", a.background, b.background);
     result.style.border_color = mix.color("border_color", a.border_color, b.border_color);
+    result.style.blur = mix.number(Property("blur", 0, 0), a.blur, b.blur, 0.0, f64::MAX);
+    result.style.backdrop_blur = mix.number(
+        Property("backdrop_blur", 0, 0),
+        a.backdrop_blur,
+        b.backdrop_blur,
+        0.0,
+        f64::MAX,
+    );
     mix.shadows(&mut result.style.box_shadow, &a.box_shadow, &b.box_shadow);
     let a_radii = a.border_radii.values();
     let b_radii = b.border_radii.values();

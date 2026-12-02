@@ -168,6 +168,8 @@ struct ThemeUsage {
     cursor: bool,
     background: bool,
     background_gradient: bool,
+    blur: bool,
+    backdrop_blur: bool,
     blend_mode: bool,
     box_shadow: bool,
     border_color: bool,
@@ -220,6 +222,8 @@ impl Consumer {
             cursor: property!(cursor),
             background: property!(background),
             background_gradient: property!(background_gradient),
+            blur: property!(blur),
+            backdrop_blur: property!(backdrop_blur),
             blend_mode: property!(blend_mode),
             box_shadow: property!(box_shadow),
             border_color: property!(border_color),
@@ -260,6 +264,8 @@ impl NodeStyles {
             cursor: sparse,
             background: sparse,
             background_gradient: sparse,
+            blur: sparse,
+            backdrop_blur: sparse,
             blend_mode: sparse,
             box_shadow: sparse,
             border_color: sparse,
@@ -278,6 +284,8 @@ impl NodeStyles {
             usage.cursor &= local.cursor.is_none();
             usage.background &= local.background.is_none();
             usage.background_gradient &= local.background_gradient.is_none();
+            usage.blur &= local.blur.is_none();
+            usage.backdrop_blur &= local.backdrop_blur.is_none();
             usage.blend_mode &= local.blend_mode.is_none();
             usage.box_shadow &= local.box_shadow.is_none();
             usage.border_color &= local.border_color.is_none();
@@ -321,6 +329,7 @@ pub(super) struct ThemeState {
     fallback: Theme,
     mode: AppearanceMode,
     preferences: SystemPreferences,
+    reduced_transparency: bool,
     signals: PreferenceSignals,
     consumers: HashMap<Consumer, Consumers>,
     text_nodes: HashSet<NodeId>,
@@ -334,6 +343,7 @@ impl ThemeState {
             fallback: Theme::default(),
             mode: AppearanceMode::default(),
             preferences: SystemPreferences::default(),
+            reduced_transparency: false,
             signals: PreferenceSignals {
                 appearance: signal(None)?,
                 accent_color: signal(None)?,
@@ -384,6 +394,28 @@ enum ThemeRevision {
 }
 
 impl UiTree {
+    /// Selects an opaque surface beneath frosted panel tints on this window.
+    /// Hosts with a dedicated system Reduce Transparency signal can forward it here.
+    /// Increased system contrast also selects this treatment. The tint and group opacity still
+    /// apply over the opaque surface. Returns whether painting changed.
+    ///
+    /// # Errors
+    /// Returns [`UiError::Closed`] after this tree has closed.
+    pub fn set_reduced_transparency(&mut self, reduced: bool) -> Result<bool, UiError> {
+        if self.arena.closed {
+            return Err(UiError::Closed);
+        }
+        let previous = self.backdrop_surface();
+        self.visual.theme.reduced_transparency = reduced;
+        Ok(previous != self.backdrop_surface() && self.repaint_backdrops())
+    }
+
+    pub(super) fn backdrop_surface(&self) -> Option<Color> {
+        (self.visual.theme.reduced_transparency
+            || self.visual.theme.preferences.increased_contrast == Some(true))
+        .then(|| self.linear_palette().elevated)
+    }
+
     /// Returns the independent, window-owned system preference signals.
     pub fn preference_signals(&self) -> PreferenceSignals {
         self.visual.theme.signals
@@ -454,6 +486,7 @@ impl UiTree {
         if self.arena.closed {
             return Err(UiError::Closed);
         }
+        let previous_backdrop = self.backdrop_surface();
         let current = &self.visual.theme;
         let next_environment = environment(mode, preferences);
         let palette_changed =
@@ -532,6 +565,9 @@ impl UiTree {
         if preferences != self.visual.theme.preferences {
             self.visual.theme.preferences = preferences;
             self.visual.theme.signals.publish(preferences)?;
+        }
+        if previous_backdrop != self.backdrop_surface() {
+            changed |= self.repaint_backdrops();
         }
         if cursor_changed {
             self.publish_pointer_cursor();

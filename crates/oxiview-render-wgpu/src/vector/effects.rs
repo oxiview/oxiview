@@ -1,0 +1,338 @@
+//! Splits painter-order vector batches at operations that need neighboring pixels.
+
+use super::{Backend, Paint, Target, affine, invalid, source_key};
+use crate::{
+    Error, PixelSize,
+    atlas::Frame,
+    blur::{self, Composite, Filters, Region},
+};
+use oxiview_base::{Affine, Color, CornerRadii, Rect};
+use oxiview_scene::{
+    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, GaussianKernel, Primitive, ResolvedClip,
+};
+use vello_gpu::{RenderOptions, RenderTarget, kurbo};
+
+impl Backend {
+    pub(super) fn encode_effects(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        input: &EncodedScene,
+        target: Target<'_>,
+    ) -> Result<(), Error> {
+        let frame = self
+            .atlas
+            .frame(input.nodes.iter().filter_map(source_key).collect());
+        let mut pass = EffectFrame {
+            backend: self,
+            device,
+            queue,
+            encoder,
+            frame,
+            size: target.size,
+        };
+        pass.run(input, target.view.texture().clone())
+    }
+}
+
+impl EffectFrame<'_> {
+    fn run(&mut self, input: &EncodedScene, mut canvas: wgpu::Texture) -> Result<(), Error> {
+        let mut stack = Vec::new();
+        let mut active_clips: &[ResolvedClip] = &[];
+        let mut pending = false;
+        for op in input.operations() {
+            if let EncodedOperation::Draw {
+                primitive,
+                transform,
+                clips,
+            } = op
+                && !matches!(primitive, Primitive::BackdropBlur { .. })
+            {
+                let transform = affine(transform.coefficients())?;
+                if transform.determinant() != 0.0 {
+                    let mut paint = self.paint();
+                    paint.set_clips(active_clips, clips)?;
+                    active_clips = clips;
+                    paint.scene.set_transform(transform);
+                    paint.draw(primitive, transform, clips.is_empty())?;
+                    pending = true;
+                }
+                continue;
+            }
+            if pending {
+                self.paint().set_clips(active_clips, &[])?;
+                self.flush(&canvas)?;
+                pending = false;
+                active_clips = &[];
+            }
+            match op {
+                EncodedOperation::BeginLayer {
+                    opacity,
+                    blend_mode,
+                } => {
+                    stack.push((canvas, Layer::Composite(blend_mode, opacity)));
+                    canvas = blur::canvas(self.device, self.size);
+                }
+                EncodedOperation::BeginLayerBlur {
+                    sigma,
+                    transform,
+                    clips,
+                } => {
+                    stack.push((
+                        canvas,
+                        Layer::Blur {
+                            sigma,
+                            transform: *transform,
+                            clips,
+                        },
+                    ));
+                    canvas = blur::canvas(self.device, self.size);
+                }
+                EncodedOperation::EndLayer => {
+                    let (parent, layer) = stack
+                        .pop()
+                        .ok_or_else(|| invalid("unbalanced filter layer"))?;
+                    self.finish_layer(&canvas, &parent, layer)?;
+                    canvas = parent;
+                }
+                EncodedOperation::Draw {
+                    primitive: Primitive::BackdropBlur { rect, radii, sigma },
+                    transform,
+                    clips,
+                } => {
+                    let panel = ResolvedClip {
+                        shape: Clip::RoundedRect(*rect, *radii),
+                        transform: *transform,
+                    };
+                    self.backdrop(&canvas, *sigma, &panel, clips)?;
+                }
+                EncodedOperation::Draw { .. } => return Err(invalid("expected filter operation")),
+            }
+        }
+        if pending {
+            self.paint().set_clips(active_clips, &[])?;
+            self.flush(&canvas)?;
+        }
+        Ok(())
+    }
+}
+
+enum Layer<'a> {
+    Composite(BlendMode, f64),
+    Blur {
+        sigma: f64,
+        transform: Affine,
+        clips: &'a [ResolvedClip],
+    },
+}
+
+struct EffectFrame<'a> {
+    backend: &'a mut Backend,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    encoder: &'a mut wgpu::CommandEncoder,
+    frame: Frame,
+    size: PixelSize,
+}
+
+impl EffectFrame<'_> {
+    fn paint(&mut self) -> Paint<'_> {
+        Paint {
+            scene: &mut self.backend.scene,
+            atlas: &mut self.backend.atlas,
+            glyphs: &mut self.backend.glyphs,
+            frame: &mut self.frame,
+            device: self.device,
+            queue: self.queue,
+        }
+    }
+
+    fn flush(&mut self, canvas: &wgpu::Texture) -> Result<(), Error> {
+        let mut options = RenderOptions::default();
+        options.target_init = vello_gpu::TargetInit::SrcOver;
+        let view = canvas.create_view(&Default::default());
+        self.backend
+            .renderer
+            .render(
+                &self.backend.scene,
+                &mut self.backend.resources,
+                self.encoder,
+                RenderTarget {
+                    view: &view,
+                    depth_view: None,
+                },
+                &self.frame.bindings,
+                options,
+            )
+            .map_err(|error| Error::SceneEncoding(error.to_string()))?;
+        // Vello reuses uploaded paints and glyph data on the next render call.
+        // Submit the commands using these buffers before encoding another batch.
+        let next = self.device.create_command_encoder(&Default::default());
+        self.queue
+            .submit([std::mem::replace(self.encoder, next).finish()]);
+        self.backend
+            .scene
+            .reset_and_resize(self.size.width as u16, self.size.height as u16);
+        Ok(())
+    }
+
+    fn backdrop(
+        &mut self,
+        canvas: &wgpu::Texture,
+        sigma: f64,
+        panel: &ResolvedClip,
+        clips: &[ResolvedClip],
+    ) -> Result<(), Error> {
+        let Some(region) = visible_region(self.size, clips.iter().chain([panel]))? else {
+            return Ok(());
+        };
+        let mask = self.coverage(region, Some(panel), clips)?;
+        let kernels = GaussianKernel::for_transform(sigma, panel.transform);
+        let mut passes = self.passes();
+        let filtered = passes.gaussian(canvas, region, &kernels);
+        passes.composite(canvas, &filtered, region, Some(&mask), Composite::Backdrop);
+        Ok(())
+    }
+
+    fn finish_layer(
+        &mut self,
+        child: &wgpu::Texture,
+        parent: &wgpu::Texture,
+        layer: Layer<'_>,
+    ) -> Result<(), Error> {
+        match layer {
+            Layer::Composite(mode, opacity) => {
+                let region = Region::full(self.size);
+                self.passes().composite(
+                    parent,
+                    child,
+                    region,
+                    None,
+                    Composite::Layer(mode, opacity),
+                );
+            }
+            Layer::Blur {
+                sigma,
+                transform,
+                clips,
+            } => {
+                let Some(region) = visible_region(self.size, clips.iter())? else {
+                    return Ok(());
+                };
+                let mask = if clips.is_empty() {
+                    None
+                } else {
+                    Some(self.coverage(region, None, clips)?)
+                };
+                let kernels = GaussianKernel::for_transform(sigma, transform);
+                let mut passes = self.passes();
+                let filtered = passes.gaussian(child, region, &kernels);
+                passes.composite(
+                    parent,
+                    &filtered,
+                    region,
+                    mask.as_ref(),
+                    Composite::Layer(BlendMode::Normal, 1.0),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn passes(&mut self) -> blur::Passes<'_> {
+        self.backend
+            .filters
+            .get_or_insert_with(|| Filters::new(self.device))
+            .passes(self.device, self.encoder)
+    }
+
+    fn coverage(
+        &mut self,
+        region: Region,
+        panel: Option<&ResolvedClip>,
+        clips: &[ResolvedClip],
+    ) -> Result<wgpu::Texture, Error> {
+        let size = region.size;
+        let mask = blur::canvas(self.device, size);
+        self.backend
+            .scene
+            .reset_and_resize(size.width as u16, size.height as u16);
+        let shift = Affine::new([
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            -f64::from(region.x),
+            -f64::from(region.y),
+        ]);
+        let clips = clips
+            .iter()
+            .map(|clip| ResolvedClip {
+                shape: clip.shape.clone(),
+                transform: clip.transform.then(shift),
+            })
+            .collect::<Vec<_>>();
+        let (rect, radii, transform) = if let Some(panel) = panel {
+            let (rect, radii) = geometry(&panel.shape);
+            (rect, radii, panel.transform.then(shift))
+        } else {
+            (
+                Rect::new(0.0, 0.0, f64::from(size.width), f64::from(size.height)),
+                CornerRadii::default(),
+                Affine::IDENTITY,
+            )
+        };
+        let mut paint = self.paint();
+        paint.set_clips(&[], &clips)?;
+        let transform = affine(transform.coefficients())?;
+        paint.scene.set_transform(transform);
+        paint.draw(
+            &Primitive::Fill(
+                rect,
+                radii,
+                Brush::Solid(Color::from_rgba8(255, 255, 255, 255)),
+            ),
+            transform,
+            clips.is_empty(),
+        )?;
+        paint.set_clips(&clips, &[])?;
+        self.flush(&mask)?;
+        Ok(mask)
+    }
+}
+
+fn geometry(clip: &Clip) -> (Rect, CornerRadii) {
+    match *clip {
+        Clip::Rect(rect) => (rect, CornerRadii::default()),
+        Clip::RoundedRect(rect, radii) => (rect, radii),
+    }
+}
+
+fn visible_region<'a>(
+    size: PixelSize,
+    clips: impl Iterator<Item = &'a ResolvedClip>,
+) -> Result<Option<Region>, Error> {
+    let mut bounds = kurbo::Rect::new(0.0, 0.0, f64::from(size.width), f64::from(size.height));
+    for clip in clips {
+        let [x0, y0, x1, y1] = geometry(&clip.shape).0.edges();
+        super::checked([x0, y0, x1, y1])?;
+        let matrix = affine(clip.transform.coefficients())?;
+        if matrix.determinant() == 0.0 {
+            return Ok(None);
+        }
+        let rect = matrix.transform_rect_bbox(kurbo::Rect::new(x0, y0, x1, y1).abs());
+        bounds = bounds.intersect(rect.expand());
+        if bounds.is_zero_area() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Region {
+        x: bounds.x0 as u32,
+        y: bounds.y0 as u32,
+        size: PixelSize {
+            width: bounds.width() as u32,
+            height: bounds.height() as u32,
+        },
+    }))
+}

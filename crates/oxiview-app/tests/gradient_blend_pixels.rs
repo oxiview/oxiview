@@ -199,8 +199,13 @@ fn srgb_bytes(linear: [f32; 4]) -> [u8; 4] {
 
 #[test]
 fn blended_groups_composite_once_in_linear_light() -> TestResult {
-    use BlendMode::{Darken, Lighten, Multiply, Overlay, PlusLighter, Screen};
     let gpu = RenderContext::new()?;
+    check_group_blends(&gpu, 0.0)?;
+    check_group_blends(&gpu, 4.0)
+}
+
+fn check_group_blends(gpu: &RenderContext, sigma: f64) -> TestResult {
+    use BlendMode::{Darken, Lighten, Multiply, Overlay, PlusLighter, Screen};
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
     let backdrop = Color::from_linear([0.25, 0.75, 1.0, 1.0]);
@@ -212,9 +217,11 @@ fn blended_groups_composite_once_in_linear_light() -> TestResult {
         blend_mode: mode,
     };
     let layer = scene.insert(Some(root), 1, group(Multiply, 1.0))?;
-    // The top opaque child hides the lower child before the group blends.
-    scene.insert(Some(layer), 0, fill(Brush::Solid(backdrop)))?;
-    scene.insert(Some(layer), 1, fill(Brush::Solid(source)))?;
+    // Uniform content has the same filtered value at the sample point. Both rendering
+    // paths must apply blend mode and group opacity after the children composite.
+    let subtree = scene.insert(Some(layer), 0, NodeKind::LayerBlur(sigma))?;
+    scene.insert(Some(subtree), 0, fill(Brush::Solid(backdrop)))?;
+    scene.insert(Some(subtree), 1, fill(Brush::Solid(source)))?;
     for (mode, expected) in [
         (Multiply, [0.1875, 0.375, 0.25, 1.0]),
         (Screen, [0.8125, 0.875, 1.0, 1.0]),
@@ -224,14 +231,14 @@ fn blended_groups_composite_once_in_linear_light() -> TestResult {
         (PlusLighter, [1.0, 1.0, 1.0, 1.0]),
     ] {
         scene.replace(layer, group(mode, 1.0))?;
-        assert_blend(&render(&gpu, &scene, root)?, expected);
+        assert_blend(&render(gpu, &scene, root)?, expected);
     }
 
     // Darkening the sum reveals whether RGB saturated inside the blend group
     // or only when the final frame was quantized.
     let shade = Color::from_linear([0.0, 0.0, 0.0, 0.5]);
     let cover = scene.insert(Some(root), 2, fill(Brush::Solid(shade)))?;
-    assert_blend(&render(&gpu, &scene, root)?, [0.5, 0.5, 0.5, 1.0]);
+    assert_blend(&render(gpu, &scene, root)?, [0.5, 0.5, 0.5, 1.0]);
     scene.remove(cover)?;
 
     // Applying opacity to the PlusLighter group scales its premultiplied
@@ -240,6 +247,6 @@ fn blended_groups_composite_once_in_linear_light() -> TestResult {
     let base = Color::from_linear([0.25, 0.75, 1.0, 0.25]);
     scene.replace(background, fill(Brush::Solid(base)))?;
     let expected = [0.4375 / 0.75, 0.4375 / 0.75, 0.375 / 0.75, 0.75];
-    assert_blend(&render(&gpu, &scene, root)?, expected);
+    assert_blend(&render(gpu, &scene, root)?, expected);
     Ok(())
 }

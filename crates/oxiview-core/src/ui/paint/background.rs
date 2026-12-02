@@ -1,7 +1,7 @@
 //! Resolves a rounded border-box background into retained solid and gradient draws.
 
-use super::{NodePainting, SceneNodeId, UiError, append};
-use oxiview_base::{Point, Rect};
+use super::{DrawHandles, NodePainting, SceneNodeId, UiError, append};
+use oxiview_base::{Color, Point, Rect};
 use oxiview_scene::{Brush, ColorStop, NodeKind, Primitive, Scene};
 use oxiview_style::{BackgroundGradient, Style};
 
@@ -11,6 +11,21 @@ pub(super) struct Background {
 }
 
 impl NodePainting {
+    pub(super) fn backdrop(&self, sigma: f64, surface: Option<Color>) -> Option<Primitive> {
+        let radii = self.background_radii?;
+        if sigma == 0.0 {
+            return None;
+        }
+        Some(match surface {
+            Some(color) => Primitive::Fill(self.rect, radii, Brush::Solid(color)),
+            None => Primitive::BackdropBlur {
+                rect: self.rect,
+                radii,
+                sigma,
+            },
+        })
+    }
+
     pub(super) fn background(&self, style: &Style) -> Option<Background> {
         let radii = self.background_radii?;
         let fill = |brush| Primitive::Fill(self.rect, radii, brush);
@@ -29,6 +44,28 @@ impl NodePainting {
                 overlay,
             },
         })
+    }
+}
+
+impl DrawHandles {
+    pub(super) fn update_backdrop(
+        &mut self,
+        scene: &mut Scene,
+        parent: SceneNodeId,
+        primitive: Option<Primitive>,
+    ) -> Result<(), UiError> {
+        match (self.backdrop, primitive.map(NodeKind::Draw)) {
+            (Some(id), Some(kind)) if scene.content(id)? != &kind => scene.replace(id, kind)?,
+            (None, Some(kind)) => {
+                self.backdrop = Some(scene.insert(Some(parent), self.shadow_layers, kind)?);
+            }
+            (Some(id), None) => {
+                scene.remove(id)?;
+                self.backdrop = None;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 

@@ -1,5 +1,7 @@
 //! Encodes vector fallback draws in painter order for the shared GPU device.
 
+mod effects;
+
 use crate::{
     Error, PixelSize,
     atlas::{Atlas, Frame, Source},
@@ -20,7 +22,8 @@ use vello_gpu::{Image, RenderOptions, RenderTarget, RenderTargetConfig, kurbo, p
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
-    scene.has_blend_modes()
+    scene.has_blurs()
+        || scene.has_blend_modes()
         || scene.nodes.iter().any(|node| match node {
             EncodedNode::Draw {
                 primitive,
@@ -29,7 +32,8 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
             } => {
                 let brush = match primitive {
                     Primitive::Fill(_, _, brush) | Primitive::Stroke(_, _, _, brush) => brush,
-                    Primitive::Image(..)
+                    Primitive::BackdropBlur { .. }
+                    | Primitive::Image(..)
                     | Primitive::Glyph(_)
                     | Primitive::FillPath(..)
                     | Primitive::StrokePath(..) => return true,
@@ -55,6 +59,7 @@ pub(crate) struct Backend {
     scene: vello_gpu::Scene,
     glyphs: GlyphPainter,
     pub(crate) atlas: Atlas,
+    filters: Option<crate::blur::Filters>,
 }
 
 impl Backend {
@@ -74,6 +79,7 @@ impl Backend {
             scene: vello_gpu::Scene::new(1, 1),
             glyphs: GlyphPainter::default(),
             atlas: Atlas::new(device),
+            filters: None,
         }
     }
 
@@ -90,6 +96,10 @@ impl Backend {
         let height = u16::try_from(size.height).map_err(|_| Error::InvalidSize(size))?;
         self.scene.reset_and_resize(width, height);
         self.glyphs.maintain();
+
+        if input.has_blurs() {
+            return self.encode_effects(device, queue, encoder, input, target);
+        }
 
         let mut nodes = input.nodes.as_slice();
         let mut options = RenderOptions::default();
@@ -134,6 +144,9 @@ impl Backend {
                         None,
                         None,
                     );
+                }
+                EncodedOperation::BeginLayerBlur { .. } => {
+                    return Err(invalid("missing blur pass"));
                 }
                 EncodedOperation::EndLayer => {
                     paint.set_clips(active_clips, &[])?;
@@ -341,6 +354,7 @@ impl Paint<'_> {
                         .fill_rect(&kurbo::Rect::new(x0, y0, x1, y1).abs());
                 }
             }
+            Primitive::BackdropBlur { .. } => return Err(invalid("missing backdrop pass")),
             Primitive::Glyph(glyph) => match glyph.kind {
                 GlyphKind::Outline => {
                     self.texture(Source::Solid(valid_color(glyph.color)?))?;

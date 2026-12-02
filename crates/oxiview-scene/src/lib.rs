@@ -11,10 +11,12 @@ use std::{
 pub use oxiview_base::{BezierPath, PathCommand, PixelSize, RgbaImage};
 
 mod arena;
+mod blur;
 mod brush;
 mod encoding;
 mod stroke;
 mod trim;
+pub use blur::GaussianKernel;
 pub use brush::{Brush, ColorStop};
 pub use encoding::{EncodedNode, EncodedNodes, EncodedOperation, EncodedScene, ResolvedClip};
 pub use stroke::{StrokeCap, StrokeDash, StrokeJoin, StrokeStyle};
@@ -45,6 +47,15 @@ pub enum FillRule {
 /// A draw operation, with its geometry and brush in the same local space.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
+    /// Filter previously painted pixels of the current target under a local rounded rectangle.
+    BackdropBlur {
+        /// Output mask in local logical points.
+        rect: Rect,
+        /// Circular corner radii of the output mask in local logical points.
+        radii: CornerRadii,
+        /// Gaussian standard deviation in local logical points. Zero passes through.
+        sigma: f64,
+    },
     /// Filled rounded rectangle.
     Fill(Rect, CornerRadii, Brush),
     /// Filled Bézier path. Any open contours are implicitly closed.
@@ -72,6 +83,9 @@ pub enum NodeKind {
     Clip(Clip),
     /// Composite the entire group once with this opacity.
     Opacity(f64),
+    /// Blur the isolated subtree in premultiplied linear light before compositing it.
+    /// The standard deviation is in local logical points. Zero passes through.
+    LayerBlur(f64),
     /// Apply a retained transform and composite the subtree as a group.
     /// Normal blending at unit opacity passes through without an isolated layer.
     Composite {
@@ -141,6 +155,12 @@ pub enum Error {
     /// Opacity must be finite and in range.
     #[error("opacity must lie in 0..=1")]
     InvalidOpacity,
+    /// Gaussian standard deviations must be finite and nonnegative.
+    #[error("blur sigma must be finite and nonnegative")]
+    InvalidBlur,
+    /// A backdrop mask requires finite coordinates and finite nonnegative radii.
+    #[error("invalid backdrop mask geometry")]
+    InvalidBackdropMask,
     /// All affine coefficients must be finite.
     #[error("transform coefficients must be finite")]
     InvalidTransform,
@@ -457,6 +477,7 @@ impl Scene {
     }
     fn validate_kind(&self, kind: &NodeKind) -> Result<(), Error> {
         match kind {
+            NodeKind::LayerBlur(sigma) => blur::validate_sigma(*sigma)?,
             NodeKind::Reference(id, _) => {
                 self.node(*id)?;
             }
@@ -472,6 +493,18 @@ impl Scene {
             }
             NodeKind::Draw(primitive) => {
                 let brush = match primitive {
+                    Primitive::BackdropBlur { rect, radii, sigma } => {
+                        blur::validate_sigma(*sigma)?;
+                        if !rect.edges().into_iter().all(f64::is_finite)
+                            || !radii
+                                .values()
+                                .into_iter()
+                                .all(|r| r.is_finite() && r >= 0.0)
+                        {
+                            return Err(Error::InvalidBackdropMask);
+                        }
+                        return Ok(());
+                    }
                     Primitive::Fill(_, _, brush) | Primitive::FillPath(_, _, brush) => brush,
                     Primitive::StrokePath(_, style, brush) => {
                         style.validate()?;

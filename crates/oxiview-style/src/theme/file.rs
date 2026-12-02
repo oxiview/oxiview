@@ -172,6 +172,8 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
             "background" => {
                 rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
+            "blur" => rule.blur = Some(blur_sigma(value, &key)?),
+            "backdrop_blur" => rule.backdrop_blur = Some(blur_sigma(value, &key)?),
             "blend_mode" => rule.blend_mode = Some(blend_mode(value, &key)?),
             "cursor" => rule.cursor = Some(cursor(value, &key)?),
             "background_gradient" => {
@@ -425,6 +427,15 @@ fn number(
     number
         .filter(|value| valid(*value))
         .ok_or_else(|| ThemeError::new(key, description))
+}
+
+fn blur_sigma(value: Toml, key: &str) -> Result<f64, ThemeError> {
+    number(
+        value,
+        key,
+        |v| v.is_finite() && v >= 0.0,
+        "expected a finite nonnegative Gaussian standard deviation in logical points",
+    )
 }
 
 fn length(value: Toml, key: &str) -> Result<f64, ThemeError> {

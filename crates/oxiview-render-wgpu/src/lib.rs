@@ -9,6 +9,7 @@
 
 mod acquisition;
 mod atlas;
+mod blur;
 mod copy;
 mod device;
 mod glyph;

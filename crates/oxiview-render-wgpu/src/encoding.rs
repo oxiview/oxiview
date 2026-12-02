@@ -24,6 +24,9 @@ pub(crate) struct Commands {
 }
 impl Commands {
     pub(crate) fn new(scene: &EncodedScene, size: PixelSize) -> Result<Self, Error> {
+        if scene.has_blurs() {
+            return Err(invalid("blur requires a filter pass"));
+        }
         if scene.has_blend_modes() {
             return Err(invalid("blend layers require Vello"));
         }
@@ -102,7 +105,8 @@ impl Commands {
         let (mut rect, mut radii, mut width, brush) = match primitive {
             Primitive::Fill(rect, radii, brush) => (*rect, *radii, None, brush),
             Primitive::Stroke(rect, radii, width, brush) => (*rect, *radii, Some(*width), brush),
-            Primitive::Image(..)
+            Primitive::BackdropBlur { .. }
+            | Primitive::Image(..)
             | Primitive::Glyph(_)
             | Primitive::FillPath(..)
             | Primitive::StrokePath(..) => {

@@ -216,6 +216,11 @@ impl crate::Style {
                 property: "transform_origin",
             });
         }
+        for (property, sigma) in [("blur", self.blur), ("backdrop_blur", self.backdrop_blur)] {
+            if !sigma.is_finite() || sigma < 0.0 {
+                return Err(StyleError { property });
+            }
+        }
         if !self.scale.is_finite() || self.scale < 0.0 {
             return Err(StyleError { property: "scale" });
         }

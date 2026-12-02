@@ -1,5 +1,6 @@
 //! Exercises analytic command encoding and offscreen GPU rendering.
 
+mod blur;
 mod colr;
 
 use super::*;
@@ -903,12 +904,14 @@ fn unpremultiplication_rounds_clamps_and_clears() {
 
 #[test]
 fn shader_validates_without_a_device() -> TestResult {
-    let module = wgpu::naga::front::wgsl::parse_str(include_str!("raster.wgsl"))?;
-    wgpu::naga::valid::Validator::new(
-        wgpu::naga::valid::ValidationFlags::all(),
-        wgpu::naga::valid::Capabilities::empty(),
-    )
-    .validate(&module)?;
+    for source in [include_str!("raster.wgsl"), include_str!("blur.wgsl")] {
+        let module = wgpu::naga::front::wgsl::parse_str(source)?;
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)?;
+    }
     Ok(())
 }
 

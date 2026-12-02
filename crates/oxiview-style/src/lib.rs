@@ -98,6 +98,10 @@ pub struct Style {
     pub transform_origin: TransformOrigin,
     /// Nonnegative unitless uniform scale about `transform_origin`.
     pub scale: f64,
+    /// Gaussian standard deviation for the entire subtree, in node-local logical points.
+    pub blur: f64,
+    /// Gaussian standard deviation for the backdrop inside the rounded border box, in logical points.
+    pub backdrop_blur: f64,
     /// How the flattened node and its descendants blend with their backdrop.
     pub blend_mode: BlendMode,
     /// Group opacity between zero and one.
@@ -126,6 +130,8 @@ impl Default for Style {
             transform: Affine::IDENTITY,
             transform_origin: TransformOrigin::TOP_LEFT,
             scale: 1.0,
+            blur: 0.0,
+            backdrop_blur: 0.0,
             blend_mode: BlendMode::Normal,
             opacity: 1.0,
             z_index: None,

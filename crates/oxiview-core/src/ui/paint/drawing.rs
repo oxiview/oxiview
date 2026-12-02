@@ -104,7 +104,16 @@ impl UiTree {
             context,
             composite_kind(self.composite(node), origin, node.style.blend_mode),
         )?;
-        let group = placement.node;
+        let blur_layer = if node.style.blur > 0.0 {
+            Some(append(
+                &mut frame.scene,
+                placement.node,
+                NodeKind::LayerBlur(node.style.blur),
+            )?)
+        } else {
+            None
+        };
+        let group = blur_layer.unwrap_or(placement.node);
         // Absolute logical origin is part of rect. A fractional ancestor
         // translation can change device glyph phase even with a clean local box.
         let text_key = self
@@ -116,7 +125,7 @@ impl UiTree {
             && painting.rect == rect
             && painting.text_key == text_key
         {
-            painting.emit(&mut frame.scene, group, node)?
+            painting.emit(&mut frame.scene, group, node, frame.backdrop_surface)?
         } else {
             let painting = Box::new(NodePainting::prepare(
                 node,
@@ -125,7 +134,7 @@ impl UiTree {
                 self.arena.texts.get(node.id.slot),
                 self.clips_descendants(node.id)?,
             )?);
-            let draws = painting.emit(&mut frame.scene, group, node)?;
+            let draws = painting.emit(&mut frame.scene, group, node, frame.backdrop_surface)?;
             frame.prepared.push((id, painting));
             draws
         };
@@ -158,6 +167,7 @@ impl UiTree {
             id.slot,
             CompositeGroup {
                 placement,
+                blur_layer,
                 ring: None,
                 draws,
                 origin,
@@ -276,11 +286,17 @@ impl NodePainting {
         scene: &mut Scene,
         parent: SceneNodeId,
         node: &Node,
+        backdrop_surface: Option<oxiview_base::Color>,
     ) -> Result<DrawHandles, UiError> {
         let mut draws = DrawHandles {
             shadow_layers: self.update_outer_shadow(scene, parent, 0, &node.style.box_shadow)?,
             ..DrawHandles::default()
         };
+        draws.update_backdrop(
+            scene,
+            parent,
+            self.backdrop(node.style.backdrop_blur, backdrop_surface),
+        )?;
         if let Some(background) = self.background(&node.style) {
             draws.background = Some(background.mount(scene, parent)?);
         }

@@ -195,7 +195,8 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format: vector::FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
             let mut encoder = self.device.create_command_encoder(&Default::default());
