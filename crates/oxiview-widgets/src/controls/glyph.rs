@@ -1,8 +1,10 @@
 //! Local vector outlines for control indicators and shortcut symbols.
 
 #[cfg(not(feature = "button"))]
+#[path = "glyph/ink.rs"]
 mod ink;
 #[cfg(feature = "button")]
+#[path = "glyph/keycap.rs"]
 pub(super) mod keycap;
 
 #[cfg(not(feature = "button"))]
@@ -10,9 +12,12 @@ pub(super) use ink::adaptive_ink;
 #[cfg(feature = "button")]
 pub(super) use keycap::ink::adaptive_ink;
 
+#[cfg(any(feature = "button", feature = "text-field"))]
 use oxiview_base::{BezierPath, PathCommand, Point};
+#[cfg(any(feature = "button", feature = "text-field"))]
 use oxiview_core::UiError;
 
+#[cfg(any(feature = "button", feature = "text-field"))]
 pub(super) fn circle(center: Point, radius: f64) -> Result<BezierPath, UiError> {
     circular_path(center, radius, true)
 }
@@ -22,6 +27,7 @@ pub(super) fn upper_right_arc(center: Point, radius: f64) -> Result<BezierPath, 
     circular_path(center, radius, false)
 }
 
+#[cfg(any(feature = "button", feature = "text-field"))]
 fn circular_path(center: Point, radius: f64, closed: bool) -> Result<BezierPath, UiError> {
     use PathCommand::{Close, CubicTo, MoveTo};
     // The tangent distance for a cubic quarter-circle of unit radius.

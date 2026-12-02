@@ -9,6 +9,7 @@ mod image;
 mod path;
 mod services;
 mod surface;
+mod svg_path;
 #[cfg(test)]
 mod system;
 #[cfg(test)]
@@ -31,7 +32,7 @@ pub enum Error {
     /// Image dimensions and RGBA byte length disagree or overflow.
     #[error("invalid image dimensions or RGBA byte length")]
     InvalidImage,
-    /// A path coordinate is non-finite or a contour is missing its initial move.
+    /// Path data has invalid syntax, command ordering, or non-finite geometry.
     #[error("invalid Bézier path")]
     InvalidPath,
     /// An affine matrix has no finite inverse.

@@ -9,7 +9,7 @@ mod checked;
 #[cfg(feature = "toggle")]
 mod chip;
 #[cfg(any(feature = "button", feature = "text-field"))]
-mod glyph;
+use crate::glyph;
 #[cfg(feature = "scrollbar")]
 mod scroll_area;
 #[cfg(feature = "scrollbar")]
@@ -18,7 +18,7 @@ mod scrollbar;
 mod segmented;
 #[cfg(feature = "text-field")]
 mod text_field;
-mod theme;
+use crate::theme;
 #[cfg(feature = "toggle")]
 mod toggle;
 
