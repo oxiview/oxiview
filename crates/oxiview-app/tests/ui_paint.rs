@@ -4,7 +4,7 @@ use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{NodeId, UiTree};
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::{Brush, PixelSize, Primitive, RgbaImage};
-use oxiview_style::{Display, Length, Overflow, Position, Style};
+use oxiview_style::{Display, Edges, Length, Overflow, Position, Style};
 use oxiview_testing::{CompareOptions, SnapshotHarness};
 use oxiview_window::PaintedScene;
 use std::path::Path;
@@ -88,7 +88,7 @@ fn fixture() -> Fixture {
     edit(&mut tree, root, |style| style.background = color(CANVAS));
 
     let mut rounded = absolute([4.0, 4.0, 56.0, 56.0], PANEL, None);
-    rounded.layout.border_width = 4.0;
+    rounded.layout.border_width = Edges::all(4.0);
     rounded.border_color = color(CYAN);
     rounded.border_radii = CornerRadii::new(48.0, 32.0, 44.0, 28.0);
     rounded.overflow = Overflow::Clip;
@@ -566,4 +566,57 @@ fn clip_preserves_block_margin_collapse_and_opacity_preserves_containing_block()
     assert_eq!(tree.bounds(positioned).unwrap(), positioned_bounds);
     assert_eq!(tree.diagnostics().layout_passes, before.layout_passes);
     assert_eq!(tree.diagnostics().painted_nodes, before.painted_nodes + 1);
+}
+
+#[test]
+fn cached_gradient_and_inset_edges_composite_inside_rounded_padding() -> TestResult {
+    use oxiview_style::{BoxShadow, GradientStop, LinearGradient};
+    let mut tree = UiTree::new()?;
+    let mut style = absolute([8.0, 8.0, 48.0, 36.0], PANEL, None);
+    style.layout.border_width = Edges::all(2.0);
+    style.border_color = color(TRANSPARENT);
+    style.border_radii = CornerRadii::uniform(10.0);
+    style.background_gradient = Some(LinearGradient {
+        angle_deg: 180.0,
+        stops: vec![
+            GradientStop {
+                position: 0.3,
+                color: color(CYAN),
+            },
+            GradientStop {
+                position: 0.7,
+                color: color(BLUE),
+            },
+        ],
+    });
+    let id = tree.append(tree.root(), style.clone())?;
+    let gradient = pixels(&mut tree, 1.0);
+    let before = tree.diagnostics();
+    let lip = BoxShadow {
+        offset_y: 1.0,
+        inset: true,
+        ..BoxShadow::new(color(GOLD))
+    };
+    let ring = BoxShadow {
+        spread: 1.5,
+        inset: true,
+        ..BoxShadow::new(color(RED))
+    };
+    for (stack, top_edge) in [(vec![lip, ring], GOLD), (vec![ring, lip], RED)] {
+        style.box_shadow = stack;
+        tree.set_style(id, style.clone())?;
+        let image = pixels(&mut tree, 1.0);
+        assert_eq!(pixel(&image, 1.0, 32, 10), top_edge);
+        assert_eq!(pixel(&image, 1.0, 53, 26), RED);
+        assert_eq!(pixel(&image, 1.0, 32, 13), CYAN);
+        assert_eq!(pixel(&image, 1.0, 32, 38), BLUE);
+        assert_eq!(pixel(&image, 1.0, 32, 8), CYAN);
+        assert_eq!(pixel(&image, 1.0, 8, 8), TRANSPARENT);
+        // The offset hole protrudes into the lower border at this point.
+        assert_eq!(pixel(&image, 1.0, 32, 42), BLUE);
+        assert_eq!(pixel(&image, 1.0, 11, 11), pixel(&gradient, 1.0, 11, 11));
+    }
+    assert_eq!(tree.diagnostics().layout_passes, before.layout_passes);
+    assert_eq!(tree.diagnostics().scene_builds, before.scene_builds);
+    Ok(())
 }

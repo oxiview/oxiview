@@ -63,22 +63,54 @@ fn paragraph_tracking_changes_advance_and_rebuilds_edit_geometry() -> Result<(),
     let tracked = system.layout_rich_with_shaping(&rich, &style, shaping, None)?;
     assert!(tracked.size().width() < normal.size().width() - 2.0);
     assert_eq!(tracked.size().height(), normal.size().height());
+    let authored = TextStyle {
+        tracking: shaping.tracking,
+        ..style.clone()
+    };
+    assert_eq!(
+        system.layout(source, &authored, None)?.size(),
+        tracked.size()
+    );
+    assert_eq!(
+        system.layout_rich(&rich, &authored, None)?.size(),
+        tracked.size()
+    );
+    let overridden = TextStyle {
+        tracking: 2.5,
+        ..style.clone()
+    };
+    assert_eq!(
+        system
+            .layout_rich_with_shaping(&rich, &overridden, shaping, None)?
+            .size(),
+        tracked.size()
+    );
 
     let normal = system.layout_editable(source, &style, None)?;
     let updated =
         system.layout_editable_with_shaping(Some(&normal), source, &style, shaping, None)?;
     assert!(updated.bounds().size().width() < normal.bounds().size().width() - 2.0);
+    assert_eq!(
+        system
+            .update_editable_layout(&normal, source, &authored, None)?
+            .bounds(),
+        updated.bounds()
+    );
     let reused =
         system.layout_editable_with_shaping(Some(&updated), source, &style, shaping, None)?;
     assert_eq!(reused.bounds(), updated.bounds());
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn tabular_shaping_equalizes_proportional_system_digits() -> Result<(), Error> {
-    let mut system = TextSystem::new();
-    let style = TextStyle::default();
+fn tabular_shaping_equalizes_proportional_digits_and_preserves_tracking() -> Result<(), Error> {
+    let mut system = TextSystem::without_system_fonts();
+    system.register_font(include_bytes!("fonts/OxiviewDigitFixture.ttf").to_vec())?;
+    let style = TextStyle {
+        family: Some("Oxiview Digit Fixture".into()),
+        tracking: 1.0,
+        ..Default::default()
+    };
     let one = RichText::plain("1");
     let zero = RichText::plain("0");
     let proportional_one = system.layout_rich(&one, &style, None)?.size().width();
@@ -92,6 +124,29 @@ fn tabular_shaping_equalizes_proportional_system_digits() -> Result<(), Error> {
     let tabular_one = system.layout_rich_with_shaping(&one, &style, shaping, None)?;
     let tabular_zero = system.layout_rich_with_shaping(&zero, &style, shaping, None)?;
     assert_eq!(tabular_one.size().width(), tabular_zero.size().width());
+    assert_eq!(tabular_one.size().width(), proportional_zero);
+    let authored = TextStyle {
+        tabular_nums: true,
+        ..style
+    };
+    assert_eq!(
+        system.layout("1", &authored, None)?.size(),
+        tabular_zero.size()
+    );
+    let spaced = TextShaping {
+        tracking: 2.0,
+        tabular_nums: false,
+    };
+    assert_eq!(
+        system
+            .layout_rich_with_shaping(&one, &authored, spaced, None)?
+            .size()
+            .width(),
+        system
+            .layout_rich_with_shaping(&zero, &authored, spaced, None)?
+            .size()
+            .width()
+    );
     Ok(())
 }
 
@@ -141,6 +196,20 @@ fn variable_weight_changes_glyphs_and_invalid_inputs_return_errors() -> Result<(
         system.layout("x", &invalid, None),
         Err(Error::InvalidInput)
     ));
+    let shaping = TextShaping {
+        tracking: 1.0,
+        ..Default::default()
+    };
+    for tracking in [f64::NAN, f64::INFINITY, f64::MAX] {
+        let invalid = TextStyle {
+            tracking,
+            ..style()
+        };
+        assert!(matches!(
+            system.layout_rich_with_shaping(&RichText::plain("x"), &invalid, shaping, None),
+            Err(Error::InvalidInput)
+        ));
+    }
     assert!(matches!(
         system.layout("x", &style(), Some(f64::INFINITY)),
         Err(Error::InvalidInput)

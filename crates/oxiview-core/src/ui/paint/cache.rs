@@ -26,13 +26,36 @@ impl PaintCache {
                     editor,
                     tree.editor_viewport(id)?,
                     self.scale,
+                    tree.linear_palette().text_muted,
                 )?;
             }
             // A suppressed node has no draws in the retained Scene.
-            if let Some(group) = self.groups.get(id.slot) {
+            if let Some(group) = self.groups.get_mut(id.slot) {
+                let node = tree.node(id)?;
+                if changes.box_shadow
+                    && let Some(painting) = &node.painting
+                {
+                    let previous = group.draws.shadow_layers;
+                    let had_inset = usize::from(group.draws.inset_shadow.is_some());
+                    let layers = painting.update_outer_shadow(
+                        &mut self.scene,
+                        group.placement.node,
+                        previous,
+                        &node.style.box_shadow,
+                    )?;
+                    group.draws.update_inset(
+                        &mut self.scene,
+                        group.placement.node,
+                        painting,
+                        &node.style,
+                    )?;
+                    let has_inset = usize::from(group.draws.inset_shadow.is_some());
+                    group.own_draws = group.own_draws - previous - had_inset + layers + has_inset;
+                    group.draws.shadow_layers = layers;
+                }
                 group.draws.replace(
                     &mut self.scene,
-                    tree.node(id)?,
+                    node,
                     group.ring.as_ref().map(|ring| ring.node),
                     tree.visual
                         .node_styles

@@ -21,6 +21,53 @@ fn noto(size: f64) -> TextStyle {
     }
 }
 
+#[test]
+fn selected_label_weight_remeasures_and_restores_its_original_paragraph() {
+    let fonts = registered_fonts();
+    let mut tree = UiTree::with_text_system(Rc::clone(&fonts)).unwrap();
+    let base = TextStyle {
+        weight: 325,
+        ..noto(18.0)
+    };
+    let source = "Segment";
+    let theme = oxiview_style::Theme::from_toml(
+        "version = 1\n[rules.segment-label-selected]\ntext_weight = 600",
+    )
+    .unwrap();
+    tree.set_theme(theme).unwrap();
+    let id = tree
+        .mount(
+            tree.root(),
+            text(source, base.clone()).theme_type("segment-label"),
+        )
+        .unwrap();
+    let size = |tree: &mut UiTree| {
+        tree.layout(Size::new(400.0, 80.0)).unwrap();
+        tree.text_size(id).unwrap()
+    };
+    let original = size(&mut tree);
+    let revision = tree.node(id).unwrap().content_revision;
+    assert!(tree.set_theme_type(id, "segment-label-selected").unwrap());
+    let bold = size(&mut tree);
+    assert_ne!(original.width(), bold.width());
+    let expected = fonts
+        .borrow_mut()
+        .layout(
+            source,
+            &TextStyle {
+                weight: 600,
+                ..base
+            },
+            None,
+        )
+        .unwrap()
+        .size();
+    assert_eq!(bold.width(), expected.width());
+    assert!(tree.set_theme_type(id, "segment-label").unwrap());
+    assert_eq!(size(&mut tree), original);
+    assert_eq!(tree.node(id).unwrap().content_revision, revision + 2);
+}
+
 fn system_of(tree: &UiTree, id: crate::NodeId) -> Rc<RefCell<TextSystem>> {
     Rc::clone(&tree.arena.texts.get(id.slot).unwrap().system)
 }

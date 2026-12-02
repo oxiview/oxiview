@@ -5,7 +5,7 @@ use oxiview_base::{Color, Point, Rect, RgbaImage, Size};
 use oxiview_core::{UiTree, node, show, text};
 use oxiview_reactive::{Scope, signal};
 use oxiview_scene::{EncodedNode, NodeKind, Primitive};
-use oxiview_style::{Length, Position, Style};
+use oxiview_style::{Edges, Length, Position, Style};
 use oxiview_text::{TextAlign, TextStyle, TextSystem};
 use oxiview_window::PaintedScene;
 use std::{cell::RefCell, rc::Rc};
@@ -31,7 +31,7 @@ fn image_pixels(painted: &PaintedScene) -> usize {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn linear_family_stacks_shape_mixed_text_and_retained_headings_use_tracking() {
+fn linear_family_stacks_shape_mixed_text_on_macos() {
     use oxiview_core::linear_text_style;
     use oxiview_style::linear::{LinearPalette, TypeRole};
 
@@ -42,20 +42,79 @@ fn linear_family_stacks_shape_mixed_text_and_retained_headings_use_tracking() {
         let layout = fonts.layout("Code 012345 中文", &style, None).unwrap();
         assert_eq!(layout.missing_glyph_count(), 0);
     }
+}
 
-    let source = "Workspace";
-    let style = linear_text_style(TypeRole::HeadlineLg, color);
-    let untracked = fonts.layout(source, &style, None).unwrap().size();
-    let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).unwrap();
-    let mut heading_style = Style::default();
-    heading_style.layout.align_self = Some(oxiview_style::Alignment::Start);
-    let heading = tree
-        .mount(tree.root(), text(source, style).style(heading_style))
-        .unwrap();
-    tree.layout(viewport()).unwrap();
-    let tracked = tree.text_size(heading).unwrap();
-    assert!(tracked.width() < untracked.width() - 1.0);
-    assert_eq!(tracked.height(), untracked.height());
+#[test]
+fn retained_heading_with_appended_family_preserves_tracking_and_tabular_figures()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_core::linear_tabular_text_style;
+    use oxiview_platform::SystemPreferences;
+    use oxiview_style::linear::{LinearPalette, TypeRole};
+
+    let mut fonts = TextSystem::without_system_fonts();
+    fonts.register_font(
+        include_bytes!("../../oxiview-text/tests/fonts/OxiviewDigitFixture.ttf").to_vec(),
+    )?;
+    let mut style =
+        linear_tabular_text_style(TypeRole::HeadlineLg, LinearPalette::light().text_primary);
+    style
+        .family
+        .as_mut()
+        .unwrap()
+        .push_str(r#", "Oxiview Digit Fixture""#);
+    let proportional = TextStyle {
+        tabular_nums: false,
+        ..style.clone()
+    };
+    let ones = "111111";
+    let zeros = "000000";
+    assert!(
+        fonts.layout(ones, &proportional, None)?.size().width()
+            < fonts.layout(zeros, &proportional, None)?.size().width()
+    );
+
+    let fonts = Rc::new(RefCell::new(fonts));
+    let mut tree = UiTree::with_text_system(Rc::clone(&fonts))?;
+    let mut heading = Style::default();
+    heading.layout.align_self = Some(oxiview_style::Alignment::Start);
+    let one = tree.mount(
+        tree.root(),
+        text(ones, style.clone()).style(heading.clone()),
+    )?;
+    let zero = tree.mount(tree.root(), text(zeros, style.clone()).style(heading))?;
+    for scale in [1.0, 2.0] {
+        tree.set_system_preferences(SystemPreferences {
+            text_scale: Some(scale),
+            ..Default::default()
+        })?;
+        tree.layout(viewport())?;
+        let scaled = TextStyle {
+            font_size: style.font_size * scale,
+            tracking: style.tracking * scale,
+            ..style.clone()
+        };
+        let expected = fonts
+            .borrow_mut()
+            .layout(zeros, &scaled, None)?
+            .size()
+            .width();
+        let untracked = TextStyle {
+            tracking: 0.0,
+            ..scaled
+        };
+        assert!(
+            expected
+                < fonts
+                    .borrow_mut()
+                    .layout(zeros, &untracked, None)?
+                    .size()
+                    .width()
+                    - 1.0
+        );
+        assert_eq!(tree.text_size(one)?, tree.text_size(zero)?);
+        assert!((tree.text_size(one)?.width() - expected).abs() < 1e-4);
+    }
+    Ok(())
 }
 
 #[test]
@@ -267,7 +326,7 @@ fn fractional_world_origins_select_glyph_phase_without_double_translation() {
             label_style.layout.width = Length::Points(200.0);
             label_style.layout.inset.left = Length::Points(5.25);
             label_style.layout.inset.top = Length::Points(3.125);
-            label_style.layout.border_width = 0.25;
+            label_style.layout.border_width = Edges::all(0.25);
             label_style.layout.padding.left = Length::Points(1.125);
             label_style.layout.padding.right = Length::Points(1.75);
             label_style.layout.padding.top = Length::Points(2.375);
@@ -683,11 +742,11 @@ fn baseline_item_styles(per_item: bool) -> [Style; 4] {
     use oxiview_style::Alignment;
     let mut small_box = Style::default();
     small_box.layout.width = Length::Points(50.0);
-    small_box.layout.border_width = 2.0;
+    small_box.layout.border_width = Edges::all(2.0);
     // Percentage block padding resolves against the containing inline size.
     small_box.layout.padding.top = Length::Percent(0.05);
     let mut rich_box = Style::default();
-    rich_box.layout.border_width = 3.0;
+    rich_box.layout.border_width = Edges::all(3.0);
     rich_box.layout.padding.top = Length::Points(5.0);
     if per_item {
         small_box.layout.align_self = Some(Alignment::Baseline);
@@ -730,7 +789,7 @@ fn grid_uses_resolved_track_width_for_rich_first_line_and_propagates_nested_base
     let grid_id = tree.mount(root, node().style(grid)).unwrap();
     let mut nested_box = Style::default();
     nested_box.layout.display = Display::Block;
-    nested_box.layout.border_width = 2.0;
+    nested_box.layout.border_width = Edges::all(2.0);
     nested_box.layout.padding.top = Length::Points(3.0);
     let nested = tree.mount(grid_id, node().style(nested_box)).unwrap();
     let rich = tree

@@ -1,9 +1,14 @@
-use super::*;
-use oxiview_base::{Affine, Point};
-use oxiview_scene::{ColorStop, NodeKind};
-use oxiview_testing::{CompareOptions, compare};
+//! Exercises CPU rasterization against pixel samples and reference scenes.
+
 #[path = "../tests/scenes/mod.rs"]
 mod scenes;
+
+use super::*;
+use oxiview_base::{Affine, Point};
+use oxiview_scene::{
+    BezierPath, ColorStop, NodeKind, PathCommand, StrokeCap, StrokeJoin, StrokeStyle,
+};
+use oxiview_testing::{CompareOptions, compare};
 use scenes::{TestResult, blue, fill, red};
 
 const SIZE: PixelSize = PixelSize {
@@ -16,6 +21,61 @@ fn render(name: &str) -> TestResult<RgbaImage> {
 }
 fn pixel(image: &RgbaImage, x: usize, y: usize) -> &[u8] {
     &image.pixels()[(y * image.width() as usize + x) * 4..][..4]
+}
+
+#[test]
+fn stroke_path_caps_joins_and_explicit_close_control_coverage() -> TestResult {
+    use PathCommand::{Close, LineTo, MoveTo};
+    let mut commands = vec![
+        MoveTo(Point::new(16.0, 16.0)),
+        LineTo(Point::new(42.0, 16.0)),
+        LineTo(Point::new(42.0, 42.0)),
+    ];
+    let render = |commands: &[PathCommand], style| -> TestResult<RgbaImage> {
+        let mut scene = Scene::new();
+        let root = scene.insert(
+            None,
+            0,
+            NodeKind::Draw(Primitive::StrokePath(
+                BezierPath::new(commands.to_vec())?,
+                style,
+                Brush::Solid(red()),
+            )),
+        )?;
+        Ok(CpuRenderer.render(&scene, root, SIZE)?)
+    };
+    let round = StrokeStyle::round(16.0);
+    let image = render(&commands, round)?;
+    for (x, y) in [(10, 16), (42, 48), (46, 11)] {
+        assert_eq!(pixel(&image, x, y), [255, 0, 0, 255]);
+    }
+    for (x, y) in [(8, 8), (49, 8), (28, 28)] {
+        assert_eq!(pixel(&image, x, y)[3], 0);
+    }
+    let miter = render(&commands, StrokeStyle::new(16.0))?;
+    assert_eq!(pixel(&miter, 10, 16)[3], 0);
+    assert_eq!(pixel(&miter, 42, 48)[3], 0);
+    assert_eq!(pixel(&miter, 49, 8)[3], 255);
+    let square = render(
+        &commands,
+        round
+            .with_cap(StrokeCap::Square)
+            .with_join(StrokeJoin::Bevel),
+    )?;
+    assert_eq!(pixel(&square, 8, 8)[3], 255);
+    assert_eq!(pixel(&square, 46, 11)[3], 0);
+    let short_miter = render(&commands, StrokeStyle::new(16.0).with_miter_limit(1.0))?;
+    assert_eq!(pixel(&short_miter, 46, 11)[3], 0);
+    assert!(
+        render(&commands, StrokeStyle::round(0.0))?
+            .pixels()
+            .iter()
+            .all(|&v| v == 0)
+    );
+    commands.push(Close);
+    let closed = render(&commands, round)?;
+    assert_eq!(pixel(&closed, 28, 28)[3], 255);
+    Ok(())
 }
 
 #[test]

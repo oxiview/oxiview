@@ -195,7 +195,6 @@ fn wheel_and_width_change_keep_anchored_expanded_rows() -> Result<(), Error> {
 fn selected_bar_tracks_the_retained_expanded_row_height() -> Result<(), Error> {
     use oxiview_base::Rect;
     use oxiview_scene::{Brush, NodeKind, Primitive};
-    use oxiview_style::linear::LinearMetrics;
 
     let mut fixture = Fixture::new()?;
     let key = 6;
@@ -235,10 +234,7 @@ fn selected_bar_tracks_the_retained_expanded_row_height() -> Result<(), Error> {
             return Err(error("expected a solid selection bar"));
         };
         assert_eq!(*color, tree.linear_palette().accent);
-        assert_eq!(
-            *rect,
-            Rect::new(0., 0., LinearMetrics::SELECTION_INDICATOR_WIDTH, height)
-        );
+        assert_eq!(*rect, Rect::new(0., 0., 2.5, height));
     }
     Ok(())
 }

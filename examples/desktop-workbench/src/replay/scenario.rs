@@ -510,8 +510,11 @@ fn appearance(driver: &Driver, a: &WindowReady, b: &WindowReady) -> Result<()> {
     }
     settle_frames(driver, &[(a, true), (b, true)])?;
     require(
-        alpha(a, 8, 590)? == 0 && alpha(a, 230, 590)? == 255 && alpha(b, 8, 590)? == 255,
-        "Sidebar material must expose clear canvas while workspace and opaque window stay covered",
+        pixel(a, 2, 0)? == [236, 238, 244, 255]
+            && pixel(b, 2, 0)? == [236, 238, 244, 255]
+            && pixel(a, 2, a.project.window_size().height() as u32 - 1)? == [231, 233, 241, 255]
+            && pixel(a, 230, 590)?[3] == 255,
+        "Headless sidebar and opaque windows must paint the rail gradient beside an opaque workspace",
     )?;
     Ok(())
 }
@@ -583,7 +586,7 @@ fn paths<const N: usize>(paths: [&str; N]) -> Vec<PathBuf> {
     paths.into_iter().map(PathBuf::from).collect()
 }
 
-fn alpha(window: &WindowReady, x: u32, y: u32) -> Result<u8> {
+fn pixel(window: &WindowReady, x: u32, y: u32) -> Result<[u8; 4]> {
     let image = window
         .output
         .snapshot()?
@@ -591,10 +594,10 @@ fn alpha(window: &WindowReady, x: u32, y: u32) -> Result<u8> {
         .ok_or("Missing presentation")?;
     require(
         x < image.width() && y < image.height(),
-        "Alpha probe outside image",
+        "Pixel probe outside image",
     )?;
-    let index = usize::try_from((u64::from(y) * u64::from(image.width()) + u64::from(x)) * 4 + 3)?;
-    Ok(image.pixels()[index])
+    let index = usize::try_from((u64::from(y) * u64::from(image.width()) + u64::from(x)) * 4)?;
+    Ok(image.pixels()[index..index + 4].try_into()?)
 }
 
 fn settle_frames(driver: &Driver, windows: &[(&WindowReady, bool)]) -> Result<()> {

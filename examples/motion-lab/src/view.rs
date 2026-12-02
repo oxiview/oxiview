@@ -1,20 +1,16 @@
+mod controls;
+
 use crate::app_error;
+use controls::LabControls;
 use oxiview_base::{Affine, CornerRadii, Point, Size};
-use oxiview_core::{
-    Action, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextAlign, TextStyle, TextSystem,
-    UiTree, View, linear_text_style, node, text,
-};
+use oxiview_core::{NodeId, TextStyle, TextSystem, UiTree, View, linear_text_style, node, text};
 use oxiview_platform::WindowAttributes;
 use oxiview_style::{
-    Edges, LayoutStyle, Length, Position, StateVariant, Style, StylePatch, Theme,
-    linear::{LinearMetrics, LinearPalette, TypeRole},
+    Edges, LayoutStyle, Length, Position, Style, StylePatch, Theme,
+    linear::{LinearMetrics, TypeRole},
 };
 use oxiview_window::Error;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub(crate) const SIZE: Size = Size::new(900., 640.);
 pub(crate) const SPRING_START: f64 = 150.;
@@ -32,7 +28,6 @@ const LINE: &str = "lab-divider";
 const ACCENT: &str = "lab-accent";
 const STRONG: &str = "lab-outline";
 const TRACK: &str = "lab-track";
-const ON_ACCENT: &str = "lab-on-accent";
 
 #[derive(Clone, Copy)]
 pub(crate) enum Control {
@@ -87,14 +82,11 @@ pub(crate) struct LabView {
     pub tree: UiTree,
     pub track: NodeId,
     pub puck: NodeId,
-    pub run: NodeId,
-    pub reduce: NodeId,
+    pub(crate) controls: LabControls,
     stage: NodeId,
     target: NodeId,
     easing: [NodeId; 4],
     clips: [NodeId; 7],
-    policy_label: NodeId,
-    action: Rc<Cell<Option<Control>>>,
 }
 
 impl LabView {
@@ -128,14 +120,12 @@ impl LabView {
             }),
         )
         .map_err(app_error)?;
-        let palette = tree.linear_palette();
-        let action = Rc::new(Cell::new(None));
         let stage = tree
             .mount(root, node().style(placed(0., 0., 900., 640.)))
             .map_err(app_error)?;
 
         Self::mount_scaffold(&mut tree, stage)?;
-        let (run, reduce, policy_label) = Self::mount_controls(&mut tree, stage, palette, &action)?;
+        let controls = LabControls::mount(&mut tree, stage)?;
         let (track, target, puck) = Self::mount_spring(&mut tree, stage)?;
         let easing = tree
             .mount_many((0..4).map(|index| {
@@ -170,14 +160,11 @@ impl LabView {
             tree,
             track,
             puck,
-            run,
-            reduce,
+            controls,
             stage,
             target,
             easing,
             clips,
-            policy_label,
-            action,
         })
     }
 
@@ -218,13 +205,7 @@ impl LabView {
                 TypeRole::BodyMd,
                 MUTED,
             ),
-            label(
-                "Space  Run demos     •     Left / Right  Retarget spring     •     R  Change motion setting     •     Esc  Close",
-                30.,
-                610.,
-                TypeRole::BodySm,
-                MUTED,
-            ),
+            controls::shortcuts(),
         ];
         for (index, name) in ["Linear", "Ease in", "Ease out", "Ease in-out"]
             .into_iter()
@@ -252,41 +233,6 @@ impl LabView {
             .map_err(app_error)?;
 
         Ok(())
-    }
-
-    fn mount_controls(
-        tree: &mut UiTree,
-        stage: NodeId,
-        palette: LinearPalette,
-        action: &Rc<Cell<Option<Control>>>,
-    ) -> Result<(NodeId, NodeId, NodeId), Error> {
-        let run = tree
-            .mount(
-                stage,
-                control(
-                    run_style(false, palette),
-                    Control::Run,
-                    "Run demos",
-                    Rc::clone(action),
-                )
-                .child(control_label("Run demos", 124., ON_ACCENT)),
-            )
-            .map_err(app_error)?;
-        let reduce = tree
-            .mount(
-                stage,
-                control(
-                    reduce_style(false, palette),
-                    Control::Reduce,
-                    "Reduce motion",
-                    Rc::clone(action),
-                ),
-            )
-            .map_err(app_error)?;
-        let policy_label = tree
-            .mount(reduce, control_label("Motion follows system", 172., INK))
-            .map_err(app_error)?;
-        Ok((run, reduce, policy_label))
     }
 
     fn mount_spring(tree: &mut UiTree, stage: NodeId) -> Result<(NodeId, NodeId, NodeId), Error> {
@@ -319,7 +265,7 @@ impl LabView {
                 )
                 .style_patch(StylePatch {
                     layout: oxiview_style::LayoutPatch {
-                        border_width: Some(LinearMetrics::ICON_STROKE),
+                        border_width: Some(Edges::all(LinearMetrics::ICON_STROKE)),
                         ..Default::default()
                     },
                     border_radii: Some(CornerRadii::uniform(9.)),
@@ -363,110 +309,11 @@ impl LabView {
         Ok(())
     }
 
-    pub(crate) fn take_action(&self) -> Option<Control> {
-        self.action.take()
-    }
-
-    pub(crate) fn repaint_controls(
-        &mut self,
-        alternate: bool,
-        explicit: bool,
-    ) -> Result<(), Error> {
-        let palette = self.tree.linear_palette();
-        self.tree
-            .set_style(self.run, run_style(alternate, palette))
-            .map_err(app_error)?;
-        self.tree
-            .set_style(self.reduce, reduce_style(explicit, palette))
-            .map_err(app_error)?;
-        Ok(())
-    }
-
-    pub(crate) fn label_policy(&mut self, explicit: bool, reduced: bool) -> Result<(), Error> {
-        let label = match (explicit, reduced) {
-            (true, _) => "Reduce motion is on",
-            (_, true) => "System reduces motion",
-            _ => "Motion follows system",
-        };
-        self.tree
-            .set_text(self.policy_label, label)
-            .map_err(app_error)?;
-        self.tree
-            .set_semantics(
-                self.reduce,
-                Some(NodeSemantics::new(SemanticRole::Button, "Reduce motion").with_value(label)),
-            )
-            .map_err(app_error)
-    }
-
     fn translate(&mut self, id: NodeId, x: f64, opacity: f64) -> Result<(), Error> {
         self.tree
             .set_composite(id, Affine::new([1., 0., 0., 1., x, 0.]), opacity)
             .map_err(app_error)
     }
-}
-
-pub(crate) fn run_style(alternate: bool, palette: LinearPalette) -> Style {
-    let mut style = button_style(557., 124.);
-    style.background = palette.accent;
-    style.border_color = if alternate {
-        palette.accent_hover
-    } else {
-        palette.accent
-    };
-    style.layout.border_width = LinearMetrics::BORDER_WIDTH;
-    style
-}
-
-pub(crate) fn reduce_style(explicit: bool, palette: LinearPalette) -> Style {
-    let mut style = button_style(700., 172.);
-    style.background = if explicit {
-        palette.accent_container
-    } else {
-        palette.elevated
-    };
-    style.border_color = if explicit {
-        palette.accent
-    } else {
-        palette.border_subtle
-    };
-    style.layout.border_width = LinearMetrics::BORDER_WIDTH;
-    style
-}
-
-fn button_style(x: f64, width: f64) -> Style {
-    Style {
-        hit_test: true,
-        border_radii: CornerRadii::uniform(LinearMetrics::RADIUS_BASE),
-        ..placed(x, 42., width, LinearMetrics::COMFORTABLE_CONTROL_MAX)
-    }
-}
-
-fn control(style: Style, control: Control, name: &str, action: Rc<Cell<Option<Control>>>) -> View {
-    const ACTIVATE: &str = "motion-lab.activate";
-    node()
-        .theme_type("lab-control")
-        .style(style)
-        .style_variant(
-            StateVariant::Hovered,
-            StylePatch {
-                opacity: Some(0.98),
-                ..Default::default()
-            },
-        )
-        .style_variant(
-            StateVariant::Pressed,
-            StylePatch {
-                transform: Some(Affine::new([0.99, 0., 0., 0.99, 0., 0.])),
-                ..Default::default()
-            },
-        )
-        .focusable(FocusPolicy::Tab)
-        .semantics(NodeSemantics::new(SemanticRole::Button, name))
-        .on_action(Action::new(ACTIVATE, name), move |_, _, _| {
-            action.set(Some(control));
-        })
-        .activate_with(ACTIVATE)
 }
 
 fn easing_y(index: usize) -> f64 {
@@ -493,21 +340,9 @@ fn label(value: &str, x: f64, y: f64, typography: TypeRole, role: &str) -> View 
         .style(placed(x, y, 0., 0.))
 }
 
-fn control_label(value: &str, width: f64, role: &str) -> View {
-    text(
-        value,
-        TextStyle {
-            align: TextAlign::Center,
-            ..typeface(TypeRole::LabelLg)
-        },
-    )
-    .theme_type(role)
-    .style(placed(0., 9., width, 18.))
-}
-
 fn panel(x: f64, y: f64, width: f64, height: f64) -> View {
     let mut style = placed(x, y, width, height);
-    style.layout.border_width = LinearMetrics::BORDER_WIDTH;
+    style.layout.border_width = Edges::all(LinearMetrics::BORDER_WIDTH);
     themed_shape("lab-panel", style).style_patch(StylePatch {
         border_radii: Some(CornerRadii::uniform(LinearMetrics::RADIUS_MD)),
         ..Default::default()

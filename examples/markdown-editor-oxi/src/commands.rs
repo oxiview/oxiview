@@ -55,9 +55,9 @@ impl Command {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::New => "New",
-            Self::Open => "Open",
+            Self::Open => "Open…",
             Self::Save => "Save",
-            Self::SaveAs => "Save As",
+            Self::SaveAs => "Save As…",
             Self::Close => "Close document",
             Self::Find => "Find",
             Self::Dismiss => "Done",

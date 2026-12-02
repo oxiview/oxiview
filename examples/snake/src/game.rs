@@ -145,6 +145,14 @@ pub enum Phase {
     /// Every board cell is occupied by the snake.
     Won,
 }
+
+impl Phase {
+    /// A pace can be selected before starting the next run.
+    pub const fn allows_pace_change(self) -> bool {
+        !matches!(self, Self::Running | Self::Paused)
+    }
+}
+
 /// An immutable value suitable for an oxiview Signal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -336,7 +344,7 @@ impl<R: Rng> Game<R> {
     }
     /// Selects a difficulty while ready or after a finished run.
     pub fn set_difficulty(&mut self, difficulty: Difficulty) -> bool {
-        if matches!(self.phase, Phase::Running | Phase::Paused) || self.difficulty == difficulty {
+        if !self.phase.allows_pace_change() || self.difficulty == difficulty {
             return false;
         }
         self.difficulty = difficulty;

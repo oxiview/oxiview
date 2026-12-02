@@ -4,7 +4,7 @@ use oxiview_base::{Point, Rect, Size};
 use oxiview_core::{NodeId, UiTree};
 use oxiview_layout::TaffyLayout;
 use oxiview_style::{
-    Display,
+    Display, Edges,
     Length::{Auto, Percent, Points},
     Overflow, Position, Style,
 };
@@ -29,13 +29,13 @@ fn absolute_fixture() -> (UiTree, [NodeId; 4]) {
     root_style.layout.margin.top = Points(7.0);
     root_style.layout.padding.left = Points(6.0);
     root_style.layout.padding.top = Points(8.0);
-    root_style.layout.border_width = 4.0;
+    root_style.layout.border_width = Edges::all(4.0);
     tree.set_style(root, root_style).unwrap();
 
     let mut wrapper = block(Points(100.0), Points(60.0));
     wrapper.layout.display = Display::Grid;
     wrapper.layout.margin.left = Points(20.0);
-    wrapper.layout.border_width = 2.0;
+    wrapper.layout.border_width = Edges::all(2.0);
     let wrapper = tree.append(root, wrapper).unwrap();
 
     let mut absolute = block(Points(20.0), Points(10.0));

@@ -55,7 +55,7 @@ fn both_screens_recolor_retained_chrome_and_keep_board_geometry() -> Result<(), 
             light.border_subtle
         );
         assert_eq!(app.tree().style(restart)?.background, light.elevated);
-        assert_eq!(app.tree().style(pace)?.background, light.accent_container);
+        assert_eq!(app.tree().style(pace)?.background, light.elevated);
 
         app.tree_mut().set_appearance_mode(AppearanceMode::Dark)?;
         app.flush_screen(&mut Scheduler::default())?;
@@ -64,7 +64,7 @@ fn both_screens_recolor_retained_chrome_and_keep_board_geometry() -> Result<(), 
         assert_eq!(app.control_bounds(Action::Primary)?, action_bounds);
         assert_eq!(app.tree().style(restart)?.background, dark.elevated);
         assert_eq!(app.tree().style(restart)?.border_color, dark.border_subtle);
-        assert_eq!(app.tree().style(pace)?.background, dark.accent_container);
+        assert_eq!(app.tree().style(pace)?.background, dark.container_high);
         assert_eq!(app.tree().style(board)?, &artwork);
         assert_eq!(app.board_bounds()?, bounds);
         assert_eq!(counters.screen_mounts.load(Ordering::SeqCst), 1);

@@ -14,7 +14,7 @@ use std::{
 use vello_cpu::{LinearImages, RenderContext, Resources, color, kurbo, peniko};
 
 mod glyph;
-mod path_fill;
+mod vector_path;
 
 pub use oxiview_scene::{PixelSize, RgbaImage};
 
@@ -179,7 +179,10 @@ fn paint_scene<'a>(
                 match primitive {
                     Primitive::Glyph(glyph) => glyphs.paint(context, images, glyph)?,
                     Primitive::FillPath(path, rule, brush) => {
-                        path_fill::paint_path(context, path, *rule, brush)?;
+                        vector_path::fill(context, path, *rule, brush)?;
+                    }
+                    Primitive::StrokePath(path, style, brush) => {
+                        vector_path::stroke(context, path, *style, brush)?;
                     }
                     Primitive::Fill(rect, radii, brush) => {
                         paint(context, brush);

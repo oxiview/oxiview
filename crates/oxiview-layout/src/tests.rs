@@ -1,3 +1,5 @@
+//! Exercises layout projection, invalidation and measurement with an in-memory tree.
+
 use super::*;
 use oxiview_base::{Point, Size};
 use std::collections::HashMap;
@@ -216,7 +218,7 @@ fn cached_constraints_percentages_and_wrapping_match_fresh_layout() -> Result<()
         assert_fresh_equivalent(&tree, viewport)?;
     }
     tree.nodes[0].style.padding = Edges::all(Length::Percent(0.04));
-    tree.nodes[1].style.border_width = 3.0;
+    tree.nodes[1].style.border_width = Edges::all(3.0);
     let viewport = Size::new(300.0, 350.0);
     engine.compute(&mut tree, 0, viewport)?;
     assert_fresh_equivalent(&tree, viewport)?;
@@ -374,6 +376,56 @@ fn generated_dirty_edits_remain_equivalent_to_fresh_computation() -> Result<(), 
         assert_fresh_equivalent(&tree, viewport)?;
     }
     Ok(())
+}
+
+#[test]
+fn asymmetric_borders_place_and_size_the_inner_flex_box() -> Result<(), LayoutError> {
+    let border_width = Edges {
+        left: 3.0,
+        right: 7.0,
+        top: 11.0,
+        bottom: 13.0,
+    };
+    let root = LayoutInput {
+        border_width,
+        ..fixed(100.0, 80.0)
+    };
+    let child = LayoutInput {
+        flex_grow: 1.0,
+        ..Default::default()
+    };
+    let mut tree = Tree::new(vec![root, child], vec![vec![1], vec![]]);
+    TaffyLayout::new().compute(&mut tree, 0, Size::new(100.0, 80.0))?;
+    assert_eq!(tree.geometry(0).border, border_width);
+    assert_eq!(tree.geometry(1).location, Point::new(3.0, 11.0));
+    assert_eq!(tree.geometry(1).size, Size::new(90.0, 56.0));
+    Ok(())
+}
+
+#[test]
+fn layout_rejects_an_invalid_width_on_any_border_edge() {
+    for [left, right, top, bottom] in [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, f64::NAN, 0.0, 0.0],
+        [0.0, 0.0, f64::INFINITY, 0.0],
+        [0.0, 0.0, 0.0, f64::NEG_INFINITY],
+    ] {
+        let style = LayoutInput {
+            border_width: Edges {
+                left,
+                right,
+                top,
+                bottom,
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            style.validate(),
+            Err(InputError {
+                property: "border_width"
+            })
+        );
+    }
 }
 
 #[test]
@@ -692,7 +744,7 @@ fn block_parent_and_child_margins_collapse_until_padding_or_border_intervenes()
     assert_fresh_equivalent(&tree, viewport)?;
 
     tree.nodes[1].style.padding.top = Length::Points(0.0);
-    tree.nodes[1].style.border_width = 2.0;
+    tree.nodes[1].style.border_width = Edges::all(2.0);
     engine.compute(&mut tree, 0, viewport)?;
     near(tree.geometry(1).location.y(), 0.0);
     near(tree.geometry(2).location.y(), 26.0);
@@ -726,7 +778,7 @@ fn block_empty_box_collapses_positive_and_negative_margins() -> Result<(), Layou
     near(tree.geometry(3).location.y(), 34.0);
     near(tree.geometry(0).size.height(), 44.0);
 
-    tree.nodes[2].style.border_width = 2.0;
+    tree.nodes[2].style.border_width = Edges::all(2.0);
     engine.compute(&mut tree, 0, viewport)?;
     near(tree.geometry(2).location.y(), 40.0);
     near(tree.geometry(3).location.y(), 50.0);

@@ -1,6 +1,10 @@
 //! Each project owns its state, UI tree and desktop request identities.
 
-use crate::{preview::Preview, replay, view::WorkbenchView};
+use crate::{
+    preview::Preview,
+    replay,
+    view::{Backdrop, WorkbenchView},
+};
 use oxiview::{
     AppContext, AppWindow, HostTurn, Point, Size, UiTree, WindowAttributes, WindowHost,
     desktop::{
@@ -333,7 +337,12 @@ impl Workbench {
         let desktop = context.capabilities().desktop;
         let state = ProjectState::new(project)?;
         let actions = Actions::default();
-        let ui = WorkbenchView::mount(tree, &state, &actions)?;
+        let backdrop = if context.capabilities().native_surface {
+            Backdrop::Native
+        } else {
+            Backdrop::Headless
+        };
+        let ui = WorkbenchView::mount(tree, &state, &actions, backdrop)?;
         let replay = workspace
             .replay
             .as_ref()

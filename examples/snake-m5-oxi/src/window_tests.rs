@@ -297,7 +297,7 @@ impl Window {
     }
 
     fn background(&self) -> TestResult<[u8; 4]> {
-        self.pixel(0, 0)
+        self.pixel(0, 50)
     }
 
     fn menu_background(&self, state: &State) -> TestResult<[u8; 4]> {
@@ -582,12 +582,9 @@ fn pace_selection_updates_in_place_and_survives_focus_and_appearance_changes() -
         .ok_or("missing Classic control")?;
     let light = LinearPalette::light();
     let dark = LinearPalette::dark();
-    assert_eq!(
-        demo.game.tree().style(classic)?.background,
-        light.accent_container
-    );
+    assert_eq!(demo.game.tree().style(classic)?.background, light.elevated);
     demo.game.tree_mut().focus(chill)?;
-    assert_eq!(demo.game.tree().style(chill)?.background, light.elevated);
+    assert_eq!(demo.game.tree().style(chill)?.background, light.container);
     assert!(
         demo.game
             .tree_mut()
@@ -596,11 +593,8 @@ fn pace_selection_updates_in_place_and_survives_focus_and_appearance_changes() -
     let mut scheduler = Scheduler::default();
     demo.process(&WindowEvent::Wake, &mut scheduler)?;
     assert_eq!(demo.game.snapshot().difficulty, Difficulty::Chill);
-    assert_eq!(demo.game.tree().style(classic)?.background, light.elevated);
-    assert_eq!(
-        demo.game.tree().style(chill)?.background,
-        light.accent_container
-    );
+    assert_eq!(demo.game.tree().style(classic)?.background, light.container);
+    assert_eq!(demo.game.tree().style(chill)?.background, light.elevated);
     assert!(demo.game.tree().interaction_state(chill)?.focused);
 
     demo.game.tree_mut().focus(classic)?;
@@ -615,9 +609,9 @@ fn pace_selection_updates_in_place_and_survives_focus_and_appearance_changes() -
     )?;
     assert_eq!(
         demo.game.tree().style(chill)?.background,
-        dark.accent_container
+        dark.container_high
     );
-    assert_eq!(demo.game.tree().style(classic)?.background, dark.elevated);
+    assert_eq!(demo.game.tree().style(classic)?.background, dark.container);
     assert!(demo.game.tree().interaction_state(classic)?.focused);
     Ok(())
 }

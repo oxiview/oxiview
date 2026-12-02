@@ -19,17 +19,18 @@ background = "@base"
 [rules.log-surface-elevated]
 background = "@elevated"
 
+[rules.log-ruled-bar]
+background = "@base"
+border_color = "@border_subtle"
+
 [rules.log-divider]
 background = "@border_subtle"
 
 [rules.log-records]
 background = "@elevated"
 
-[rules.log-records.focused]
-focus_ring = { color = "@focus_ring", width = 2 }
-
 [rules.log-arrivals]
-text_color = "@warning_text"
+text_color = "@warning_border"
 
 [rules.log-row-even]
 background = "@elevated"
@@ -61,3 +62,18 @@ border_color = "@transparent"
 [rules.log-column-heading.hovered]
 background = "@container"
 border_color = "@border_strong"
+
+[rules.log-trace-mark]
+background = "@text_muted"
+
+[rules.log-debug-mark]
+background = "@accent"
+
+[rules.log-info-mark]
+background = "@diff_add_accent"
+
+[rules.log-warn-mark]
+background = "@warning_border"
+
+[rules.log-error-mark]
+background = "@error"

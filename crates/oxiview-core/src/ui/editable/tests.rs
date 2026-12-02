@@ -1,3 +1,6 @@
+mod placeholder;
+mod projection;
+
 use super::*;
 use oxiview_base::Color;
 use oxiview_platform::{

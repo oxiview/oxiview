@@ -568,10 +568,8 @@ impl ViewerApp {
             let (disclosure, line, time, level, message) =
                 (*disclosure, *line, *time, *level, *message);
             if palette_changed {
-                self.tree.set_content(
-                    disclosure,
-                    view::disclosure_indicator(expanded, palette.accent),
-                )?;
+                self.tree
+                    .set_content(disclosure, view::disclosure_indicator(expanded, palette))?;
             }
             if let Some(mut semantics) = self.tree.semantics(node)?.cloned()
                 && (palette_changed || semantics.value != record.severity.label())
@@ -750,9 +748,7 @@ impl ViewerApp {
                 .set_checked(&mut self.tree, ToggleKind::Switch, state.follow)?;
         }
         if old.is_none_or(|old| old.levels != state.levels) {
-            for (toggle, checked) in self.ui.severity.iter().zip(state.levels) {
-                toggle.set_checked(&mut self.tree, ToggleKind::Checkbox, checked)?;
-            }
+            self.ui.set_levels(&mut self.tree, state.levels)?;
         }
         if old.is_none_or(|old| old.source != state.source) {
             self.tree

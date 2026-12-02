@@ -2,10 +2,7 @@
 
 use oxiview_core::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform};
-use snake::{
-    application::Action,
-    game::{Difficulty, Direction},
-};
+use snake::{application::Action, chrome::pace_action_id, game::Direction};
 
 pub(crate) const OPEN: &str = "snake.settings.open";
 pub(crate) const CLOSE: &str = "snake.settings.close";
@@ -23,9 +20,7 @@ pub(crate) fn action_id(action: Action) -> &'static str {
         Action::Turn(Direction::Right) => "snake.turn.right",
         Action::Turn(Direction::Down) => "snake.turn.down",
         Action::Turn(Direction::Left) => "snake.turn.left",
-        Action::Difficulty(Difficulty::Chill) => "snake.pace.chill",
-        Action::Difficulty(Difficulty::Classic) => "snake.pace.classic",
-        Action::Difficulty(Difficulty::Swift) => "snake.pace.swift",
+        Action::Difficulty(pace) => pace_action_id(pace),
     }
 }
 
@@ -121,22 +116,55 @@ fn window_keymap_for(profile: ShortcutPlatform) -> Result<Keymap, KeymapError> {
     Keymap::new(bindings)
 }
 
-pub(crate) fn shortcut_label(map: &Keymap, action: &str) -> String {
-    map.effective_bindings()
-        .filter(|binding| binding.action == action)
-        .map(|binding| {
-            binding
-                .sequence
-                .iter()
-                .map(chord_label)
-                .collect::<Vec<_>>()
-                .join(" then ")
-        })
-        .collect::<Vec<_>>()
-        .join(" / ")
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ShortcutPart {
+    Key(String),
+    Separator(&'static str),
 }
 
-fn chord_label(chord: &KeyChord) -> String {
+impl ShortcutPart {
+    pub(crate) fn caption(&self) -> &str {
+        match self {
+            Self::Key(key) => key,
+            Self::Separator(value) => value,
+        }
+    }
+}
+
+pub(crate) type ShortcutParts = Vec<(usize, ShortcutPart)>;
+
+pub(crate) fn shortcut_parts(map: &Keymap, action: &str) -> ShortcutParts {
+    let mut parts = Vec::new();
+    for binding in map
+        .effective_bindings()
+        .filter(|binding| binding.action == action)
+    {
+        if !parts.is_empty() {
+            parts.push(ShortcutPart::Separator(" / "));
+        }
+        for (index, chord) in binding.sequence.iter().enumerate() {
+            if index > 0 {
+                parts.push(ShortcutPart::Separator(" then "));
+            }
+            for (index, key) in chord_keys(chord).into_iter().enumerate() {
+                if index > 0 {
+                    parts.push(ShortcutPart::Separator("+"));
+                }
+                parts.push(ShortcutPart::Key(key));
+            }
+        }
+    }
+    parts.into_iter().enumerate().collect()
+}
+
+pub(crate) fn shortcut_label(map: &Keymap, action: &str) -> String {
+    shortcut_parts(map, action)
+        .iter()
+        .map(|(_, part)| part.caption())
+        .collect()
+}
+
+fn chord_keys(chord: &KeyChord) -> Vec<String> {
     let mut parts = Vec::new();
     let modifiers = chord.modifiers;
     if modifiers.control {
@@ -181,7 +209,7 @@ fn chord_label(chord: &KeyChord) -> String {
         _ => "?".into(),
     };
     parts.push(key);
-    parts.join("+")
+    parts
 }
 
 #[cfg(test)]

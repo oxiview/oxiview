@@ -99,7 +99,10 @@ impl Commands {
         let (mut rect, mut radii, mut width, brush) = match primitive {
             Primitive::Fill(rect, radii, brush) => (*rect, *radii, None, brush),
             Primitive::Stroke(rect, radii, width, brush) => (*rect, *radii, Some(*width), brush),
-            Primitive::Image(..) | Primitive::Glyph(_) | Primitive::FillPath(..) => {
+            Primitive::Image(..)
+            | Primitive::Glyph(_)
+            | Primitive::FillPath(..)
+            | Primitive::StrokePath(..) => {
                 return Err(invalid("image, glyph, or path requires Vello"));
             }
         };

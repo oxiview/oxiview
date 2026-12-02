@@ -1,0 +1,7 @@
+[rules.keycap]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 4
+box_shadow = { color = "@border_subtle", offset_y = 1, blur = 0 }
+[rules.keycap-label]
+text_color = "@text_primary"

@@ -13,10 +13,10 @@ pub(crate) fn project_style(style: &style::LayoutStyle) -> layout::LayoutInput {
         max_width: length(style.max_width),
         max_height: length(style.max_height),
         aspect_ratio: style.aspect_ratio,
-        inset: edges(style.inset),
-        margin: edges(style.margin),
-        padding: edges(style.padding),
-        border_width: style.border_width,
+        inset: edges(style.inset, length),
+        margin: edges(style.margin, length),
+        padding: edges(style.padding, length),
+        border_width: edges(style.border_width, |width| width),
         flex_direction: flexdirection(style.flex_direction),
         flex_wrap: flexwrap(style.flex_wrap),
         flex_grow: style.flex_grow,
@@ -115,12 +115,12 @@ fn length(v: style::Length) -> layout::Length {
         style::Length::Percent(v) => layout::Length::Percent(v),
     }
 }
-fn edges(v: style::Edges<style::Length>) -> layout::Edges<layout::Length> {
+fn edges<T, U>(v: style::Edges<T>, convert: impl Fn(T) -> U) -> layout::Edges<U> {
     layout::Edges {
-        left: length(v.left),
-        right: length(v.right),
-        top: length(v.top),
-        bottom: length(v.bottom),
+        left: convert(v.left),
+        right: convert(v.right),
+        top: convert(v.top),
+        bottom: convert(v.bottom),
     }
 }
 fn breadth(v: style::TrackBreadth) -> layout::TrackBreadth {

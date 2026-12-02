@@ -92,8 +92,8 @@ impl UiTree {
             if clip_ancestors && self.clips_descendants(parent.id)? {
                 let rect = Rect::from_origin_size(origin, parent.layout.size);
                 let radii = normalized_radii(rect, parent.style.border_radii);
-                let (clip, radii) = padding_box(rect, radii, parent.style.layout.border_width);
-                if !rounded_contains(clip, radii, point) {
+                let padding = padding_box(rect, radii, parent.style.layout.border_width);
+                if !padding.contains(point) {
                     return Ok(None);
                 }
             }

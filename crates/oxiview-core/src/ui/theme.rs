@@ -166,17 +166,22 @@ struct Consumer {
 )]
 struct ThemeUsage {
     background: bool,
+    background_gradient: bool,
+    box_shadow: bool,
     border_color: bool,
+    border_width: bool,
     border_radii: bool,
     padding: bool,
     opacity: bool,
+    scale: bool,
     focus_ring: bool,
     text_size: bool,
+    text_weight: bool,
     text_color: bool,
     editor: bool,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct ResolvedTheme {
     style: ThemeStyle,
     ring_offset: f64,
@@ -206,11 +211,26 @@ impl Consumer {
                 .or(base.background)
                 .or(defaults.background)
                 .filter(|_| self.usage.background),
+            background_gradient: source
+                .background_gradient
+                .or(base.background_gradient)
+                .or(defaults.background_gradient)
+                .filter(|_| self.usage.background_gradient),
+            box_shadow: source
+                .box_shadow
+                .or(base.box_shadow)
+                .or(defaults.box_shadow)
+                .filter(|_| self.usage.box_shadow),
             border_color: source
                 .border_color
                 .or(base.border_color)
                 .or(defaults.border_color)
                 .filter(|_| self.usage.border_color),
+            border_width: source
+                .border_width
+                .or(base.border_width)
+                .or(defaults.border_width)
+                .filter(|_| self.usage.border_width),
             border_radii: source
                 .border_radii
                 .or(base.border_radii)
@@ -221,6 +241,11 @@ impl Consumer {
                 .or(base.padding)
                 .or(defaults.padding)
                 .filter(|_| self.usage.padding),
+            scale: source
+                .scale
+                .or(base.scale)
+                .or(defaults.scale)
+                .filter(|_| self.usage.scale),
             opacity: source
                 .opacity
                 .or(base.opacity)
@@ -236,6 +261,11 @@ impl Consumer {
                 .or(base.text_size)
                 .or(defaults.text_size)
                 .filter(|_| self.usage.text_size),
+            text_weight: source
+                .text_weight
+                .or(base.text_weight)
+                .or(defaults.text_weight)
+                .filter(|_| self.usage.text_weight),
             text_color: source
                 .text_color
                 .or(base.text_color)
@@ -267,21 +297,30 @@ impl NodeStyles {
         let sparse = self.complete.is_none();
         let mut usage = ThemeUsage {
             background: sparse,
+            background_gradient: sparse,
+            box_shadow: sparse,
             border_color: sparse,
+            border_width: sparse,
             border_radii: sparse,
             padding: sparse,
             opacity: sparse,
+            scale: sparse,
             focus_ring: state.focused,
             text_size: text,
+            text_weight: text || editor,
             text_color: text || editor,
             editor,
         };
         for local in self.local.active(state) {
             usage.background &= local.background.is_none();
+            usage.background_gradient &= local.background_gradient.is_none();
+            usage.box_shadow &= local.box_shadow.is_none();
             usage.border_color &= local.border_color.is_none();
+            usage.border_width &= local.layout.border_width.is_none();
             usage.border_radii &= local.border_radii.is_none();
             usage.padding &= local.layout.padding.is_none();
             usage.opacity &= local.opacity.is_none();
+            usage.scale &= local.scale.is_none();
             usage.focus_ring &= local.focus_ring.is_none();
             usage.text_size &= local.text_size.is_none();
             usage.text_color &= local.text_color.is_none();
@@ -360,7 +399,7 @@ impl ThemeState {
                     environment(self.mode, self.preferences),
                 )
             },
-            |group| group.values,
+            |group| group.values.clone(),
         )
     }
 
@@ -452,6 +491,8 @@ impl UiTree {
         }
         let current = &self.visual.theme;
         let next_environment = environment(mode, preferences);
+        let palette_changed =
+            next_environment.dark != environment(current.mode, current.preferences).dark;
         let scale = preferences.text_scale.unwrap_or(1.0);
         let (theme, fallback) = match &candidate {
             Some(ThemeRevision::Override(theme)) => (theme, &current.fallback),
@@ -468,7 +509,7 @@ impl UiTree {
             for (consumer, group) in &current.consumers {
                 let values = consumer.resolve(theme, fallback, next_environment);
                 if values != group.values {
-                    affected.extend(group.nodes.iter().map(|id| (*id, values)));
+                    affected.extend(group.nodes.iter().map(|id| (*id, values.clone())));
                     group_updates.push((consumer.clone(), values));
                 }
             }
@@ -483,7 +524,7 @@ impl UiTree {
                         .get(id.slot)
                         .and_then(|styles| styles.consumer.as_ref())
                         .and_then(|consumer| current.consumers.get(consumer))
-                        .map_or_else(ResolvedTheme::default, |group| group.values);
+                        .map_or_else(ResolvedTheme::default, |group| group.values.clone());
                     entry.insert(values);
                 }
             }
@@ -516,6 +557,9 @@ impl UiTree {
             Some(ThemeRevision::Override(theme)) => self.visual.theme.theme = theme,
             Some(ThemeRevision::Fallback(fallback)) => self.visual.theme.fallback = fallback,
             None => {}
+        }
+        if palette_changed {
+            changed |= self.repaint_visible_placeholders();
         }
         self.visual.theme.mode = mode;
         if preferences != self.visual.theme.preferences {

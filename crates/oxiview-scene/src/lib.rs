@@ -12,7 +12,9 @@ pub use oxiview_base::{BezierPath, PathCommand, PixelSize, RgbaImage};
 
 mod arena;
 mod encoding;
+mod stroke;
 pub use encoding::{EncodedNode, EncodedScene, ResolvedClip};
+pub use stroke::{StrokeCap, StrokeJoin, StrokeStyle};
 
 /// Stable identity within the scene that allocated it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -65,6 +67,9 @@ pub enum Primitive {
     Fill(Rect, CornerRadii, Brush),
     /// Filled Bézier path. Any open contours are implicitly closed.
     FillPath(BezierPath, FillRule, Brush),
+    /// Centered Bézier path stroke. Open subpaths use the selected cap at both endpoints.
+    /// Only an explicit [`PathCommand::Close`] joins the endpoints of a subpath.
+    StrokePath(BezierPath, StrokeStyle, Brush),
     /// Rounded rectangle with a centered stroke of the given width.
     Stroke(Rect, CornerRadii, f64, Brush),
     /// Straight-sRGB image sampled into a logical destination rectangle.
@@ -137,6 +142,9 @@ pub enum Error {
     /// Stroke widths must be finite and nonnegative.
     #[error("stroke width must be finite and nonnegative")]
     InvalidStrokeWidth,
+    /// The stroke's dimensionless miter limit must be finite and at least one.
+    #[error("stroke miter limit must be finite and at least one")]
+    InvalidMiterLimit,
     /// No further unique identities can be allocated.
     #[error("scene node identities exhausted")]
     IdentityExhausted,
@@ -451,10 +459,12 @@ impl Scene {
             NodeKind::Draw(primitive) => {
                 let brush = match primitive {
                     Primitive::Fill(_, _, brush) | Primitive::FillPath(_, _, brush) => brush,
+                    Primitive::StrokePath(_, style, brush) => {
+                        style.validate()?;
+                        brush
+                    }
                     Primitive::Stroke(_, _, width, brush) => {
-                        if !width.is_finite() || *width < 0.0 {
-                            return Err(Error::InvalidStrokeWidth);
-                        }
+                        StrokeStyle::new(*width).validate()?;
                         brush
                     }
                     Primitive::Image(rect, image) => {

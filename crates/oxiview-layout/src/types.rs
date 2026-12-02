@@ -217,8 +217,8 @@ pub struct LayoutStyle {
     pub margin: Edges<Length>,
     /// Nonnegative interior spacing; auto is invalid.
     pub padding: Edges<Length>,
-    /// Uniform nonnegative logical border width.
-    pub border_width: f64,
+    /// Nonnegative widths of the four border-box edges in logical points.
+    pub border_width: Edges<f64>,
     /// Flex main-axis direction.
     pub flex_direction: FlexDirection,
     /// Flex wrapping policy.
@@ -279,7 +279,7 @@ impl Default for LayoutStyle {
             inset: Edges::all(Length::Auto),
             margin: Edges::all(Length::Points(0.0)),
             padding: Edges::all(Length::Points(0.0)),
-            border_width: 0.0,
+            border_width: Edges::all(0.0),
             flex_direction: Default::default(),
             flex_wrap: Default::default(),
             flex_grow: 0.0,

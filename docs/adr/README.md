@@ -64,3 +64,5 @@ Language: **English**
 | [0058](0058-local-cross-target-gates-and-parallel-verification.md) | Verification: local Windows/Linux static Clippy gates and parallel test scheduling | Engineering |
 | [0059](0059-rust-builder-primary-and-frozen-oxi-sugar.md) | Component API and tooling: pure Rust Builder primary surface, frozen .oxi sugar, and syntax fuzzing | 5 Components and API / 15 Developer experience |
 | [0060](0060-clean-architecture-invariants-and-pure-domain-gates.md) | Architecture: concentric role rings, anti-corruption public signatures, and pure domain isolation | Engineering / 2 Platform abstraction / 5 Components and API |
+| [0061](0061-linear-precision-visual-and-typography-refinements.md) | Refine Linear Precision state colors, typography and node shadows | 7 Styling and themes / 9 Text stack / 11 Rendering |
+| [0062](0062-vector-path-strokes-and-rich-box-styling.md) | Stroke open vector paths and resolve box borders per edge | 7 Styling and themes / 8 Layout / 11 Rendering |

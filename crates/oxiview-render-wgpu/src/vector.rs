@@ -9,7 +9,7 @@ use crate::{
 use oxiview_base::{Color, CornerRadii, GlyphKind, Point, Rect};
 use oxiview_scene::{
     BezierPath, Brush, Clip, EncodedNode, EncodedScene, FillRule, PathCommand, Primitive,
-    ResolvedClip,
+    ResolvedClip, StrokeCap, StrokeJoin, StrokeStyle,
 };
 use std::{
     collections::HashSet,
@@ -28,7 +28,10 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
         } => {
             matches!(
                 primitive,
-                Primitive::Image(..) | Primitive::Glyph(_) | Primitive::FillPath(..)
+                Primitive::Image(..)
+                    | Primitive::Glyph(_)
+                    | Primitive::FillPath(..)
+                    | Primitive::StrokePath(..)
             ) || sdf_scale(*transform).is_none()
                 || clips.iter().any(|clip| sdf_scale(clip.transform).is_none())
         }
@@ -194,6 +197,7 @@ fn source_key(node: &EncodedNode) -> Option<crate::atlas::Key> {
         Primitive::Image(_, image) => Source::Image(image),
         Primitive::Fill(_, _, Brush::Solid(color))
         | Primitive::FillPath(_, _, Brush::Solid(color))
+        | Primitive::StrokePath(_, _, Brush::Solid(color))
         | Primitive::Stroke(_, _, _, Brush::Solid(color)) => Source::Solid(linear(*color)),
         Primitive::Glyph(glyph) if glyph.kind == GlyphKind::Outline => {
             Source::Solid(linear(glyph.color))
@@ -286,7 +290,15 @@ impl Paint<'_> {
                     self.scene.stroke_path(&path);
                 }
             }
-            Primitive::Stroke(..) => {}
+            Primitive::StrokePath(path, style, brush) if style.width > 0.0 => {
+                checked([style.width])?;
+                let path = bezier(path, transform)?;
+                if self.brush(brush)? {
+                    self.scene.set_stroke(stroke(*style));
+                    self.scene.stroke_path(&path);
+                }
+            }
+            Primitive::Stroke(..) | Primitive::StrokePath(..) => {}
             Primitive::Image(rect, image) => {
                 let [x0, y0, x1, y1] = rect.edges();
                 checked([x0, y0, x1, y1])?;
@@ -387,6 +399,23 @@ fn pixel_aligned(rect: Rect, transform: kurbo::Affine) -> bool {
 fn affine(coefficients: [f64; 6]) -> Result<kurbo::Affine, Error> {
     checked(coefficients)?;
     Ok(kurbo::Affine::new(coefficients))
+}
+
+fn stroke(style: StrokeStyle) -> kurbo::Stroke {
+    let cap = match style.cap {
+        StrokeCap::Butt => kurbo::Cap::Butt,
+        StrokeCap::Round => kurbo::Cap::Round,
+        StrokeCap::Square => kurbo::Cap::Square,
+    };
+    let join = match style.join {
+        StrokeJoin::Miter => kurbo::Join::Miter,
+        StrokeJoin::Round => kurbo::Join::Round,
+        StrokeJoin::Bevel => kurbo::Join::Bevel,
+    };
+    kurbo::Stroke::new(style.width)
+        .with_caps(cap)
+        .with_join(join)
+        .with_miter_limit(style.miter_limit)
 }
 
 fn bezier(path: &BezierPath, transform: kurbo::Affine) -> Result<kurbo::BezPath, Error> {

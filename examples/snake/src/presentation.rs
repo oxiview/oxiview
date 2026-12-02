@@ -11,7 +11,7 @@ use oxiview_macros::Props;
 use oxiview_platform::PointerButton;
 use oxiview_reactive::{Memo, Signal};
 use oxiview_style::{
-    Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Style,
+    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Style,
     linear::{LinearMetrics as M, LinearPalette},
 };
 use oxiview_text::{TextAlign, TextStyle};
@@ -201,7 +201,7 @@ pub fn primary_caption(phase: Phase) -> &'static str {
 pub fn phase_caption(phase: Phase) -> &'static str {
     match phase {
         Phase::Ready => "Ready",
-        Phase::Running => "Playing",
+        Phase::Running => "Running",
         Phase::Paused => "Paused",
         Phase::Over(_) => "Game over",
         Phase::Won => "Board cleared",
@@ -210,54 +210,31 @@ pub fn phase_caption(phase: Phase) -> &'static str {
 /// Whether the current phase accepts the button's action.
 pub fn button_enabled(action: Action, phase: Phase) -> bool {
     match action {
-        Action::Difficulty(_) => !matches!(phase, Phase::Running | Phase::Paused),
+        Action::Difficulty(_) => phase.allows_pace_change(),
         Action::Turn(_) => phase == Phase::Running,
         _ => true,
     }
 }
-/// Size and prominence inputs for game button styling.
-#[derive(Clone, Copy)]
-pub struct ButtonAppearance {
-    /// Use the accent treatment for the primary action.
-    pub primary: bool,
-    /// Use compact dimensions for pace and direction controls.
-    pub compact: bool,
-}
-
 /// Resolves the shared game button appearance before local press feedback.
 pub fn button_style(
     action: Action,
     phase: Phase,
-    difficulty: Difficulty,
-    appearance: ButtonAppearance,
+    primary: bool,
     hovered: bool,
     palette: LinearPalette,
 ) -> Style {
-    let ButtonAppearance { primary, compact } = appearance;
     let enabled = button_enabled(action, phase);
-    let selected = matches!(action, Action::Difficulty(choice) if choice == difficulty);
     let directional = matches!(action, Action::Turn(_));
     Style {
         layout: LayoutStyle {
             width: if directional {
-                px(38.0)
-            } else if compact {
-                Length::Auto
+                px(38.)
             } else {
-                Length::Percent(1.0)
+                Length::Percent(1.)
             },
-            height: px(if directional {
-                36.0
-            } else if compact {
-                32.0
-            } else if primary {
-                46.0
-            } else {
-                38.0
-            }),
-            flex_grow: if compact && !directional { 1.0 } else { 0.0 },
+            height: px(32.),
             flex_shrink: 0.0,
-            border_width: M::BORDER_WIDTH,
+            border_width: Edges::all(M::BORDER_WIDTH),
             padding: Edges::all(px(0.0)),
             justify_content: ContentAlignment::Center,
             align_items: Alignment::Center,
@@ -265,8 +242,6 @@ pub fn button_style(
         },
         background: if primary {
             palette.accent
-        } else if selected {
-            palette.accent_container
         } else if directional && hovered && enabled {
             palette.container_high
         } else if directional || (hovered && enabled) {
@@ -281,25 +256,30 @@ pub fn button_style(
         }),
         border_color: if primary && hovered {
             palette.accent_hover
-        } else if primary || selected {
+        } else if primary {
             palette.accent
         } else if hovered && enabled {
             palette.border_strong
         } else {
             palette.border_subtle
         },
+        box_shadow: if enabled && !directional {
+            let ink = if palette == LinearPalette::dark() {
+                Color::from_rgba8(0, 0, 0, 89)
+            } else {
+                Color::from_rgba8(18, 19, 22, 13)
+            };
+            vec![BoxShadow {
+                offset_y: 1.,
+                blur: 2.,
+                ..BoxShadow::new(ink)
+            }]
+        } else {
+            Vec::new()
+        },
         hit_test: enabled,
         opacity: if enabled { 1.0 } else { M::DISABLED_OPACITY },
         ..Default::default()
-    }
-}
-
-/// Applies press feedback to a shared pointer-driven button style.
-pub fn pressed_background(palette: LinearPalette, primary: bool) -> Color {
-    if primary {
-        palette.accent
-    } else {
-        palette.container_high
     }
 }
 

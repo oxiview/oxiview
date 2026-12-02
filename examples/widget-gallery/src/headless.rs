@@ -322,7 +322,19 @@ impl Replay {
             width: (f64::from(width) * scale).round() as u32,
             height: (f64::from(height) * scale).round() as u32,
         };
-        let frame = self.paint_at(Duration::ZERO, size, scale)?;
+        // Sample the same frame events as the window so the thumb reaches its selected column.
+        let deadline = self.time + Duration::from_secs(1);
+        let frame = loop {
+            self.send(|timestamp| WindowEvent::Frame {
+                predicted_presentation_timestamp: timestamp,
+                refresh_interval: TICK,
+            })?;
+            let frame = self.paint_at(self.time, size, scale)?;
+            if !self.window.tree().frame_demand().style_animation {
+                break frame;
+            }
+            require(self.time < deadline, "Gallery appearance did not settle")?;
+        };
         Ok(render_headless_scene(
             &frame,
             PixelSize {

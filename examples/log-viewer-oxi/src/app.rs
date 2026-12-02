@@ -132,7 +132,7 @@ impl ViewerApp {
             .set_columns(
                 Column::ALL
                     .into_iter()
-                    .zip([71., 113., 81., 164., 628., 124., 86.])
+                    .zip([71., 113., 81., 164., 600., 124., 86.])
                     .map(|(column, width)| oxiview_widgets::collection::TableColumn {
                         key: column as u64,
                         width,

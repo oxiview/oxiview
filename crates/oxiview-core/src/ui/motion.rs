@@ -8,7 +8,7 @@ pub(super) use transition::validate_transition_spec;
 use transition::{Transition, TransitionKind};
 
 use super::{
-    NodeId, UiError, UiTree, composition::Composite, editable::EditorAppearance,
+    NodeId, UiError, UiTree, composition::CompositeStyle, editable::EditorAppearance,
     text::TextAppearance, theme::PositionedFocusRing,
 };
 use oxiview_platform::WindowEvent;
@@ -67,20 +67,21 @@ pub(super) struct StyleTarget {
 }
 
 impl StyleTarget {
-    fn composite(&self) -> Composite {
-        Composite {
-            transform: self.style.transform,
-            opacity: self.style.opacity,
-        }
+    fn composite(&self) -> CompositeStyle {
+        CompositeStyle::from(&self.style)
     }
 
     fn matches_non_composite(&self, other: &Self) -> bool {
         let Style {
             layout,
             background,
+            background_gradient,
+            box_shadow,
             border_color,
             border_radii,
             transform: _,
+            scale: _,
+            transform_origin,
             opacity: _,
             z_index,
             overflow,
@@ -90,8 +91,11 @@ impl StyleTarget {
         let style = &other.style;
         *layout == style.layout
             && *background == style.background
+            && *background_gradient == style.background_gradient
+            && *box_shadow == style.box_shadow
             && *border_color == style.border_color
             && *border_radii == style.border_radii
+            && *transform_origin == style.transform_origin
             && *z_index == style.z_index
             && *overflow == style.overflow
             && *hit_test == style.hit_test
@@ -353,6 +357,7 @@ impl UiTree {
             }) = old
             {
                 from.style.transform = current.transform;
+                from.style.scale = current.scale;
                 from.style.opacity = current.opacity;
             }
             if old.is_none() && from == target {
@@ -404,23 +409,6 @@ impl UiTree {
         self.visual.style_motion.transitions = transitions;
         self.publish_style_demand();
         result
-    }
-
-    fn set_style_composite_sample(
-        &mut self,
-        id: NodeId,
-        sample: Option<Composite>,
-    ) -> Result<bool, UiError> {
-        let before = {
-            let node = self.node(id)?;
-            self.composite(node)
-        };
-        self.set_animated_composite(id, sample.map(|sample| (sample.transform, sample.opacity)))?;
-        let after = {
-            let node = self.node(id)?;
-            self.composite(node)
-        };
-        Ok(before != after)
     }
 
     fn ensure_motion_open(&self) -> Result<(), UiError> {

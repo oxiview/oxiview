@@ -1,7 +1,7 @@
 //! List rows, table cells, and column headings mounted by the virtual collections.
 
 use super::{
-    Ui,
+    DISCLOSURE_EDGE, DISCLOSURE_WIDTH, LEVEL_WIDTH, LIST_INSET, RECORD_WIDTH, TIME_WIDTH, Ui,
     style::{INK, MUTED, fill, label, pad, px, typeface},
 };
 use crate::{
@@ -20,7 +20,8 @@ use oxiview_style::{
 };
 use oxiview_widgets::collection::{ListRow, TableItem};
 
-const LIST_MESSAGE_X: f64 = 208.;
+const LIST_MESSAGE_X: f64 = DISCLOSURE_EDGE + RECORD_WIDTH + TIME_WIDTH + LEVEL_WIDTH;
+
 pub(crate) fn severity_text(
     level: Severity,
     palette: LinearPalette,
@@ -63,22 +64,17 @@ fn record_indicator(
     let mut marks = Vec::new();
     if selected {
         marks.push(Primitive::Fill(
-            Rect::new(
-                0.,
-                0.,
-                LinearMetrics::SELECTION_INDICATOR_WIDTH,
-                size.height(),
-            ),
+            Rect::new(0., 0., 2.5, size.height()),
             CornerRadii::uniform(0.),
             Brush::Solid(palette.accent),
         ));
     }
-    let inset = -LinearMetrics::FOCUS_INSET;
+    let inset = 0.75;
     if focused && size.width() > 2. * inset && size.height() > 2. * inset {
         marks.push(Primitive::Stroke(
             Rect::new(inset, inset, size.width() - inset, size.height() - inset),
-            CornerRadii::uniform(LinearMetrics::RADIUS_SM),
-            LinearMetrics::FOCUS_WIDTH,
+            CornerRadii::uniform(2.),
+            1.5,
             Brush::Solid(palette.focus_ring),
         ));
     }
@@ -107,7 +103,7 @@ pub(crate) fn list_line_typeface() -> TextStyle {
 }
 
 pub(crate) fn list_message_width(row_width: f64) -> f64 {
-    (row_width - LIST_MESSAGE_X - 14.).max(1.)
+    (row_width - LIST_MESSAGE_X - LIST_INSET).max(1.)
 }
 
 fn row_layout() -> LayoutStyle {
@@ -115,7 +111,7 @@ fn row_layout() -> LayoutStyle {
         position: Position::Relative,
         min_width: px(0.),
         min_height: px(0.),
-        border_width: LinearMetrics::BORDER_WIDTH,
+        border_width: Edges::all(LinearMetrics::BORDER_WIDTH),
         ..Default::default()
     }
 }
@@ -141,8 +137,8 @@ pub(crate) fn list_row(
     let mut layout = row_layout();
     layout.align_items = Alignment::Start;
     layout.padding = Edges {
-        left: px(11.),
-        right: px(13.),
+        left: px(LIST_INSET - layout.border_width.left),
+        right: px(LIST_INSET - layout.border_width.right),
         top: px(7.),
         bottom: px(5.),
     };
@@ -154,18 +150,18 @@ pub(crate) fn list_row(
                 .with_expanded(expanded),
         )
         .content(record_indicator(row.frame.size(), selected, false, palette))
-        .child(disclosure(expanded, palette.accent))
-        .child(record_label(
+        .child(disclosure(expanded, palette))
+        .child(list_label(
             format!("#{}", record.line),
-            TypeRole::CodeSm,
-            52.,
+            TypeRole::TabularSm,
+            RECORD_WIDTH,
         ))
-        .child(record_label(
+        .child(list_label(
             book.cell(row.index, Column::Time).into_owned(),
-            TypeRole::CodeSm,
-            80.,
+            TypeRole::TabularSm,
+            TIME_WIDTH,
         ))
-        .child(level_label(record.severity, 48., palette))
+        .child(level_label(record.severity, LEVEL_WIDTH, palette))
         .child(if expanded {
             node()
                 .style(Style {
@@ -206,8 +202,7 @@ pub(crate) fn compact(value: &str) -> String {
     let mut out = String::with_capacity(value.len().min(MAX_CHARS));
     for char in chars.by_ref().take(MAX_CHARS) {
         out.push(match char {
-            '\n' => '↵',
-            '\r' | '\t' => ' ',
+            '\n' | '\r' | '\t' => ' ',
             char => char,
         });
     }
@@ -230,7 +225,7 @@ fn triangle(points: [(f64, f64); 3], ink: Color) -> Vec<Primitive> {
     .collect()
 }
 
-fn record_label(value: String, typography: TypeRole, width: f64) -> View {
+pub(super) fn list_label(value: impl Into<String>, typography: TypeRole, width: f64) -> View {
     label(
         value,
         typeface(typography),
@@ -259,11 +254,11 @@ fn level_label(level: Severity, width: f64, palette: LinearPalette) -> View {
     })
 }
 
-fn disclosure(expanded: bool, accent: Color) -> View {
+fn disclosure(expanded: bool, palette: LinearPalette) -> View {
     node()
         .style(Style {
             layout: LayoutStyle {
-                width: px(16.),
+                width: px(DISCLOSURE_WIDTH),
                 height: px(16.),
                 flex_shrink: 0.,
                 ..Default::default()
@@ -271,16 +266,23 @@ fn disclosure(expanded: bool, accent: Color) -> View {
             hit_test: false,
             ..Default::default()
         })
-        .content(disclosure_indicator(expanded, accent))
+        .content(disclosure_indicator(expanded, palette))
 }
 
-pub(crate) fn disclosure_indicator(expanded: bool, accent: Color) -> Vec<Primitive> {
+pub(crate) fn disclosure_indicator(expanded: bool, palette: LinearPalette) -> Vec<Primitive> {
     let points = if expanded {
         [(1., 6.), (8., 6.), (4.5, 10.)]
     } else {
         [(2., 4.), (6., 7.5), (2., 11.)]
     };
-    triangle(points, accent)
+    triangle(
+        points,
+        if expanded {
+            palette.accent
+        } else {
+            palette.text_muted
+        },
+    )
 }
 
 pub(crate) fn heading_label(book: &LogBook, column: Column) -> String {
@@ -315,13 +317,13 @@ pub(crate) fn table_item(
 ) -> View {
     let mut layout = row_layout();
     layout.align_items = Alignment::Center;
-    layout.padding = pad(8., 0.);
+    layout.padding = pad(10., 0.);
     let is_row_header = column == Column::Number;
     let (value, role, label, theme) = match item.row {
         Some((_, index)) => {
             let value = compact(book.cell(index, column).as_ref());
             let (typography, ink) = match column {
-                Column::Number | Column::Time | Column::Bytes => (TypeRole::CodeSm, MUTED),
+                Column::Number | Column::Time | Column::Bytes => (TypeRole::TabularSm, MUTED),
                 Column::Message => (TypeRole::BodySm, INK),
                 _ => (TypeRole::BodySm, MUTED),
             };

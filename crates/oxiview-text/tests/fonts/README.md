@@ -41,3 +41,10 @@ generator under the same license. Its SHA-256 is
 It has no outline tables. `B` and `🐍` share the original sbix PNG,
 `M` has a monochrome EBLC/EBDT bitmap, and space has advance and an empty slot in
 the monochrome strike.
+
+[OxiviewDigitFixture.ttf](OxiviewDigitFixture.ttf) is an original 756-byte
+metrics-only font under the project's MIT or Apache-2.0 license. Its digits
+`0` and `1` have unequal advances until the OpenType `tnum` feature selects
+the tabular alternate for `1`. Regenerate it with FontTools 4.60.2 and
+`python3 crates/oxiview-text/tests/fonts/generate-digits.py`. Its SHA-256 is
+`32efc1a5bee8a358ec166c517d80ea237c20e7e387e07dc65b54764d4090822e`.

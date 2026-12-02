@@ -1,9 +1,9 @@
 //! Interpolates retained style properties with per-channel bounds.
 
 use super::StyleTarget;
-use crate::ui::{composition::Composite, text::TextAppearance, theme::PositionedFocusRing};
+use crate::ui::{composition::CompositeStyle, text::TextAppearance, theme::PositionedFocusRing};
 use oxiview_base::{Affine, Color, CornerRadii};
-use oxiview_style::{Edges, FocusRing, LayoutStyle, Length, TrackBreadth, TrackSize};
+use oxiview_style::{BoxShadow, Edges, FocusRing, LayoutStyle, Length, TrackBreadth, TrackSize};
 
 const LIMIT: f64 = f32::MAX as f64;
 const POSITIVE: f64 = f32::from_bits(1) as f64;
@@ -13,7 +13,7 @@ pub(super) struct Property(&'static str, usize, usize);
 
 impl Property {
     pub(super) fn is_composite(&self) -> bool {
-        matches!(self.0, "transform" | "opacity")
+        matches!(self.0, "transform" | "opacity" | "scale")
     }
 }
 
@@ -37,6 +37,7 @@ pub(super) fn interpolate(
     let b = &to.style;
     result.style.background = mix.color("background", a.background, b.background);
     result.style.border_color = mix.color("border_color", a.border_color, b.border_color);
+    mix.shadows(&mut result.style.box_shadow, &a.box_shadow, &b.box_shadow);
     let a_radii = a.border_radii.values();
     let b_radii = b.border_radii.values();
     let [tl, tr, br, bl] = std::array::from_fn(|index| {
@@ -52,6 +53,7 @@ pub(super) fn interpolate(
     let composite = mix.composite(from.composite(), to.composite());
     result.style.transform = composite.transform;
     result.style.opacity = composite.opacity;
+    result.style.scale = composite.scale;
 
     if let (Some(a), Some(b)) = (from.ring, to.ring) {
         result.ring = Some(PositionedFocusRing {
@@ -70,6 +72,7 @@ pub(super) fn interpolate(
     }
     if let (Some(a), Some(b)) = (from.text, to.text) {
         result.text = Some(TextAppearance {
+            weight: b.weight,
             color: mix.color("text_color", a.color, b.color),
             font_size: if step_layout {
                 b.font_size
@@ -89,10 +92,10 @@ pub(super) fn interpolate(
 }
 
 pub(super) fn interpolate_composite(
-    from: Composite,
-    to: Composite,
+    from: CompositeStyle,
+    to: CompositeStyle,
     channel: impl FnMut(Property, f64, f64) -> f64,
-) -> Composite {
+) -> CompositeStyle {
     Mixer { channel }.composite(from, to)
 }
 
@@ -101,6 +104,71 @@ struct Mixer<F> {
 }
 
 impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
+    fn shadows(&mut self, result: &mut Vec<BoxShadow>, from: &[BoxShadow], to: &[BoxShadow]) {
+        result.clear();
+        let mut length = to.len();
+        for index in 0..from.len().max(to.len()) {
+            // A missing layer fades in place, retaining the visible endpoint's silhouette.
+            let (a, b) = match (from.get(index), to.get(index)) {
+                (Some(a), Some(b)) => (*a, *b),
+                (Some(a), None) => (*a, transparent_shadow(*a)),
+                (None, Some(b)) => (transparent_shadow(*b), *b),
+                (None, None) => break,
+            };
+            let sample = self.shadow(index, a, b);
+            if sample.color.to_srgb()[3] > 0.0 {
+                length = length.max(index + 1);
+            }
+            result.push(sample);
+        }
+        result.truncate(length);
+    }
+
+    fn shadow(&mut self, index: usize, a: BoxShadow, b: BoxShadow) -> BoxShadow {
+        if a.inset != b.inset {
+            let inset = self.number(
+                Property("shadow_inset", index, 0),
+                f64::from(a.inset),
+                f64::from(b.inset),
+                0.0,
+                1.0,
+            ) >= 0.5;
+            return if inset == a.inset { a } else { b };
+        }
+        BoxShadow {
+            inset: a.inset,
+            color: self.indexed_color("shadow_color", index, a.color, b.color),
+            offset_x: self.number(
+                Property("shadow_x", index, 0),
+                a.offset_x,
+                b.offset_x,
+                -LIMIT,
+                LIMIT,
+            ),
+            offset_y: self.number(
+                Property("shadow_y", index, 0),
+                a.offset_y,
+                b.offset_y,
+                -LIMIT,
+                LIMIT,
+            ),
+            blur: self.number(
+                Property("shadow_blur", index, 0),
+                a.blur,
+                b.blur,
+                0.0,
+                LIMIT,
+            ),
+            spread: self.number(
+                Property("shadow_spread", index, 0),
+                a.spread,
+                b.spread,
+                -LIMIT,
+                LIMIT,
+            ),
+        }
+    }
+
     fn layout(&mut self, layout: &mut LayoutStyle, a: &LayoutStyle, b: &LayoutStyle) {
         macro_rules! lengths {
             ($($field:ident),+ $(,)?) => {$(
@@ -118,13 +186,23 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
         layout.inset = self.edges("inset", a.inset, b.inset, -LIMIT);
         layout.margin = self.edges("margin", a.margin, b.margin, -LIMIT);
         layout.padding = self.edges("padding", a.padding, b.padding, 0.0);
-        layout.border_width = self.number(
-            Property("border_width", 0, 0),
-            a.border_width,
-            b.border_width,
-            0.0,
-            LIMIT,
-        );
+        let a_widths = a.border_width.values();
+        let b_widths = b.border_width.values();
+        let [left, right, top, bottom] = std::array::from_fn(|index| {
+            self.number(
+                Property("border_width", 0, index),
+                a_widths[index],
+                b_widths[index],
+                0.0,
+                LIMIT,
+            )
+        });
+        layout.border_width = Edges {
+            left,
+            right,
+            top,
+            bottom,
+        };
         layout.flex_grow = self.number(
             Property("flex_grow", 0, 0),
             a.flex_grow,
@@ -165,10 +243,10 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
         sample.clamp(min, max)
     }
 
-    fn composite(&mut self, from: Composite, to: Composite) -> Composite {
+    fn composite(&mut self, from: CompositeStyle, to: CompositeStyle) -> CompositeStyle {
         let a = from.transform.coefficients();
         let b = to.transform.coefficients();
-        Composite {
+        CompositeStyle {
             transform: Affine::new(std::array::from_fn(|index| {
                 self.number(
                     Property("transform", 0, index),
@@ -178,6 +256,7 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
                     f64::MAX,
                 )
             })),
+            scale: self.number(Property("scale", 0, 0), from.scale, to.scale, 0.0, f64::MAX),
             opacity: self.number(
                 Property("opacity", 0, 0),
                 from.opacity,
@@ -221,6 +300,16 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
     }
 
     fn color(&mut self, field: &'static str, from: Color, to: Color) -> Color {
+        self.indexed_color(field, 0, from, to)
+    }
+
+    fn indexed_color(
+        &mut self,
+        field: &'static str,
+        layer: usize,
+        from: Color,
+        to: Color,
+    ) -> Color {
         let mut a = from.to_srgb();
         let mut b = to.to_srgb();
         // A fully transparent endpoint has no visible RGB. Carry the visible
@@ -240,7 +329,7 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
                 (-LIMIT, LIMIT)
             };
             self.number(
-                Property(field, 0, index),
+                Property(field, layer, index),
                 f64::from(a[index]),
                 f64::from(b[index]),
                 min,
@@ -297,5 +386,13 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
             }
             _ => to,
         }
+    }
+}
+
+fn transparent_shadow(shadow: BoxShadow) -> BoxShadow {
+    let [r, g, b, _] = shadow.color.to_srgb();
+    BoxShadow {
+        color: Color::from_srgb([r, g, b, 0.0]),
+        ..shadow
     }
 }

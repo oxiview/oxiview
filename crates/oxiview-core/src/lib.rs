@@ -21,7 +21,8 @@ pub use ui::{
     rich_text, show, text,
 };
 
-/// Builds a paragraph style for an official Linear Precision type role.
+/// Builds a Linear Precision paragraph style with logical-pixel size and tracking
+/// and a straight-sRGB text color.
 pub fn linear_text_style(
     role: oxiview_style::linear::TypeRole,
     color: oxiview_base::Color,
@@ -33,7 +34,21 @@ pub fn linear_text_style(
         family: Some(metrics.font_stack.to_owned()),
         weight: metrics.weight,
         line_height: metrics.line_height / metrics.size,
+        tracking: metrics.tracking,
+        tabular_nums: metrics.tabular_nums,
         align: TextAlign::Start,
+    }
+}
+
+/// Builds the role's logical-pixel paragraph style with straight-sRGB ink,
+/// requesting OpenType tabular figures from its usual font stack.
+pub fn linear_tabular_text_style(
+    role: oxiview_style::linear::TypeRole,
+    color: oxiview_base::Color,
+) -> TextStyle {
+    TextStyle {
+        tabular_nums: true,
+        ..linear_text_style(role, color)
     }
 }
 

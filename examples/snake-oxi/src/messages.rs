@@ -15,7 +15,7 @@ pub(crate) fn overlay_title(phase: Phase) -> &'static str {
 pub(crate) fn overlay_message(game: &Snapshot) -> String {
     match game.phase {
         Phase::Ready => "Collect the coral food.\nLeave yourself room to turn.".into(),
-        Phase::Paused => "Your next move can wait.\nPress Space or Resume to continue.".into(),
+        Phase::Paused => "Your next move can wait.".into(),
         Phase::Over(Collision::Wall) => format!(
             "The edge wins this round.\nYou collected {} points.",
             game.score

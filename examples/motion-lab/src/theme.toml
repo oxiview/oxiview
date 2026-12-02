@@ -7,9 +7,6 @@ text_color = "@text_primary"
 [rules.lab-text-secondary]
 text_color = "@text_secondary"
 
-[rules.lab-on-accent]
-text_color = "@on_accent"
-
 [rules.lab-canvas]
 background = "@canvas"
 
@@ -35,5 +32,17 @@ background = "@on_accent"
 [rules.lab-target]
 border_color = "@accent"
 
-[rules.lab-control.focused]
-focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.lab-playback-tint]
+background = "@accent_pressed"
+border_radii = 5
+
+[rules.lab-policy-tint]
+background = "@accent_container"
+border_radii = 5
+
+[rules.button.pressed]
+border_color = "@accent_pressed"
+
+[rules.lab-footer]
+background = "@base"
+border_color = "@border_subtle"

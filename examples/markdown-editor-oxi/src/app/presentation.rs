@@ -159,11 +159,18 @@ impl EditorApp {
             changed = true;
         }
         if changed_document || self.presentation.dirty != dirty {
-            let mut title = self.document.title();
-            if dirty {
-                title.push_str("  •");
-            }
-            self.tree.set_text(self.ui.slots.title.get()?, title)?;
+            self.tree
+                .set_text(self.ui.slots.title.get()?, self.document.title())?;
+            self.tree
+                .set_visible(self.ui.slots.dirty_dot.get()?, dirty)?;
+            let (face, foreground) = if dirty {
+                ("primary-button", "on-accent")
+            } else {
+                ("button", "primary-text")
+            };
+            self.tree.set_theme_type(self.ui.slots.save.get()?, face)?;
+            self.tree
+                .set_theme_type(self.ui.slots.save_label.get()?, foreground)?;
             self.presentation.dirty = dirty;
             self.presentation.document_changed = false;
             changed = true;

@@ -146,8 +146,8 @@ fn check_checkbox_geometry(
     );
     assert!((center_y(label_box) - center_y(face_box)).abs() < 0.01);
     assert!((center_y(mark) - center_y(face_box)).abs() < 0.01);
-    assert_eq!(mark.size().width(), LinearMetrics::ICON_SM);
-    assert_eq!(mark.size().height(), LinearMetrics::ICON_SM);
+    assert_eq!(mark.size().width(), LinearMetrics::ICON_MD);
+    assert_eq!(mark.size().height(), LinearMetrics::ICON_MD);
     assert_eq!(
         mark.edges()[0] - face_box.edges()[0],
         LinearMetrics::SPACE_2

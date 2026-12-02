@@ -2,10 +2,11 @@
 
 pub(crate) mod storage;
 mod view;
+use crate::shortcuts::ShortcutParts;
 use oxiview_core::NodeId;
 use oxiview_reactive::{ReactiveError, Signal, signal};
 use std::{cell::Cell, rc::Rc, sync::mpsc::Sender};
-pub(crate) use view::{opener, panel};
+pub(crate) use view::{notice, opener, panel, shortcut_hints};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Command {
@@ -32,8 +33,9 @@ pub(crate) struct Settings {
     pub(crate) open: Signal<bool>,
     pub(crate) palette_label: Signal<String>,
     pub(crate) action_label: Signal<String>,
-    pub(crate) shortcut_label: Signal<String>,
-    pub(crate) footer: Signal<String>,
+    pub(crate) shortcut_label: Signal<ShortcutParts>,
+    pub(crate) pause_key: Signal<ShortcutParts>,
+    pub(crate) new_game_key: Signal<ShortcutParts>,
     pub(crate) recording: Signal<bool>,
     pub(crate) status: Signal<String>,
     pub(crate) theme_error: Signal<Option<String>>,
@@ -48,10 +50,11 @@ impl Settings {
             open: signal(false)?,
             palette_label: signal(String::new())?,
             action_label: signal(String::new())?,
-            shortcut_label: signal(String::new())?,
-            footer: signal(String::new())?,
+            shortcut_label: signal(Vec::new())?,
+            pause_key: signal(Vec::new())?,
+            new_game_key: signal(Vec::new())?,
             recording: signal(false)?,
-            status: signal("Left and Right change an option. Tab moves between controls.".into())?,
+            status: signal(String::new())?,
             theme_error: signal(None)?,
             controls: Rc::new(Controls::default()),
             send,

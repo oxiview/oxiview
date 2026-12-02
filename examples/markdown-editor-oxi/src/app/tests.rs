@@ -171,16 +171,20 @@ impl Session {
     }
 
     fn click_button(&mut self, bar: NodeId, command: Command) -> Result<Vec<PlatformCommand>> {
-        for &child in self.app.tree.children(bar)? {
-            if self
-                .app
-                .tree
-                .actions(child)?
-                .iter()
-                .any(|action| action.id == command.id())
+        let mut descendants = self.app.tree.children(bar)?.to_vec();
+        while let Some(child) = descendants.pop() {
+            let tree = &self.app.tree;
+            if tree
+                .semantics(child)?
+                .is_some_and(|sem| sem.role == SemanticRole::Button && sem.label == command.label())
+                && tree
+                    .actions(child)?
+                    .iter()
+                    .any(|action| action.id == command.id())
             {
                 return self.click(child);
             }
+            descendants.extend(tree.children(child)?);
         }
         Err(format!("Missing {} button", command.label()).into())
     }
@@ -477,6 +481,12 @@ fn delayed_open_preserves_edits_made_in_the_panel_and_during_the_read() -> Resul
 fn completing_a_save_for_an_older_edit_sets_an_undo_savepoint() -> Result {
     let mut window = Session::new("")?;
     let path = Path::new("notes.md");
+    let save_button = window.app.ui.slots.save.get()?;
+    let palette = window.app.tree.linear_palette();
+    assert_eq!(
+        window.app.tree.style(save_button)?.background,
+        palette.elevated
+    );
     window.type_text("one")?;
     let save = window.save_as(path, "one")?;
     window.type_text(" two")?;
@@ -489,16 +499,27 @@ fn completing_a_save_for_an_older_edit_sets_an_undo_savepoint() -> Result {
     assert!(window.app.dirty());
     assert!(window.app.notice.contains("previous revision"));
     assert_eq!(
+        window.app.tree.style(save_button)?.background,
+        palette.accent
+    );
+    assert_eq!(
         window
             .app
             .tree
             .text_source(window.app.ui.slots.title.get()?)?,
-        "notes.md  •"
+        "notes.md"
     );
 
+    let dot = window.app.ui.slots.dirty_dot.get()?;
+    assert_eq!(window.app.tree.bounds(dot)?.size(), Size::new(6., 6.));
     window.shortcut(KeyCode::KeyZ, false)?;
+    assert_eq!(window.app.tree.bounds(dot)?.size().width(), 0.);
     assert_eq!(window.source(), "one");
     assert!(!window.app.dirty());
+    assert_eq!(
+        window.app.tree.style(save_button)?.background,
+        palette.elevated
+    );
     assert_eq!(
         window
             .app
@@ -509,6 +530,10 @@ fn completing_a_save_for_an_older_edit_sets_an_undo_savepoint() -> Result {
     window.shortcut(KeyCode::KeyZ, true)?;
     assert_eq!(window.source(), "one two");
     assert!(window.app.dirty());
+    assert_eq!(
+        window.app.tree.style(save_button)?.background,
+        palette.accent
+    );
     assert!(window.shortcut(KeyCode::KeyS, false)?.is_empty());
     let latest = window.pending_save(path, "one two")?;
     window.file_reply(FileReply::Saved {
@@ -516,6 +541,10 @@ fn completing_a_save_for_an_older_edit_sets_an_undo_savepoint() -> Result {
         result: Ok(()),
     })?;
     assert!(!window.app.dirty());
+    assert_eq!(
+        window.app.tree.style(save_button)?.background,
+        palette.elevated
+    );
     Ok(())
 }
 
@@ -776,6 +805,50 @@ fn find_reveals_an_offscreen_source_match_while_the_query_retains_focus() -> Res
     window.click_button(window.app.ui.slots.find.get()?, Command::Dismiss)?;
     assert!(window.focused_source());
     assert_eq!(window.snapshot()?.selection, start..initial.len());
+    Ok(())
+}
+
+#[test]
+fn source_focus_updates_the_outer_frame_and_heading_in_both_appearances() -> Result {
+    use oxiview_base::Color;
+    use oxiview_platform::SystemAppearance;
+
+    let mut window = Session::new("Source")?;
+    let source = window.app.ui.source.node().ok_or("Missing source")?;
+    let pane = window.app.tree.parent(source)?.ok_or("Missing pane")?;
+    let header = window.app.tree.children(pane)?[0];
+    let dot = window.app.tree.children(header)?[0];
+    for (appearance, border) in [
+        (
+            SystemAppearance::Light,
+            Color::from_rgba8(0x9B, 0xA3, 0xE5, 255),
+        ),
+        (
+            SystemAppearance::Dark,
+            Color::from_rgba8(0x46, 0x4F, 0x9E, 255),
+        ),
+    ] {
+        window.dispatch(WindowEvent::PreferencesChanged {
+            preferences: SystemPreferences {
+                appearance: Some(appearance),
+                ..Default::default()
+            },
+        })?;
+        let tree = &window.app.tree;
+        assert_eq!(tree.style(pane)?.border_color, border);
+        assert!(!tree.style(pane)?.box_shadow.is_empty());
+        assert_eq!(tree.style(dot)?.background, tree.linear_palette().accent);
+        assert_eq!(tree.bounds(dot)?.size(), Size::new(6., 6.));
+        window.shortcut(KeyCode::KeyF, false)?;
+        let tree = &window.app.tree;
+        assert_eq!(
+            tree.style(pane)?.border_color,
+            tree.linear_palette().border_subtle
+        );
+        assert!(tree.style(pane)?.box_shadow.is_empty());
+        assert_eq!(tree.bounds(dot)?.size().width(), 0.);
+        window.stroke(KeyCode::Escape, KeyModifiers::default())?;
+    }
     Ok(())
 }
 

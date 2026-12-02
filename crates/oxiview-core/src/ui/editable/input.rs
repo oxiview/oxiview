@@ -2,7 +2,8 @@
 
 use super::{
     BLINK_INTERVAL, Blink, EditorInputError, EditorNode, EditorWindowState, NEXT_EDITOR_SESSION,
-    caret_for_geometry, clamp_scroll, intersect, nonempty, ui_edit_error,
+    caret_for_geometry, clamp_scroll, intersect, nonempty, projection::projected_rect,
+    ui_edit_error,
 };
 use crate::ui::{NodeId, PointerEventKind, UiError, UiPointerEvent, UiTree, allocate_tree_owner};
 use oxiview_base::{Point, Rect, Size};
@@ -62,7 +63,7 @@ impl UiTree {
         self.refresh_editor(id)?;
         let editor = self.editor(id)?;
         let geometry = editor.prepare_geometry(self.editor_viewport(id)?)?;
-        let visible = self.editor_visible_rect(id, geometry.viewport)?;
+        let projection = self.editor_projection(id, geometry.viewport)?;
         let model = editor.control.model()?;
         let Some(session) = model.session() else {
             return Ok(None);
@@ -78,8 +79,9 @@ impl UiTree {
             text: presentation.text.to_owned(),
             selection: presentation.selection,
             marked: presentation.marked,
-            caret,
-            viewport: visible,
+            caret: projected_rect(projection.transform, caret),
+            viewport: projection.visible,
+            transform: projection.transform,
             layout: geometry.layout,
             origin: geometry.origin,
         }))
@@ -206,7 +208,8 @@ impl UiTree {
         };
         let editor = self.editor(id)?;
         let viewport = self.editor_viewport(id)?;
-        let visible = self.editor_visible_rect(id, viewport)?;
+        let projection = self.editor_projection(id, viewport)?;
+        let visible = projection.visible;
         let selection = editor.control.model()?.presentation().selection;
         if !selection.is_empty() || !nonempty(visible) {
             editor.blink.set(Blink::default());
@@ -214,7 +217,10 @@ impl UiTree {
         }
         let geometry = editor.prepare_geometry(viewport)?;
         let caret = caret_for_geometry(&geometry, selection.active)?;
-        if !nonempty(intersect(visible, caret)) {
+        if !nonempty(intersect(
+            visible,
+            projected_rect(projection.transform, caret),
+        )) {
             editor.blink.set(Blink::default());
             return Ok((false, None));
         }
@@ -382,25 +388,5 @@ impl UiTree {
             Point::new(at.x() + left, at.y() + top),
             Size::new(width, height),
         ))
-    }
-
-    fn editor_visible_rect(&self, id: NodeId, viewport: Rect) -> Result<Rect, UiError> {
-        let mut clip = intersect(
-            viewport,
-            Rect::from_origin_size(Point::default(), self.spatial.viewport),
-        );
-        if !self.is_overlay_node(id) {
-            for node in self.ancestors(id).skip(1) {
-                let node = node?;
-                if self.clips_descendants(node.id)? {
-                    let (bounds, _) = self.padding_clip(node.id)?;
-                    clip = intersect(clip, bounds);
-                }
-                if self.is_overlay_node(node.id) {
-                    break;
-                }
-            }
-        }
-        Ok(clip)
     }
 }

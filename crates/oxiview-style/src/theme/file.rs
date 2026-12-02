@@ -1,7 +1,11 @@
 //! Compiles theme TOML supplied by the caller into validated rules and tokens.
 
-use super::{RingRule, Rule, StateVariant, Theme, ThemeError, Tokens, Value, WidgetRules};
+use super::{
+    BorderWidths, RingRule, Rule, ShadowRule, StateVariant, Theme, ThemeError, Tokens, Value,
+    WidgetRules,
+};
 use crate::{
+    Edges,
     linear::LinearPalette,
     patch::{valid_font_size, valid_number},
 };
@@ -37,10 +41,12 @@ pub(super) fn parse(source: &str, linear: bool) -> Result<Theme, ThemeError> {
         let dark = LinearPalette::dark();
         dark_seed.extend(dark.tokens().into_iter().chain([
             ("accent_readable_hover", dark.accent),
+            ("control_thumb", dark.container_high),
             ("system_accent", dark.focus_ring),
         ]));
         for (name, color) in light.tokens().into_iter().chain([
             ("accent_readable_hover", light.accent_hover),
+            ("control_thumb", light.elevated),
             ("system_accent", light.focus_ring),
         ]) {
             if base.colors.contains_key(name) {
@@ -164,14 +170,27 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
             "background" => {
                 rule.background = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
+            "background_gradient" => {
+                rule.background_gradient = Some(background_gradient(value, &key, tokens)?);
+            }
+            "box_shadow" => rule.box_shadow = Some(box_shadow(value, &key, tokens)?),
             "border_color" => {
                 rule.border_color = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
+            "border_width" => rule.border_width = Some(border_widths(value, &key, tokens)?),
             "border_radii" => {
                 rule.border_radii = Some(reference(value, &key, &tokens.radii, "radius", length)?);
             }
             "padding" => {
                 rule.padding = Some(reference(value, &key, &tokens.spacing, "spacing", length)?);
+            }
+            "scale" => {
+                rule.scale = Some(number(
+                    value,
+                    &key,
+                    |scale| scale.is_finite() && scale >= 0.0,
+                    "expected a finite nonnegative scale factor",
+                )?);
             }
             "opacity" => {
                 rule.opacity = Some(number(
@@ -191,6 +210,17 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
                     font_size,
                 )?);
             }
+            "text_weight" => {
+                rule.text_weight = Some(
+                    value
+                        .as_integer()
+                        .and_then(|weight| u16::try_from(weight).ok())
+                        .filter(|weight| (1..=1000).contains(weight))
+                        .ok_or_else(|| {
+                            ThemeError::new(&key, "expected an integer weight from 1 through 1000")
+                        })?,
+                );
+            }
             "text_color" => {
                 rule.text_color = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
@@ -198,6 +228,87 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
         }
     }
     Ok(rule)
+}
+
+fn background_gradient(
+    value: Toml,
+    prefix: &str,
+    tokens: &Tokens,
+) -> Result<Option<super::GradientRule>, ThemeError> {
+    if value.as_str() == Some("none") {
+        return Ok(None);
+    }
+    let mut table = into_table(value, prefix)?;
+    let angle_key = format!("{prefix}.angle");
+    let angle_deg = number(
+        required(&mut table, "angle", &angle_key)?,
+        &angle_key,
+        f64::is_finite,
+        "expected a finite angle in degrees",
+    )?;
+    let stops_key = format!("{prefix}.stops");
+    let Toml::Array(entries) = required(&mut table, "stops", &stops_key)? else {
+        return Err(ThemeError::new(
+            stops_key,
+            "expected an array of gradient stops",
+        ));
+    };
+    if entries.len() < 2 {
+        return Err(ThemeError::new(
+            stops_key,
+            "expected at least two gradient stops",
+        ));
+    }
+    let mut stops = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let key = format!("{stops_key}.{index}");
+        let mut stop = into_table(entry, &key)?;
+        let at_key = format!("{key}.at");
+        let at = number(
+            required(&mut stop, "at", &at_key)?,
+            &at_key,
+            |at| (0.0..=1.0).contains(&at),
+            "expected a stop position between zero and one",
+        )?;
+        if stops.last().is_some_and(|(previous, _)| *previous > at) {
+            return Err(ThemeError::new(
+                at_key,
+                "gradient stops must be in nondecreasing order",
+            ));
+        }
+        let color_key = format!("{key}.color");
+        let ink = reference(
+            required(&mut stop, "color", &color_key)?,
+            &color_key,
+            &tokens.colors,
+            "color",
+            color,
+        )?;
+        no_unknown_keys(stop, &key)?;
+        stops.push((at, ink));
+    }
+    no_unknown_keys(table, prefix)?;
+    Ok(Some(super::GradientRule { angle_deg, stops }))
+}
+
+fn border_widths(value: Toml, prefix: &str, tokens: &Tokens) -> Result<BorderWidths, ThemeError> {
+    let spacing = |value, key: &str| reference(value, key, &tokens.spacing, "spacing", length);
+    let Toml::Table(mut table) = value else {
+        return spacing(value, prefix).map(BorderWidths::Uniform);
+    };
+    let mut edge = |name: &str| {
+        table.remove(name).map_or(Ok(Value::Literal(0.0)), |value| {
+            spacing(value, &format!("{prefix}.{name}"))
+        })
+    };
+    let edges = Edges {
+        left: edge("left")?,
+        right: edge("right")?,
+        top: edge("top")?,
+        bottom: edge("bottom")?,
+    };
+    no_unknown_keys(table, prefix)?;
+    Ok(BorderWidths::Individual(Box::new(edges)))
 }
 
 fn focus_ring(value: Toml, prefix: &str, tokens: &Tokens) -> Result<RingRule, ThemeError> {
@@ -219,17 +330,67 @@ fn focus_ring(value: Toml, prefix: &str, tokens: &Tokens) -> Result<RingRule, Th
             "spacing",
             length,
         )?,
-        offset: table.remove("offset").map_or(Ok(0.0), |value| {
-            number(
-                value,
-                &format!("{prefix}.offset"),
-                |offset| valid_number(offset.abs()),
-                "expected a finite signed logical length",
-            )
-        })?,
+        offset: optional_length(&mut table, prefix, "offset", signed_length)?,
     };
     no_unknown_keys(table, prefix)?;
     Ok(ring)
+}
+
+fn box_shadow(value: Toml, prefix: &str, tokens: &Tokens) -> Result<Vec<ShadowRule>, ThemeError> {
+    match value {
+        Toml::String(text) if text == "none" => Ok(Vec::new()),
+        Toml::Array(layers) => layers
+            .into_iter()
+            .enumerate()
+            .map(|(index, layer)| shadow_layer(layer, &format!("{prefix}[{index}]"), tokens))
+            .collect(),
+        value => Ok(vec![shadow_layer(value, prefix, tokens)?]),
+    }
+}
+
+fn shadow_layer(value: Toml, prefix: &str, tokens: &Tokens) -> Result<ShadowRule, ThemeError> {
+    let mut table = into_table(value, prefix)?;
+    let key = format!("{prefix}.color");
+    let shadow = ShadowRule {
+        color: reference(
+            required(&mut table, "color", &key)?,
+            &key,
+            &tokens.colors,
+            "color",
+            color,
+        )?,
+        offset_x: optional_length(&mut table, prefix, "offset_x", signed_length)?,
+        offset_y: optional_length(&mut table, prefix, "offset_y", signed_length)?,
+        blur: optional_length(&mut table, prefix, "blur", length)?,
+        spread: optional_length(&mut table, prefix, "spread", signed_length)?,
+        inset: table.remove("inset").map_or(Ok(false), |value| {
+            value
+                .as_bool()
+                .ok_or_else(|| ThemeError::new(format!("{prefix}.inset"), "expected a boolean"))
+        })?,
+    };
+    no_unknown_keys(table, prefix)?;
+    Ok(shadow)
+}
+
+fn optional_length(
+    table: &mut Table,
+    prefix: &str,
+    property: &str,
+    parse: fn(Toml, &str) -> Result<f64, ThemeError>,
+) -> Result<f64, ThemeError> {
+    table.remove(property).map_or(Ok(0.0), |value| {
+        parse(value, &format!("{prefix}.{property}"))
+    })
+}
+
+fn signed_length(value: Toml, key: &str) -> Result<f64, ThemeError> {
+    number(
+        value,
+        key,
+        |v| valid_number(v.abs()),
+        "expected a finite signed logical length",
+    )
 }
 
 pub(super) fn valid_name(name: &str) -> bool {

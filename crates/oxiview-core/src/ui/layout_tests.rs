@@ -1,4 +1,4 @@
-// The fixtures use assertions and unwraps to identify the failing contract.
+//! The fixtures use assertions and unwraps to identify the failing contract.
 
 use super::layout::TreeLayout;
 use super::*;
@@ -6,7 +6,7 @@ use oxiview_base::{Color, CornerRadii, Rect};
 use oxiview_layout::{
     LayoutChange, LayoutEngine, LayoutError, LayoutStats, LayoutTree, TaffyLayout,
 };
-use oxiview_style::{Length, Overflow, Position};
+use oxiview_style::{Edges, Length, Overflow, Position};
 use std::cell::Cell;
 
 const VIEWPORT: Size = Size::new(320.0, 480.0);
@@ -306,7 +306,7 @@ fn only_layout_properties_enter_the_mutation_journal() {
         (|s| s.overflow = Overflow::Clip, true, false),
         (|s| s.hit_test = false, false, false),
         (|s| s.stationary_hover_updates = true, false, false),
-        (|s| s.layout.border_width = 3.0, true, true),
+        (|s| s.layout.border_width = Edges::all(3.0), true, true),
         (|s| s.layout.width = Length::Points(40.0), true, true),
         (|s| s.layout.display = Display::None, true, true),
     ];
@@ -322,7 +322,7 @@ fn only_layout_properties_enter_the_mutation_journal() {
 
         let pending = tree.spatial.layout_changes.clone();
         let mut invalid = style.clone();
-        invalid.layout.border_width = f64::NAN;
+        invalid.layout.border_width = Edges::all(f64::NAN);
         assert!(matches!(
             tree.set_style(id, invalid),
             Err(UiError::Style(_))
@@ -406,7 +406,7 @@ fn queued_visibility_suppresses_the_root_and_restores_current_geometry() {
     let mut style = tree.style(root).unwrap().clone();
     style.layout.margin.top = Length::Points(5.0);
     style.layout.padding.left = Length::Points(8.0);
-    style.layout.border_width = 3.0;
+    style.layout.border_width = Edges::all(3.0);
     style.layout.position = Position::Relative;
     tree.set_style(root, style).unwrap();
     tree.layout(VIEWPORT).unwrap();

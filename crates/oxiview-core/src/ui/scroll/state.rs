@@ -1,6 +1,6 @@
 //! Automatic child-extent measurement, reactive scroll state, and viewport observers.
 
-use super::{Viewport, clamp};
+use super::{Viewport, clamp, padding_size};
 use crate::ui::{NodeId, UiError, UiTree, View, reactive_error};
 use oxiview_base::{Point, Size};
 use oxiview_reactive::{ReactiveError, Signal, signal};
@@ -125,10 +125,7 @@ impl UiTree {
             .get(id.slot)
             .ok_or(UiError::ScrollUnavailable)?;
         let border = node.style.layout.border_width;
-        let viewport = Size::new(
-            (node.layout.size.width() - 2.0 * border).max(0.0),
-            (node.layout.size.height() - 2.0 * border).max(0.0),
-        );
+        let viewport = padding_size(node.layout.size, border);
         let max_offset = vp.max_offset(node.layout.size, border);
         Ok(ScrollState {
             viewport,
@@ -221,8 +218,7 @@ impl UiTree {
             let node = self.node(id)?;
             let layout = node.layout;
             let border = node.style.layout.border_width;
-            let pad_w = (layout.size.width() - 2.0 * border).max(0.0);
-            let pad_h = (layout.size.height() - 2.0 * border).max(0.0);
+            let padding = padding_size(layout.size, border);
             let mut max_right = 0.0_f64;
             let mut max_bottom = 0.0_f64;
             for &child_id in &node.children {
@@ -259,14 +255,14 @@ impl UiTree {
                 }
             }
             let next_w = if axes.horizontal {
-                max_right.max(pad_w)
+                max_right.max(padding.width())
             } else {
-                explicit.map_or(pad_w, |ext| ext.width())
+                explicit.map_or(padding.width(), |ext| ext.width())
             };
             let next_h = if axes.vertical {
-                max_bottom.max(pad_h)
+                max_bottom.max(padding.height())
             } else {
-                explicit.map_or(pad_h, |ext| ext.height())
+                explicit.map_or(padding.height(), |ext| ext.height())
             };
             (layout, border, Size::new(next_w, next_h))
         };

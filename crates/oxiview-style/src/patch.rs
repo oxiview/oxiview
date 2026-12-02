@@ -1,7 +1,8 @@
 //! Applies sparse style overrides while preserving unspecified fields.
 
+use crate::validation::valid_color;
 use crate::{
-    Alignment, ContentAlignment, Display, Edges, FlexDirection, FlexWrap, GridAutoFlow,
+    Alignment, BoxShadow, ContentAlignment, Display, Edges, FlexDirection, FlexWrap, GridAutoFlow,
     GridPlacement, LayoutStyle, Length, Overflow, Position, Style, StyleError, TrackSize,
 };
 use oxiview_base::{Affine, Color, CornerRadii};
@@ -111,8 +112,8 @@ layout_patch! {
     margin: Edges<Length>,
     /// Nonnegative interior spacing.
     padding: Edges<Length>,
-    /// Uniform nonnegative logical border width.
-    border_width: f64,
+    /// Nonnegative widths of the four border-box edges in logical points.
+    border_width: Edges<f64>,
     /// Flex main-axis direction.
     flex_direction: FlexDirection,
     /// Flex wrapping policy.
@@ -167,12 +168,20 @@ pub struct StylePatch {
     pub layout: LayoutPatch,
     /// Solid background color.
     pub background: Option<Color>,
+    /// Rounded background gradient. `Some(None)` clears an earlier gradient.
+    pub background_gradient: Option<Option<crate::LinearGradient>>,
+    /// Front-to-back shadow stack. An explicit empty stack clears an earlier declaration.
+    pub box_shadow: Option<Vec<BoxShadow>>,
     /// Solid border color.
     pub border_color: Option<Color>,
     /// Circular corner radii.
     pub border_radii: Option<CornerRadii>,
-    /// Local affine transform about the node's logical border-box origin.
+    /// Local affine applied after uniform scaling, about the transform origin.
     pub transform: Option<Affine>,
+    /// Anchor within the logical border box.
+    pub transform_origin: Option<crate::TransformOrigin>,
+    /// Nonnegative unitless uniform scale about the transform origin.
+    pub scale: Option<f64>,
     /// Group opacity between zero and one.
     pub opacity: Option<f64>,
     /// Stacking level. `Some(None)` restores automatic stacking.
@@ -196,9 +205,17 @@ impl StylePatch {
     pub fn overlay(&mut self, later: Self) {
         self.layout.overlay(later.layout);
         self.background = later.background.or(self.background);
+        if later.background_gradient.is_some() {
+            self.background_gradient = later.background_gradient;
+        }
+        if later.box_shadow.is_some() {
+            self.box_shadow = later.box_shadow;
+        }
         self.border_color = later.border_color.or(self.border_color);
         self.border_radii = later.border_radii.or(self.border_radii);
         self.transform = later.transform.or(self.transform);
+        self.transform_origin = later.transform_origin.or(self.transform_origin);
+        self.scale = later.scale.or(self.scale);
         self.opacity = later.opacity.or(self.opacity);
         self.z_index = later.z_index.or(self.z_index);
         self.overflow = later.overflow.or(self.overflow);
@@ -215,9 +232,17 @@ impl StylePatch {
     pub fn apply_to(&self, style: &mut Style) {
         self.layout.apply_to(&mut style.layout);
         style.background = self.background.unwrap_or(style.background);
+        if let Some(gradient) = &self.background_gradient {
+            style.background_gradient.clone_from(gradient);
+        }
+        if let Some(shadows) = &self.box_shadow {
+            style.box_shadow.clone_from(shadows);
+        }
         style.border_color = self.border_color.unwrap_or(style.border_color);
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
         style.transform = self.transform.unwrap_or(style.transform);
+        style.transform_origin = self.transform_origin.unwrap_or(style.transform_origin);
+        style.scale = self.scale.unwrap_or(style.scale);
         style.opacity = self.opacity.unwrap_or(style.opacity);
         style.z_index = self.z_index.unwrap_or(style.z_index);
         style.overflow = self.overflow.unwrap_or(style.overflow);
@@ -269,14 +294,55 @@ pub(super) fn valid_font_size(value: f64) -> bool {
     value as f32 > 0.0 && value <= 1024.0
 }
 
-fn valid_color(value: Color) -> bool {
-    let [r, g, b, a] = value.to_srgb();
-    [r, g, b, a].into_iter().all(f32::is_finite) && (0.0..=1.0).contains(&a)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn border_width_patch_checks_each_edge_and_can_clear_all_four() {
+        let widths = Edges {
+            left: 1.0,
+            right: 2.0,
+            top: 3.0,
+            bottom: 4.0,
+        };
+        let mut style = Style::default();
+        let mut patch = StylePatch::default();
+        patch.layout.border_width = Some(widths);
+        patch.overlay(StylePatch::default());
+        patch.apply_to(&mut style);
+        assert_eq!(style.layout.border_width, widths);
+        for invalid in [
+            Edges {
+                left: -1.0,
+                ..widths
+            },
+            Edges {
+                right: f64::NAN,
+                ..widths
+            },
+            Edges {
+                top: f64::INFINITY,
+                ..widths
+            },
+            Edges {
+                bottom: f64::NEG_INFINITY,
+                ..widths
+            },
+        ] {
+            patch.layout.border_width = Some(invalid);
+            assert_eq!(
+                patch.validate(),
+                Err(StyleError {
+                    property: "border_width"
+                })
+            );
+        }
+        patch.layout.border_width = Some(Edges::all(0.0));
+        assert_eq!(patch.validate(), Ok(()));
+        patch.apply_to(&mut style);
+        assert_eq!(style.layout.border_width, Edges::all(0.0));
+    }
 
     #[test]
     fn transform_patch_preserves_unspecified_values_and_applies_explicit_identity() {

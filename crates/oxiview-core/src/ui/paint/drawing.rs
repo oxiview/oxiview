@@ -3,15 +3,15 @@
 use super::{
     BorderPainting, CompositeGroup, ContentPainting, DrawHandles, NodePainting, PaintFrame,
     Placement,
-    geometry::{append, focus_ring_shape, inset, normalized_radii, padding_box, reduce_radii},
+    geometry::{PaddingBox, append, focus_ring_shape, normalized_radii, padding_box},
 };
 use crate::ui::{
     Node, NodeId, UiError, UiTree, composition::place_transform, editable::EditorDraws,
     theme::PositionedFocusRing,
 };
-use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
+use oxiview_base::{Affine, CornerRadii, Point, Rect};
 use oxiview_layout::LayoutBox;
-use oxiview_scene::{Brush, Clip, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
+use oxiview_scene::{NodeId as SceneNodeId, NodeKind, Primitive, Scene};
 use std::rc::Rc;
 
 impl UiTree {
@@ -59,14 +59,11 @@ impl UiTree {
         }
         let mut clip_root = None;
         for ancestor in ancestors.into_iter().rev() {
-            let (rect, radii) = self.padding_clip(ancestor)?;
-            parent = scene.insert(
-                Some(parent),
-                index,
-                NodeKind::Clip(Clip::RoundedRect(rect, radii)),
-            )?;
-            clip_root.get_or_insert(parent);
-            index = 0;
+            for clip in self.padding_geometry(ancestor)?.clips() {
+                parent = scene.insert(Some(parent), index, NodeKind::Clip(clip))?;
+                clip_root.get_or_insert(parent);
+                index = 0;
+            }
         }
         Ok((parent, clip_root))
     }
@@ -137,7 +134,14 @@ impl UiTree {
             let viewport = self.editor_viewport(id)?;
             frame.editors.insert(
                 id,
-                EditorDraws::mount(&mut frame.scene, group, editor, viewport, frame.scale)?,
+                EditorDraws::mount(
+                    &mut frame.scene,
+                    group,
+                    editor,
+                    viewport,
+                    frame.scale,
+                    self.linear_palette().text_muted,
+                )?,
             );
         }
         if self
@@ -194,6 +198,11 @@ impl UiTree {
         Ok(())
     }
     pub(in crate::ui) fn padding_clip(&self, id: NodeId) -> Result<(Rect, CornerRadii), UiError> {
+        let padding = self.padding_geometry(id)?;
+        Ok((padding.rect, padding.radii))
+    }
+
+    fn padding_geometry(&self, id: NodeId) -> Result<PaddingBox, UiError> {
         let node = self.node(id)?;
         let rect = self.bounds(id)?;
         let radii = normalized_radii(rect, node.style.border_radii);
@@ -223,27 +232,17 @@ impl NodePainting {
         let border_width = node.style.layout.border_width;
         let size = rect.size();
         let background_radii = (size.width() > 0.0 && size.height() > 0.0).then_some(radii);
-        let width = border_width.min(size.width()).min(size.height());
-        let border = (background_radii.is_some() && width > 0.0).then(|| BorderPainting {
-            clip: Clip::RoundedRect(rect, radii),
-            rect: inset(rect, width / 2.0),
-            radii: reduce_radii(radii, width / 2.0),
-            width,
-        });
+        let border = BorderPainting::prepare(rect, radii, border_width)?;
         let content = if node.content.is_empty() && text.is_none() {
             None
         } else {
             let origin = rect.origin();
-            let clip = clips.then(|| {
-                let (inner, radii) = padding_box(rect, radii, border_width);
-                Clip::RoundedRect(inner, radii)
-            });
             let glyphs = match (text, text_key) {
                 (Some(text), Some((layout, scale))) => text.primitives(layout, origin, scale)?,
                 _ => Vec::new(),
             };
             Some(ContentPainting {
-                clip,
+                clips_content: clips,
                 transform: Affine::new([1.0, 0.0, 0.0, 1.0, origin.x(), origin.y()]),
                 glyphs,
             })
@@ -257,11 +256,6 @@ impl NodePainting {
         })
     }
 
-    pub(super) fn background(&self, color: Color) -> Option<Primitive> {
-        self.background_radii
-            .map(|radii| Primitive::Fill(self.rect, radii, Brush::Solid(color)))
-    }
-
     pub(super) fn focus_ring(&self, ring: Option<PositionedFocusRing>) -> Option<Primitive> {
         focus_ring_shape(self.rect, self.background_radii?, ring?)
     }
@@ -272,21 +266,35 @@ impl NodePainting {
         parent: SceneNodeId,
         node: &Node,
     ) -> Result<DrawHandles, UiError> {
-        let mut draws = DrawHandles::default();
-        if let Some(background) = self.background(node.style.background) {
-            draws.background = Some(append(scene, parent, NodeKind::Draw(background))?);
+        let mut draws = DrawHandles {
+            shadow_layers: self.update_outer_shadow(scene, parent, 0, &node.style.box_shadow)?,
+            ..DrawHandles::default()
+        };
+        if let Some(background) = self.background(&node.style) {
+            draws.background = Some(background.mount(scene, parent)?);
         }
+        draws.update_inset(scene, parent, self, &node.style)?;
         if let Some(border) = &self.border {
-            let clip = append(scene, parent, NodeKind::Clip(border.clip.clone()))?;
-            let stroke = border.primitive(node.style.border_color);
-            draws.border = Some(append(scene, clip, NodeKind::Draw(stroke))?);
+            let scope = append(
+                scene,
+                parent,
+                border.scope(self.rect, self.background_radii.unwrap_or_default()),
+            )?;
+            border.paint(scene, scope, self.rect, node.style.border_color)?;
+            draws.border = Some(scope);
         }
         if let Some(content) = &self.content {
-            let scope = if let Some(clip) = &content.clip {
-                append(scene, parent, NodeKind::Clip(clip.clone()))?
-            } else {
-                parent
-            };
+            let mut scope = parent;
+            if content.clips_content {
+                let padding = padding_box(
+                    self.rect,
+                    self.background_radii.unwrap_or_default(),
+                    node.style.layout.border_width,
+                );
+                for clip in padding.clips() {
+                    scope = append(scene, scope, NodeKind::Clip(clip))?;
+                }
+            }
             let scope = append(scene, scope, NodeKind::Transform(content.transform))?;
             draws.content_root = Some(scope);
             for primitive in &content.glyphs {
@@ -299,11 +307,5 @@ impl NodePainting {
             }
         }
         Ok(draws)
-    }
-}
-
-impl BorderPainting {
-    pub(super) fn primitive(&self, color: Color) -> Primitive {
-        Primitive::Stroke(self.rect, self.radii, self.width, Brush::Solid(color))
     }
 }

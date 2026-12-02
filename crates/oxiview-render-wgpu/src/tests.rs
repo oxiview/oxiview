@@ -1,8 +1,10 @@
+//! Exercises analytic command encoding and offscreen GPU rendering.
+
+mod colr;
+
 use super::*;
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
 use oxiview_scene::{Brush, Clip, ColorStop, NodeKind, Primitive};
-
-mod colr;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const SIZE: PixelSize = PixelSize {
@@ -24,6 +26,88 @@ fn blue() -> Color {
 }
 fn pixel(image: &RgbaImage, x: usize, y: usize) -> &[u8] {
     &image.pixels()[(y * image.width() as usize + x) * 4..][..4]
+}
+
+#[test]
+fn vello_strokes_open_paths_with_gradient_caps_and_round_joins() -> TestResult {
+    use oxiview_scene::{
+        BezierPath,
+        PathCommand::{Close, LineTo, MoveTo, QuadTo},
+        StrokeStyle,
+    };
+
+    let path = BezierPath::new(vec![
+        MoveTo(Point::new(16.0, 16.0)),
+        LineTo(Point::new(42.0, 16.0)),
+        LineTo(Point::new(42.0, 42.0)),
+        MoveTo(Point::new(8.0, 57.0)),
+        QuadTo(Point::new(18.0, 35.0), Point::new(28.0, 57.0)),
+    ])?;
+    let gradient = Brush::LinearGradient(
+        Point::new(16.0, 16.0),
+        Point::new(42.0, 16.0),
+        vec![
+            ColorStop {
+                position: 0.0,
+                color: red(),
+            },
+            ColorStop {
+                position: 1.0,
+                color: blue(),
+            },
+        ],
+    );
+    let mut scene = Scene::new();
+    let root = scene.insert(
+        None,
+        0,
+        NodeKind::Draw(Primitive::StrokePath(
+            path.clone(),
+            StrokeStyle::round(16.0),
+            gradient,
+        )),
+    )?;
+    let encoded = scene.encode(root)?;
+    assert!(vector::needs_vello(&encoded));
+    assert!(matches!(
+        encoding::Commands::new(&encoded, SIZE),
+        Err(Error::SceneEncoding(_))
+    ));
+    let context = RenderContext::new()?;
+    let image = context.render(&scene, root, SIZE)?;
+    assert_eq!(pixel(&image, 10, 16), [255, 0, 0, 255]);
+    assert_eq!(pixel(&image, 42, 48), [0, 0, 255, 255]);
+    assert_eq!(pixel(&image, 46, 11), [0, 0, 255, 255]);
+    assert_eq!(pixel(&image, 18, 46)[3], 255);
+    for (x, y) in [(8, 8), (49, 8), (28, 28), (18, 60)] {
+        assert_eq!(pixel(&image, x, y)[3], 0);
+    }
+
+    let mut commands = path.commands().to_vec();
+    commands.push(Close);
+    scene.replace(
+        root,
+        NodeKind::Draw(Primitive::StrokePath(
+            BezierPath::new(commands)?,
+            StrokeStyle::round(16.0),
+            Brush::Solid(red()),
+        )),
+    )?;
+    let closed = context.render(&scene, root, SIZE)?;
+    assert_eq!(pixel(&closed, 18, 60), [255, 0, 0, 255]);
+    assert_eq!(pixel(&closed, 28, 28)[3], 0);
+
+    scene.replace(
+        root,
+        NodeKind::Draw(Primitive::StrokePath(
+            path,
+            StrokeStyle::round(0.0),
+            Brush::Solid(red()),
+        )),
+    )?;
+    let empty = context.render(&scene, root, SIZE)?;
+    assert!(empty.pixels().iter().all(|&v| v == 0));
+    Ok(())
 }
 
 #[test]
@@ -472,6 +556,14 @@ fn filled_box_border_shares_outer_edge_coverage() -> TestResult {
                 Brush::Solid(border),
             )),
         )?;
+        let encoded = scene.encode(root)?;
+        assert!(!vector::needs_vello(&encoded));
+        let bytes = encoding::Commands::new(&encoded, SIZE)?.bytes();
+        let (words, _) = bytes.as_chunks::<4>();
+        // The paper draw points to the single fused bordered fill, followed by the tile table.
+        let border_op = u32::from_le_bytes(words[5]) as usize;
+        assert_eq!(u32::from_le_bytes(words[border_op]), 3);
+        assert_eq!(words[border_op + 1], words[3]);
         let actual = gpu.render(&scene, root, SIZE)?;
 
         // At this outer-edge pixel, the inside border fully replaces the box

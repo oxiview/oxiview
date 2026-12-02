@@ -12,6 +12,7 @@ use oxiview_platform::{
 };
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_scene::PixelSize;
+use oxiview_style::linear::LinearPalette;
 use oxiview_testing::{CompareOptions, SnapshotHarness};
 use oxiview_widgets::collection::CellKey;
 use oxiview_window::{Application, FrameKind, FrameTiming, Scheduler};
@@ -221,9 +222,30 @@ fn live_log_viewer_at_three_scales() -> Result<()> {
 }
 
 #[test]
-fn appearance_changes_repaint_the_retained_log_selection_and_severity() -> Result<()> {
-    use oxiview_style::linear::LinearPalette;
+fn list_headings_share_the_record_columns_and_expansion_width() -> Result<()> {
+    let f = Fixture::new(1.)?;
+    let tree = &f.app.tree;
+    let row = f.app.list.row_node(1).ok_or("first row missing")?;
+    let headings = tree.children(f.app.ui.legend.get()?)?;
+    let [_, line, time, level, message] = tree.children(row)? else {
+        return Err("record columns missing".into());
+    };
+    assert_eq!(headings.len(), 4);
+    for (&heading, &column) in headings.iter().zip([line, time, level, message]) {
+        assert_eq!(
+            tree.bounds(heading)?.origin().x(),
+            tree.bounds(column)?.origin().x()
+        );
+    }
+    assert_eq!(
+        tree.bounds(*message)?.size().width(),
+        crate::view::list_message_width(tree.bounds(row)?.size().width()),
+    );
+    Ok(())
+}
 
+#[test]
+fn appearance_changes_repaint_the_retained_log_selection_and_severity() -> Result<()> {
     let mut f = Fixture::new(1.)?;
     f.app.initialize_preferences(SystemPreferences {
         appearance: Some(SystemAppearance::Dark),
@@ -309,6 +331,7 @@ fn appearance_changes_repaint_the_retained_log_selection_and_severity() -> Resul
         assert_eq!(f.app.tree.style(body)?.background, palette.elevated);
         let severity = f.app.tree.rich_text_source(text)?;
         assert_eq!(severity.spans()[0].style.color, Some(palette.warning_text));
+        assert_severity_mark_colors(&f.app, palette)?;
 
         if let Some(path) = std::env::var_os("OXIVIEW_EXAMPLE_COMPARISONS") {
             let name = if appearance == SystemAppearance::Dark {
@@ -318,6 +341,26 @@ fn appearance_changes_repaint_the_retained_log_selection_and_severity() -> Resul
             };
             f.image()?.write_png(&Path::new(&path).join(name))?;
         }
+    }
+    Ok(())
+}
+
+fn assert_severity_mark_colors(app: &ViewerApp, palette: LinearPalette) -> Result<()> {
+    let colors = [
+        palette.text_muted,
+        palette.accent,
+        palette.diff_add_accent,
+        palette.warning_border,
+        palette.error,
+    ];
+    for (chip, color) in app.ui.severity.iter().zip(colors) {
+        let chip = chip.node().ok_or("severity chip missing")?;
+        let mark = app
+            .tree
+            .children(chip)?
+            .last()
+            .ok_or("severity marker missing")?;
+        assert_eq!(app.tree.style(*mark)?.background, color);
     }
     Ok(())
 }

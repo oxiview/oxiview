@@ -23,6 +23,7 @@ pub use oxiview_platform::WindowAttributes;
 pub use oxiview_reactive::{
     Memo, Owner, ReactiveError, Scope, Signal, batch, effect, memo, signal, spawn_local,
 };
+pub use oxiview_style::{GradientStop, LinearGradient, TransformOrigin};
 
 #[doc(hidden)]
 pub mod __macros {
@@ -79,7 +80,7 @@ pub mod style {
 
 /// Paragraph styling, rich text spans, editing models, and font management.
 pub mod text {
-    pub use oxiview_core::linear_text_style;
+    pub use oxiview_core::{linear_tabular_text_style, linear_text_style};
     pub use oxiview_text::*;
 }
 
@@ -119,8 +120,9 @@ pub mod desktop {
 /// Low-level window scheduling, turn execution, and retained Scene primitives.
 pub mod window {
     pub use oxiview_scene::{
-        Brush, Clip, EncodedNode, EncodedScene, FillRule, NodeId as SceneNodeId, NodeKind,
-        PixelSize, Primitive, RgbaImage, Scene,
+        BezierPath, Brush, Clip, ColorStop, EncodedNode, EncodedScene, FillRule,
+        NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive, RgbaImage, Scene,
+        StrokeCap, StrokeJoin, StrokeStyle,
     };
     pub use oxiview_window::*;
 }

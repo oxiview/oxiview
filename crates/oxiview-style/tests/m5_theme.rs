@@ -2,7 +2,33 @@
 
 use oxiview_base::{Color, CornerRadii};
 use oxiview_style::linear::LinearPalette;
-use oxiview_style::{Edges, FocusRing, InteractionState, Length, Theme, ThemeEnvironment};
+use oxiview_style::{
+    BoxShadow, Edges, FocusRing, InteractionState, Length, Style, StylePatch, Theme,
+    ThemeEnvironment,
+};
+
+#[test]
+fn text_weight_accepts_only_open_type_integer_weights() {
+    let theme = |value| {
+        Theme::from_toml(&format!(
+            "version = 1\n[rules.label]\ntext_weight = {value}"
+        ))
+    };
+    for value in ["-1", "0", "1001", "600.0", "'600'", "true"] {
+        assert_eq!(theme(value).unwrap_err().key(), "rules.label.text_weight");
+    }
+    for (value, expected) in [("1", 1), ("600", 600), ("1000", 1000)] {
+        let weight = theme(value)
+            .unwrap()
+            .resolve(
+                "label",
+                InteractionState::default(),
+                ThemeEnvironment::default(),
+            )
+            .text_weight;
+        assert_eq!(weight, Some(expected));
+    }
+}
 
 #[test]
 fn linear_seeds_supply_both_palettes_and_allow_application_tokens()
@@ -175,11 +201,162 @@ fn resolves_typed_palette_and_state_layers() -> Result<(), oxiview_style::ThemeE
 }
 
 #[test]
+fn state_rule_and_sparse_patch_can_each_clear_a_base_shadow()
+-> Result<(), oxiview_style::ThemeError> {
+    let theme = Theme::from_toml(
+        r##"
+        version = 1
+        [rules.thumb]
+        box_shadow = { color = "#1213160d", offset_y = 1, blur = 2 }
+        [rules.thumb.disabled]
+        box_shadow = "none"
+        "##,
+    )?;
+    let idle = InteractionState::default();
+    let environment = ThemeEnvironment::default();
+    let mut style = Style::default();
+    let shadow = BoxShadow {
+        color: Color::from_rgba8(0x12, 0x13, 0x16, 0x0d),
+        offset_x: 0.0,
+        offset_y: 1.0,
+        blur: 2.0,
+        spread: 0.0,
+        inset: false,
+    };
+    theme
+        .resolve("thumb", idle, environment)
+        .apply_to(&mut style);
+    assert_eq!(style.box_shadow, [shadow]);
+    let disabled = InteractionState {
+        disabled: true,
+        ..idle
+    };
+    theme
+        .resolve("thumb", disabled, environment)
+        .apply_to(&mut style);
+    assert!(style.box_shadow.is_empty());
+
+    let mut local = StylePatch {
+        box_shadow: Some(vec![shadow]),
+        ..Default::default()
+    };
+    local.overlay(StylePatch::default());
+    local.apply_to(&mut style);
+    assert_eq!(style.box_shadow, [shadow]);
+    local.overlay(StylePatch {
+        box_shadow: Some(vec![]),
+        ..Default::default()
+    });
+    local.apply_to(&mut style);
+    assert!(style.box_shadow.is_empty());
+
+    for invalid in [
+        BoxShadow {
+            blur: -1.0,
+            ..shadow
+        },
+        BoxShadow {
+            spread: f64::INFINITY,
+            ..shadow
+        },
+        BoxShadow {
+            offset_y: f64::NAN,
+            ..shadow
+        },
+    ] {
+        local.box_shadow = Some(vec![shadow, invalid]);
+        assert!(local.validate().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn border_width_rules_resolve_uniform_and_independent_logical_edges()
+-> Result<(), oxiview_style::ThemeError> {
+    let theme = Theme::from_toml(
+        r#"
+        version = 1
+        [tokens.spacing]
+        line = 0.5
+        [dark.spacing]
+        line = 1.5
+        [rules.frame]
+        border_width = "@line"
+        [rules.frame.focused]
+        border_width = { right = "@line", bottom = 2 }
+        [rules.frame.disabled]
+        border_width = 1
+    "#,
+    )?;
+    let idle = InteractionState::default();
+    let focused = InteractionState {
+        focused: true,
+        ..idle
+    };
+    let disabled = InteractionState {
+        disabled: true,
+        ..focused
+    };
+    for (dark, line) in [(false, 0.5), (true, 1.5)] {
+        let environment = ThemeEnvironment {
+            dark,
+            ..Default::default()
+        };
+        let mut style = Style::default();
+        theme
+            .resolve("frame", idle, environment)
+            .apply_to(&mut style);
+        assert_eq!(style.layout.border_width, Edges::all(line));
+        theme
+            .resolve("frame", focused, environment)
+            .apply_to(&mut style);
+        assert_eq!(
+            style.layout.border_width,
+            Edges {
+                left: 0.0,
+                right: line,
+                top: 0.0,
+                bottom: 2.0
+            }
+        );
+        theme
+            .resolve("frame", disabled, environment)
+            .apply_to(&mut style);
+        assert_eq!(style.layout.border_width, Edges::all(1.0));
+    }
+    Ok(())
+}
+
+#[test]
 fn validation_reports_the_offending_key_even_in_inactive_rules_and_palettes() {
     for (source, key) in [
         ("version = 2", "version"),
         ("version = 1\nmisspelling = true", "misspelling"),
         ("version = 1\npalette = 'unknown'", "palette"),
+        (
+            "version = 1\n[rules.panel]\nborder_width = -1",
+            "rules.panel.border_width",
+        ),
+        (
+            "version = 1\n[rules.panel]\nborder_width = 'auto'",
+            "rules.panel.border_width",
+        ),
+        (
+            "version = 1\n[rules.panel]\nborder_width = { left = nan }",
+            "rules.panel.border_width.left",
+        ),
+        (
+            "version = 1\n[rules.panel]\nborder_width = { top = -1 }",
+            "rules.panel.border_width.top",
+        ),
+        (
+            "version = 1\n[rules.panel]\nborder_width = { right = '@unknown' }",
+            "rules.panel.border_width.right",
+        ),
+        (
+            "version = 1\n[rules.panel]\nborder_width = { start = 1 }",
+            "rules.panel.border_width.start",
+        ),
         (
             "version = 1\n[tokens.spacing]\nsize = -1",
             "tokens.spacing.size",
@@ -216,6 +393,22 @@ fn validation_reports_the_offending_key_even_in_inactive_rules_and_palettes() {
             "version = 1\n[rules.button.focused]\nfocus_ring = { color = '#ffffff', width = 2, offset = inf }",
             "rules.button.focused.focus_ring.offset",
         ),
+        (
+            "version = 1\n[rules.thumb.disabled]\nbox_shadow = { blur = 2 }",
+            "rules.thumb.disabled.box_shadow.color",
+        ),
+        (
+            "version = 1\n[rules.thumb]\nbox_shadow = { color = '@missing' }",
+            "rules.thumb.box_shadow.color",
+        ),
+        (
+            "version = 1\n[rules.thumb]\nbox_shadow = { color = '#1213160d', blur = -1 }",
+            "rules.thumb.box_shadow.blur",
+        ),
+        (
+            "version = 1\n[rules.thumb]\nbox_shadow = { color = '#1213160d', spread = nan }",
+            "rules.thumb.box_shadow.spread",
+        ),
     ] {
         assert_eq!(
             Theme::from_toml(source)
@@ -226,4 +419,50 @@ fn validation_reports_the_offending_key_even_in_inactive_rules_and_palettes() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn shadow_stack_resolves_tokens_and_preserves_order_and_geometry_defaults()
+-> Result<(), oxiview_style::ThemeError> {
+    let theme = Theme::from_linear_toml(
+        r##"
+        version = 1
+        [rules.control]
+        box_shadow = [
+          { color = "#00000073", offset_y = 1, blur = 2, inset = false },
+          { color = "@text_muted", offset_y = 1, inset = true }
+        ]
+    "##,
+    )?;
+    for dark in [false, true] {
+        let environment = ThemeEnvironment {
+            dark,
+            ..Default::default()
+        };
+        let style = theme.resolve("control", InteractionState::default(), environment);
+        let outer = BoxShadow {
+            offset_y: 1.0,
+            blur: 2.0,
+            ..BoxShadow::new(Color::from_rgba8(0, 0, 0, 0x73))
+        };
+        let inner = BoxShadow {
+            inset: true,
+            offset_y: 1.0,
+            ..BoxShadow::new(LinearPalette::for_dark(dark).text_muted)
+        };
+        assert_eq!(style.box_shadow.as_deref(), Some([outer, inner].as_slice()));
+    }
+    for (layer, key) in [
+        ("{ color = '#FFFFFF', inset = 'true' }", "inset"),
+        ("{ color = '@unknown' }", "color"),
+    ] {
+        let source = format!(
+            "version = 1\n[rules.control]\nbox_shadow = [{{ color = '#FFFFFF' }}, {layer}]"
+        );
+        assert_eq!(
+            Theme::from_toml(&source).unwrap_err().key(),
+            format!("rules.control.box_shadow[1].{key}")
+        );
+    }
+    Ok(())
 }

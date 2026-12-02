@@ -5,7 +5,7 @@ use oxiview_core::UiTree;
 use oxiview_render_cpu::{CpuRenderer, Renderer};
 use oxiview_render_wgpu::RenderContext;
 use oxiview_scene::{Brush, Clip, NodeKind, PixelSize, Primitive, RgbaImage, Scene};
-use oxiview_style::{Length, Overflow, Position, Style};
+use oxiview_style::{Edges, Length, Overflow, Position, Style};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Rgba = [u8; 4];
@@ -69,7 +69,7 @@ fn fitted_ui_border_clip_opacity_and_hits_match_at_each_scale() -> TestResult {
     // The right edge limits the common factor to 40 / (36 + 54).
     // The fitted top-left radius is 32, well past the vertical midpoint.
     panel.border_radii = CornerRadii::new(72.0, 36.0, 54.0, 8.0);
-    panel.layout.border_width = 4.0;
+    panel.layout.border_width = Edges::all(4.0);
     panel.border_color = color(BORDER);
     panel.overflow = Overflow::Clip;
     let panel = tree.append(root, panel)?;
@@ -114,6 +114,44 @@ fn fitted_ui_border_clip_opacity_and_hits_match_at_each_scale() -> TestResult {
                 ));
                 assert_eq!(tree.hit_test(pointer)?, hit, "{label}");
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn asymmetric_translucent_borders_cover_each_edge_once_on_cpu_and_gpu() -> TestResult {
+    let gpu = RenderContext::new()?;
+    let ink = [255, 0, 0, 128];
+    for radius in [0.0, 20.0] {
+        let mut tree = UiTree::new()?;
+        let mut panel = absolute([8.0, 8.0, 64.0, 48.0], TRANSPARENT);
+        panel.layout.border_width = Edges {
+            top: 2.0,
+            right: 8.0,
+            bottom: 4.0,
+            left: 6.0,
+        };
+        panel.border_radii = CornerRadii::uniform(radius);
+        panel.border_color = color(ink);
+        tree.append(tree.root(), panel)?;
+        let frame = tree.paint(VIEWPORT, 1.0)?;
+        let size = pixel_size(1.0);
+        let cpu = CpuRenderer.render(&frame.scene, frame.root, size)?;
+        let image = gpu.render(&frame.scene, frame.root, size)?;
+        for (x, y, expected) in [
+            (40., 9., ink),
+            (40., 10., TRANSPARENT),
+            (13., 30., ink),
+            (14., 30., TRANSPARENT),
+            (63., 30., TRANSPARENT),
+            (64., 30., ink),
+            (40., 51., TRANSPARENT),
+            (40., 52., ink),
+            (10., 9., if radius == 0.0 { ink } else { TRANSPARENT }),
+            (15., 14., if radius == 0.0 { TRANSPARENT } else { ink }),
+        ] {
+            assert_sample([&cpu, &image], Point::new(x, y), expected, "box border");
         }
     }
     Ok(())

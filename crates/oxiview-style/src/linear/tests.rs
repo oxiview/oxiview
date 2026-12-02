@@ -35,7 +35,7 @@ fn palette_tokens_match_the_design_table() {
         .zip(LinearPalette::dark().tokens())
         .map(|((role, light), (_, dark))| (role, (light, dark)))
         .collect::<BTreeMap<_, _>>();
-    assert_eq!(expected.len(), 26);
+    assert_eq!(expected.len(), 27);
     assert_eq!(documented, expected);
 }
 
@@ -48,6 +48,34 @@ fn table_cells(line: &str) -> Option<Vec<&str>> {
             .map(|cell| cell.trim().trim_matches('`'))
             .collect(),
     )
+}
+
+#[test]
+fn compact_text_roles_use_sans_metrics_and_tabular_figures_for_numbers() {
+    let caption = TypeRole::CaptionXs.metrics();
+    assert_eq!(caption.font_stack, SANS_STACK);
+    assert_eq!(
+        (
+            caption.size,
+            caption.line_height,
+            caption.weight,
+            caption.tracking
+        ),
+        (11.0, 16.0, 500, 0.15)
+    );
+    assert!(!caption.tabular_nums);
+    let numbers = TypeRole::TabularSm.metrics();
+    assert_eq!(numbers.font_stack, SANS_STACK);
+    assert_eq!(
+        (
+            numbers.size,
+            numbers.line_height,
+            numbers.weight,
+            numbers.tracking
+        ),
+        (12.0, 16.0, 500, 0.0)
+    );
+    assert!(numbers.tabular_nums);
 }
 
 fn hex_color(cell: &str) -> Color {
@@ -64,6 +92,7 @@ fn workspace_surfaces_and_primary_action_labels_meet_contrast_targets()
     )?;
     for dark in [false, true] {
         let palette = LinearPalette::for_dark(dark);
+        assert!(contrast(palette.on_accent, palette.accent_pressed) > 4.5);
         for (role, surface) in [
             ("canvas", palette.canvas),
             ("base", palette.base),

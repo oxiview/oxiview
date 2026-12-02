@@ -52,6 +52,7 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
     let brush = match &mut resolved {
         Primitive::Fill(_, _, brush)
         | Primitive::Stroke(_, _, _, brush)
+        | Primitive::StrokePath(_, _, brush)
         | Primitive::FillPath(_, _, brush) => brush,
         Primitive::Glyph(_) | Primitive::Image(..) => return resolved,
     };

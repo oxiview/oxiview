@@ -8,8 +8,8 @@ use oxiview_platform::{
 use oxiview_reactive::{Scope, effect, signal};
 use oxiview_scene::{Brush, EncodedNode, Primitive};
 use oxiview_style::{
-    AppearanceMode, Edges, FocusRing, LayoutPatch, Length, StateVariant, Style, StylePatch, Theme,
-    linear::LinearPalette,
+    AppearanceMode, BoxShadow, Edges, FocusRing, LayoutPatch, Length, StateVariant, Style,
+    StylePatch, Theme, linear::LinearPalette,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -46,7 +46,7 @@ fn key(code: KeyCode, pressed: bool) -> WindowEvent {
 fn fallback_fills_each_missing_property_through_live_mode_and_system_updates() -> TestResult {
     let mut tree = UiTree::new()?;
     let fallback = Theme::from_linear_toml(
-        "version = 1\n[rules.button]\nbackground = '@elevated'\nborder_color = '@border_subtle'\npadding = 8",
+        "version = 1\n[rules.button]\nbackground = '@elevated'\nborder_color = '@border_subtle'\npadding = 8\nborder_width = { bottom = 2 }",
     )?;
     let application = Theme::from_toml(
         "version = 1\n[rules.button]\nborder_color = '#112233'\n[rules.panel]\nbackground = '#445566'",
@@ -64,6 +64,13 @@ fn fallback_fills_each_missing_property_through_live_mode_and_system_updates() -
         assert_eq!(
             tree.style(button)?.layout.padding,
             Edges::all(Length::Points(8.0))
+        );
+        assert_eq!(
+            tree.style(button)?.layout.border_width,
+            Edges {
+                bottom: 2.0,
+                ..Edges::default()
+            }
         );
         assert_eq!(tree.style(panel)?.background, color([0x44, 0x55, 0x66]));
         Ok(())
@@ -88,6 +95,60 @@ fn fallback_fills_each_missing_property_through_live_mode_and_system_updates() -
     assert!(tree.set_theme_fallback(Theme::default())?);
     assert_eq!(tree.style(button)?.border_color, color([0x11, 0x22, 0x33]));
     assert_eq!(tree.style(panel)?.background, color([0x44, 0x55, 0x66]));
+    Ok(())
+}
+
+#[test]
+fn disabled_theme_clears_fallback_shadow_and_local_clear_survives_appearance_changes() -> TestResult
+{
+    let mut tree = UiTree::new()?;
+    tree.set_theme_fallback(Theme::from_linear_toml(
+        "version = 1\n[rules.thumb]\nbackground = '@control_thumb'\nbox_shadow = { color = '@text_primary', offset_x = -1, spread = -0.5 }"
+    )?)?;
+    tree.set_theme(Theme::from_toml(
+        "version = 1\n[rules.thumb]\nborder_color = '#1213160d'\n[rules.thumb.disabled]\nbox_shadow = 'none'"
+    )?)?;
+    let thumb = tree.mount(tree.root(), node().theme_type("thumb"))?;
+    let flat = tree.mount(
+        tree.root(),
+        node().theme_type("thumb").style_patch(StylePatch {
+            box_shadow: Some(vec![]),
+            ..Default::default()
+        }),
+    )?;
+    for (mode, palette, surface) in [
+        (
+            AppearanceMode::Light,
+            LinearPalette::light(),
+            color([255, 255, 255]),
+        ),
+        (
+            AppearanceMode::Dark,
+            LinearPalette::dark(),
+            color([0x22, 0x25, 0x2e]),
+        ),
+    ] {
+        tree.set_appearance_mode(mode)?;
+        let shadow = BoxShadow {
+            color: palette.text_primary,
+            offset_x: -1.0,
+            offset_y: 0.0,
+            blur: 0.0,
+            spread: -0.5,
+            inset: false,
+        };
+        assert_eq!(tree.style(thumb)?.background, surface);
+        assert_eq!(
+            tree.style(thumb)?.border_color,
+            Color::from_rgba8(0x12, 0x13, 0x16, 0x0d)
+        );
+        assert_eq!(tree.style(thumb)?.box_shadow, [shadow]);
+        assert!(tree.style(flat)?.box_shadow.is_empty());
+        tree.set_disabled(thumb, true)?;
+        assert!(tree.style(thumb)?.box_shadow.is_empty());
+        tree.set_disabled(thumb, false)?;
+        assert_eq!(tree.style(thumb)?.box_shadow, [shadow]);
+    }
     Ok(())
 }
 

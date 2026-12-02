@@ -1,5 +1,6 @@
 //! Persistent log viewer shell and its retained control handles.
 
+mod filters;
 mod records;
 mod style;
 
@@ -8,33 +9,37 @@ pub(crate) use records::{
     list_line_typeface, list_message_width, list_row, severity_text, table_item,
 };
 
+use filters::filters;
+use records::list_label;
 use style::{
     BASE, CANVAS, ELEVATED, INK, LINE, MUTED, caption, fill, label, pad, px, surface, typeface,
 };
 
-use crate::{
-    app::{Intent, Intents, Mode},
-    model::Severity,
-};
+use crate::app::{Intent, Intents, Mode};
 use oxiview_core::{
     FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole, TextStyle, View, node,
 };
 use oxiview_platform::PointerButton;
 use oxiview_style::{
-    Alignment, Edges, FlexDirection, FlexWrap, LayoutPatch, LayoutStyle, Length, Overflow,
-    Position, Style, StylePatch,
+    Alignment, Edges, FlexDirection, LayoutPatch, LayoutStyle, Length, Overflow, Position, Style,
+    StylePatch,
     linear::{LinearMetrics, TypeRole},
 };
 use oxiview_widgets::controls::{
-    Button, Scrollbar, ScrollbarAxis, Segmented, TextField, Toggle, ToggleKind,
+    Button, FilterChip, Scrollbar, ScrollbarAxis, Segmented, TextField, Toggle, keycap,
 };
 use oxiview_window::Error;
 use std::{cell::Cell, rc::Rc};
 
 pub(crate) const LIST_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
 pub(crate) const TABLE_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
-pub(crate) const HEADER_HEIGHT: f64 = LinearMetrics::COMPACT_ROW_MAX;
-pub(crate) const DISCLOSURE_EDGE: f64 = 29.;
+pub(crate) const HEADER_HEIGHT: f64 = 26.;
+const LIST_INSET: f64 = 12.;
+const DISCLOSURE_WIDTH: f64 = 20.;
+pub(crate) const DISCLOSURE_EDGE: f64 = LIST_INSET + DISCLOSURE_WIDTH;
+const RECORD_WIDTH: f64 = 56.;
+const TIME_WIDTH: f64 = 88.;
+const LEVEL_WIDTH: f64 = 50.;
 const DETAIL_TEXT_PADDING: f64 = LinearMetrics::SPACE_4;
 
 #[derive(Clone, Default)]
@@ -57,7 +62,8 @@ impl Slot {
 pub(crate) struct Ui {
     pub(crate) open: Button,
     pub(crate) copy: Button,
-    pub(crate) severity: [Toggle; 5],
+    pub(crate) severity: [FilterChip; 5],
+    severity_marks: [Slot; 5],
     pub(crate) follow: Toggle,
     pub(crate) resume: Button,
     pub(crate) mode: Segmented,
@@ -92,10 +98,13 @@ impl Ui {
             open: Button::default(),
             copy: Button::default(),
             severity: Default::default(),
+            severity_marks: Default::default(),
             follow: Toggle::default(),
             resume: Button::default(),
             mode: Segmented::default(),
-            search: TextField::new(""),
+            search: TextField::new("")
+                .with_placeholder("Filter records…")
+                .with_trailing(|| keycap("⌘F")),
             collection: Slot::default(),
             header: Slot::default(),
             legend: Slot::default(),
@@ -213,11 +222,9 @@ fn shell_patch() -> StylePatch {
 
 fn toolbar(ui: &Ui) -> View {
     let queue = ui.intents.clone();
-    let open = ui
-        .open
-        .primary_view("Open…", typeface(TypeRole::LabelLg), move || {
-            queue.push(Intent::Open);
-        });
+    let open = ui.open.view("Open…", typeface(TypeRole::LabelLg), move || {
+        queue.push(Intent::Open);
+    });
     let queue = ui.intents.clone();
     let copy = ui
         .copy
@@ -225,75 +232,35 @@ fn toolbar(ui: &Ui) -> View {
             queue.push(Intent::Copy);
         })
         .disabled(true);
-    surface(bar(56.), BASE)
+    let mut toolbar = bar(44.);
+    toolbar.layout.padding = pad(12., 0.);
+    toolbar.layout.column_gap = px(7.);
+    surface(toolbar, BASE)
         .child(label(
             "Log Viewer",
-            typeface(TypeRole::HeadlineLg),
+            typeface(TypeRole::HeadlineMd),
             LayoutStyle {
-                width: px(128.),
                 flex_shrink: 0.,
                 ..Default::default()
             },
             INK,
         ))
-        .child(open)
-        .child(copy)
-        .child(surface(
-            Style {
-                layout: LayoutStyle {
-                    width: px(1.),
-                    height: px(20.),
-                    margin: pad(4., 0.),
-                    ..Default::default()
-                },
-                hit_test: false,
-                ..Default::default()
-            },
-            LINE,
+        .child(compact_height(open, 28.))
+        .child(compact_height(copy, 28.))
+        .child(compact_height(
+            ui.search.view("Search records", typeface(TypeRole::BodyMd)),
+            28.,
         ))
-        .child(caption("Search", Length::Auto, MUTED))
-        .child(ui.search.view("Search records", typeface(TypeRole::BodyMd)))
 }
 
-fn filters(ui: &Ui, mode: View) -> View {
-    let queue = ui.intents.clone();
-    let follow = ui.follow.view(
-        "Follow",
-        typeface(TypeRole::LabelLg),
-        ToggleKind::Switch,
-        false,
-        move |checked| queue.push(Intent::Follow(checked)),
-    );
-    let mut filter_bar = bar(44.);
-    filter_bar.layout.height = Length::Auto;
-    filter_bar.layout.min_height = px(44.);
-    filter_bar.layout.padding = pad(16., 4.);
-    filter_bar.layout.flex_wrap = FlexWrap::Wrap;
-    filter_bar.layout.row_gap = px(5.);
-    surface(filter_bar, BASE)
-        .child(caption("Level", px(40.), MUTED))
-        .children(
-            Severity::ALL
-                .into_iter()
-                .enumerate()
-                .map(|(index, severity)| {
-                    let queue = ui.intents.clone();
-                    ui.severity[index].view(
-                        severity.label(),
-                        typeface(TypeRole::LabelLg),
-                        ToggleKind::Checkbox,
-                        true,
-                        move |checked| queue.push(Intent::Severity(severity, checked)),
-                    )
-                }),
-        )
-        .child(node().style(Style {
-            layout: fill(),
-            hit_test: false,
+fn compact_height(view: View, height: f64) -> View {
+    view.style_patch(StylePatch {
+        layout: LayoutPatch {
+            height: Some(px(height)),
             ..Default::default()
-        }))
-        .child(mode)
-        .child(follow)
+        },
+        ..Default::default()
+    })
 }
 
 fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
@@ -308,21 +275,18 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
         overflow: Overflow::Clip,
         ..Default::default()
     };
-    let legend = surface(
-        Style {
-            layout: LayoutStyle {
-                padding: pad(13., 0.),
-                align_items: Alignment::Center,
-                ..header_box.layout.clone()
-            },
-            ..header_box
-        },
-        BASE,
-    )
-    .child(caption("Record", px(68.), MUTED))
-    .child(caption("Time", px(80.), MUTED))
-    .child(caption("Level", px(48.), MUTED))
-    .child(caption("Message", Length::Auto, MUTED));
+    let mut legend_box = header_box.clone();
+    legend_box.layout.padding = Edges {
+        left: px(DISCLOSURE_EDGE),
+        ..pad(LIST_INSET, 0.)
+    };
+    legend_box.layout.align_items = Alignment::Center;
+    legend_box.layout.border_width.bottom = 1.;
+    let legend = surface(legend_box, "log-ruled-bar")
+        .child(list_label("Record", TypeRole::LabelSm, RECORD_WIDTH))
+        .child(list_label("Time", TypeRole::LabelSm, TIME_WIDTH))
+        .child(list_label("Level", TypeRole::LabelSm, LEVEL_WIDTH))
+        .child(caption("Message", Length::Auto, MUTED));
     let empty = empty_collection(ui);
     node()
         .style(Style {
@@ -332,7 +296,6 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
             },
             ..Default::default()
         })
-        .child(rule())
         .child(
             node()
                 .style(Style {
@@ -351,12 +314,7 @@ fn collection(ui: &Ui, header: View, vertical: View, horizontal: View) -> View {
                         BASE,
                     )
                     .child(ui.legend.mount(legend))
-                    .child(ui.header.mount(header.style(Style {
-                        layout: LayoutStyle {
-                            ..header_box.layout
-                        },
-                        ..header_box
-                    })))
+                    .child(ui.header.mount(header.style(header_box)))
                     .child(
                         node()
                             .style(Style {
@@ -450,7 +408,14 @@ fn vertical_rail(track: View) -> View {
             },
             ..Default::default()
         })
-        .child(surface(bar(HEADER_HEIGHT), BASE))
+        .child(surface(
+            {
+                let mut cap = bar(HEADER_HEIGHT);
+                cap.layout.border_width.bottom = 1.;
+                cap
+            },
+            "log-ruled-bar",
+        ))
         .child(track.style_patch(StylePatch {
             layout: LayoutPatch {
                 flex_grow: Some(1.),
@@ -518,34 +483,32 @@ fn footer(ui: &Ui) -> View {
     let queue = ui.intents.clone();
     let resume = ui
         .resume
-        .view("Resume follow", typeface(TypeRole::LabelLg), move || {
+        .primary_view("Resume follow", typeface(TypeRole::LabelLg), move || {
             queue.push(Intent::Follow(true));
         });
-    node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .child(rule())
+    let mut footer = bar(32.);
+    footer.layout.border_width.top = 1.;
+    footer.layout.padding = pad(12., 0.);
+    let mut counter = typeface(TypeRole::TabularSm);
+    counter.weight = 600;
+    surface(footer, "log-ruled-bar")
+        .child(ui.title.mount(caption("", Length::Auto, MUTED)))
+        .child(caption("·", Length::Auto, MUTED))
         .child(
-            surface(bar(36.), BASE)
-                .child(ui.title.mount(caption("", px(116.), MUTED)))
-                .child(ui.count.mount(caption("", px(128.), INK)))
-                .child(ui.status.mount(label(
-                    "",
-                    typeface(TypeRole::BodySm),
-                    LayoutStyle {
-                        height: px(TypeRole::BodySm.metrics().line_height),
-                        ..fill()
-                    },
-                    MUTED,
-                )))
-                .child(ui.arrivals.mount(caption("", Length::Auto, "log-arrivals")))
-                .child(resume),
+            ui.count
+                .mount(label("", counter, LayoutStyle::default(), INK)),
         )
+        .child(ui.status.mount(label(
+            "",
+            typeface(TypeRole::BodySm),
+            LayoutStyle {
+                height: px(TypeRole::BodySm.metrics().line_height),
+                ..fill()
+            },
+            MUTED,
+        )))
+        .child(ui.arrivals.mount(caption("", Length::Auto, "log-arrivals")))
+        .child(compact_height(resume, 24.))
 }
 
 oxiview_macros::oxi_module!("src/screen.oxi");

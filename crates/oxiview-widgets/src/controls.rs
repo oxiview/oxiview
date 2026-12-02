@@ -4,6 +4,12 @@
 
 #[cfg(feature = "button")]
 mod button;
+#[cfg(feature = "toggle")]
+mod checked;
+#[cfg(feature = "toggle")]
+mod chip;
+#[cfg(any(feature = "button", feature = "text-field"))]
+mod glyph;
 #[cfg(feature = "scrollbar")]
 mod scroll_area;
 #[cfg(feature = "scrollbar")]
@@ -17,7 +23,9 @@ mod theme;
 mod toggle;
 
 #[cfg(feature = "button")]
-pub use button::Button;
+pub use button::{Button, keycap};
+#[cfg(feature = "toggle")]
+pub use chip::FilterChip;
 #[cfg(feature = "scrollbar")]
 pub use scroll_area::{ScrollArea, ScrollViewport};
 #[cfg(feature = "scrollbar")]
@@ -82,7 +90,13 @@ fn px(value: f64) -> Length {
 ))]
 fn typography(style: TextStyle, role: TypeRole) -> TextStyle {
     if style == TextStyle::default() {
-        linear_text_style(role, LinearPalette::light().text_primary)
+        let mut style = linear_text_style(role, LinearPalette::light().text_primary);
+        // A font registry without system fonts can still shape the standard controls
+        // with the same Noto Sans face used by headless applications.
+        if let Some(family) = &mut style.family {
+            family.push_str(r#", "Noto Sans""#);
+        }
+        style
     } else {
         style
     }
@@ -170,14 +184,14 @@ fn reactive_ui_error(error: UiError) -> oxiview_reactive::ReactiveError {
 }
 
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
-fn face(widget: &str, focus: FocusPolicy, height: f64, padding: f64, border_width: f64) -> View {
+fn face(widget: &str, focus: FocusPolicy, height: f64, padding: f64, uniform_width: f64) -> View {
     node()
         .theme_type(widget)
         .style_patch(StylePatch {
             layout: LayoutPatch {
                 position: Some(Position::Relative),
                 height: Some(px(height)),
-                border_width: Some(border_width),
+                border_width: Some(Edges::all(uniform_width)),
                 padding: Some(Edges {
                     left: px(padding),
                     right: px(padding),

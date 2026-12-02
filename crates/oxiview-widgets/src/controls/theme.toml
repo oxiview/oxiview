@@ -1,2 +1,18 @@
 version = 1
 palette = "linear"
+
+[tokens.colors]
+transparent = "#00000000"
+shadow_control = "#1213160D"
+button_inset_highlight = "#FFFFFF00"
+shadow_thumb = "#12131614"
+thumb_inset_highlight = "#FFFFFF00"
+segment_hover = "#12131614"
+shadow_knob = "#00000033"
+
+[dark.colors]
+shadow_control = "#00000059"
+button_inset_highlight = "#FFFFFF0D"
+shadow_thumb = "#00000073"
+thumb_inset_highlight = "#FFFFFF12"
+segment_hover = "#FFFFFF08"

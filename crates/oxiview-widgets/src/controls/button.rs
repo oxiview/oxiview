@@ -4,18 +4,29 @@ use super::theme::ensure_theme;
 use super::{
     Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,
 };
-use oxiview_base::{Affine, Point};
 use oxiview_core::{
     FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, UiError, UiTree, View, node,
 };
 use oxiview_reactive::{Signal, effect};
 use oxiview_style::{
-    Edges, LayoutPatch, Length, Position, StylePatch,
+    Alignment, Edges, LayoutStyle, Style, StylePatch, TransformOrigin,
     linear::{LinearMetrics, TypeRole},
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-const LOADING_PERIOD: Duration = Duration::from_millis(900);
+const LOADING_PERIOD: Duration = Duration::from_millis(720);
+const INDICATOR_GAP: f64 = 6.;
+
+mod spinner;
+use spinner::loading_indicator;
+
+/// Builds a passive shortcut label in the Linear Precision monospace typeface.
+///
+/// The keycap and its text leave pointer input to the enclosing control.
+#[must_use = "mount the returned view to display the shortcut"]
+pub fn keycap(label_text: &str) -> View {
+    ensure_theme(super::glyph::keycap::keycap(label_text))
+}
 
 #[derive(Clone, Copy, Default)]
 enum Kind {
@@ -39,17 +50,17 @@ impl Kind {
         }
     }
 
+    fn static_press_face(self) -> &'static str {
+        match self {
+            Self::Standard => "button-static-press",
+            Self::Primary => "button-primary-static-press",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Standard => "button-label",
             Self::Primary => "button-primary-label",
-        }
-    }
-
-    fn indicator(self) -> &'static str {
-        match self {
-            Self::Standard => "button-loading-indicator",
-            Self::Primary => "button-primary-loading-indicator",
         }
     }
 }
@@ -58,7 +69,7 @@ impl Kind {
 struct State {
     kind: Kind,
     enabled: bool,
-    indicator: Option<NodeId>,
+    loading_row: Option<NodeId>,
 }
 
 impl Default for State {
@@ -66,7 +77,7 @@ impl Default for State {
         Self {
             kind: Kind::Standard,
             enabled: true,
-            indicator: None,
+            loading_row: None,
         }
     }
 }
@@ -81,12 +92,14 @@ pub struct Button {
 
 impl Button {
     /// Returns the identity recorded during mount.
+    #[must_use]
     pub fn node(&self) -> Option<NodeId> {
         self.face.node()
     }
 
     /// Builds a neutral button activated by a primary click, Space or Enter.
     /// Pass [TextStyle::default] for the Linear Precision label typography.
+    #[must_use = "mount the returned view to install the control"]
     pub fn view(
         &self,
         name: &str,
@@ -97,6 +110,7 @@ impl Button {
     }
 
     /// Builds a filled button for the primary action with the same activation as [Self::view].
+    #[must_use = "mount the returned view to install the control"]
     pub fn primary_view(
         &self,
         name: &str,
@@ -107,6 +121,7 @@ impl Button {
     }
 
     /// Binds availability to a reactive signal within the mounted node's scope.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
         let button = self.clone();
         view.on_binding(move |id, sender| {
@@ -123,6 +138,7 @@ impl Button {
     }
 
     /// Binds loading state to a reactive signal within the mounted node's scope.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bind_loading(&self, view: View, loading: Signal<bool>) -> View {
         let button = self.clone();
         view.on_binding(move |id, sender| {
@@ -160,59 +176,72 @@ impl Button {
                     callback,
                 )
                 .semantics(NodeSemantics::new(SemanticRole::Button, name))
+                .style_patch(StylePatch {
+                    transform_origin: Some(TransformOrigin::CENTER),
+                    ..Default::default()
+                })
                 .child(
                     self.label
                         .mount(label(name, typography, TypeRole::LabelLg, kind.label())),
                 )
-                .on_setup(move |_, _| {
+                .on_setup(move |tree, id| {
                     state.set(State {
                         kind,
                         ..State::default()
                     });
-                    Ok(())
+                    bind_reduced_press(tree, id, kind)
                 }),
             ),
         )
     }
 
     /// Updates availability and lets the tree recover focus if needed.
+    ///
+    /// # Errors
+    /// Returns a tree error if the mounted button cannot update its input state.
     pub fn set_enabled(&self, tree: &mut UiTree, enabled: bool) -> Result<(), UiError> {
         if let Some(id) = self.node() {
             let mut state = self.state.get();
-            tree.set_disabled(id, !enabled || state.indicator.is_some())?;
+            tree.set_disabled(id, !enabled || state.loading_row.is_some())?;
             state.enabled = enabled;
             self.state.set(state);
         }
         Ok(())
     }
 
-    /// Shows the loading indicator, preserves the label's space, and blocks repeated activation.
+    /// Shows a leading loading indicator beside the visible label and blocks repeated activation.
     /// The indicator stays still when the tree reduces motion.
+    ///
+    /// # Errors
+    /// Returns a tree error if the indicator cannot be mounted, animated or removed.
     pub fn set_loading(&self, tree: &mut UiTree, loading: bool) -> Result<(), UiError> {
         let (Some(id), Some(label)) = (self.node(), self.label.node()) else {
             return Ok(());
         };
         let mut state = self.state.get();
-        if loading == state.indicator.is_some() {
+        if loading == state.loading_row.is_some() {
             return Ok(());
         }
-        tree.style(label)?;
         if loading {
-            let indicator = tree.mount(id, loading_indicator(state.kind.indicator()))?;
-            let center = LinearMetrics::ICON_SM / 2.;
-            let start = tree
-                .set_repeating_rotation(indicator, Point::new(center, center), LOADING_PERIOD)
-                .and_then(|_| tree.set_disabled(id, true));
-            if let Err(error) = start {
-                tree.remove(indicator)?;
+            let row = tree.mount(id, loading_row(state.kind)?)?;
+            if let Err(error) = tree
+                .reparent(row, id, 0)
+                .and_then(|()| tree.reparent(label, row, 1))
+            {
+                tree.remove(row)?;
                 return Err(error);
             }
-            state.indicator = Some(indicator);
-            tree.set_composite(label, Affine::IDENTITY, 0.)?;
+            if let Err(error) = tree.set_disabled(id, true) {
+                tree.reparent(label, id, 0)?;
+                tree.remove(row)?;
+                return Err(error);
+            }
+            state.loading_row = Some(row);
             tree.set_theme_variant(id, state.kind.face(), state.kind.loading_face())?;
-        } else if let Some(indicator) = state.indicator.take() {
-            tree.remove(indicator)?;
-            tree.clear_composite(label)?;
+        } else if let Some(row) = state.loading_row.take() {
+            // Restore the same public-facing text node before disposing its temporary parent.
+            tree.reparent(label, id, 0)?;
+            tree.remove(row)?;
             tree.set_disabled(id, !state.enabled)?;
             tree.set_theme_type(id, state.kind.face())?;
         }
@@ -222,40 +251,59 @@ impl Button {
     }
 }
 
-fn loading_indicator(widget: &'static str) -> View {
-    let size = LinearMetrics::ICON_SM;
-    let center = size / 2.;
-    let stroke = LinearMetrics::ICON_STROKE;
-    node()
-        .style_patch(StylePatch {
-            hit_test: Some(false),
-            layout: LayoutPatch {
-                position: Some(Position::Absolute),
-                width: Some(px(size)),
-                height: Some(px(size)),
+// The inline group borrows equal space from each side of the resting face padding.
+// Its natural width contribution stays equal to the label's even before the first layout.
+fn loading_row(kind: Kind) -> Result<View, UiError> {
+    let margin = px(-(LinearMetrics::ICON_SM + INDICATOR_GAP) / 2.);
+    Ok(node()
+        .style(Style {
+            hit_test: false,
+            layout: LayoutStyle {
+                align_items: Alignment::Center,
+                column_gap: px(INDICATOR_GAP),
+                margin: Edges {
+                    left: margin,
+                    right: margin,
+                    ..Edges::all(px(0.))
+                },
                 ..Default::default()
             },
             ..Default::default()
         })
-        .children((0..8).map(|index| {
-            let angle = f64::from(index) * std::f64::consts::FRAC_PI_4;
-            let (sin, cos) = angle.sin_cos();
-            let radius = center - stroke / 2.;
-            node().theme_type(widget).style_patch(StylePatch {
-                hit_test: Some(false),
-                opacity: Some(f64::from(index + 1) / 8.),
-                layout: LayoutPatch {
-                    position: Some(Position::Absolute),
-                    width: Some(px(stroke)),
-                    height: Some(px(stroke)),
-                    inset: Some(Edges {
-                        left: px(center + radius * cos - stroke / 2.),
-                        top: px(center + radius * sin - stroke / 2.),
-                        ..Edges::all(Length::Auto)
-                    }),
-                    ..Default::default()
-                },
-                ..Default::default()
+        .child(loading_indicator(kind)?))
+}
+
+// Under Reduce Motion a held button keeps its pressed colors and ring at full size. Observe
+// the interaction itself so keyboard activation and changes to the OS preference share a path.
+fn bind_reduced_press(tree: &UiTree, face: NodeId, kind: Kind) -> Result<(), UiError> {
+    let interaction = tree.interaction_signal(face)?;
+    let preferences = tree.preference_signals();
+    let sender = tree.scoped_command_sender(face)?;
+    let static_press = Rc::new(Cell::new(false));
+    effect(move || {
+        let pressed = interaction.get()?.pressed;
+        let system_reduced = preferences.reduced_motion()? == Some(true);
+        if !pressed && !static_press.get() {
+            return Ok(());
+        }
+        let static_press = Rc::clone(&static_press);
+        sender
+            .update(face, move |tree| {
+                let reduced = system_reduced
+                    || tree.reduced_motion_policy() == oxiview_core::ReducedMotionPolicy::Always;
+                let active = tree.interaction_state(face)?.pressed && reduced;
+                if active != static_press.get() {
+                    if active {
+                        tree.set_theme_variant(face, kind.face(), kind.static_press_face())?;
+                    } else if !tree.semantics(face)?.is_some_and(|state| state.busy) {
+                        tree.set_theme_type(face, kind.face())?;
+                    }
+                    static_press.set(active);
+                }
+                Ok(())
             })
-        }))
+            .map_err(reactive_ui_error)
+    })
+    .map(|_| ())
+    .map_err(ui_reactive_error)
 }

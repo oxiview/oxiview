@@ -1,3 +1,5 @@
+//! Exercises Scene edits, validation and painter-order encoding.
+
 use super::*;
 
 fn draw(value: u8) -> NodeKind {
@@ -9,6 +11,79 @@ fn draw(value: u8) -> NodeKind {
 }
 fn group() -> NodeKind {
     NodeKind::Transform(Affine::IDENTITY)
+}
+
+#[test]
+fn stroke_style_builders_preserve_independent_geometry_settings() {
+    assert_eq!(
+        StrokeStyle::default(),
+        StrokeStyle {
+            width: 1.0,
+            cap: StrokeCap::Butt,
+            join: StrokeJoin::Miter,
+            miter_limit: 4.0,
+        }
+    );
+    assert_eq!(
+        StrokeStyle::round(3.0),
+        StrokeStyle::new(3.0)
+            .with_cap(StrokeCap::Round)
+            .with_join(StrokeJoin::Round)
+    );
+    assert_eq!(
+        StrokeStyle::round(3.0)
+            .with_cap(StrokeCap::Square)
+            .with_join(StrokeJoin::Bevel)
+            .with_miter_limit(1.5),
+        StrokeStyle {
+            width: 3.0,
+            cap: StrokeCap::Square,
+            join: StrokeJoin::Bevel,
+            miter_limit: 1.5
+        }
+    );
+}
+
+#[test]
+fn stroke_path_edits_validate_style_and_brush_atomically() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut scene = Scene::new();
+    let path = BezierPath::new(vec![])?;
+    let stroke = |style, brush| NodeKind::Draw(Primitive::StrokePath(path.clone(), style, brush));
+    let solid = Brush::Solid(Color::from_rgba8(10, 20, 30, 255));
+    let root = scene.insert(
+        None,
+        0,
+        stroke(StrokeStyle::new(0.0).with_miter_limit(1.0), solid.clone()),
+    )?;
+    let before = scene.clone();
+    let widths = [-0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY]
+        .map(|width| (StrokeStyle::new(width), Error::InvalidStrokeWidth));
+    let limits = [
+        1.0_f64.next_down(),
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ]
+    .map(|limit| {
+        (
+            StrokeStyle::new(0.0).with_miter_limit(limit),
+            Error::InvalidMiterLimit,
+        )
+    });
+    for (style, error) in widths.into_iter().chain(limits) {
+        let invalid = stroke(style, solid.clone());
+        assert_eq!(scene.insert(None, 1, invalid.clone()), Err(error.clone()));
+        assert_eq!(scene.replace(root, invalid), Err(error));
+    }
+    let point = Point::new(0.0, 0.0);
+    let invalid = stroke(
+        StrokeStyle::default(),
+        Brush::LinearGradient(point, point, vec![]),
+    );
+    assert_eq!(scene.replace(root, invalid), Err(Error::InvalidGradient));
+    assert_eq!(scene, before);
+    Ok(())
 }
 
 #[test]

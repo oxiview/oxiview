@@ -45,21 +45,19 @@ view overlay(ui: Ui) {
     ui.counters.overlay_mounts.fetch_add(1, Ordering::SeqCst);
     let phase = ui.phase;
     let snapshot = ui.state;
-    let title = centered_label(&ui, "Ready when you are.", TypeRole::HeadlineLg, "text")
+    let title = centered_label(&ui, "Ready when you are.", TypeRole::HeadlineMd, "text")
         .bind_text(move || Ok(overlay_title(phase.get()?).into()));
     let subtitle = centered_label(
         &ui,
         "Collect the coral food.\nLeave yourself room to turn.",
-        TypeRole::BodyMd,
-        "text",
+        TypeRole::BodySm,
+        "muted",
     )
     .bind_text(move || Ok(overlay_message(&snapshot.get()?)));
     let button = ButtonProps {
         ui,
         action: Action::Primary,
         caption: "Start game",
-        primary: true,
-        compact: false,
         overlay: true,
     };
     <Node style={overlay_surface()}>
@@ -78,7 +76,7 @@ style overlay_copy() {
     layout: LayoutStyle {
         width: Length::Percent(1.0),
         max_width: px(420.0),
-        row_gap: px(14.0),
+        row_gap: px(8.0),
         align_items: Alignment::Center,
         ..column()
     },
@@ -87,9 +85,9 @@ style overlay_copy() {
 
 style overlay_action() {
     layout: LayoutStyle {
-        width: px(184.0),
-        height: px(46.0),
-        margin: Edges { top: px(8.0), ..Edges::all(px(0.0)) },
+        width: px(128.0),
+        height: px(32.0),
+        margin: Edges { top: px(4.0), ..Edges::all(px(0.0)) },
         ..row()
     },
     hit_test: false,
@@ -130,12 +128,11 @@ style board_surface() {
         flex_grow: 1.0,
         flex_basis: px(0.0),
         min_width: px(240.0),
-        border_width: 1.0,
         ..column()
     },
     background: color(BOARD),
     border_color: color([38, 61, 46]),
-    border_radii: CornerRadii::uniform(24.0),
+    border_radii: CornerRadii::uniform(10.0),
     z_index: Some(0),
     overflow: Overflow::Clip,
     hit_test: true,

@@ -1,24 +1,40 @@
-
 [rules.button]
 background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 6
+box_shadow = [
+    { color = "@shadow_control", offset_y = 1, blur = 2 },
+    { color = "@button_inset_highlight", offset_y = 1, inset = true },
+]
 [rules.button.hovered]
 background = "@container"
 border_color = "@border_strong"
 [rules.button.pressed]
+scale = 0.98
 background = "@container_high"
+box_shadow = "none"
 [rules.button.focused]
 focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
 [rules.button.disabled]
 background = "@elevated"
 border_color = "@border_subtle"
-opacity = 0.48
+opacity = 0.50
+box_shadow = "none"
+
+# These roles apply only while held under Reduce Motion.
+[rules.button-static-press]
+background = "@container_high"
+border_color = "@border_subtle"
+border_radii = 6
+box_shadow = "none"
+scale = 1
+[rules.button-static-press.hovered]
+border_color = "@border_strong"
+[rules.button-static-press.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
 
 [rules.button-label]
 text_color = "@text_primary"
-[rules.button-label.disabled]
-text_color = "@text_muted"
 
 [rules.button-loading]
 background = "@elevated"
@@ -26,37 +42,45 @@ border_color = "@border_subtle"
 border_radii = 6
 # Keep busy buttons fully opaque when this document is installed as the application theme.
 opacity = 1
-[rules.button-loading-indicator]
-background = "@text_secondary"
-border_radii = 1
 
 [rules.button-primary]
 background = "@accent"
 border_color = "@accent"
 border_radii = 6
+box_shadow = [
+    { color = "@shadow_control", offset_y = 1, blur = 2 },
+    { color = "@button_inset_highlight", offset_y = 1, inset = true },
+]
 [rules.button-primary.hovered]
 background = "@accent_readable_hover"
 border_color = "@accent_hover"
 [rules.button-primary.pressed]
-background = "@accent"
-border_color = "@accent_hover"
+scale = 0.98
+background = "@accent_pressed"
+border_color = "@accent_pressed"
+box_shadow = "none"
 [rules.button-primary.focused]
 focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
 [rules.button-primary.disabled]
-background = "@elevated"
-border_color = "@border_subtle"
-opacity = 0.48
+background = "@accent"
+border_color = "@accent"
+opacity = 0.50
+box_shadow = "none"
+
+[rules.button-primary-static-press]
+background = "@accent_pressed"
+border_color = "@accent_pressed"
+border_radii = 6
+box_shadow = "none"
+scale = 1
+[rules.button-primary-static-press.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
 
 [rules.button-primary-label]
 text_color = "@on_accent"
-[rules.button-primary-label.disabled]
-text_color = "@text_muted"
 
 [rules.button-primary-loading]
 background = "@accent"
 border_color = "@accent"
 border_radii = 6
 opacity = 1
-[rules.button-primary-loading-indicator]
-background = "@on_accent"
-border_radii = 1

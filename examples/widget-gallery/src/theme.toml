@@ -1,6 +1,14 @@
 version = 1
 palette = "linear"
 
+[tokens.colors]
+canvas_light_shadow = "#1213160A"
+canvas_dark_shadow = "#00000000"
+
+[dark.colors]
+canvas_light_shadow = "#12131600"
+canvas_dark_shadow = "#00000040"
+
 [rules.gallery-shell]
 background = "@canvas"
 
@@ -8,6 +16,10 @@ background = "@canvas"
 background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 12
+box_shadow = [
+    { color = "@canvas_light_shadow", offset_y = 1, blur = 3 },
+    { color = "@canvas_dark_shadow", offset_y = 1, blur = 4 },
+]
 
 [rules.gallery-records]
 background = "@base"
@@ -22,3 +34,10 @@ text_color = "@text_primary"
 
 [rules.gallery-secondary]
 text_color = "@text_secondary"
+
+[rules.gallery-record-number]
+text_color = "@text_muted"
+
+[rules.gallery-record-team]
+text_color = "@text_primary"
+text_weight = 600

@@ -1,13 +1,56 @@
 version = 1
 palette = "linear"
 
+[tokens.colors]
+rail_start = "#ECEEF4"
+rail_end = "#E7E9F1"
+
+[dark.colors]
+rail_start = "#0D0F14"
+rail_end = "#0A0B0F"
+
+[rules.workbench-rail]
+border_color = "@border_subtle"
+
+[rules.workbench-painted-rail]
+background_gradient = { angle = 180, stops = [{at = 0, color = "@rail_start"}, {at = 1, color = "@rail_end"}] }
+
+[rules.workbench-project]
+background = "@accent_container"
+border_radii = 6
+
+[rules.workbench-indicator]
+background = "@accent"
+border_radii = 1
+
+[rules.workbench-quiet]
+border_radii = 6
+[rules.workbench-quiet.hovered]
+background = "@container"
+[rules.workbench-quiet.pressed]
+background = "@container_high"
+[rules.workbench-quiet.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+
 [rules.workbench-workspace]
 background = "@base"
+
+[rules.workbench-divider]
+border_color = "@border_subtle"
 
 [rules.workbench-panel]
 background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 8
+
+[rules.workbench-folder]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+
+[rules.workbench-count]
+background = "@container"
+border_radii = 4
 
 [rules.workbench-preview]
 background = "@base"
@@ -23,8 +66,20 @@ text_color = "@text_primary"
 [rules.workbench-text-secondary]
 text_color = "@text_secondary"
 
+[rules.workbench-text-muted]
+text_color = "@text_muted"
+
+[rules.workbench-status-dot]
+background = "@diff_add_accent"
+border_radii = 3
+
 [rules.workbench-file]
 border_radii = 6
-
 [rules.workbench-file.hovered]
+background = "@container"
+
+[rules.workbench-first-file]
+background = "@base"
+border_radii = 6
+[rules.workbench-first-file.hovered]
 background = "@container"

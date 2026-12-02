@@ -646,6 +646,20 @@ fn map_primitive(
             Brush::LinearGradient(point(*start), point(*end), stops.clone())
         }
     };
+    let map_path = |path: &BezierPath| -> Result<BezierPath, Error> {
+        let commands = path
+            .commands()
+            .iter()
+            .map(|command| match *command {
+                PathCommand::MoveTo(p) => PathCommand::MoveTo(point(p)),
+                PathCommand::LineTo(p) => PathCommand::LineTo(point(p)),
+                PathCommand::QuadTo(a, b) => PathCommand::QuadTo(point(a), point(b)),
+                PathCommand::CubicTo(a, b, c) => PathCommand::CubicTo(point(a), point(b), point(c)),
+                PathCommand::Close => PathCommand::Close,
+            })
+            .collect();
+        BezierPath::new(commands).map_err(|_| Error::InvalidInput)
+    };
     Ok(match primitive {
         Primitive::Fill(value, corners, color) => {
             Primitive::Fill(rect(*value), radii(*corners), brush(color))
@@ -655,25 +669,16 @@ fn map_primitive(
         }
         Primitive::Image(value, image) => Primitive::Image(rect(*value), image.clone()),
         Primitive::FillPath(path, rule, color) => {
-            let commands = path
-                .commands()
-                .iter()
-                .map(|command| match *command {
-                    PathCommand::MoveTo(p) => PathCommand::MoveTo(point(p)),
-                    PathCommand::LineTo(p) => PathCommand::LineTo(point(p)),
-                    PathCommand::QuadTo(a, b) => PathCommand::QuadTo(point(a), point(b)),
-                    PathCommand::CubicTo(a, b, c) => {
-                        PathCommand::CubicTo(point(a), point(b), point(c))
-                    }
-                    PathCommand::Close => PathCommand::Close,
-                })
-                .collect();
-            Primitive::FillPath(
-                BezierPath::new(commands).map_err(|_| Error::InvalidInput)?,
-                *rule,
-                brush(color),
-            )
+            Primitive::FillPath(map_path(path)?, *rule, brush(color))
         }
+        Primitive::StrokePath(path, style, color) => Primitive::StrokePath(
+            map_path(path)?,
+            oxiview_scene::StrokeStyle {
+                width: style.width * scale,
+                ..*style
+            },
+            brush(color),
+        ),
         Primitive::Glyph(glyph) => {
             let mut glyph = glyph.clone();
             glyph.origin = point(glyph.origin);

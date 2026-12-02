@@ -1,9 +1,17 @@
 //! Persistent application shell, document panes and inline command bars.
 
+#[path = "../../../crates/oxiview-widgets/src/controls/glyph/keycap.rs"]
+mod keycaps;
+mod pane;
+mod toolbar;
+
+use pane::{preview_pane, source_pane};
+use toolbar::toolbar;
+
 use crate::commands::{Command, Commands, EMPTY_QUERY_NOTICE};
-use oxiview_base::Color;
+use oxiview_base::{Color, CornerRadii};
 use oxiview_core::{
-    Action, Editable, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, View,
+    Action, Editable, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, UiError, View,
     editable_text, linear_text_style, node, text,
 };
 use oxiview_style::{
@@ -20,16 +28,19 @@ impl Slot {
         let slot = self.0.clone();
         view.on_mount(move |id| slot.set(Some(id)))
     }
-    pub(crate) fn get(&self) -> Result<NodeId, oxiview_window::Error> {
-        self.0.get().ok_or_else(|| {
-            oxiview_window::Error::Application("Expected a mounted editor view".into())
-        })
+    pub(crate) fn get(&self) -> Result<NodeId, UiError> {
+        self.0
+            .get()
+            .ok_or_else(|| UiError::View("Expected a mounted editor view".into()))
     }
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct Slots {
     pub(crate) title: Slot,
+    pub(crate) dirty_dot: Slot,
+    pub(crate) save: Slot,
+    pub(crate) save_label: Slot,
     pub(crate) status: Slot,
     pub(crate) position: Slot,
     pub(crate) preview: Slot,
@@ -53,7 +64,7 @@ pub(crate) fn typography(role: TypeRole, color: Color) -> TextStyle {
     #[cfg(test)]
     let style = TextStyle {
         family: Some(
-            if role.metrics().tabular_nums {
+            if matches!(role, TypeRole::CodeMd | TypeRole::CodeSm) {
                 "Oxiview Code Fixture, Noto Sans, Noto Sans Arabic, Oxiview Editing Fixture"
             } else {
                 "Noto Sans, Noto Sans Arabic, Oxiview Editing Fixture"
@@ -97,24 +108,60 @@ fn label(value: &str, role: TypeRole, theme: &str) -> View {
         })
 }
 
+fn status_dot(theme: &str) -> View {
+    node().theme_type(theme).style_patch(StylePatch {
+        layout: LayoutPatch {
+            width: Some(px(6.)),
+            height: Some(px(6.)),
+            flex_shrink: Some(0.),
+            ..Default::default()
+        },
+        border_radii: Some(CornerRadii::uniform(3.)),
+        hit_test: Some(false),
+        ..Default::default()
+    })
+}
+
 fn button(ui: &Ui, cmd: Command) -> View {
-    let commands = ui.commands.clone();
     let (face, foreground) = match cmd {
         Command::Save => ("primary-button", "on-accent"),
         Command::Discard => ("danger-button", "primary-text"),
         _ => ("button", "primary-text"),
     };
+    // A command caption stays on one line at fractional scales and under font fallback.
+    let caption = cmd.label().replace(' ', "\u{a0}");
+    command_button(
+        ui,
+        cmd,
+        face,
+        label(&caption, TypeRole::LabelSm, foreground),
+    )
+}
+
+fn command_button(ui: &Ui, cmd: Command, face: &str, caption: View) -> View {
+    let commands = ui.commands.clone();
+    let layout = match cmd {
+        Command::Bold | Command::Italic => LayoutPatch {
+            width: Some(px(26.)),
+            height: Some(px(24.)),
+            ..LayoutPatch::default()
+        },
+        _ => LayoutPatch {
+            height: Some(px(28.)),
+            padding: Some(padding(9., 0.)),
+            border_width: Some(Edges::all(Metrics::BORDER_WIDTH)),
+            column_gap: Some(px(5.)),
+            ..LayoutPatch::default()
+        },
+    };
     node()
         .theme_type(face)
         .style_patch(StylePatch {
             layout: LayoutPatch {
-                height: Some(px(Metrics::COMFORTABLE_CONTROL_MIN)),
-                padding: Some(padding(Metrics::SPACE_3, 0.)),
-                border_width: Some(Metrics::BORDER_WIDTH),
                 flex_shrink: Some(0.),
                 align_items: Some(Alignment::Center),
                 justify_content: Some(ContentAlignment::Center),
-                ..LayoutPatch::default()
+                ..layout
             },
             ..StylePatch::default()
         })
@@ -124,7 +171,7 @@ fn button(ui: &Ui, cmd: Command) -> View {
             commands.push(cmd);
         })
         .activate_with(cmd.id())
-        .child(label(cmd.label(), TypeRole::LabelLg, foreground))
+        .child(caption)
 }
 
 pub(crate) fn root_style() -> Style {
@@ -150,65 +197,12 @@ pub(super) fn shell_patch() -> StylePatch {
 pub(super) fn workspace_patch() -> StylePatch {
     StylePatch {
         layout: LayoutPatch {
-            column_gap: Some(px(Metrics::SPACE_2)),
-            padding: Some(padding(Metrics::SPACE_3, Metrics::SPACE_2)),
+            column_gap: Some(px(10.)),
+            padding: Some(padding(12., 10.)),
             ..fill()
         },
         ..StylePatch::default()
     }
-}
-
-pub(super) fn toolbar(ui: &Ui) -> View {
-    let title = ui.slots.title.mount(
-        label("Untitled.md", TypeRole::TitleSm, "primary-text").style_patch(StylePatch {
-            layout: LayoutPatch {
-                min_width: Some(px(0.)),
-                height: Some(px(TypeRole::TitleSm.metrics().line_height)),
-                ..LayoutPatch::default()
-            },
-            ..StylePatch::default()
-        }),
-    );
-    let name = node()
-        .style_patch(StylePatch {
-            layout: LayoutPatch {
-                min_width: Some(px(0.)),
-                flex_grow: Some(1.),
-                align_items: Some(Alignment::Center),
-                ..LayoutPatch::default()
-            },
-            overflow: Some(Overflow::Clip),
-            ..StylePatch::default()
-        })
-        .child(title);
-    bar("chrome", 48.)
-        .child(name)
-        .children(
-            [Command::New, Command::Open, Command::Save, Command::SaveAs]
-                .into_iter()
-                .map(|cmd| button(ui, cmd)),
-        )
-        .child(toolbar_divider())
-        .children(
-            [Command::Bold, Command::Italic]
-                .into_iter()
-                .map(|cmd| button(ui, cmd)),
-        )
-        .child(toolbar_divider())
-        .child(button(ui, Command::Find))
-}
-
-fn toolbar_divider() -> View {
-    node().theme_type("divider").style_patch(StylePatch {
-        hit_test: Some(false),
-        layout: LayoutPatch {
-            width: Some(px(Metrics::BORDER_WIDTH)),
-            height: Some(px(Metrics::SPACE_4)),
-            flex_shrink: Some(0.),
-            ..LayoutPatch::default()
-        },
-        ..StylePatch::default()
-    })
 }
 
 fn bar(theme: &str, height: f64) -> View {
@@ -249,7 +243,7 @@ fn search_field(control: Editable, name: &str) -> View {
                 min_width: Some(px(72.)),
                 max_width: Some(px(200.)),
                 padding: Some(padding(Metrics::SPACE_3, Metrics::SPACE_2 - 1.)),
-                border_width: Some(Metrics::BORDER_WIDTH),
+                border_width: Some(Edges::all(Metrics::BORDER_WIDTH)),
                 flex_basis: Some(px(0.)),
                 flex_grow: Some(1.),
                 ..LayoutPatch::default()
@@ -290,7 +284,7 @@ pub(super) fn prompt(ui: &Ui) -> View {
         bar("warning-bar", 48.)
             .style_patch(StylePatch {
                 layout: LayoutPatch {
-                    border_width: Some(Metrics::BORDER_WIDTH),
+                    border_width: Some(Edges::all(Metrics::BORDER_WIDTH)),
                     ..LayoutPatch::default()
                 },
                 ..StylePatch::default()
@@ -308,53 +302,6 @@ pub(super) fn prompt(ui: &Ui) -> View {
     )
 }
 
-pub(super) fn pane(ui: &Ui, is_source: bool) -> View {
-    let title = if is_source {
-        "Markdown source"
-    } else {
-        "Live preview"
-    };
-    let header = bar("chrome", Metrics::COMFORTABLE_CONTROL_MIN).child(label(
-        title,
-        TypeRole::TitleSm,
-        "secondary-text",
-    ));
-    let body = if is_source {
-        editor(ui.source.clone(), title, TypeRole::CodeMd)
-            .theme_type("source-editor")
-            .style_patch(StylePatch {
-                layout: LayoutPatch {
-                    padding: Some(padding(Metrics::SPACE_4, Metrics::SPACE_3)),
-                    ..fill()
-                },
-                ..StylePatch::default()
-            })
-    } else {
-        ui.slots.preview.mount(
-            node()
-                .semantics(NodeSemantics::new(SemanticRole::Document, title))
-                .style_patch(StylePatch {
-                    layout: fill(),
-                    overflow: Some(Overflow::Clip),
-                    ..StylePatch::default()
-                }),
-        )
-    };
-    node()
-        .theme_type("document-pane")
-        .style_patch(StylePatch {
-            layout: LayoutPatch {
-                flex_direction: Some(FlexDirection::Column),
-                border_width: Some(Metrics::BORDER_WIDTH),
-                ..fill()
-            },
-            overflow: Some(Overflow::Clip),
-            ..StylePatch::default()
-        })
-        .child(header)
-        .child(body)
-}
-
 pub(super) fn footer(ui: &Ui) -> View {
     let message = ui.slots.status.mount(
         label("Ready", TypeRole::BodySm, "secondary-text")
@@ -368,19 +315,16 @@ pub(super) fn footer(ui: &Ui) -> View {
                 ..StylePatch::default()
             }),
     );
-    let position =
-        ui.slots
-            .position
-            .mount(
-                label("", TypeRole::CodeSm, "secondary-text").style_patch(StylePatch {
-                    layout: LayoutPatch {
-                        flex_shrink: Some(0.),
-                        ..LayoutPatch::default()
-                    },
-                    ..StylePatch::default()
-                }),
-            );
-    bar("chrome", Metrics::COMPACT_ROW_MAX)
+    let position = ui.slots.position.mount(
+        label("", TypeRole::TabularSm, "secondary-text").style_patch(StylePatch {
+            layout: LayoutPatch {
+                flex_shrink: Some(0.),
+                ..LayoutPatch::default()
+            },
+            ..StylePatch::default()
+        }),
+    );
+    bar("editor-footer", 28.)
         .style_patch(StylePatch {
             layout: LayoutPatch {
                 justify_content: Some(ContentAlignment::SpaceBetween),

@@ -10,6 +10,7 @@ use oxiview::text::{TextStyle, linear_text_style};
 use oxiview::widgets::{
     collection::ListRow,
     controls::{ScrollbarAxis, ToggleKind},
+    keycap,
 };
 use oxiview::{NodeId, ReactiveError, ScrollAxes, Size, UiError, UiTree, View, effect, node, text};
 use std::{cell::Cell, rc::Rc};
@@ -50,10 +51,10 @@ const fn px(points: f64) -> Length {
     Length::Points(points)
 }
 
-const PAGE_MARGIN: f64 = 20.;
-const PANEL_PADDING: f64 = 24.;
+const PAGE_MARGIN: f64 = 18.;
+const PANEL_PADDING: f64 = 20.;
 const PANEL_BORDER: f64 = 1.;
-const PANEL_GAP: f64 = 24.;
+const PANEL_GAP: f64 = 20.;
 const FORM_WIDTH: f64 = 312.;
 const LIST_WIDTH: f64 = 224.;
 const TWO_COLUMN_WIDTH: f64 =
@@ -123,11 +124,26 @@ impl Labels {
                 },
                 ..Default::default()
             })
-            .semantics(NodeSemantics::new(SemanticRole::ListItem, name.clone()));
+            .semantics(NodeSemantics::new(SemanticRole::ListItem, name));
         if numbered {
-            result = result.child(self.label(&format!("{:03}", row.key), TypeRole::CodeSm, true));
+            result = result.child(
+                self.label(&format!("{:03}", row.key), TypeRole::TabularSm, true)
+                    .theme_type("gallery-record-number"),
+            );
         }
-        result.child(self.label(&name, TypeRole::BodySm, false))
+        result.child(
+            layout(LayoutStyle {
+                column_gap: px(3.),
+                align_items: Alignment::Center,
+                min_width: px(0.),
+                ..Default::default()
+            })
+            .children([
+                self.label(team, TypeRole::BodySm, false)
+                    .theme_type("gallery-record-team"),
+                self.label(&format!("· {title}"), TypeRole::BodySm, true),
+            ]),
+        )
     }
 }
 
@@ -189,7 +205,7 @@ pub(crate) fn mount(
             flex_shrink: Some(0.),
             min_width: Some(px(0.)),
             padding: Some(Edges::all(px(PANEL_PADDING))),
-            border_width: Some(PANEL_BORDER),
+            border_width: Some(Edges::all(PANEL_BORDER)),
             ..Default::default()
         },
     )
@@ -201,7 +217,7 @@ pub(crate) fn mount(
             width: Some(Length::Percent(1.)),
             height: Some(Length::Percent(1.)),
             flex_direction: Some(FlexDirection::Column),
-            row_gap: Some(px(16.)),
+            row_gap: Some(px(14.)),
             padding: Some(Edges::all(px(PAGE_MARGIN))),
             ..Default::default()
         },
@@ -256,13 +272,21 @@ fn gallery_header(controls: &Controls, labels: &Labels, signals: Signals) -> App
         button,
         signals.appearance,
     )?;
+    let shortcuts = layout(LayoutStyle {
+        justify_content: ContentAlignment::Start,
+        ..row(4.)
+    })
+    .children([
+        keycap("Tab"),
+        labels.label("move ·", TypeRole::BodySm, true),
+        keycap("Space"),
+        labels.label("or", TypeRole::BodySm, true),
+        keycap("Enter"),
+        labels.label("activate", TypeRole::BodySm, true),
+    ]);
     let title = layout(column(4.)).children([
         labels.label("Widget Gallery", TypeRole::HeadlineLg, false),
-        labels.label(
-            "Tab to move. Space or Enter to activate.",
-            TypeRole::BodySm,
-            true,
-        ),
+        shortcuts,
     ]);
     Ok(layout(LayoutStyle {
         flex_wrap: FlexWrap::Wrap,
@@ -425,7 +449,7 @@ fn records_list(controls: &Controls, labels: &Labels, signals: Signals) -> AppRe
     .children([
         labels.label("Sample records", TypeRole::HeadlineMd, false),
         labels
-            .label("", TypeRole::CodeSm, true)
+            .label("", TypeRole::TabularSm, true)
             .bind_text(move || range_sig.get()),
     ]);
     let records_viewport = controls.records_viewport.mount_virtual(
@@ -443,8 +467,13 @@ fn records_list(controls: &Controls, labels: &Labels, signals: Signals) -> AppRe
         LayoutPatch {
             flex_grow: Some(1.),
             column_gap: Some(px(4.)),
-            border_width: Some(1.),
-            padding: Some(Edges::all(px(4.))),
+            border_width: Some(Edges::all(1.)),
+            padding: Some(Edges {
+                left: px(4.),
+                right: px(4.),
+                top: px(10.),
+                bottom: px(10.),
+            }),
             ..Default::default()
         },
     )

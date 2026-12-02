@@ -4,7 +4,7 @@ use super::{NodeId, UiError, UiTree};
 use oxiview_base::{Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_platform::{ScrollMomentum, ScrollPhase};
-use oxiview_style::Overflow;
+use oxiview_style::{Edges, Overflow};
 use std::time::Duration;
 
 mod state;
@@ -30,13 +30,11 @@ impl Viewport {
         self.auto_axes.any()
     }
 
-    fn max_offset(&self, size: Size, border_width: f64) -> Point {
-        // Match the padding-box inset used for paint and hit testing.
-        let width = (size.width() - 2.0 * border_width).max(0.0);
-        let height = (size.height() - 2.0 * border_width).max(0.0);
+    fn max_offset(&self, size: Size, border_width: Edges<f64>) -> Point {
+        let viewport = padding_size(size, border_width);
         Point::new(
-            (self.extent.width() - width).max(0.0),
-            (self.extent.height() - height).max(0.0),
+            (self.extent.width() - viewport.width()).max(0.0),
+            (self.extent.height() - viewport.height()).max(0.0),
         )
     }
 }
@@ -546,6 +544,13 @@ impl UiTree {
         self.dirty_paint();
         self.spatial.scroll_input.hover_pending = true;
     }
+}
+
+fn padding_size(size: Size, border: Edges<f64>) -> Size {
+    Size::new(
+        (size.width() - (border.left + border.right)).max(0.0),
+        (size.height() - (border.top + border.bottom)).max(0.0),
+    )
 }
 
 fn finite_point(point: Point) -> bool {

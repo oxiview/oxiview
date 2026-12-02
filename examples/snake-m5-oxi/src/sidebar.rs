@@ -3,11 +3,7 @@
 use crate::controls::ButtonProps;
 use oxiview_core::{View, keyed_for, show};
 use oxiview_reactive::Memo;
-use snake::{
-    application::Action,
-    game::{Difficulty, Direction},
-    presentation::blank,
-};
+use snake::{application::Action, game::Direction, presentation::blank};
 use std::{rc::Rc, sync::atomic::Ordering};
 
 oxiview_macros::oxi_module!("src/sidebar.oxi");
@@ -16,7 +12,6 @@ struct ScoreProps {
     ui: Ui,
     caption: &'static str,
     value: Memo<u32>,
-    accent: bool,
 }
 
 fn score_props(ui: &Ui) -> [ScoreProps; 2] {
@@ -24,13 +19,11 @@ fn score_props(ui: &Ui) -> [ScoreProps; 2] {
         ui: ui.clone(),
         caption: "SCORE",
         value: ui.score,
-        accent: true,
     };
     let best = ScoreProps {
         ui: ui.clone(),
         caption: "SESSION BEST",
         value: ui.best,
-        accent: false,
     };
     [score, best]
 }
@@ -40,36 +33,15 @@ fn game_actions(ui: &Ui) -> [ButtonProps; 2] {
         ui: ui.clone(),
         action: Action::Primary,
         caption: "Start game",
-        primary: true,
-        compact: false,
         overlay: false,
     };
     let restart = ButtonProps {
         ui: ui.clone(),
         action: Action::NewGame,
         caption: "New game",
-        primary: false,
-        compact: false,
         overlay: false,
     };
     [primary, restart]
-}
-
-fn pace_buttons(ui: &Ui) -> Vec<View> {
-    [Difficulty::Chill, Difficulty::Classic, Difficulty::Swift]
-        .into_iter()
-        .map(|difficulty| {
-            let props = ButtonProps {
-                ui: ui.clone(),
-                action: Action::Difficulty(difficulty),
-                caption: difficulty.name(),
-                primary: false,
-                compact: true,
-                overlay: false,
-            };
-            action_button(props)
-        })
-        .collect()
 }
 
 fn direction_buttons(ui: &Ui) -> [View; 4] {
@@ -78,8 +50,6 @@ fn direction_buttons(ui: &Ui) -> [View; 4] {
             ui: ui.clone(),
             action: Action::Turn(direction),
             caption,
-            primary: false,
-            compact: true,
             overlay: false,
         };
         action_button(props)
@@ -138,7 +108,7 @@ fn history_labels(ui: &Ui, run: Signal<RunSummary>) -> (View, View) {
             min_width: px(0.0),
             ..Default::default()
         }));
-    let score = label(ui, "0", TypeRole::CodeSm, "text")
+    let score = label(ui, "0", TypeRole::TabularSm, "text")
         .bind_text(move || Ok(run.get()?.score.to_string()));
     (title, score)
 }

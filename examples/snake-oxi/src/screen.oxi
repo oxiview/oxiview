@@ -1,58 +1,44 @@
-// The game screen stays mounted for the window lifetime.
+// The title, board and shortcut bar stay mounted across game phases.
 
 use crate::{board::game_panel, sidebar::sidebar};
-use oxiview_style::{Alignment, Edges, LayoutStyle, Length, linear::TypeRole};
-use snake::{
-    chrome::{centered_label, game_notice, label, phase_badge, themed_layout},
-    presentation::{ScreenProps, blank, column, phase_caption, px, row},
-};
+use oxiview_style::{LayoutStyle, Length, linear::TypeRole};
+use snake::{chrome::{self, label}, presentation::{ScreenProps, column, px, row}};
 use std::sync::atomic::Ordering;
 
 /// Constructs the persistent Snake screen from the shared application state.
 pub view screen(props: ScreenProps) {
     let ui = props.ui;
     ui.counters.screen_mounts.fetch_add(1, Ordering::SeqCst);
-    let title = label(&ui, "Snake", TypeRole::DisplayLg, "text");
-    let subtitle = label(&ui, "Collect food. Keep moving.", TypeRole::BodyMd, "muted");
-    let phase = ui.phase;
-    let badge_label = centered_label(&ui, "Ready", TypeRole::LabelLg, "text")
-        .bind_text(move || Ok(phase_caption(phase.get()?).into()));
+    let title = label(&ui, "Snake", TypeRole::HeadlineMd, "text");
+    let status = chrome::phase_badge(&ui);
     let game_props = ui.clone();
     let sidebar_props = ui.clone();
-    let note = game_notice(&ui);
-    let keys = label(&ui, "SPACE  pause   ·   ENTER  new game", TypeRole::CodeSm, "muted").style(blank(
-        LayoutStyle {
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    ));
-    <Node theme_type={"window"} style_patch={themed_layout(window_surface().layout)}>
-        <Node theme_type={"toolbar"} style_patch={themed_layout(header().layout)}>
+    let note = chrome::game_notice(&ui);
+    let keys = chrome::default_shortcuts(&ui);
+    <Node theme_type={"window"} style_patch={chrome::themed_layout(window_surface().layout)}>
+        <Node theme_type={"toolbar"} style_patch={chrome::header_layout()}>
             <Node style={heading()}>
                 {title}
-                {subtitle}
-            </Node>
-            <Node bind_style={move || Ok(phase_badge(phase.get()?, ui.linear_palette()?))}>
-                {badge_label}
+                {status}
             </Node>
         </Node>
-        <Node style={play_area()}>
+        <Node style={chrome::play_area(400.0)}>
             <game_panel props={game_props}/>
             <sidebar props={sidebar_props}/>
         </Node>
-        <Node theme_type={"footer"} style_patch={themed_layout(footer().layout)}>
+        <Node theme_type={"footer"} style_patch={chrome::footer_layout()}>
             {note}
             {keys}
         </Node>
     </Node>
 }
 
-style header() {
+style window_surface() {
     layout: LayoutStyle {
-        height: px(64.0),
-        flex_shrink: 0.0,
-        column_gap: px(20.0),
-        ..row()
+        width: Length::Percent(1.0),
+        height: Length::Percent(1.0),
+        row_gap: px(10.0),
+        ..column()
     },
     hit_test: false,
 }
@@ -60,40 +46,8 @@ style header() {
 style heading() {
     layout: LayoutStyle {
         flex_grow: 1.0,
-        row_gap: px(1.0),
-        ..column()
-    },
-    hit_test: false,
-}
-
-style play_area() {
-    layout: LayoutStyle {
-        flex_grow: 1.0,
-        min_height: px(400.0),
-        column_gap: px(20.0),
-        align_items: Alignment::Stretch,
+        column_gap: px(10.0),
         ..row()
-    },
-    hit_test: false,
-}
-
-style footer() {
-    layout: LayoutStyle {
-        height: px(22.0),
-        flex_shrink: 0.0,
-        column_gap: px(12.0),
-        ..row()
-    },
-    hit_test: false,
-}
-
-style window_surface() {
-    layout: LayoutStyle {
-        width: Length::Percent(1.0),
-        height: Length::Percent(1.0),
-        padding: Edges::all(px(28.0)),
-        row_gap: px(20.0),
-        ..column()
     },
     hit_test: false,
 }

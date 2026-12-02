@@ -1,27 +1,26 @@
 //! Text field construction and synchronization with the retained editor.
 
 use super::theme::ensure_theme;
-use super::{label, px, reactive_ui_error, typography, ui_reactive_error, update_semantics};
-use oxiview_core::{
-    Editable, NodeId, NodeSemantics, SemanticRole, TextStyle, UiCommands, UiError, UiTree, View,
-    editable_text, node,
-};
+use super::{px, reactive_ui_error, typography, ui_reactive_error, update_semantics};
+use alert::Alert;
+use oxiview_core::{Editable, NodeId, TextStyle, UiCommands, UiError, UiTree, View, node};
 use oxiview_reactive::{Signal, effect, untrack};
-use oxiview_style::{
-    Edges, FlexDirection, LayoutPatch, Overflow, StylePatch,
-    linear::{LinearMetrics, TypeRole},
-};
+use oxiview_style::{FlexDirection, LayoutPatch, Length, StylePatch, linear::TypeRole};
 use oxiview_text::{EditMode, Editor};
 use std::{cell::RefCell, rc::Rc};
 
+mod alert;
+mod shell;
+
 const MIN_WIDTH: f64 = 50.;
-const FIELD: &str = "text-field";
-const ERROR_FIELD: &str = "text-field-error";
 
 /// Single-line M6 editing surface with a stable handle for the native input bridge.
 #[derive(Clone)]
 pub struct TextField {
     editable: Editable,
+    placeholder: String,
+    leading: Option<Rc<dyn Fn() -> View>>,
+    trailing: Option<Rc<dyn Fn() -> View>>,
     validation: Rc<RefCell<Option<Validation>>>,
 }
 
@@ -34,44 +33,85 @@ impl Default for TextField {
 struct Validation {
     host: NodeId,
     style: TextStyle,
-    explanation: Option<NodeId>,
+    explanation: Option<Alert>,
 }
 
 impl TextField {
     /// Creates a field with its initial committed text.
+    #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
             editable: Editable::new(value, EditMode::SingleLine),
+            placeholder: String::new(),
+            leading: None,
+            trailing: None,
             validation: Rc::default(),
         }
     }
 
+    /// Configures the initial hint shown while both committed text and IME preedit are empty.
+    #[must_use]
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// Builds a fresh inline decoration before the editor at each mount.
+    #[must_use]
+    pub fn with_leading(mut self, decoration: impl Fn() -> View + 'static) -> Self {
+        self.leading = Some(Rc::new(decoration));
+        self
+    }
+
+    /// Builds a fresh inline decoration after the editor and before any validation icon,
+    /// for example `.with_trailing(|| keycap("⌘F"))` when the button feature is enabled.
+    #[must_use]
+    pub fn with_trailing(mut self, decoration: impl Fn() -> View + 'static) -> Self {
+        self.trailing = Some(Rc::new(decoration));
+        self
+    }
+
+    /// Replaces the hint on the mounted editor. An empty string clears it.
+    ///
+    /// # Errors
+    /// Returns a tree error if the mounted editing node cannot be updated.
+    pub fn set_placeholder(
+        &self,
+        tree: &mut UiTree,
+        placeholder: impl Into<String>,
+    ) -> Result<bool, UiError> {
+        let Some(editor) = self.node() else {
+            return Ok(false);
+        };
+        tree.set_editor_placeholder(editor, placeholder)
+    }
+
     /// Returns the mounted editing node.
+    #[must_use]
     pub fn node(&self) -> Option<NodeId> {
         self.editable.node()
     }
 
     /// Returns the window-thread model used for committed text and preedit.
+    #[must_use]
     pub fn editor(&self) -> Rc<RefCell<Editor>> {
         self.editable.editor()
     }
 
-    /// Builds the field. Supply an associated visible label where appropriate.
-    pub fn view(&self, name: &str, style: TextStyle) -> View {
-        ensure_theme(self.field(name, style, true))
-    }
-
-    /// Builds a field that can show a validation message below the editor.
+    /// Builds the field and its validation host. Supply an associated visible label where appropriate.
     ///
     /// Use [Self::node] to address the editor inside this container.
-    pub fn view_with_validation(&self, name: &str, style: TextStyle) -> View {
+    #[must_use = "mount the returned view to install the control"]
+    pub fn view(&self, name: &str, style: TextStyle) -> View {
         let validation = self.validation.clone();
         let mut alert_style = typography(TextStyle::default(), TypeRole::BodySm);
         if style.family.is_some() {
             alert_style.family.clone_from(&style.family);
         }
+        let shell = self.field(name, style);
         ensure_theme(
             node()
+                .theme_type("text-field-host")
                 .style_patch(StylePatch {
                     layout: LayoutPatch {
                         min_width: Some(px(MIN_WIDTH)),
@@ -82,8 +122,24 @@ impl TextField {
                     },
                     ..Default::default()
                 })
-                .child(self.field(name, style, false))
-                .on_setup(move |_, host| {
+                .on_setup(move |tree, host| {
+                    // A caller's final height declaration sizes the editing row even while
+                    // a separate error caption occupies the next line.
+                    let height = match tree.style(host)?.layout.height {
+                        Length::Auto => px(36.),
+                        Length::Percent(_) => Length::Percent(1.),
+                        points => points,
+                    };
+                    tree.mount(
+                        host,
+                        shell.style_patch(StylePatch {
+                            layout: LayoutPatch {
+                                height: Some(height),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                    )?;
                     *validation
                         .try_borrow_mut()
                         .map_err(|_| UiError::HandlerBusy)? = Some(Validation {
@@ -96,7 +152,14 @@ impl TextField {
         )
     }
 
+    /// Builds the single-line field with support for [Self::set_error].
+    #[must_use = "mount the returned view to install the control"]
+    pub fn view_with_validation(&self, name: &str, style: TextStyle) -> View {
+        self.view(name, style)
+    }
+
     /// Installs a callback invoked whenever committed text changes.
+    #[must_use = "mount the returned view to install the control"]
     pub fn on_change(
         &self,
         view: View,
@@ -112,11 +175,13 @@ impl TextField {
     }
 
     /// Builds a single-line field two-way bound to `value` with IME-safe external staging.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bound_view(&self, name: &str, style: TextStyle, value: Signal<String>) -> View {
         self.bind_value(self.view(name, style), value)
     }
 
     /// Builds a validated single-line field two-way bound to `value` and reactive `error`.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bound_view_with_validation(
         &self,
         name: &str,
@@ -128,7 +193,8 @@ impl TextField {
         self.bind_error(view, error)
     }
 
-    /// Binds validation error presentation to a reactive signal on a field built with [Self::view_with_validation].
+    /// Binds validation error presentation to a reactive signal on the field.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bind_error(&self, view: View, error: Signal<Option<String>>) -> View {
         let field = self.clone();
         view.on_binding(move |host_id, sender| {
@@ -145,6 +211,7 @@ impl TextField {
     }
 
     /// Binds availability to a reactive signal within the mounted node's scope.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
         let field = self.clone();
         view.on_binding(move |id, sender| {
@@ -188,49 +255,11 @@ impl TextField {
         })
     }
 
-    fn field(&self, name: &str, style: TextStyle, flex: bool) -> View {
-        let initial_source = self
-            .editor()
-            .try_borrow()
-            .map(|model| model.source().to_owned())
-            .unwrap_or_default();
-        let editing = editable_text(self.editable.clone(), typography(style, TypeRole::BodyMd))
-            .theme_type(FIELD)
-            .semantics(NodeSemantics::new(SemanticRole::TextBox, name).with_value(initial_source))
-            .style_patch(StylePatch {
-                overflow: Some(Overflow::Clip),
-                layout: LayoutPatch {
-                    height: Some(px(LinearMetrics::COMFORTABLE_CONTROL_MAX)),
-                    min_width: Some(px(MIN_WIDTH)),
-                    flex_grow: flex.then_some(1.),
-                    flex_basis: flex.then_some(px(0.)),
-                    flex_shrink: (!flex).then_some(0.),
-                    border_width: Some(LinearMetrics::BORDER_WIDTH),
-                    padding: Some(Edges {
-                        left: px(LinearMetrics::SPACE_3),
-                        right: px(LinearMetrics::SPACE_3),
-                        top: px(LinearMetrics::SPACE_2 - LinearMetrics::BORDER_WIDTH),
-                        bottom: px(LinearMetrics::SPACE_2 - LinearMetrics::BORDER_WIDTH),
-                    }),
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-        if flex {
-            let validation = self.validation.clone();
-            editing.on_setup(move |_, _| {
-                *validation
-                    .try_borrow_mut()
-                    .map_err(|_| UiError::HandlerBusy)? = None;
-                Ok(())
-            })
-        } else {
-            editing
-        }
-    }
-
-    /// Shows or clears a validation error on a field built with [Self::view_with_validation].
+    /// Shows or clears a validation error on the field.
     /// The editable identity, input session and committed semantic value are preserved.
+    ///
+    /// # Errors
+    /// Returns an error if the mounted field cannot be updated.
     pub fn set_error(&self, tree: &mut UiTree, message: Option<&str>) -> Result<(), UiError> {
         let Some(id) = self.node() else {
             return Ok(());
@@ -240,44 +269,38 @@ impl TextField {
             .validation
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?;
-        let Some(validation) = validation.as_mut() else {
-            return if message.is_some() {
-                Err(UiError::View(
-                    "TextField validation requires view_with_validation".into(),
-                ))
-            } else {
-                Ok(())
-            };
-        };
+        let validation = validation
+            .as_mut()
+            .ok_or_else(|| UiError::View("missing text field host".into()))?;
+        let shell = shell::parent(tree, id)?;
         match (validation.explanation, message) {
             (None, Some(message)) => {
-                let explanation =
-                    tree.mount(validation.host, alert(validation.style.clone(), message))?;
+                let explanation = Alert::mount(
+                    tree,
+                    validation.host,
+                    shell,
+                    validation.style.clone(),
+                    message,
+                )?;
                 validation.explanation = Some(explanation);
             }
             (Some(explanation), Some(message)) => {
-                tree.set_text(explanation, message)?;
-                tree.set_semantics(
-                    explanation,
-                    Some(NodeSemantics::new(SemanticRole::Alert, message)),
-                )?;
+                explanation.set_message(tree, message)?;
             }
             (Some(explanation), None) => {
-                tree.remove(explanation)?;
+                explanation.remove(tree)?;
                 validation.explanation = None;
             }
             (None, None) => {}
         }
         update_semantics(tree, id, |sem| sem.invalid = message.is_some())?;
-        if message.is_some() {
-            tree.set_theme_variant(id, FIELD, ERROR_FIELD)?;
-        } else {
-            tree.set_theme_type(id, FIELD)?;
-        }
-        Ok(())
+        shell::sync_focus(tree, id)
     }
 
     /// Publishes committed text as the semantic value.
+    ///
+    /// # Errors
+    /// Returns an error if the editor is borrowed or the mounted semantics cannot be updated.
     pub fn sync_value(&self, tree: &mut UiTree) -> Result<(), UiError> {
         if let Some(id) = self.node() {
             let model = self.editor();
@@ -289,31 +312,17 @@ impl TextField {
     }
 
     /// Updates availability and lets the tree end its input session if needed.
+    ///
+    /// # Errors
+    /// Returns an error if the tree cannot update input availability.
     pub fn set_enabled(&self, tree: &mut UiTree, enabled: bool) -> Result<(), UiError> {
         if let Some(id) = self.node() {
-            let target = self
-                .validation
-                .try_borrow()
-                .map_err(|_| UiError::HandlerBusy)?
-                .as_ref()
-                .map_or(id, |validation| validation.host);
+            let shell = shell::parent(tree, id)?;
+            let target = tree
+                .parent(shell)?
+                .ok_or_else(|| UiError::View("missing text field host".into()))?;
             tree.set_disabled(target, !enabled)?;
         }
         Ok(())
     }
-}
-
-fn alert(style: TextStyle, message: &str) -> View {
-    label(message, style, TypeRole::BodySm, "text-field-validation")
-        .semantics(NodeSemantics::new(SemanticRole::Alert, message))
-        .style_patch(StylePatch {
-            layout: LayoutPatch {
-                margin: Some(Edges {
-                    top: px(LinearMetrics::SPACE_1),
-                    ..Edges::all(px(0.))
-                }),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
 }

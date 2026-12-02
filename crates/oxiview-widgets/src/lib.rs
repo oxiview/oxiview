@@ -5,7 +5,8 @@
 //! `scrollbar`, or `collection` individually. Each visual control includes its own
 //! Linear Precision theme fragment. Mounting a visual control ensures that fallback
 //! theme when the tree does not already have one. `oxiview_widgets::controls::install_theme`
-//! remains available for eager installation.
+//! remains available for eager installation. The `button` feature also supplies keycaps,
+//! and `toggle` supplies multi-select filter chips.
 
 #[cfg(feature = "collection")]
 pub mod collection;
@@ -17,3 +18,8 @@ pub mod collection;
     feature = "scrollbar",
 ))]
 pub mod controls;
+
+#[cfg(feature = "toggle")]
+pub use controls::FilterChip;
+#[cfg(feature = "button")]
+pub use controls::keycap;

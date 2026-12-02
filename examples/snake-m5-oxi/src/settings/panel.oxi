@@ -1,10 +1,7 @@
 // The inline settings panel mounts while settings are open.
-<Node theme_type={"settings"} style_patch={patch}>
-    <Node style={group}>
-        {appearance}
-        {selection}
-        {record}
+<Node theme_type={"settings"} style_patch={panel_patch()}>
+    <Node children={fields} style={fields_style()}>
+        <Node style={spacer()}/>
         {close}
     </Node>
-    {status_view}
 </Node>

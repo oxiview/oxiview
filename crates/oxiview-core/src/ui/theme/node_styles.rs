@@ -192,7 +192,7 @@ impl UiTree {
         let target = self.resolve_style_target(
             id,
             state,
-            values,
+            values.clone(),
             self.visual.theme.preferences.text_scale.unwrap_or(1.0),
         )?;
         self.prepare_display_suppression(id, target.style.layout.display, handler, work)?;
@@ -299,13 +299,20 @@ impl UiTree {
             (self.node(id)?.style.clone(), values)
         };
         let text = self.arena.texts.get(id.slot).map(|text| {
-            text.resolve_appearance(values.style.text_color, values.style.text_size, scale)
+            text.resolve_appearance(
+                values.style.text_color,
+                values.style.text_size,
+                values.style.text_weight,
+                scale,
+            )
         });
-        let editor = self
-            .interaction
-            .editors
-            .get(id.slot)
-            .map(|editor| editor.resolve_appearance(values.style.text_color, values.editor));
+        let editor = self.interaction.editors.get(id.slot).map(|editor| {
+            editor.resolve_appearance(
+                values.style.text_color,
+                values.style.text_weight,
+                values.editor,
+            )
+        });
         if text.is_some() {
             self.style_target_remeasures(id, text)?;
         }
@@ -393,7 +400,7 @@ impl UiTree {
         }
         let repaint_editor = target
             .editor
-            .zip(self.interaction.editors.get(id.slot))
+            .zip(self.interaction.editors.get_mut(id.slot))
             .is_some_and(|(appearance, editor)| editor.set_appearance(appearance));
         if repaint_editor {
             self.dirty_editor(id);

@@ -1,24 +1,22 @@
 //! Retained toggle behavior and two-way reactive state bindings.
 
+use super::checked::{CheckedControl, bind_checked, flip_signal};
 use super::theme::ensure_theme;
-use super::{
-    Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,
-};
-use oxiview_base::Affine;
-use oxiview_core::{
-    CheckedState, FocusPolicy, NodeId, NodeSemantics, SemanticRole, TextStyle, UiError, UiTree,
-    View, node,
-};
-use oxiview_reactive::{Signal, effect, untrack};
+use super::{Handle, face, label, px, reactive_ui_error, ui_reactive_error};
+use oxiview_base::{Affine, BezierPath, PathCommand, Point};
+use oxiview_core::{FocusPolicy, NodeId, SemanticRole, TextStyle, UiError, UiTree, View, node};
+use oxiview_reactive::{Signal, effect};
+use oxiview_scene::{Brush, Primitive, StrokeStyle};
 use oxiview_style::{
-    Edges, LayoutPatch, Length, Position, StylePatch,
+    Edges, LayoutPatch, Length, Position, Style, StylePatch,
     linear::{LinearMetrics, TypeRole},
+    motion::{Easing, MotionSpec},
 };
-use std::{cell::Cell, rc::Rc};
+use std::time::Duration;
 
-const SWITCH_WIDTH: f64 = 28.;
-const SWITCH_HEIGHT: f64 = 16.;
-const KNOB_SIZE: f64 = 10.;
+const SWITCH_WIDTH: f64 = 30.;
+const SWITCH_HEIGHT: f64 = 18.;
+const KNOB_SIZE: f64 = 12.;
 const KNOB_INSET: f64 = 3.;
 const KNOB_TRAVEL: f64 = SWITCH_WIDTH - KNOB_SIZE - 2. * KNOB_INSET;
 
@@ -59,89 +57,76 @@ impl ToggleKind {
 /// Window-thread handle for a checkbox or switch.
 #[derive(Clone, Default)]
 pub struct Toggle {
-    face: Handle,
+    control: CheckedControl,
     mark: Handle,
     detail: Handle,
-    checked: Rc<Cell<bool>>,
+    knob: Handle,
 }
 
 impl Toggle {
     /// Returns the identity recorded during mount.
+    #[must_use]
     pub fn node(&self) -> Option<NodeId> {
-        self.face.node()
+        self.control.node()
     }
 
     /// Builds a controlled toggle. The callback receives the proposed new value.
+    #[must_use = "mount the returned view to install the control"]
     pub fn view(
         &self,
         name: &str,
         typography: TextStyle,
         kind: ToggleKind,
         checked: bool,
-        mut callback: impl FnMut(bool) + 'static,
+        callback: impl FnMut(bool) + 'static,
     ) -> View {
-        self.checked.set(checked);
-        let current = self.checked.clone();
-        let setup_current = self.checked.clone();
         let (width, height, detail) = match kind {
             ToggleKind::Checkbox => (
-                LinearMetrics::ICON_SM,
-                LinearMetrics::ICON_SM,
+                LinearMetrics::ICON_MD,
+                LinearMetrics::ICON_MD,
                 check(checked),
             ),
-            ToggleKind::Switch => (SWITCH_WIDTH, SWITCH_HEIGHT, knob(checked)),
+            ToggleKind::Switch => (SWITCH_WIDTH, SWITCH_HEIGHT, knob(checked, &self.knob)),
         };
         let label = label(name, typography, TypeRole::LabelLg, "toggle-label");
         let label = match kind {
             ToggleKind::Checkbox => label.center_single_line_ink(),
             ToggleKind::Switch => label,
         };
+        let mark = self.mark.mount(
+            node()
+                .theme_type(kind.mark(checked))
+                .style_patch(StylePatch {
+                    hit_test: Some(false),
+                    layout: LayoutPatch {
+                        position: Some(Position::Relative),
+                        width: Some(px(width)),
+                        height: Some(px(height)),
+                        border_width: Some(Edges::all(LinearMetrics::BORDER_WIDTH)),
+                        flex_shrink: Some(0.),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(self.detail.mount(detail)),
+        );
+        let face = face(
+            kind.face_type(),
+            FocusPolicy::Tab,
+            LinearMetrics::COMPACT_ROW_MIN,
+            LinearMetrics::SPACE_2,
+            0.,
+        )
+        .child(mark)
+        .child(label);
         ensure_theme(
-            self.face.mount(
-                activating(
-                    face(
-                        kind.face_type(),
-                        FocusPolicy::Tab,
-                        LinearMetrics::COMPACT_ROW_MIN,
-                        LinearMetrics::SPACE_2,
-                        0.,
-                    ),
-                    name,
-                    move || callback(!current.get()),
-                )
-                .semantics(
-                    NodeSemantics::new(kind.semantic_role(), name)
-                        .with_checked(CheckedState::from(checked)),
-                )
-                .child(
-                    self.mark.mount(
-                        node()
-                            .theme_type(kind.mark(checked))
-                            .style_patch(StylePatch {
-                                hit_test: Some(false),
-                                layout: LayoutPatch {
-                                    position: Some(Position::Relative),
-                                    width: Some(px(width)),
-                                    height: Some(px(height)),
-                                    border_width: Some(LinearMetrics::BORDER_WIDTH),
-                                    flex_shrink: Some(0.),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            })
-                            .child(self.detail.mount(detail)),
-                    ),
-                )
-                .child(label)
-                .on_setup(move |_, _| {
-                    setup_current.set(checked);
-                    Ok(())
-                }),
-            ),
+            self.control
+                .mount(face, kind.semantic_role(), name, checked, callback),
         )
     }
 
     /// Builds a two-way reactive toggle synchronized with `checked`.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bound_view(
         &self,
         name: &str,
@@ -149,27 +134,16 @@ impl Toggle {
         kind: ToggleKind,
         checked: Signal<bool>,
     ) -> View {
-        let initial = untrack(|| checked.get()).unwrap_or(false);
         let toggle = self.clone();
-        self.view(name, typography, kind, initial, move |_| {
-            if let Ok(cur) = untrack(|| checked.get()) {
-                let _ = checked.set_if_changed(!cur);
-            }
-        })
-        .on_binding(move |id, sender| {
-            effect(move || {
-                let next = checked.get()?;
-                let toggle = toggle.clone();
-                sender
-                    .update(id, move |tree| toggle.set_checked(tree, kind, next))
-                    .map_err(reactive_ui_error)
-            })
-            .map(|_| ())
-            .map_err(ui_reactive_error)
-        })
+        bind_checked(
+            checked,
+            |initial| self.view(name, typography, kind, initial, flip_signal(checked)),
+            move |tree, next| toggle.set_checked(tree, kind, next),
+        )
     }
 
     /// Binds availability to a reactive signal within the mounted node's scope.
+    #[must_use = "mount the returned view to install the control"]
     pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
         let toggle = self.clone();
         view.on_binding(move |id, sender| {
@@ -186,71 +160,78 @@ impl Toggle {
     }
 
     /// Updates the value, mark and semantic checked state without replacing the View.
+    ///
+    /// # Errors
+    /// Returns the tree error if a mounted node cannot be updated.
     pub fn set_checked(
         &self,
         tree: &mut UiTree,
         kind: ToggleKind,
         checked: bool,
     ) -> Result<(), UiError> {
-        if self.checked.get() == checked {
-            return Ok(());
-        }
-        if let (Some(face), Some(mark), Some(detail)) =
-            (self.node(), self.mark.node(), self.detail.node())
-        {
-            tree.set_theme_type(mark, kind.mark(checked))?;
-            match kind {
-                ToggleKind::Checkbox => {
-                    tree.set_composite(detail, Affine::IDENTITY, f64::from(checked))?;
-                }
-                ToggleKind::Switch => {
-                    tree.set_theme_type(detail, knob_type(checked))?;
-                    tree.set_composite(detail, knob_transform(checked), 1.)?;
+        self.control.set_checked(tree, checked, |tree, _| {
+            if let (Some(mark), Some(detail)) = (self.mark.node(), self.detail.node()) {
+                tree.set_theme_type(mark, kind.mark(checked))?;
+                match kind {
+                    ToggleKind::Checkbox => {
+                        tree.set_composite(detail, Affine::IDENTITY, f64::from(checked))?;
+                    }
+                    ToggleKind::Switch => {
+                        if let Some(knob) = self.knob.node() {
+                            tree.set_theme_type(knob, knob_type(checked))?;
+                        }
+                        move_knob(tree, detail, checked)?;
+                    }
                 }
             }
-            update_semantics(tree, face, |sem| {
-                sem.checked = Some(CheckedState::from(checked));
-            })?;
-        }
-        self.checked.set(checked);
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Updates availability and lets the tree recover focus if needed.
+    ///
+    /// # Errors
+    /// Returns the tree error if the mounted control cannot be updated.
     pub fn set_enabled(&self, tree: &mut UiTree, enabled: bool) -> Result<(), UiError> {
-        if let Some(id) = self.node() {
-            tree.set_disabled(id, !enabled)?;
-        }
-        Ok(())
+        self.control.set_enabled(tree, enabled)
     }
 }
 
 fn check(checked: bool) -> View {
-    // The mark's padding box starts one point inside its outline.
     node()
         .style_patch(StylePatch {
             hit_test: Some(false),
             opacity: Some(f64::from(checked)),
             layout: LayoutPatch {
-                position: Some(Position::Relative),
                 width: Some(Length::Percent(1.)),
                 height: Some(Length::Percent(1.)),
                 ..Default::default()
             },
             ..Default::default()
         })
-        .child(check_stroke(2., 5.7, 3.6, 45_f64.to_radians()))
-        .child(check_stroke(3.6, 8.2, 7.0, -45_f64.to_radians()))
+        .on_setup(|tree, id| {
+            let path = check_path().map_err(|err| UiError::View(err.to_string()))?;
+            let ink = tree.linear_palette().on_accent;
+            tree.set_content(
+                id,
+                vec![Primitive::StrokePath(
+                    path,
+                    StrokeStyle::round(1.65),
+                    Brush::Solid(ink),
+                )],
+            )
+        })
 }
 
-fn check_stroke(x: f64, y: f64, length: f64, angle: f64) -> View {
-    let (sin, cos) = angle.sin_cos();
-    node().theme_type("checkbox-check").style_patch(StylePatch {
-        hit_test: Some(false),
-        transform: Some(Affine::new([cos, sin, -sin, cos, 0., 0.])),
-        layout: decoration(x, y, length, LinearMetrics::ICON_STROKE),
-        ..Default::default()
-    })
+fn check_path() -> Result<BezierPath, oxiview_base::Error> {
+    use PathCommand::{LineTo, MoveTo};
+    // The design coordinates use a 16-unit viewBox inside the 14-point content box.
+    let p = |x, y| Point::new(x * 14. / 16., y * 14. / 16.);
+    BezierPath::new(vec![
+        MoveTo(p(3.3, 8.4)),
+        LineTo(p(6.5, 11.5)),
+        LineTo(p(12.7, 4.6)),
+    ])
 }
 
 fn knob_type(checked: bool) -> &'static str {
@@ -265,28 +246,60 @@ fn knob_transform(checked: bool) -> Affine {
     Affine::new([1., 0., 0., 1., if checked { KNOB_TRAVEL } else { 0. }, 0.])
 }
 
-fn knob(checked: bool) -> View {
-    let inset = KNOB_INSET - LinearMetrics::BORDER_WIDTH;
-    node()
-        .theme_type(knob_type(checked))
-        .style_patch(StylePatch {
-            hit_test: Some(false),
-            transform: Some(knob_transform(checked)),
-            layout: decoration(inset, inset, KNOB_SIZE, KNOB_SIZE),
-            ..Default::default()
-        })
+fn move_knob(tree: &mut UiTree, id: NodeId, checked: bool) -> Result<(), UiError> {
+    let mut target = tree.style(id)?.clone();
+    target.transform = knob_transform(checked);
+    if !tree.reduced_motion() {
+        tree.transition_style(
+            id,
+            target,
+            MotionSpec::Timed {
+                duration: Duration::from_millis(180),
+                easing: Easing::EaseOut,
+            },
+        )?;
+    } else {
+        tree.set_style(id, target)?;
+    }
+    Ok(())
 }
 
-fn decoration(left: f64, top: f64, width: f64, height: f64) -> LayoutPatch {
-    LayoutPatch {
-        position: Some(Position::Absolute),
-        width: Some(px(width)),
-        height: Some(px(height)),
-        inset: Some(Edges {
-            left: px(left),
-            top: px(top),
-            ..Edges::all(Length::Auto)
-        }),
-        ..Default::default()
-    }
+fn knob(checked: bool, paint: &Handle) -> View {
+    let inset = KNOB_INSET - LinearMetrics::BORDER_WIDTH;
+    // The moving node owns only geometry so a local transition never pins the themed paint.
+    node()
+        .style(Style {
+            transform: knob_transform(checked),
+            hit_test: false,
+            ..Default::default()
+        })
+        .style_patch(StylePatch {
+            layout: LayoutPatch {
+                position: Some(Position::Absolute),
+                width: Some(px(KNOB_SIZE)),
+                height: Some(px(KNOB_SIZE)),
+                inset: Some(Edges {
+                    left: px(inset),
+                    top: px(inset),
+                    ..Edges::all(Length::Auto)
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(
+            paint.mount(
+                node()
+                    .theme_type(knob_type(checked))
+                    .style_patch(StylePatch {
+                        hit_test: Some(false),
+                        layout: LayoutPatch {
+                            width: Some(Length::Percent(1.)),
+                            height: Some(Length::Percent(1.)),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            ),
+        )
 }

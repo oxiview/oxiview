@@ -81,7 +81,13 @@ impl LayoutStyle {
                     .into_iter()
                     .all(|v| length(v, false, false)),
             ),
-            ("border_width", valid_number(self.border_width, false)),
+            (
+                "border_width",
+                self.border_width
+                    .values()
+                    .into_iter()
+                    .all(|v| valid_number(v, false)),
+            ),
             (
                 "flex_factor",
                 [self.flex_grow, self.flex_shrink]

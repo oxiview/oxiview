@@ -1,6 +1,14 @@
 version = 1
 palette = "linear"
 
+[tokens.colors]
+pace_shadow = "#12131614"
+button_shadow = "#1213160D"
+
+[dark.colors]
+pace_shadow = "#00000073"
+button_shadow = "#00000059"
+
 # An explicit contrast preference takes precedence over the platform accent.
 [high_contrast.colors]
 system_accent = "#e77e0e"
@@ -11,9 +19,11 @@ background = "@canvas"
 
 [rules.toolbar]
 background = "@base"
+border_color = "@border_subtle"
 
 [rules.footer]
 background = "@base"
+border_color = "@border_subtle"
 
 [rules.settings]
 background = "@elevated"
@@ -29,10 +39,8 @@ background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 8
 
-[rules.score_accent]
-background = "@accent_container"
-border_color = "@border_subtle"
-border_radii = 8
+[rules.caption]
+text_color = "@text_muted"
 
 [rules.text]
 text_color = "@text_primary"
@@ -43,16 +51,11 @@ text_color = "@text_secondary"
 [rules.button_label]
 text_color = "@text_primary"
 
-[rules.button_label.disabled]
-text_color = "@text_muted"
-
 [rules.primary_label]
 text_color = "@on_accent"
 
-[rules.restart_label]
-text_color = "@text_primary"
-
 [rules.button]
+box_shadow = { color = "@button_shadow", offset_y = 1, blur = 2 }
 background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 6
@@ -62,71 +65,58 @@ background = "@container"
 border_color = "@border_strong"
 
 [rules.button.pressed]
+box_shadow = "none"
 background = "@container_high"
 
 [rules.button.disabled]
+box_shadow = "none"
 background = "@elevated"
 border_color = "@border_subtle"
-opacity = 0.48
+opacity = 0.50
 
 [rules.button.focused]
 focus_ring = { color = "@system_accent", width = 2, offset = 2 }
 
-[rules.pace_selected]
-background = "@accent_container"
-border_color = "@border_subtle"
-border_radii = 6
-
-[rules.pace_selected.hovered]
-border_color = "@border_strong"
-
-[rules.pace_selected.pressed]
-border_color = "@text_secondary"
-
-[rules.pace_selected.disabled]
-border_color = "@border_subtle"
-opacity = 0.48
-
-[rules.pace_selected.focused]
-focus_ring = { color = "@system_accent", width = 2, offset = 2 }
-
-[rules.keycap]
+[rules.direction-key]
 background = "@container"
 border_color = "@border_subtle"
 border_radii = 4
 
-[rules.keycap.hovered]
+[rules.direction-key.hovered]
 background = "@container_high"
 border_color = "@border_strong"
 
-[rules.keycap.pressed]
+[rules.direction-key.pressed]
 background = "@container_high"
 border_color = "@text_secondary"
 
-[rules.keycap.disabled]
+[rules.direction-key.disabled]
 background = "@container"
 border_color = "@border_subtle"
-opacity = 0.48
+opacity = 0.50
 
-[rules.keycap.focused]
+[rules.direction-key.focused]
 focus_ring = { color = "@system_accent", width = 2, offset = 2 }
 
 [rules.restart]
-background = "@error_bg"
+box_shadow = { color = "@button_shadow", offset_y = 1, blur = 2 }
+background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 6
 
 [rules.restart.hovered]
-background = "@container"
-border_color = "@border_strong"
+background = "@error_bg"
+border_color = "@error"
 
 [rules.restart.pressed]
+box_shadow = "none"
 background = "@container_high"
 
 [rules.restart.focused]
 focus_ring = { color = "@system_accent", width = 2, offset = 2 }
 
 [rules.primary]
+box_shadow = { color = "@button_shadow", offset_y = 1, blur = 2 }
 background = "@accent"
 border_color = "@accent"
 border_radii = 6
@@ -136,7 +126,8 @@ background = "@accent_readable_hover"
 border_color = "@accent_hover"
 
 [rules.primary.pressed]
-background = "@accent"
+box_shadow = "none"
+background = "@accent_pressed"
 border_color = "@accent_hover"
 
 [rules.primary.focused]
@@ -144,3 +135,32 @@ focus_ring = { color = "@system_accent", width = 2, offset = 2 }
 
 [rules.board.focused]
 focus_ring = { color = "@system_accent", width = 2, offset = -2 }
+
+[rules.pace-track]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.pace-option]
+background = "@container"
+border_radii = 6
+[rules.pace-option.hovered]
+background = "@container_high"
+[rules.pace-option.focused]
+focus_ring = { color = "@system_accent", width = 1.5, offset = -1.5 }
+
+[rules.pace-selected]
+background = "@control_thumb"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 6
+box_shadow = { color = "@pace_shadow", offset_y = 1, blur = 2 }
+[rules.pace-selected.focused]
+focus_ring = { color = "@system_accent", width = 1.5, offset = -1.5 }
+
+[rules.pace-label]
+text_color = "@text_secondary"
+text_weight = 500
+[rules.pace-label-selected]
+text_color = "@text_primary"
+text_weight = 600

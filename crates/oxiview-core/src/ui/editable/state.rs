@@ -1,11 +1,11 @@
 //! Retained editor window snapshot, IME-safe external staging, and commit notifications.
 
 use super::{
-    Command, NodeId, UiCommands, UiError, UiTree, View, intersect, nonempty, relative,
-    translate_rect, ui_edit_error,
+    Command, NodeId, UiCommands, UiError, UiTree, View, intersect, nonempty,
+    projection::projected_rect, relative, translate_rect, ui_edit_error,
 };
 use crate::ui::{SemanticRole, UiCommandSender};
-use oxiview_base::{Point, Rect};
+use oxiview_base::{Affine, Point, Rect};
 use oxiview_platform::{TextInputGeometry, TextInputSession, TextInputSnapshot};
 use oxiview_text::{EditLayout, Selection};
 use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
@@ -37,6 +37,7 @@ pub struct EditorWindowState {
     pub viewport: Rect,
     pub(super) layout: EditLayout,
     pub(super) origin: Point,
+    pub(super) transform: Affine,
 }
 
 impl EditorWindowState {
@@ -47,25 +48,42 @@ impl EditorWindowState {
         }
         self.layout
             .first_rect(range)
-            .map(|(range, rect)| (range, translate_rect(rect, self.origin)))
+            .map(|(range, rect)| (range, self.window_rect(rect)))
     }
 
     /// Finds the UTF-8 insertion offset nearest the supplied window point.
     pub fn character_index_at_point(&self, point: Point) -> usize {
+        let point = if self.transform == Affine::IDENTITY {
+            point
+        } else if let Ok(inverse) = self.transform.inverse() {
+            inverse.transform_point(point)
+        } else {
+            return self.selection.active.offset;
+        };
         self.layout.hit_test(relative(point, self.origin)).offset
     }
 
+    fn window_rect(&self, rect: Rect) -> Rect {
+        projected_rect(self.transform, translate_rect(rect, self.origin))
+    }
+
     pub(super) fn into_platform(self) -> TextInputSnapshot {
-        let [x0, y0, x1, y1] = self.viewport.edges();
+        let local = if self.transform == Affine::IDENTITY {
+            self.viewport
+        } else {
+            self.transform.inverse().map_or(Rect::default(), |inverse| {
+                projected_rect(inverse, self.viewport)
+            })
+        };
+        let [_, y0, _, y1] = local.edges();
         let visible_y = y0 - self.origin.y()..y1 - self.origin.y();
         let mut geometry = Vec::new();
         let mut last = None;
         let active = self.selection.active.offset;
         let mut active_included = false;
         for (range, rect) in self.layout.visible_range_rects(visible_y) {
-            let rect = translate_rect(rect, self.origin);
-            let [left, _, right, _] = rect.edges();
-            if x0 >= right || left >= x1 {
+            let rect = self.window_rect(rect);
+            if !nonempty(intersect(self.viewport, rect)) {
                 continue;
             }
             if last != Some(range.start) {

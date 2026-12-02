@@ -110,7 +110,7 @@ fn panel(tree: &mut UiTree, parent: NodeId, height: Length, grow: f64) -> Result
             height,
             flex_grow: grow,
             padding: Edges::all(px(18.0)),
-            border_width: M::BORDER_WIDTH,
+            border_width: Edges::all(M::BORDER_WIDTH),
             row_gap: px(M::SPACE_3),
             ..column()
         },
@@ -586,7 +586,7 @@ impl LayoutDemo {
                 width: px(176.0),
                 height: px(34.0),
                 flex_shrink: 0.0,
-                border_width: M::BORDER_WIDTH,
+                border_width: Edges::all(M::BORDER_WIDTH),
                 ..Default::default()
             },
         )?;
@@ -845,7 +845,7 @@ impl LayoutDemo {
                             width: px(width),
                             height: px(40.0),
                             flex_shrink: 0.0,
-                            border_width: M::BORDER_WIDTH,
+                            border_width: Edges::all(M::BORDER_WIDTH),
                             justify_content: ContentAlignment::Center,
                             align_items: Alignment::Center,
                             ..column()

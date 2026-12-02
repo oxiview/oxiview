@@ -217,7 +217,7 @@ impl DebugOverlay {
                 .map_or_else(|| "--".into(), |value| format!("{value:.0}"));
             let idle = if self.meter.idle { " IDLE" } else { "" };
             let label = format!(
-                "APP FPS {:>5.1}{}   VSYNC {} Hz\nEVENT CPU       {} ms\nPAINT → SUBMIT  {} ms\nNODES {}   DRAW {}\nLAYOUT {}   MEASURE {}   CACHE {}\nVIEW {:.0}×{:.0}  @{:.2}×",
+                "APP FPS {:>5.1}{}   VSYNC {} Hz\nEVENT CPU       {} ms\nPAINT TO SUBMIT {} ms\nNODES {}   DRAW {}\nLAYOUT {}   MEASURE {}   CACHE {}\nVIEW {:.0}×{:.0}  @{:.2}×",
                 self.fps(),
                 idle,
                 refresh,

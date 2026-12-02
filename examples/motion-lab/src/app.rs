@@ -1,7 +1,7 @@
 use crate::{
     app_error,
     probe::{MotionPolicy, Observation, Request},
-    view::{self, ANCHORS, Control, LabView, SIZE, SPRING_LIMITS, SPRING_START, Stage},
+    view::{ANCHORS, Control, LabView, SIZE, SPRING_LIMITS, SPRING_START, Stage},
 };
 use oxiview_base::{Point, Size};
 use oxiview_core::ReducedMotionPolicy;
@@ -269,14 +269,11 @@ impl Lab {
             self.observation.refusals += 1;
         }
         self.alternate = !self.alternate;
-        self.view
-            .tree
-            .transition_style(
-                self.view.run,
-                view::run_style(self.alternate, self.view.tree.linear_palette()),
-                timed(Duration::from_millis(350), Easing::EaseOut),
-            )
-            .map_err(app_error)?;
+        self.view.controls.tint_playback(
+            &mut self.view.tree,
+            self.alternate,
+            timed(Duration::from_millis(350), Easing::EaseOut),
+        )?;
         self.sample_scene(at)
     }
 
@@ -291,21 +288,21 @@ impl Lab {
             .tree
             .set_reduced_motion_policy(policy)
             .map_err(app_error)?;
-        self.view
-            .tree
-            .transition_style(
-                self.view.reduce,
-                view::reduce_style(self.policy.explicit, self.view.tree.linear_palette()),
-                timed(Duration::from_millis(220), Easing::EaseOut),
-            )
-            .map_err(app_error)?;
+        self.view.controls.tint_policy(
+            &mut self.view.tree,
+            self.policy.explicit,
+            timed(Duration::from_millis(220), Easing::EaseOut),
+        )?;
         self.sync_policy(at)
     }
 
     fn sync_policy(&mut self, at: Duration) -> Result<(), Error> {
         self.policy.reduced = self.view.tree.reduced_motion();
-        self.view
-            .label_policy(self.policy.explicit, self.policy.reduced)?;
+        self.view.controls.label_policy(
+            &mut self.view.tree,
+            self.policy.explicit,
+            self.policy.reduced,
+        )?;
         if self.policy.reduced {
             if self.playback.start.is_some()
                 || (self.drag.is_none() && self.spring.sample(at).active)
@@ -348,8 +345,6 @@ impl Lab {
             self.view.place(self.stage)?;
         }
 
-        let prior_palette = matches!(event, WindowEvent::PreferencesChanged { .. })
-            .then(|| self.view.tree.linear_palette());
         let dispatch = self
             .view
             .tree
@@ -419,10 +414,6 @@ impl Lab {
             }
             WindowEvent::PreferencesChanged { preferences } => {
                 self.policy.system_reduced = preferences.reduced_motion == Some(true);
-                if prior_palette != Some(self.view.tree.linear_palette()) {
-                    self.view
-                        .repaint_controls(self.alternate, self.policy.explicit)?;
-                }
                 self.sync_policy(self.at)?;
                 changed = true;
             }
@@ -432,7 +423,7 @@ impl Lab {
     }
 
     fn apply_control(&mut self, event: &WindowEvent) -> Result<bool, Error> {
-        if let Some(control) = self.view.take_action() {
+        if let Some(control) = self.view.controls.take_action() {
             let at = match event {
                 WindowEvent::PointerButton { timestamp, .. }
                 | WindowEvent::Key { timestamp, .. } => self.at.max(*timestamp),
@@ -507,8 +498,6 @@ impl Application for Lab {
             .tree
             .set_system_preferences(preferences)
             .map_err(app_error)?;
-        self.view
-            .repaint_controls(self.alternate, self.policy.explicit)?;
         self.sync_policy(Duration::ZERO)
     }
 

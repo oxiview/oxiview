@@ -7,8 +7,8 @@ pub(crate) view screen(ui: Ui) {
         {prompt(&ui)}
         {find_bar(&ui)}
         <Node style_patch={workspace_patch()}>
-            {pane(&ui, true)}
-            {pane(&ui, false)}
+            {source_pane(&ui)}
+            {preview_pane(&ui)}
         </Node>
         {footer(&ui)}
     </Node>

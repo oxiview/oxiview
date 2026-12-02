@@ -2,8 +2,9 @@
 
 use super::super::theme::PositionedFocusRing;
 use super::UiError;
-use oxiview_base::{CornerRadii, Point, Rect};
-use oxiview_scene::{Brush, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
+use oxiview_base::{CornerRadii, PathCommand, Point, Rect};
+use oxiview_scene::{Brush, Clip, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
+use oxiview_style::Edges;
 
 pub(super) fn focus_ring_shape(
     rect: Rect,
@@ -31,9 +32,66 @@ pub(super) fn focus_ring_shape(
     })
 }
 
-pub(super) fn padding_box(rect: Rect, radii: CornerRadii, width: f64) -> (Rect, CornerRadii) {
-    let inner = inset(rect, width);
-    (inner, normalized_radii(inner, reduce_radii(radii, width)))
+pub(super) struct PaddingBox {
+    pub(super) rect: Rect,
+    pub(super) radii: CornerRadii,
+    pub(super) outer_clip: Option<(Rect, CornerRadii)>,
+}
+
+impl PaddingBox {
+    pub(super) fn clips(&self) -> impl Iterator<Item = Clip> {
+        self.outer_clip
+            .into_iter()
+            .chain(std::iter::once((self.rect, self.radii)))
+            .map(|(rect, radii)| Clip::RoundedRect(rect, radii))
+    }
+
+    pub(super) fn contains(&self, point: Point) -> bool {
+        rounded_contains(self.rect, self.radii, point)
+            && self
+                .outer_clip
+                .is_none_or(|(rect, radii)| rounded_contains(rect, radii, point))
+    }
+}
+
+pub(super) fn padding_box(rect: Rect, radii: CornerRadii, border: Edges<f64>) -> PaddingBox {
+    let [left, top, right, bottom] = rect.edges();
+    let (left, right) = inset_axis(left, right, border.left, border.right);
+    let (top, bottom) = inset_axis(top, bottom, border.top, border.bottom);
+    let inner = Rect::new(left, top, right, bottom);
+    let [tl, tr, br, bl] = radii.values();
+    let reduced = CornerRadii::new(
+        (tl - border.left.max(border.top)).max(0.0),
+        (tr - border.right.max(border.top)).max(0.0),
+        (br - border.right.max(border.bottom)).max(0.0),
+        (bl - border.left.max(border.bottom)).max(0.0),
+    );
+    let normalized = normalized_radii(inner, reduced);
+    // Radius normalization on a narrow asymmetric padding box can take its corner
+    // outside the border box. Keep the intersection for paint, overflow, and hits.
+    let clip_outer = border != Edges::all(border.left) && normalized != reduced;
+    PaddingBox {
+        rect: inner,
+        radii: normalized,
+        outer_clip: clip_outer.then_some((rect, radii)),
+    }
+}
+
+fn inset_axis(start: f64, end: f64, leading: f64, trailing: f64) -> (f64, f64) {
+    let length = (end - start).max(0.0);
+    if leading == trailing {
+        let inset = leading.min(length / 2.0);
+        return (start + inset, end - inset);
+    }
+    let first = start + leading.min(length);
+    let last = end - trailing.min(length);
+    if first > last {
+        // Exhausted opposing borders meet inside the box without reversing its edges.
+        let split = first.midpoint(last);
+        (split, split)
+    } else {
+        (first, last)
+    }
 }
 
 pub(super) fn append(
@@ -100,4 +158,63 @@ pub(super) fn rounded_contains(rect: Rect, radii: CornerRadii, point: Point) -> 
         }
     }
     true
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Winding {
+    Clockwise,
+    Counterclockwise,
+}
+
+pub(super) fn contour(
+    commands: &mut Vec<PathCommand>,
+    rect: Rect,
+    radii: CornerRadii,
+    winding: Winding,
+) {
+    // Tangent control distance from the corner for a quarter-circle cubic.
+    const INSET: f64 = 1.0 - 0.552_284_749_830_793_6;
+    let p = Point::new;
+    let [l, t, r, b] = rect.edges();
+    let [tl, tr, br, bl] = radii.values();
+    let mut corners = [
+        [
+            p(l, t + tl),
+            p(l, t + INSET * tl),
+            p(l + INSET * tl, t),
+            p(l + tl, t),
+        ],
+        [
+            p(r - tr, t),
+            p(r - INSET * tr, t),
+            p(r, t + INSET * tr),
+            p(r, t + tr),
+        ],
+        [
+            p(r, b - br),
+            p(r, b - INSET * br),
+            p(r - INSET * br, b),
+            p(r - br, b),
+        ],
+        [
+            p(l + bl, b),
+            p(l + INSET * bl, b),
+            p(l, b - INSET * bl),
+            p(l, b - bl),
+        ],
+    ];
+    if matches!(winding, Winding::Counterclockwise) {
+        corners.reverse();
+        for corner in &mut corners {
+            corner.reverse();
+        }
+    }
+    commands.push(PathCommand::MoveTo(corners[3][3]));
+    for [start, first, second, end] in corners {
+        commands.push(PathCommand::LineTo(start));
+        if start != end {
+            commands.push(PathCommand::CubicTo(first, second, end));
+        }
+    }
+    commands.push(PathCommand::Close);
 }

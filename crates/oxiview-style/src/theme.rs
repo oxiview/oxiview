@@ -1,6 +1,6 @@
 //! Resolves compiled theme rules into owned styles from explicit widget and appearance inputs.
 
-use crate::{Edges, FocusRing, InteractionState, Length, StateVariant, Style};
+use crate::{BoxShadow, Edges, FocusRing, InteractionState, Length, StateVariant, Style};
 use oxiview_base::{Color, CornerRadii};
 use std::collections::BTreeMap;
 
@@ -52,35 +52,53 @@ impl ThemeError {
 }
 
 /// Resolved declarations offered by the matching theme rules.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[must_use]
 pub struct ThemeStyle {
     /// Solid background color.
     pub background: Option<Color>,
+    /// Gradient over the background. `Some(None)` clears a lower-priority gradient.
+    pub background_gradient: Option<Option<crate::LinearGradient>>,
+    /// Front-to-back shadow stack. An explicit empty stack clears lower-priority shadows.
+    pub box_shadow: Option<Vec<BoxShadow>>,
     /// Solid border color.
     pub border_color: Option<Color>,
+    /// Width of each border-box edge in logical points.
+    pub border_width: Option<Edges<f64>>,
     /// Circular corner radii.
     pub border_radii: Option<CornerRadii>,
     /// Interior spacing.
     pub padding: Option<Edges<Length>>,
+    /// Unitless uniform scale about the node's transform origin.
+    pub scale: Option<f64>,
     /// Group opacity between zero and one.
     pub opacity: Option<f64>,
     /// Optional independent focus ring paint.
     pub focus_ring: Option<FocusRing>,
     /// Logical paragraph font size.
     pub text_size: Option<f64>,
+    /// OpenType paragraph weight from 1 through 1000.
+    pub text_weight: Option<u16>,
     /// Paragraph foreground color.
     pub text_color: Option<Color>,
 }
 
 impl ThemeStyle {
     /// Applies the declarations represented by [`Style`] as defaults for a node.
-    pub fn apply_to(self, style: &mut Style) {
+    pub fn apply_to(&self, style: &mut Style) {
         style.background = self.background.unwrap_or(style.background);
+        if let Some(gradient) = &self.background_gradient {
+            style.background_gradient.clone_from(gradient);
+        }
+        if let Some(shadows) = &self.box_shadow {
+            style.box_shadow.clone_from(shadows);
+        }
         style.border_color = self.border_color.unwrap_or(style.border_color);
+        style.layout.border_width = self.border_width.unwrap_or(style.layout.border_width);
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
         style.layout.padding = self.padding.unwrap_or(style.layout.padding);
         style.opacity = self.opacity.unwrap_or(style.opacity);
+        style.scale = self.scale.unwrap_or(style.scale);
     }
 }
 
@@ -189,8 +207,50 @@ impl Theme {
         if let Some(color) = &rule.background {
             style.background = Some(self.color(color, environment));
         }
+        if let Some(gradient) = &rule.background_gradient {
+            style.background_gradient = Some(gradient.as_ref().map(|gradient| {
+                crate::LinearGradient {
+                    angle_deg: gradient.angle_deg,
+                    stops: gradient
+                        .stops
+                        .iter()
+                        .map(|(position, color)| crate::GradientStop {
+                            position: *position,
+                            color: self.color(color, environment),
+                        })
+                        .collect(),
+                }
+            }));
+        }
+        if let Some(shadow) = &rule.box_shadow {
+            style.box_shadow = Some(
+                shadow
+                    .iter()
+                    .map(|shadow| BoxShadow {
+                        color: self.color(&shadow.color, environment),
+                        offset_x: shadow.offset_x,
+                        offset_y: shadow.offset_y,
+                        blur: shadow.blur,
+                        spread: shadow.spread,
+                        inset: shadow.inset,
+                    })
+                    .collect(),
+            );
+        }
         if let Some(color) = &rule.border_color {
             style.border_color = Some(self.color(color, environment));
+        }
+        if let Some(width) = &rule.border_width {
+            let spacing = |value| self.token(value, environment, |tokens| &tokens.spacing);
+            style.border_width = Some(match width {
+                BorderWidths::Uniform(value) => Edges::all(spacing(value)),
+                BorderWidths::Individual(edges) => Edges {
+                    left: spacing(&edges.left),
+                    right: spacing(&edges.right),
+                    top: spacing(&edges.top),
+                    bottom: spacing(&edges.bottom),
+                },
+            });
         }
         if let Some(radius) = &rule.border_radii {
             let radius = self.token(radius, environment, |tokens| &tokens.radii);
@@ -201,6 +261,7 @@ impl Theme {
             style.padding = Some(Edges::all(Length::Points(padding)));
         }
         style.opacity = rule.opacity.or(style.opacity);
+        style.scale = rule.scale.or(style.scale);
         if let Some(ring) = &rule.focus_ring {
             *focus_offset = ring.offset;
             style.focus_ring = Some(FocusRing {
@@ -211,6 +272,7 @@ impl Theme {
         if let Some(size) = &rule.text_size {
             style.text_size = Some(self.token(size, environment, |tokens| &tokens.font_sizes));
         }
+        style.text_weight = rule.text_weight.or(style.text_weight);
         if let Some(color) = &rule.text_color {
             style.text_color = Some(self.color(color, environment));
         }
@@ -267,21 +329,48 @@ enum Value<T> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+enum BorderWidths {
+    Uniform(Value<f64>),
+    Individual(Box<Edges<Value<f64>>>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct RingRule {
     color: Value<Color>,
     width: Value<f64>,
     offset: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct GradientRule {
+    angle_deg: f64,
+    stops: Vec<(f64, Value<Color>)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ShadowRule {
+    color: Value<Color>,
+    offset_x: f64,
+    offset_y: f64,
+    blur: f64,
+    spread: f64,
+    inset: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rule {
     background: Option<Value<Color>>,
+    background_gradient: Option<Option<GradientRule>>,
+    box_shadow: Option<Vec<ShadowRule>>,
     border_color: Option<Value<Color>>,
+    border_width: Option<BorderWidths>,
     border_radii: Option<Value<f64>>,
     padding: Option<Value<f64>>,
     opacity: Option<f64>,
+    scale: Option<f64>,
     focus_ring: Option<RingRule>,
     text_size: Option<Value<f64>>,
+    text_weight: Option<u16>,
     text_color: Option<Value<Color>>,
 }
 

@@ -12,6 +12,34 @@ pub enum Length {
     Percent(f64),
 }
 
+/// Anchor for node-local scale and affine transforms, measured from the border-box top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+pub struct TransformOrigin {
+    /// Logical points or a fraction of the border-box width.
+    pub x: Length,
+    /// Logical points or a fraction of the border-box height.
+    pub y: Length,
+}
+
+impl TransformOrigin {
+    /// The border-box origin, in logical points.
+    pub const TOP_LEFT: Self = Self::new(Length::Points(0.0), Length::Points(0.0));
+    /// The geometric center of the border box at its current size.
+    pub const CENTER: Self = Self::new(Length::Percent(0.5), Length::Percent(0.5));
+
+    /// Pairs horizontal and vertical coordinates. Style validation requires finite points or fractions.
+    pub const fn new(x: Length, y: Length) -> Self {
+        Self { x, y }
+    }
+}
+
+impl Default for TransformOrigin {
+    fn default() -> Self {
+        Self::TOP_LEFT
+    }
+}
+
 /// Four independently specified box edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edges<T> {
@@ -217,8 +245,8 @@ pub struct LayoutStyle {
     pub margin: Edges<Length>,
     /// Nonnegative interior spacing; auto is invalid.
     pub padding: Edges<Length>,
-    /// Uniform nonnegative logical border width.
-    pub border_width: f64,
+    /// Nonnegative widths of the four border-box edges in logical points.
+    pub border_width: Edges<f64>,
     /// Flex main-axis direction.
     pub flex_direction: FlexDirection,
     /// Flex wrapping policy.
@@ -279,7 +307,7 @@ impl Default for LayoutStyle {
             inset: Edges::all(Length::Auto),
             margin: Edges::all(Length::Points(0.0)),
             padding: Edges::all(Length::Points(0.0)),
-            border_width: 0.0,
+            border_width: Edges::all(0.0),
             flex_direction: Default::default(),
             flex_wrap: Default::default(),
             flex_grow: 0.0,

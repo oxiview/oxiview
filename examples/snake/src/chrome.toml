@@ -1,14 +1,22 @@
 version = 1
 palette = "linear"
 
+[tokens.colors]
+pace_shadow = "#12131614"
+
+[dark.colors]
+pace_shadow = "#00000073"
+
 [rules.window]
 background = "@canvas"
 
 [rules.toolbar]
 background = "@base"
+border_color = "@border_subtle"
 
 [rules.footer]
 background = "@base"
+border_color = "@border_subtle"
 
 [rules.game_menu]
 background = "@elevated"
@@ -19,10 +27,8 @@ background = "@elevated"
 border_color = "@border_subtle"
 border_radii = 8
 
-[rules.score_accent]
-background = "@accent_container"
-border_color = "@border_subtle"
-border_radii = 8
+[rules.caption]
+text_color = "@text_muted"
 
 [rules.text]
 text_color = "@text_primary"
@@ -35,3 +41,32 @@ text_color = "@on_accent"
 
 [rules.button_label]
 text_color = "@text_primary"
+
+[rules.pace-track]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 8
+
+[rules.pace-option]
+background = "@container"
+border_radii = 6
+[rules.pace-option.hovered]
+background = "@container_high"
+[rules.pace-option.focused]
+focus_ring = { color = "@system_accent", width = 1.5, offset = -1.5 }
+
+[rules.pace-selected]
+background = "@control_thumb"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 6
+box_shadow = { color = "@pace_shadow", offset_y = 1, blur = 2 }
+[rules.pace-selected.focused]
+focus_ring = { color = "@system_accent", width = 1.5, offset = -1.5 }
+
+[rules.pace-label]
+text_color = "@text_secondary"
+text_weight = 500
+[rules.pace-label-selected]
+text_color = "@text_primary"
+text_weight = 600

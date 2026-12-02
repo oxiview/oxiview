@@ -1,0 +1,40 @@
+
+[rules.filter-chip]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 6
+[rules.filter-chip.hovered]
+background = "@container"
+[rules.filter-chip.pressed]
+background = "@container_high"
+[rules.filter-chip.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.filter-chip.disabled]
+opacity = 0.50
+
+[rules.filter-chip-selected]
+background = "@container"
+border_radii = 6
+border_color = "@border_strong"
+[rules.filter-chip-selected.hovered]
+background = "@container"
+[rules.filter-chip-selected.pressed]
+background = "@container_high"
+[rules.filter-chip-selected.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 2 }
+[rules.filter-chip-selected.disabled]
+opacity = 0.50
+
+[rules.filter-chip-label]
+text_color = "@text_secondary"
+text_size = 11.5
+text_weight = 500
+[rules.filter-chip-label-selected]
+text_color = "@text_primary"
+text_size = 11.5
+text_weight = 500
+
+[rules.filter-chip-dot]
+opacity = 0.45
+[rules.filter-chip-dot-selected]
+opacity = 1

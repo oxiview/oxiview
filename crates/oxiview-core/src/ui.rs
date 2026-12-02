@@ -394,23 +394,25 @@ impl UiTree {
         Ok(changed)
     }
     fn apply_style(&mut self, id: NodeId, style: Style) -> Result<bool, UiError> {
-        let has_composite_override = self.has_composite_override(id.slot);
-        let node = self.node_mut(id)?;
+        let node = self.node(id)?;
+        let composite = self.style_composite_changed(node, &style);
         let old = &node.style;
-        let composite = !has_composite_override
-            && (old.opacity != style.opacity || old.transform != style.transform);
         let layout = old.layout != style.layout;
         let box_geometry = old.border_radii != style.border_radii
             || old.layout.border_width != style.layout.border_width
             || old.overflow != style.overflow;
         let rebuild = box_geometry || old.z_index != style.z_index;
-        let background = old.background != style.background;
+        let background = old.background != style.background
+            || old.background_gradient != style.background_gradient;
         let border = old.border_color != style.border_color;
-        if !(layout || rebuild || background || border || composite) && old == &style {
+        let shadow = old.box_shadow != style.box_shadow;
+        let draws_changed = background || border || shadow;
+        if !(layout || rebuild || draws_changed || composite) && old == &style {
             return Ok(false);
         }
         let suppression_changed =
             (old.layout.display == Display::None) != (style.layout.display == Display::None);
+        let node = self.node_mut(id)?;
         node.style = style;
         if box_geometry {
             node.painting = None;
@@ -427,14 +429,13 @@ impl UiTree {
             if composite {
                 self.dirty_composite(id);
             }
-            if (background || border)
-                && let Some(draws) = self.dirty_draws(id)
-            {
+            if draws_changed && let Some(draws) = self.dirty_draws(id) {
                 draws.background |= background;
                 draws.border |= border;
+                draws.box_shadow |= shadow;
             }
         }
-        Ok(layout || rebuild || background || border || composite)
+        Ok(layout || rebuild || draws_changed || composite)
     }
     /// Sets intrinsic leaf content size, invalidating its layout.
     pub fn set_intrinsic_size(&mut self, id: NodeId, size: Size) -> Result<(), UiError> {

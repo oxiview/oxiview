@@ -1,13 +1,13 @@
 //! Button state and event wiring supplied to the view fragment.
 
-use crate::styles::{ButtonPress, pressed_face};
+use crate::styles::pressed_face;
 use oxiview_core::{UiError, View, component};
 use oxiview_macros::oxi_view;
 use oxiview_reactive::{Signal, signal};
 use snake::{
     application::Action,
     chrome::{button_label, pressed_overlay_button},
-    presentation::{ButtonAppearance, Ui, button_style},
+    presentation::{Ui, button_style},
 };
 use std::rc::Rc;
 
@@ -15,8 +15,6 @@ pub(crate) struct ButtonProps {
     pub(crate) ui: Ui,
     pub(crate) action: Action,
     pub(crate) caption: &'static str,
-    pub(crate) primary: bool,
-    pub(crate) compact: bool,
     pub(crate) overlay: bool,
 }
 pub(crate) fn action_button(props: ButtonProps) -> View {
@@ -31,13 +29,10 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<boo
         ui,
         action,
         caption,
-        primary,
-        compact,
         overlay,
     } = props;
     let phase = ui.phase;
-    let difficulty = ui.difficulty;
-    let title = button_label(&ui, action, caption, primary);
+    let title = button_label(&ui, action, caption, overlay);
     let slot = if overlay {
         Rc::clone(&ui.slots.overlay_primary)
     } else {
@@ -46,19 +41,12 @@ fn button_content(props: ButtonProps, pressed: Signal<bool>, hovered: Signal<boo
     let pointer = ui.clone().button_pointer(action, pressed, hovered);
     let appearance = move || {
         let palette = ui.linear_palette()?;
-        let style = button_style(
-            action,
-            phase.get()?,
-            difficulty.get()?,
-            ButtonAppearance { primary, compact },
-            hovered.get()?,
-            palette,
-        );
+        let style = button_style(action, phase.get()?, overlay, hovered.get()?, palette);
         let pressed = pressed.get()?;
         Ok(if overlay && style.hit_test && pressed {
             pressed_overlay_button(style, palette)
         } else {
-            pressed_face(style, palette, ButtonPress::new(pressed, primary))
+            pressed_face(style, palette, pressed)
         })
     };
     oxi_view!("src/button_face.oxi")

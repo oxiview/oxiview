@@ -1452,6 +1452,7 @@ dependencies = [
  "oxiview-platform-macos",
  "oxiview-style",
  "oxiview-testing",
+ "oxiview-widgets",
  "oxiview-window",
 ]
 

@@ -4,7 +4,7 @@ use super::{
     StyleChange, StyleTarget,
     interpolation::{Property, interpolate, interpolate_composite},
 };
-use crate::ui::{NodeId, UiError, UiTree, composition::Composite};
+use crate::ui::{NodeId, UiError, UiTree, composition::CompositeStyle};
 use oxiview_style::motion::{Motion, MotionSpec};
 use std::{collections::HashMap, time::Duration};
 
@@ -23,7 +23,7 @@ impl Channel {
 }
 
 pub(super) enum TransitionKind {
-    Composite { current: Composite },
+    Composite { current: CompositeStyle },
     Mixed { from: Box<StyleTarget> },
 }
 

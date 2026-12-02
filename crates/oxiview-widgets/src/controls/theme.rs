@@ -23,7 +23,9 @@ macro_rules! fragment {
 }
 
 fragment!(button, "button", "theme/button.toml");
+fragment!(keycap, "button", "theme/keycap.toml");
 fragment!(toggle, "toggle", "theme/toggle.toml");
+fragment!(chip, "toggle", "theme/chip.toml");
 fragment!(segmented, "segmented", "theme/segmented.toml");
 fragment!(text_field, "text-field", "theme/text-field.toml");
 fragment!(scrollbar, "scrollbar", "theme/scrollbar.toml");
@@ -35,8 +37,11 @@ fragment!(scrollbar, "scrollbar", "theme/scrollbar.toml");
 /// fallback when the tree has none. [install_theme] does the same eagerly.
 pub const CONTROL_THEME: &str = concat!(
     include_str!("theme.toml"),
+    include_str!("theme/glyph.toml"),
     button!(),
+    keycap!(),
     toggle!(),
+    chip!(),
     segmented!(),
     text_field!(),
     scrollbar!(),

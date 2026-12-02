@@ -3,6 +3,41 @@ use oxiview::Rect;
 use oxiview::desktop::{PhysicalSize, ResizeToken, TextInputSnapshot, WindowId};
 use oxiview::window::{FrameDemand, Schedule};
 
+#[test]
+fn exported_appearances_show_the_thumb_under_the_selected_option() -> Result {
+    let mut replay = Replay::new()?;
+    for appearance in [0, 1] {
+        replay.set_appearance(appearance)?;
+        let image = replay.raster(view::WIDTH, view::HEIGHT, 1.)?;
+        let tree = replay.window.tree();
+        let palette = tree.linear_palette();
+        for index in [0, 1] {
+            let face = replay
+                .window
+                .host()
+                .controls
+                .appearance
+                .node(index)
+                .ok_or("Missing option")?;
+            let [left, top, right, _] = tree.bounds(face)?.edges();
+            // Sample clear interior above the label, away from the thumb border and shadow.
+            let x = ((left + right) / 2.) as usize;
+            let y = (top + 4.) as usize;
+            let offset = (y * image.width() as usize + x) * 4;
+            let fill = if index != appearance {
+                palette.container
+            } else if appearance == 0 {
+                palette.elevated
+            } else {
+                palette.container_high
+            };
+            let rgba = fill.to_srgb().map(|channel| (channel * 255.).round() as u8);
+            assert_eq!(&image.pixels()[offset..offset + 4], &rgba);
+        }
+    }
+    Ok(())
+}
+
 impl Replay {
     fn resize(&mut self, width: u32, height: u32, scale: u32) -> Result {
         self.send(|timestamp| WindowEvent::Resized {

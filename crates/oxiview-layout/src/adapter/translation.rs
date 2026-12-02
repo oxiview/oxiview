@@ -127,12 +127,9 @@ pub(super) fn convert_style(v: &LayoutInput) -> taffy::Style {
         inset: edges(v.inset, length_auto),
         margin: edges(v.margin, length_auto),
         padding: edges(v.padding, length),
-        border: taffy::Rect {
-            left: taffy::LengthPercentage::length(v.border_width as f32),
-            right: taffy::LengthPercentage::length(v.border_width as f32),
-            top: taffy::LengthPercentage::length(v.border_width as f32),
-            bottom: taffy::LengthPercentage::length(v.border_width as f32),
-        },
+        border: edges(v.border_width, |width| {
+            taffy::LengthPercentage::length(width as f32)
+        }),
         flex_direction: match v.flex_direction {
             FlexDirection::Row => taffy::FlexDirection::Row,
             FlexDirection::Column => taffy::FlexDirection::Column,

@@ -107,7 +107,12 @@ impl EditorApp {
         };
         let mut tree = UiTree::new()?;
         tree.set_text_system(Rc::new(RefCell::new(system)));
-        tree.set_theme(Theme::from_toml(include_str!("theme.toml")).map_err(error)?)?;
+        let theme = concat!(
+            include_str!("theme.toml"),
+            include_str!("../../../crates/oxiview-widgets/src/controls/theme/keycap.toml"),
+            include_str!("../../../crates/oxiview-widgets/src/controls/theme/glyph.toml"),
+        );
+        tree.set_theme(Theme::from_toml(theme).map_err(error)?)?;
         tree.set_style(tree.root(), view::root_style())?;
         tree.mount(tree.root(), view::screen(ui.clone()))?;
         tree.set_visible(ui.slots.guard.get()?, false)?;

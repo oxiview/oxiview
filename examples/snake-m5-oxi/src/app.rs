@@ -4,7 +4,7 @@ use crate::{
     Ui, screen,
     settings::{Command, Settings, storage::Preferences},
     shortcuts::{
-        self, DIRECTIONS, EDITABLE, ENTER, OPEN, PAUSE, PRIMARY, action_id, shortcut_label,
+        self, DIRECTIONS, EDITABLE, ENTER, OPEN, PAUSE, PRIMARY, action_id, shortcut_parts,
     },
 };
 use oxiview_app::ThemeFile;
@@ -13,11 +13,10 @@ use oxiview_platform::{
     KeyCode, LogicalKey, PhysicalSize, SystemPreferences, WindowEvent, WindowWaker,
 };
 use oxiview_reactive::{Scope, batch};
-use oxiview_style::Theme;
 use oxiview_window::{Application, Error, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use snake::{
     application::{Action as GameAction, Config, Counters, SnakeApp},
-    game::{Difficulty, Phase},
+    game::Phase,
 };
 use std::{
     path::PathBuf,
@@ -41,7 +40,6 @@ pub(crate) struct Demo {
     prefs: Preferences,
     path: PathBuf,
     selected: usize,
-    styled_pace: Option<Difficulty>,
     pub(crate) dirty_save: bool,
     theme_path: Option<PathBuf>,
     watcher: Option<ThemeFile>,
@@ -79,8 +77,9 @@ impl Demo {
                     settings: screen_settings,
                 })
             })?;
-        game.tree_mut()
-            .set_theme_fallback(Theme::from_toml(include_str!("../theme.toml")).map_err(error)?)?;
+        game.tree_mut().set_theme_fallback(
+            snake::chrome::chrome_theme(include_str!("../theme.toml")).map_err(error)?,
+        )?;
         game.tree_mut()
             .set_appearance_mode(prefs.appearance.mode())?;
         let mut app = Self {
@@ -92,13 +91,11 @@ impl Demo {
             prefs,
             path,
             selected: 0,
-            styled_pace: None,
             dirty_save: false,
             theme_path,
             watcher: None,
         };
         app.install_game_actions()?;
-        app.sync_pace_style()?;
         app.update_labels()?;
         if let Some(message) = load_error {
             eprintln!("snake-m5-oxi: {message}");
@@ -164,44 +161,22 @@ impl Demo {
 
     fn update_labels(&self) -> Result<(), Error> {
         let (id, caption) = EDITABLE[self.selected];
-        let keys = shortcut_label(&self.map, id);
-        let primary = shortcut_label(&self.map, PRIMARY);
-        let restart = shortcut_label(&self.map, ENTER);
+        let keys = shortcut_parts(&self.map, id);
+        let primary = shortcut_parts(&self.map, PRIMARY);
+        let restart = shortcut_parts(&self.map, ENTER);
         batch(|| {
             self.settings
                 .palette_label
                 .set_if_changed(self.prefs.appearance.label().into())?;
             self.settings.action_label.set_if_changed(caption.into())?;
             self.settings.shortcut_label.set_if_changed(keys)?;
-            self.settings
-                .footer
-                .set_if_changed(format!("{primary}  pause   ·   {restart}  new game"))?;
+            self.settings.pause_key.set_if_changed(primary)?;
+            self.settings.new_game_key.set_if_changed(restart)?;
             Ok(())
         })
         .map_err(error)
     }
 
-    fn sync_pace_style(&mut self) -> Result<bool, Error> {
-        let pace = self.game.snapshot().difficulty;
-        if self.styled_pace == Some(pace) {
-            return Ok(false);
-        }
-        let slots = &self.game.ui().slots;
-        let selected = slots
-            .button(GameAction::Difficulty(pace))
-            .get()
-            .ok_or_else(|| error("selected pace control has not mounted"))?;
-        let previous = self
-            .styled_pace
-            .and_then(|pace| slots.button(GameAction::Difficulty(pace)).get());
-        let tree = self.game.tree_mut();
-        let mut changed = tree.set_theme_type(selected, "pace_selected")?;
-        if let Some(previous) = previous {
-            changed |= tree.set_theme_type(previous, "button")?;
-        }
-        self.styled_pace = Some(pace);
-        Ok(changed)
-    }
     fn save(&mut self) -> Result<(), Error> {
         let message = match self.prefs.save(&self.path) {
             Ok(()) => {
@@ -397,9 +372,6 @@ impl Demo {
         }
         while let Ok(command) = self.commands.try_recv() {
             self.perform(command, scheduler)?;
-        }
-        if self.sync_pace_style()? {
-            scheduler.invalidate();
         }
         self.game.flush_screen(scheduler)
     }

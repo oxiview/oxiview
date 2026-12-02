@@ -3,6 +3,8 @@
 mod input;
 mod keys;
 mod painting;
+mod placeholder;
+mod projection;
 mod state;
 
 pub(super) use painting::EditorDraws;
@@ -10,7 +12,7 @@ pub use state::EditorWindowState;
 
 use super::{
     FocusPolicy, NodeId, PointerEventKind, UiCommands, UiError, UiPointerEvent, UiTree, View,
-    commands::Command, node, text::linear_shaping,
+    commands::Command, node,
 };
 use oxiview_base::{Color, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions};
@@ -113,6 +115,7 @@ impl EditorDecorations {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct EditorAppearance {
     pub(super) color: Color,
+    weight: u16,
     decorations: Option<EditorDecorations>,
 }
 
@@ -135,8 +138,9 @@ pub(super) struct EditorNode {
     control: Editable,
     system: Rc<RefCell<TextSystem>>,
     style: TextStyle,
-    shaping: TextShaping,
-    appearance: Cell<EditorAppearance>,
+    base_weight: u16,
+    placeholder: Option<Rc<str>>,
+    appearance: EditorAppearance,
     layout: RefCell<Option<CachedLayout>>,
     scroll: Cell<Point>,
     viewport: Cell<Size>,
@@ -177,7 +181,8 @@ impl PreparedGeometry {
 ///
 /// Apply an ordinary View style to size the viewport. The field participates in
 /// Tab traversal, handles its default editing Keymap, and accepts platform text
-/// through [UiTree::apply_text_input_event].
+/// through [UiTree::apply_text_input_event]. [View::editor_placeholder] sets
+/// a single-line hint using the window's muted text color.
 ///
 /// ```
 /// use oxiview_core::{EditMode, Editable, Selection, TextStyle, UiTree, editable_text};
@@ -236,11 +241,13 @@ pub fn editable_text(control: Editable, style: TextStyle) -> View {
             EditorNode {
                 control,
                 system,
-                appearance: Cell::new(EditorAppearance {
+                appearance: EditorAppearance {
                     color: style.color,
+                    weight: style.weight,
                     decorations: None,
-                }),
-                shaping: linear_shaping(&style),
+                },
+                base_weight: style.weight,
+                placeholder: None,
                 style,
                 layout: RefCell::new(None),
                 scroll: Cell::default(),
@@ -315,22 +322,29 @@ impl UiCommands {
 
 impl EditorNode {
     pub(super) fn appearance(&self) -> EditorAppearance {
-        self.appearance.get()
+        self.appearance
     }
 
     pub(super) fn resolve_appearance(
         &self,
         color: Option<Color>,
+        weight: Option<u16>,
         decorations: Option<EditorDecorations>,
     ) -> EditorAppearance {
         EditorAppearance {
             color: color.unwrap_or(self.style.color),
+            weight: weight.unwrap_or(self.base_weight),
             decorations,
         }
     }
 
-    pub(super) fn set_appearance(&self, appearance: EditorAppearance) -> bool {
-        self.appearance.replace(appearance) != appearance
+    pub(super) fn set_appearance(&mut self, appearance: EditorAppearance) -> bool {
+        if self.style.weight != appearance.weight {
+            self.style.weight = appearance.weight;
+            *self.layout.get_mut() = None;
+            self.reveal.set(true);
+        }
+        std::mem::replace(&mut self.appearance, appearance) != appearance
     }
 
     fn note_edit(&self, reset_column: bool) -> Result<bool, UiError> {
@@ -368,7 +382,7 @@ impl EditorNode {
                 cache.as_ref().map(|cached| &cached.layout),
                 presented.text,
                 &self.style,
-                self.shaping,
+                TextShaping::default(),
                 width,
             )
             .map_err(ui_layout_error)?;
@@ -390,13 +404,7 @@ impl EditorNode {
         self.system
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?
-            .layout_editable_with_shaping(
-                Some(&geometry.layout),
-                model.source(),
-                &self.style,
-                self.shaping,
-                width,
-            )
+            .update_editable_layout(&geometry.layout, model.source(), &self.style, width)
             .map_err(ui_layout_error)
     }
 

@@ -1,6 +1,7 @@
 //! Validates owned style inputs before they enter the layout or painting pipeline.
 
 use crate::{GridPlacement, LayoutStyle, Length, TrackBreadth, TrackSize};
+use oxiview_base::Color;
 
 /// A property value outside the supported finite domain.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -11,6 +12,10 @@ pub struct StyleError {
 }
 fn valid_number(value: f64, negative: bool) -> bool {
     value.is_finite() && value.abs() <= f64::from(f32::MAX) && (negative || value >= 0.0)
+}
+pub(super) fn valid_color(value: Color) -> bool {
+    let [r, g, b, a] = value.to_srgb();
+    [r, g, b, a].into_iter().all(f32::is_finite) && (0.0..=1.0).contains(&a)
 }
 fn length(value: Length, negative: bool, auto: bool) -> bool {
     match value {
@@ -81,7 +86,13 @@ impl LayoutStyle {
                     .into_iter()
                     .all(|v| length(v, false, false)),
             ),
-            ("border_width", valid_number(self.border_width, false)),
+            (
+                "border_width",
+                self.border_width
+                    .values()
+                    .into_iter()
+                    .all(|v| valid_number(v, false)),
+            ),
             (
                 "flex_factor",
                 [self.flex_grow, self.flex_shrink]
@@ -139,6 +150,22 @@ impl crate::Style {
     /// properties.
     pub fn validate(&self) -> Result<(), StyleError> {
         self.layout.validate()?;
+        if let Some(gradient) = &self.background_gradient
+            && (!gradient.angle_deg.is_finite()
+                || gradient.stops.len() < 2
+                || !gradient
+                    .stops
+                    .iter()
+                    .all(|stop| (0.0..=1.0).contains(&stop.position) && valid_color(stop.color))
+                || gradient
+                    .stops
+                    .windows(2)
+                    .any(|pair| pair[0].position > pair[1].position))
+        {
+            return Err(StyleError {
+                property: "background_gradient",
+            });
+        }
         if !self
             .transform
             .coefficients()
@@ -148,6 +175,17 @@ impl crate::Style {
             return Err(StyleError {
                 property: "transform",
             });
+        }
+        if ![self.transform_origin.x, self.transform_origin.y]
+            .into_iter()
+            .all(|axis| matches!(axis, Length::Points(v) | Length::Percent(v) if v.is_finite()))
+        {
+            return Err(StyleError {
+                property: "transform_origin",
+            });
+        }
+        if !self.scale.is_finite() || self.scale < 0.0 {
+            return Err(StyleError { property: "scale" });
         }
         if !self.opacity.is_finite() || !(0.0..=1.0).contains(&self.opacity) {
             return Err(StyleError {
@@ -164,9 +202,23 @@ impl crate::Style {
                 property: "border_radii",
             });
         }
-        for color in [self.background, self.border_color] {
-            let [r, g, b, a] = color.to_srgb();
-            if ![r, g, b, a].into_iter().all(f32::is_finite) || !(0.0..=1.0).contains(&a) {
+        for shadow in &self.box_shadow {
+            for (property, value, signed) in [
+                ("box_shadow.offset_x", shadow.offset_x, true),
+                ("box_shadow.offset_y", shadow.offset_y, true),
+                ("box_shadow.blur", shadow.blur, false),
+                ("box_shadow.spread", shadow.spread, true),
+            ] {
+                if !valid_number(value, signed) {
+                    return Err(StyleError { property });
+                }
+            }
+        }
+        for color in [self.background, self.border_color]
+            .into_iter()
+            .chain(self.box_shadow.iter().map(|shadow| shadow.color))
+        {
+            if !valid_color(color) {
                 return Err(StyleError { property: "color" });
             }
         }

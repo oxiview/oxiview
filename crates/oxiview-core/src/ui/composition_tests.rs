@@ -1,14 +1,21 @@
+//! Exercises scene composition, clip ancestry, and retained transforms.
+
 use super::*;
-use crate::ui::{PointerEventKind, composition::place_transform};
+use crate::ui::{
+    PointerEventKind,
+    composition::{CompositeStyle, place_transform},
+};
 use oxiview_base::Color;
 use oxiview_platform::WindowEvent;
-use oxiview_scene::{EncodedNode, ResolvedClip};
+use oxiview_scene::{Clip, EncodedNode, ResolvedClip};
 use oxiview_style::{
     Length, Overflow, Position, Style,
     motion::{Easing, MotionSpec},
 };
 use std::time::Duration;
 
+#[path = "composition_tests/origin.rs"]
+mod origin;
 #[path = "composition_tests/repeating.rs"]
 mod repeating;
 
@@ -302,14 +309,28 @@ fn samples_and_overrides_survive_visibility_rebuilds_and_device_scale_changes() 
     style.background = red();
     let node = tree.append(tree.root(), style).unwrap();
     let first = tree.paint(VIEWPORT, 1.0).unwrap();
-    tree.set_animated_composite(node, Some((shift(6.0, 0.0), 0.6)))
-        .unwrap();
+    tree.set_style_composite_sample(
+        node,
+        Some(CompositeStyle {
+            transform: shift(6.0, 0.0),
+            opacity: 0.6,
+            scale: 1.0,
+        }),
+    )
+    .unwrap();
     tree.set_composite(node, shift(18.0, 0.0), 0.4).unwrap();
     let explicit = tree.paint(VIEWPORT, 1.0).unwrap();
     assert_eq!(color_draws(&explicit)[0].1, shift(18.0, 0.0));
     let before = tree.diagnostics();
-    tree.set_animated_composite(node, Some((shift(8.0, 0.0), 0.5)))
-        .unwrap();
+    tree.set_style_composite_sample(
+        node,
+        Some(CompositeStyle {
+            transform: shift(8.0, 0.0),
+            opacity: 0.5,
+            scale: 1.0,
+        }),
+    )
+    .unwrap();
     assert!(!tree.visual.paint_dirty);
     assert_eq!(tree.diagnostics(), before);
     tree.clear_composite(node).unwrap();
@@ -339,7 +360,7 @@ fn samples_and_overrides_survive_visibility_rebuilds_and_device_scale_changes() 
         tree.set_composite(node, shift(35.0, 0.0), 0.2).unwrap();
     }
     tree.clear_composite(node).unwrap();
-    tree.set_animated_composite(node, None).unwrap();
+    tree.set_style_composite_sample(node, None).unwrap();
     assert_eq!(tree.paint(VIEWPORT, 1.0).unwrap().scene, first.scene);
 
     assert_eq!(

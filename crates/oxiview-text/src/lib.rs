@@ -4,6 +4,7 @@
 //! glyph images for hinted small text and embedded bitmap strikes.
 //! Large or transformed glyphs carry owned font data or synthesized outlines.
 
+mod coverage;
 mod drawing;
 mod edit;
 mod edit_layout;
@@ -20,7 +21,7 @@ use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, FontFeatures, FontStyle, FontWeight,
     Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 use swash::{
     FontRef,
     scale::{Render, ScaleContext, Source, StrikeWith, image::Content},
@@ -63,6 +64,10 @@ pub struct TextStyle {
     pub weight: u16,
     /// Line-height multiplier relative to font size.
     pub line_height: f64,
+    /// Extra letter spacing in logical pixels before display scaling. May be negative.
+    pub tracking: f64,
+    /// Requests equal-width digits through the OpenType `tnum` feature when available.
+    pub tabular_nums: bool,
     /// Direction-aware alignment.
     pub align: TextAlign,
 }
@@ -74,12 +79,37 @@ impl Default for TextStyle {
             family: None,
             weight: 400,
             line_height: 1.25,
+            tracking: 0.0,
+            tabular_nums: false,
             align: TextAlign::Start,
         }
     }
 }
 
-/// Additional paragraph shaping options.
+impl TextStyle {
+    fn valid(&self) -> bool {
+        valid_font_size(self.font_size)
+            && valid_line_height(self.line_height)
+            && valid_weight(self.weight)
+            && valid_color(self.color)
+            && (self.tracking as f32).is_finite()
+    }
+
+    fn font_families(&self) -> Cow<'_, str> {
+        let families = self.family.as_deref().unwrap_or("system-ui");
+        // Fontique exposes AppKit's UI family as system-ui.
+        #[cfg(target_os = "macos")]
+        if families.contains("-apple-system, BlinkMacSystemFont,") {
+            return Cow::Owned(
+                families.replace("-apple-system, BlinkMacSystemFont,", "system-ui,"),
+            );
+        }
+        Cow::Borrowed(families)
+    }
+}
+
+/// Paragraph shaping overrides. Nonzero tracking replaces the style's letter spacing.
+/// Tabular figures apply if either the style or its override requests them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextShaping {
     /// Extra spacing between letters in logical points. May be negative.
@@ -382,13 +412,7 @@ impl TextSystem {
         shaping: TextShaping,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        if !valid_font_size(style.font_size)
-            || !valid_line_height(style.line_height)
-            || !valid_weight(style.weight)
-            || !valid_color(style.color)
-            || !(shaping.tracking as f32).is_finite()
-            || !valid_width(max_width)
-        {
+        if !style.valid() || !(shaping.tracking as f32).is_finite() || !valid_width(max_width) {
             return Err(Error::InvalidInput);
         }
         let _span = tracing::debug_span!("text.shape", bytes = text.len()).entered();
@@ -399,26 +423,23 @@ impl TextSystem {
         builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
             style.weight,
         ))));
-        let families = style.family.as_deref().unwrap_or("system-ui");
-        // Fontique exposes AppKit's UI family as system-ui.
-        #[cfg(target_os = "macos")]
-        let native_families;
-        #[cfg(target_os = "macos")]
-        let families = if families.contains("-apple-system, BlinkMacSystemFont,") {
-            native_families = families.replace("-apple-system, BlinkMacSystemFont,", "system-ui,");
-            &native_families
-        } else {
-            families
-        };
-        builder.push_default(StyleProperty::FontFamily(FontFamily::from(families)));
+        let families = style.font_families();
+        builder.push_default(StyleProperty::FontFamily(FontFamily::from(
+            families.as_ref(),
+        )));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
             style.line_height as f32,
         )));
         builder.push_default(StyleProperty::Brush(TextBrush(style.color)));
-        if shaping.tracking != 0.0 {
-            builder.push_default(StyleProperty::LetterSpacing(shaping.tracking as f32));
+        let tracking = if shaping.tracking != 0.0 {
+            shaping.tracking
+        } else {
+            style.tracking
+        };
+        if tracking != 0.0 {
+            builder.push_default(StyleProperty::LetterSpacing(tracking as f32));
         }
-        if shaping.tabular_nums {
+        if style.tabular_nums || shaping.tabular_nums {
             builder.push_default(StyleProperty::FontFeatures(FontFeatures::from("\"tnum\"")));
         }
         for span in spans {
@@ -532,7 +553,7 @@ impl TextSystem {
                     .ok_or(Error::InvalidGlyphImage)?,
             ),
         };
-        let value = rgba_glyph(image, key.color, self.tick)?;
+        let value = rgba_glyph(image, &key, self.tick)?;
         self.stats.bytes = self
             .stats
             .bytes
@@ -563,10 +584,10 @@ impl TextSystem {
 }
 fn rgba_glyph(
     image: Option<swash::scale::image::Image>,
-    color: [u8; 4],
+    key: &GlyphKey,
     last_used: u64,
 ) -> Result<CachedGlyph, Error> {
-    let Some(image) = image else {
+    let Some(mut image) = image else {
         return Ok(CachedGlyph {
             image: None,
             left: 0,
@@ -579,11 +600,13 @@ fn rgba_glyph(
         return Err(Error::RasterLimit);
     }
     let mut rgba = Vec::new();
+    let color = key.color;
     match image.content {
         Content::Mask => {
             if image.data.len() as u64 != pixels {
                 return Err(Error::InvalidGlyphImage);
             }
+            coverage::darken_outline_mask(&mut image.data, key);
             for alpha in image.data {
                 rgba.extend([color[0], color[1], color[2], alpha_product(alpha, color[3])]);
             }

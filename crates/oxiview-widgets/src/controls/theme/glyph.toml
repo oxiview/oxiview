@@ -1,0 +1,10 @@
+[tokens.spacing]
+glyph_light_half_extent = 8
+glyph_dark_half_extent = 0
+[dark.spacing]
+glyph_light_half_extent = 0
+glyph_dark_half_extent = 8
+[rules.control-glyph-light]
+padding = "@glyph_light_half_extent"
+[rules.control-glyph-dark]
+padding = "@glyph_dark_half_extent"

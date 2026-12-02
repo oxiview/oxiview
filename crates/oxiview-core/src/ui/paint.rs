@@ -1,10 +1,14 @@
 //! Scene construction and cache invalidation for the retained UI tree.
 
+mod background;
+mod border;
 mod cache;
 mod drawing;
 mod geometry;
+mod shadow;
 mod stacking;
 
+use border::BorderPainting;
 use drawing::composite_kind;
 use geometry::append;
 
@@ -14,7 +18,7 @@ use super::{
 };
 use oxiview_base::{Affine, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
-use oxiview_scene::{Brush, Clip, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
+use oxiview_scene::{Brush, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
 use oxiview_window::{FrameKind, PaintedScene};
 use std::collections::HashMap;
 
@@ -35,15 +39,8 @@ pub(super) struct NodePainting {
     content: Option<ContentPainting>,
 }
 
-struct BorderPainting {
-    clip: Clip,
-    rect: Rect,
-    radii: CornerRadii,
-    width: f64,
-}
-
 struct ContentPainting {
-    clip: Option<Clip>,
+    clips_content: bool,
     transform: Affine,
     glyphs: Vec<Primitive>,
 }
@@ -76,6 +73,8 @@ struct Placement {
 
 #[derive(Default)]
 struct DrawHandles {
+    shadow_layers: usize,
+    inset_shadow: Option<shadow::InsetGroup>,
     background: Option<SceneNodeId>,
     content_root: Option<SceneNodeId>,
     border: Option<SceneNodeId>,
@@ -88,6 +87,7 @@ struct DrawHandles {
     reason = "each retained draw category can be invalidated independently"
 )]
 pub(super) struct DrawChanges {
+    pub(super) box_shadow: bool,
     pub(super) background: bool,
     pub(super) border: bool,
     pub(super) focus_ring: bool,
@@ -142,19 +142,15 @@ impl DrawHandles {
     ) -> Result<(), UiError> {
         if let Some(painting) = &node.painting {
             if changes.background
-                && let Some((id, primitive)) = self
-                    .background
-                    .zip(painting.background(node.style.background))
+                && let Some((id, background)) =
+                    self.background.zip(painting.background(&node.style))
             {
-                scene.replace(id, NodeKind::Draw(primitive))?;
+                background.replace(scene, id)?;
             }
             if changes.border
                 && let Some((id, border)) = self.border.zip(painting.border.as_ref())
             {
-                scene.replace(
-                    id,
-                    NodeKind::Draw(border.primitive(node.style.border_color)),
-                )?;
+                border.paint(scene, id, painting.rect, node.style.border_color)?;
             }
             if changes.focus_ring
                 && let Some((id, primitive)) = ring.zip(painting.focus_ring(focus_ring))

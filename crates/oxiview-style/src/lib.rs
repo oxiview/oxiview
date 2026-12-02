@@ -1,10 +1,12 @@
 //! Typed UI properties for the styling port. Values remain framework-owned.
 
+mod gradient;
 pub mod linear;
 pub mod motion;
 mod patch;
 mod theme;
 mod types;
+pub use gradient::{GradientStop, LinearGradient};
 use oxiview_base::{Affine, Color, CornerRadii};
 pub use patch::{FocusRing, InteractionState, LayoutPatch, StateVariant, StylePatch};
 pub use theme::{AppearanceMode, Theme, ThemeEnvironment, ThemeError, ThemeStyle};
@@ -20,6 +22,38 @@ pub enum Overflow {
     Clip,
 }
 
+/// Shadow in node-local logical points and straight sRGB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+pub struct BoxShadow {
+    /// Straight-sRGB shadow color. Zero alpha suppresses painting.
+    pub color: Color,
+    /// Horizontal offset in logical points.
+    pub offset_x: f64,
+    /// Vertical offset in logical points.
+    pub offset_y: f64,
+    /// Nonnegative blur radius in logical points.
+    pub blur: f64,
+    /// Signed spread distance in logical points.
+    pub spread: f64,
+    /// Paint inside the rounded padding box instead of behind the border box.
+    pub inset: bool,
+}
+
+impl BoxShadow {
+    /// Creates a sharp outer shadow with zero offset and spread.
+    pub const fn new(color: Color) -> Self {
+        Self {
+            color,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            blur: 0.0,
+            spread: 0.0,
+            inset: false,
+        }
+    }
+}
+
 /// Typed style for one retained UI node.
 #[derive(Clone, Debug, PartialEq)]
 #[must_use]
@@ -28,12 +62,20 @@ pub struct Style {
     pub layout: LayoutStyle,
     /// Solid background, including alpha.
     pub background: Color,
-    /// Solid border color.
+    /// Optional gradient drawn over the solid background in the same rounded border box.
+    pub background_gradient: Option<LinearGradient>,
+    /// Node-local shadows, front to back within each outer or inset stack.
+    pub box_shadow: Vec<BoxShadow>,
+    /// Straight-sRGB border color, including alpha.
     pub border_color: Color,
     /// Circular corner radii in clockwise order.
     pub border_radii: CornerRadii,
-    /// Local affine transform about the node's logical border-box origin.
+    /// Local affine applied after uniform scaling, about `transform_origin`.
     pub transform: Affine,
+    /// Anchor for scaling and affine transforms within the logical border box.
+    pub transform_origin: TransformOrigin,
+    /// Nonnegative unitless uniform scale about `transform_origin`.
+    pub scale: f64,
     /// Group opacity between zero and one.
     pub opacity: f64,
     /// Optional stacking level; none is auto.
@@ -50,9 +92,13 @@ impl Default for Style {
         Self {
             layout: LayoutStyle::default(),
             background: Color::from_rgba8(0, 0, 0, 0),
+            background_gradient: None,
+            box_shadow: Vec::new(),
             border_color: Color::from_rgba8(0, 0, 0, 255),
             border_radii: CornerRadii::default(),
             transform: Affine::IDENTITY,
+            transform_origin: TransformOrigin::TOP_LEFT,
+            scale: 1.0,
             opacity: 1.0,
             z_index: None,
             overflow: Overflow::Visible,

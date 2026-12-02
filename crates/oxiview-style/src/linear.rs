@@ -53,8 +53,9 @@ palette! {
     text_muted:      0x8B90A0, 0x5F6575;
     accent:          0x5E6AD2, 0x5E6AD2;
     accent_hover:    0x4B56C0, 0x717CE0;
+    accent_pressed:  0x3F49B0, 0x4C57BD;
     on_accent:       0xFFFFFF, 0xFFFFFF;
-    accent_container: 0xE5E7F0, 0x262B47;
+    accent_container: 0xE1E5FA, 0x262B47;
     focus_ring:      0x5E6AD2, 0x5E6AD2;
     error:           0xDC2626, 0xF87171;
     error_bg:        0xFEE2E2, 0x3B1519;
@@ -77,7 +78,7 @@ fn rgb(hex: u32) -> Color {
 /// Official ordered family stack for interface text.
 pub const SANS_STACK: &str = r#""Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif"#;
 
-/// Official ordered family stack for code and tabular figures.
+/// Official ordered family stack for monospaced code.
 pub const MONO_STACK: &str =
     r#""JetBrains Mono", "SF Mono", "Cascadia Code", "PingFang SC", "Noto Sans SC", monospace"#;
 
@@ -100,6 +101,10 @@ pub enum TypeRole {
     LabelLg,
     /// Group labels, badges, and table headers.
     LabelSm,
+    /// Status bars, sidebar group headings, and compact badges.
+    CaptionXs,
+    /// Interface counters, timestamps, and line numbers using sans-serif tabular figures.
+    TabularSm,
     /// Code and terminal output.
     CodeMd,
     /// Line numbers, shortcuts, and tabular figures.
@@ -135,17 +140,19 @@ impl TypeRole {
             Self::BodySm => (12.0, 18.0, 400, 0.0),
             Self::LabelLg => (13.0, 18.0, 500, 0.0),
             Self::LabelSm => (12.0, 16.0, 500, 0.1),
+            Self::CaptionXs => (11.0, 16.0, 500, 0.15),
+            Self::TabularSm => (12.0, 16.0, 500, 0.0),
             Self::CodeMd => (12.0, 20.0, 400, 0.0),
             Self::CodeSm => (12.0, 16.0, 500, 0.0),
         };
-        let tabular_nums = matches!(self, Self::CodeMd | Self::CodeSm);
+        let monospace = matches!(self, Self::CodeMd | Self::CodeSm);
         TypeMetrics {
             size,
             line_height,
             weight,
             tracking,
-            font_stack: if tabular_nums { MONO_STACK } else { SANS_STACK },
-            tabular_nums,
+            font_stack: if monospace { MONO_STACK } else { SANS_STACK },
+            tabular_nums: monospace || matches!(self, Self::TabularSm),
         }
     }
 }
@@ -209,8 +216,10 @@ impl LinearMetrics {
     pub const SELECTION_INDICATOR_WIDTH: f64 = 2.0;
     /// Thickness of the IME composition underline.
     pub const IME_UNDERLINE_WIDTH: f64 = 2.0;
-    /// Group opacity of a disabled control.
-    pub const DISABLED_OPACITY: f64 = 0.48;
+    /// Single group opacity of a disabled control including its ordinary text and border.
+    pub const DISABLED_OPACITY: f64 = 0.50;
+    /// Unitless presentation scale of a pressed control.
+    pub const PRESS_SCALE: f64 = 0.98;
 
     /// Linear icon stroke width.
     pub const ICON_STROKE: f64 = 1.5;

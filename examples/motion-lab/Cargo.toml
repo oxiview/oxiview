@@ -17,6 +17,7 @@ oxiview-window.workspace = true
 oxiview-platform.workspace = true
 oxiview-platform-headless.workspace = true
 oxiview-style.workspace = true
+oxiview-widgets.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 oxiview-platform-macos = { workspace = true, features = ["diagnostics"] }

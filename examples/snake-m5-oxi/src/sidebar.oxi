@@ -1,6 +1,7 @@
 // The sidebar stays mounted for the screen lifetime. History rows mount as runs are added.
 
 use crate::{Ui, controls::action_button};
+use oxiview_core::FocusPolicy;
 use oxiview_reactive::Signal;
 use oxiview_style::{Alignment, ContentAlignment, Edges, LayoutStyle, linear::TypeRole};
 use snake::{chrome::{self, centered_label, label}, presentation::{RunSummary, column, px, row}};
@@ -9,8 +10,8 @@ use snake::{chrome::{self, centered_label, label}, presentation::{RunSummary, co
 pub(crate) view sidebar(ui: Ui) {
     let [score, best] = score_props(&ui);
     let [primary, restart] = game_actions(&ui);
-    let pace_heading = label(&ui, "PACE", TypeRole::LabelSm, "muted");
-    let choices = pace_buttons(&ui);
+    let pace_heading = label(&ui, "PACE", TypeRole::CaptionXs, "caption");
+    let choices = chrome::pace_track(&ui, FocusPolicy::Tab);
     let [up, left, down, right] = direction_buttons(&ui);
     let instructions = centered_label(&ui, "Direction controls", TypeRole::LabelSm, "muted");
     let history_title = label(&ui, "RECENT RUNS", TypeRole::LabelSm, "muted");
@@ -24,7 +25,7 @@ pub(crate) view sidebar(ui: Ui) {
         <action_button props={restart}/>
         <Node style={pace_section()}>
             {pace_heading}
-            <Node children={choices} style={pace_options()}/>
+            {choices}
         </Node>
         <Node style={direction_pad()}>
             <Node style={up_row()}>{up}</Node>
@@ -48,14 +49,10 @@ view score_card(props: ScoreProps) {
         ui,
         caption,
         value,
-        accent,
     } = props;
-    let caption = label(&ui, caption, TypeRole::LabelSm, "muted");
-    let number = label(&ui, "0", TypeRole::DisplayLg, "text").bind_text(move || Ok(value.get()?.to_string()));
-    <Node
-        theme_type={if accent { "score_accent" } else { "score" }}
-        style_patch={chrome::score_card()}
-    >
+    let caption = label(&ui, caption, TypeRole::CaptionXs, "caption");
+    let number = chrome::score_number(value);
+    <Node theme_type={"score"} style_patch={chrome::score_card()}>
         {caption}
         {number}
     </Node>
@@ -91,7 +88,7 @@ style sidebar_panel() {
 
 style scores() {
     layout: LayoutStyle {
-        height: px(100.0),
+        height: px(68.0),
         flex_shrink: 0.0,
         column_gap: px(10.0),
         ..row()
@@ -105,15 +102,6 @@ style pace_section() {
         flex_shrink: 0.0,
         margin: Edges { top: px(4.0), ..Edges::all(px(0.0)) },
         ..column()
-    },
-    hit_test: false,
-}
-
-style pace_options() {
-    layout: LayoutStyle {
-        height: px(32.0),
-        column_gap: px(6.0),
-        ..row()
     },
     hit_test: false,
 }

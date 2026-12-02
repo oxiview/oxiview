@@ -4,13 +4,12 @@ use crate::{Ui, shortcuts::action_id};
 use oxiview_core::{Action as UiAction, FocusPolicy, View};
 use oxiview_macros::oxi_view;
 use oxiview_style::{
-    Alignment, ContentAlignment, LayoutPatch, StylePatch,
-    linear::{LinearMetrics as M, TypeRole},
+    Alignment, ContentAlignment, Edges, LayoutPatch, StylePatch, linear::LinearMetrics as M,
 };
 use snake::{
     application::Action,
-    chrome::centered_label,
-    presentation::{button_enabled, primary_caption, px},
+    chrome::button_label,
+    presentation::{button_enabled, px},
 };
 use std::rc::Rc;
 
@@ -18,8 +17,6 @@ pub(crate) struct ButtonProps {
     pub(crate) ui: Ui,
     pub(crate) action: Action,
     pub(crate) caption: &'static str,
-    pub(crate) primary: bool,
-    pub(crate) compact: bool,
     pub(crate) overlay: bool,
 }
 
@@ -29,7 +26,7 @@ pub(crate) fn button_patch(width: f64, height: f64) -> StylePatch {
             min_width: Some(px(width)),
             height: Some(px(height)),
             flex_shrink: Some(0.0),
-            border_width: Some(M::BORDER_WIDTH),
+            border_width: Some(Edges::all(M::BORDER_WIDTH)),
             justify_content: Some(ContentAlignment::Center),
             align_items: Some(Alignment::Center),
             ..Default::default()
@@ -43,57 +40,21 @@ pub(crate) fn action_button(props: ButtonProps) -> View {
         ui,
         action,
         caption,
-        primary,
-        compact,
         overlay,
     } = props;
     let phase = ui.phase;
     let directional = matches!(action, Action::Turn(_));
-    let mut face = button_patch(
-        if directional {
-            40.0
-        } else if compact {
-            60.0
-        } else {
-            96.0
-        },
-        if primary {
-            46.0
-        } else if compact {
-            32.0
-        } else {
-            38.0
-        },
-    );
-    if compact && !directional {
-        face.layout.flex_grow = Some(1.0);
-    }
+    let mut face = button_patch(if directional { 38. } else { 96. }, 32.);
     if overlay {
         face.layout.width = Some(oxiview_style::Length::Percent(1.0));
     }
-    let (kind, label_type) = match action {
-        Action::Turn(_) => ("keycap", "button_label"),
-        Action::NewGame => ("restart", "restart_label"),
-        _ if primary => ("primary", "primary_label"),
-        _ => ("button", "button_label"),
+    let kind = match action {
+        Action::Turn(_) => "direction-key",
+        Action::NewGame => "restart",
+        _ if overlay => "primary",
+        _ => "button",
     };
-    let mut title = centered_label(&ui, caption, TypeRole::LabelLg, label_type);
-    match action {
-        Action::Primary => {
-            title = title.bind_text(move || Ok(primary_caption(phase.get()?).into()));
-        }
-        Action::Difficulty(choice) => {
-            let selected = ui.difficulty;
-            title = title.bind_text(move || {
-                Ok(if selected.get()? == choice {
-                    format!("✓ {caption}")
-                } else {
-                    caption.into()
-                })
-            });
-        }
-        _ => {}
-    }
+    let title = button_label(&ui, action, caption, overlay);
     let slot = if overlay {
         Rc::clone(&ui.slots.overlay_primary)
     } else {

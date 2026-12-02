@@ -1,3 +1,5 @@
+//! Exercises retained accessibility, editing, and scroll viewport behavior.
+
 use super::*;
 use oxiview_base::{Affine, Color, Point, Size};
 use oxiview_layout::TaffyLayout;
@@ -575,7 +577,7 @@ fn mount_scroll_fixture(tree: &mut UiTree) -> (NodeId, NodeId) {
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
                 flex_grow: 1.0,
-                border_width: 2.0,
+                border_width: Edges::all(2.0),
                 padding: Edges::all(Length::Points(10.0)),
                 ..Default::default()
             },
