@@ -1,0 +1,46 @@
+
+[rules.tabs]
+background = "@transparent"
+
+[rules.tab-divider]
+background = "@border_subtle"
+[rules.tab-indicator]
+background = "@accent"
+[rules.tab-pill]
+background = "@accent_container"
+border_radii = 18
+
+[rules.tab]
+border_radii = 6
+[rules.tab.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.tab.disabled]
+opacity = 0.50
+
+[rules.tab-pill-face]
+border_radii = 18
+[rules.tab-pill-face.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.tab-pill-face.disabled]
+opacity = 0.50
+
+[rules.tab-label]
+text_color = "@text_secondary"
+text_size = 13
+text_weight = 500
+[rules.tab-label-selected]
+text_color = "@text_primary"
+text_size = 13
+text_weight = 500
+[rules.tab-label-hover]
+text_color = "@text_primary"
+text_size = 13
+text_weight = 500
+
+[rules.tab-badge]
+background = "@container"
+border_radii = 8
+[rules.tab-badge-label]
+text_color = "@text_secondary"
+text_size = 12
+text_weight = 500

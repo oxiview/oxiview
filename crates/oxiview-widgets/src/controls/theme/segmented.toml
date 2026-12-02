@@ -37,3 +37,16 @@ text_weight = 500
 text_color = "@text_primary"
 text_size = 13
 text_weight = 600
+
+[rules.seg-thumb-floating]
+background = "@segment_thumb"
+border_color = "@border_subtle"
+border_width = 1
+border_radii = 6
+box_shadow = [{ color = "@shadow_thumb", offset_y = 1, blur = 2 }, { color = "@thumb_inset_highlight", offset_y = 1, inset = true }]
+[rules.seg-thumb-floating.disabled]
+box_shadow = "none"
+
+[rules.segment-unavailable]
+opacity = 0.50
+border_radii = 6

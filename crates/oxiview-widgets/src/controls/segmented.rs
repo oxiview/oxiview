@@ -1,52 +1,228 @@
-//! Segmented control selection, navigation, and view construction.
+//! A retained, single-selection radio group with a floating thumb and roving focus.
 
-use super::theme::ensure_theme;
-use super::{
-    Handle, activating, face, label, px, reactive_ui_error, ui_reactive_error, update_semantics,
+use super::{choice::bind_selection, ui_reactive_error};
+use crate::IconName;
+use layout::TrackLayout;
+use oxiview_core::{NodeId, TextStyle, UiError, UiTree, View};
+use oxiview_reactive::{Signal, untrack};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
 };
-use oxiview_core::{
-    Action, CheckedState, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, NodeSemantics,
-    SemanticRole, TextStyle, UiError, UiTree, View, node,
-};
-use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey};
-use oxiview_reactive::{Signal, effect, untrack};
-use oxiview_style::{
-    ContentAlignment, Display, Edges, GridPlacement, LayoutPatch, Position, StylePatch, TrackSize,
-    linear::{LinearMetrics, TypeRole},
-};
-use std::{cell::Cell, rc::Rc};
+use track::Track;
 
-mod thumb;
+mod layout;
+mod track;
 
-const SEGMENT: &str = "segment";
-const SELECTED_SEGMENT: &str = "segment-selected";
-
-/// A two-option choice with one tab stop and arrow-key traversal.
-#[derive(Clone, Default)]
-pub struct Segmented {
-    group: Handle,
-    thumb: thumb::Thumb,
-    segments: [Segment; 2],
-    selected: Rc<Cell<usize>>,
+/// A value and its presentation in a segmented control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct SegmentOption<T> {
+    /// Application value selected by activation.
+    pub value: T,
+    /// Visible and accessible label.
+    pub label: String,
+    /// Decorative icon preceding the label.
+    pub icon: Option<IconName>,
+    /// Whether pointer and keyboard input skip this option.
+    pub disabled: bool,
 }
 
-#[derive(Clone, Default)]
-struct Segment {
-    face: Handle,
-    label: Handle,
-}
-
-impl Segmented {
-    /// Returns the mounted identity for option zero or one.
-    #[must_use]
-    pub fn node(&self, index: usize) -> Option<NodeId> {
-        self.segments.get(index)?.face.node()
+impl<T> SegmentOption<T> {
+    /// Creates an enabled text option.
+    pub fn new(value: T, label: impl Into<String>) -> Self {
+        Self {
+            value,
+            label: label.into(),
+            icon: None,
+            disabled: false,
+        }
     }
 
-    /// Builds a choice whose application updates the selected option.
+    /// Adds a decorative leading icon.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Sets the individual option's availability.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+/// A segmented choice on the owning window thread. Mount a value-backed choice with
+/// [`Self::selection_view`]. [`Segmented::default`] supplies the two-option index handle.
+///
+/// ```
+/// use oxiview_reactive::signal;
+/// use oxiview_widgets::{IconName, SegmentOption, Segmented};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let mode = signal("preview")?;
+/// let control = Segmented::from_options(mode, vec![
+///     SegmentOption::new("source", "Source"),
+///     SegmentOption::new("preview", "Preview").icon(IconName::Eye),
+///     SegmentOption::new("split", "Split").disabled(true),
+/// ]);
+/// let view = control.selection_view("Editor mode", Default::default())?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct Segmented<T = usize> {
+    mounted: Rc<RefCell<Option<Track>>>,
+    source: Source<T>,
+}
+
+#[derive(Clone)]
+enum Source<T> {
+    Index(Rc<Cell<usize>>),
+    Value(Signal<T>, Rc<[SegmentOption<T>]>),
+}
+
+impl Default for Segmented<usize> {
+    fn default() -> Self {
+        Self {
+            mounted: Rc::default(),
+            source: Source::Index(Rc::default()),
+        }
+    }
+}
+
+impl<T> Segmented<T> {
+    /// Creates a two-option choice bound to the application's value.
+    #[must_use]
+    pub fn new(
+        value: Signal<T>,
+        first_value: T,
+        first_label: impl Into<String>,
+        second_value: T,
+        second_label: impl Into<String>,
+    ) -> Self {
+        Self::from_options(
+            value,
+            vec![
+                SegmentOption::new(first_value, first_label),
+                SegmentOption::new(second_value, second_label),
+            ],
+        )
+    }
+
+    /// Binds two or more ordered options to a value. The first matching option is selected.
+    /// An unmatched value leaves the thumb hidden and the first enabled option in tab order.
+    #[must_use]
+    pub fn from_options(value: Signal<T>, options: Vec<SegmentOption<T>>) -> Self {
+        Self {
+            mounted: Rc::default(),
+            source: Source::Value(value, options.into()),
+        }
+    }
+
+    /// Returns an option in declaration order from the most recently mounted group.
+    #[must_use]
+    pub fn node(&self, index: usize) -> Option<NodeId> {
+        self.mounted.borrow().as_ref()?.node(index)
+    }
+
+    fn remember(&self, view: View, track: &Track) -> View {
+        let mounted = self.mounted.clone();
+        let track = track.clone();
+        view.on_mount(move |_| *mounted.borrow_mut() = Some(track))
+    }
+
+    /// Binds the returned group view's availability while preserving per-option disabled states.
+    #[must_use = "mount the returned view to install the control"]
+    pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
+        view.bind_disabled(move || enabled.get().map(|value| !value))
+    }
+
+    /// Updates availability of the entire group.
     ///
     /// # Errors
-    /// Returns an error if the arrow-key bindings cannot be built.
+    /// Returns a tree error if the mounted group cannot update its input state.
+    pub fn set_enabled(&self, tree: &mut UiTree, enabled: bool) -> Result<(), UiError> {
+        let mounted = self.mounted.borrow().clone();
+        if let Some(track) = mounted {
+            track.set_enabled(tree, enabled)?;
+        }
+        Ok(())
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> Segmented<T> {
+    /// Builds the value-backed choice constructed by [`Self::new`] or [`Self::from_options`].
+    ///
+    /// # Errors
+    /// Returns an error for an unbound handle, fewer than two options, an unreadable
+    /// selection signal, or an invalid keymap.
+    pub fn selection_view(&self, name: &str, typography: TextStyle) -> Result<View, UiError> {
+        let Source::Value(value, options) = &self.source else {
+            return Err(UiError::View(
+                "segmented choice has no value binding".into(),
+            ));
+        };
+        let value = *value;
+        let index_of = {
+            let options = options.clone();
+            move |value: &T| options.iter().position(|option| &option.value == value)
+        };
+        let selected = untrack(|| value.with(&index_of)).map_err(ui_reactive_error)?;
+        let choose = {
+            let options = options.clone();
+            Rc::new(move |index: usize| {
+                if let Some(option) = options.get(index) {
+                    let _ = value.set_if_changed(option.value.clone());
+                }
+            })
+        };
+        let track = Track::new(
+            options.iter().map(|option| option.disabled),
+            TrackLayout::Options(options.len()),
+        );
+        let view = track.view(name, options, typography, selected, choose)?;
+        let view = self.remember(view, &track);
+        Ok(bind_selection(view, value, move |tree, value| {
+            track.select(tree, index_of(&value))
+        }))
+    }
+
+    /// Selects an option by index and transfers focus when the group owns it.
+    /// A value-backed choice also updates its signal. Out-of-range indices are ignored.
+    ///
+    /// # Errors
+    /// Returns an error if the value binding, mounted nodes or focus cannot be updated.
+    pub fn set_selected(&self, tree: &mut UiTree, index: usize) -> Result<(), UiError> {
+        let index = match &self.source {
+            Source::Index(initial) if index < 2 => {
+                initial.set(index);
+                Some(index)
+            }
+            Source::Index(_) => return Ok(()),
+            Source::Value(value, options) => {
+                let Some(option) = options.get(index) else {
+                    return Ok(());
+                };
+                value
+                    .set_if_changed(option.value.clone())
+                    .map_err(ui_reactive_error)?;
+                options.iter().position(|item| item.value == option.value)
+            }
+        };
+        let mounted = self.mounted.borrow().clone();
+        if let Some(track) = mounted {
+            track.select(tree, index)?;
+        }
+        Ok(())
+    }
+}
+
+impl Segmented<usize> {
+    /// Builds a two-option choice whose callback receives the activated index.
+    ///
+    /// # Errors
+    /// Returns an error if the handle is value-backed or keymap setup fails.
     pub fn view(
         &self,
         name: &str,
@@ -54,88 +230,17 @@ impl Segmented {
         typography: TextStyle,
         callback: impl Fn(usize) + 'static,
     ) -> Result<View, UiError> {
-        const INACTIVE: &str = "oxiview.segment.other";
-        let choose = Rc::new(callback);
-        let keymap = arrow_keymap(INACTIVE)?;
-        let selected_index = self.selected.get().min(1);
-        self.selected.set(selected_index);
-        let setup_selected = self.selected.clone();
-        let mut group = node()
-            .theme_type("segments")
-            .style_patch(StylePatch {
-                layout: LayoutPatch {
-                    display: Some(Display::Grid),
-                    position: Some(Position::Relative),
-                    height: Some(px(32.)),
-                    grid_template_rows: Some(vec![TrackSize::Points(28.)]),
-                    align_content: Some(ContentAlignment::Center),
-                    grid_template_columns: Some(vec![TrackSize::Fr(1.0); 2]),
-                    border_width: Some(Edges::all(LinearMetrics::BORDER_WIDTH)),
-                    padding: Some(Edges::all(px(2.))),
-                    flex_shrink: Some(0.),
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
-            .semantics(NodeSemantics::new(SemanticRole::RadioGroup, name))
-            .child(self.thumb.view(selected_index));
-        for (index, (option, nodes)) in options.into_iter().zip(&self.segments).enumerate() {
-            let press = choose.clone();
-            let arrow = choose.clone();
-            let other = 1usize.saturating_sub(index);
-
-            let selected = index == selected_index;
-            let face = face(
-                SEGMENT,
-                focus_policy(selected),
-                LinearMetrics::COMPACT_ROW_MIN,
-                LinearMetrics::SPACE_3,
-                0.,
-            );
-            let face = face.style_patch(StylePatch {
-                layout: LayoutPatch {
-                    grid_column_start: Some(GridPlacement::Line(if index == 0 { 1 } else { 2 })),
-                    grid_row_start: Some(GridPlacement::Line(1)),
-                    ..Default::default()
-                },
-                z_index: Some(Some(1)),
-                ..Default::default()
-            });
-            let face = if selected {
-                face.theme_variant(SEGMENT, SELECTED_SEGMENT)
-            } else {
-                face
-            };
-            let segment = activating(face, option, move || press(index))
-                .semantics(
-                    NodeSemantics::new(SemanticRole::Radio, option)
-                        .with_checked(CheckedState::from(selected))
-                        .with_selected(selected),
-                )
-                .on_action(
-                    Action::new(INACTIVE, "Select the other option"),
-                    move |_, _, _| arrow(other),
-                )
-                .keymap(keymap.clone())
-                .child(
-                    nodes
-                        .label
-                        .mount(option_label(option, typography.clone(), selected)),
-                );
-            group = group.child(nodes.face.mount(segment));
-        }
-        Ok(ensure_theme(self.group.mount(group.on_setup(
-            move |_, _| {
-                setup_selected.set(selected_index);
-                Ok(())
-            },
-        ))))
+        let initial = self.index_selection()?;
+        let options = options.map(|label| SegmentOption::new((), label));
+        let track = Track::new([false; 2], TrackLayout::IndexPair);
+        let view = track.view(name, &options, typography, initial, Rc::new(callback))?;
+        Ok(self.remember(view, &track))
     }
 
-    /// Builds a two-way reactive choice synchronized with `selected`.
+    /// Builds a two-way reactive index choice. The initial index is clamped to the last option.
     ///
     /// # Errors
-    /// Returns an error if the option keymap cannot be built.
+    /// Returns an error if the handle is value-backed, the signal cannot be read or keymap setup fails.
     pub fn bound_view(
         &self,
         name: &str,
@@ -143,130 +248,33 @@ impl Segmented {
         typography: TextStyle,
         selected: Signal<usize>,
     ) -> Result<View, UiError> {
-        let initial = untrack(|| selected.get()).unwrap_or(0).min(1);
-        self.selected.set(initial);
-        let seg = self.clone();
-        let view = self.view(name, options, typography, move |index| {
+        self.index_selection()?;
+        let initial = untrack(|| selected.get())
+            .map_err(ui_reactive_error)?
+            .min(1);
+        let options = options.map(|label| SegmentOption::new((), label));
+        let choose = Rc::new(move |index| {
             let _ = selected.set_if_changed(index);
-        })?;
-        Ok(view.on_binding(move |id, sender| {
-            effect(move || {
-                let next = selected.get()?;
-                let seg = seg.clone();
-                sender
-                    .update(id, move |tree| seg.set_selected(tree, next))
-                    .map_err(reactive_ui_error)
-            })
-            .map(|_| ())
-            .map_err(ui_reactive_error)
+        });
+        let track = Track::new([false; 2], TrackLayout::IndexPair);
+        let view = track.view(name, &options, typography, Some(initial), choose)?;
+        let view = self.remember(view, &track);
+        Ok(bind_selection(view, selected, move |tree, index| {
+            if index < track.len() {
+                track.select(tree, Some(index))
+            } else {
+                Ok(())
+            }
         }))
     }
 
-    /// Binds availability of both options to a reactive signal within the mounted node's scope.
-    #[must_use = "mount the returned view to install the control"]
-    pub fn bind_enabled(&self, view: View, enabled: Signal<bool>) -> View {
-        let seg = self.clone();
-        view.on_binding(move |id, sender| {
-            effect(move || {
-                let is_enabled = enabled.get()?;
-                let seg = seg.clone();
-                sender
-                    .update(id, move |tree| seg.set_enabled(tree, is_enabled))
-                    .map_err(reactive_ui_error)
-            })
-            .map(|_| ())
-            .map_err(ui_reactive_error)
-        })
-    }
-
-    /// Updates availability of both options.
-    ///
-    /// # Errors
-    /// Returns a tree error if the mounted group cannot update its input state.
-    pub fn set_enabled(&self, tree: &mut UiTree, enabled: bool) -> Result<(), UiError> {
-        if let Some(id) = self.group.node() {
-            tree.set_disabled(id, !enabled)?;
-        }
-        Ok(())
-    }
-
-    /// Applies an option change and moves focus within the group if it owns focus.
-    ///
-    /// # Errors
-    /// Returns a tree error if a mounted option, its semantics or focus cannot be updated.
-    pub fn set_selected(&self, tree: &mut UiTree, index: usize) -> Result<(), UiError> {
-        let old = self.selected.get();
-        if old == index || index >= self.segments.len() {
-            return Ok(());
-        }
-        let transfer = self
-            .node(old)
-            .is_some_and(|old_id| tree.focused_node() == Some(old_id));
-        if let (Some(previous), Some(next)) = (self.node(old), self.node(index)) {
-            self.thumb.move_to(tree, previous, next, index)?;
-            for (option, segment) in self.segments.iter().enumerate() {
-                segment.set_selected(tree, option == index)?;
-            }
-        }
-        if transfer && let Some(id) = self.node(index) {
-            tree.focus(id)?;
-        }
-        self.selected.set(index);
-        Ok(())
-    }
-}
-
-impl Segment {
-    fn set_selected(&self, tree: &mut UiTree, selected: bool) -> Result<(), UiError> {
-        let Some(id) = self.face.node() else {
-            return Ok(());
+    fn index_selection(&self) -> Result<Option<usize>, UiError> {
+        let Source::Index(initial) = &self.source else {
+            return Err(UiError::View(
+                "mount a value-backed segmented choice with selection_view".into(),
+            ));
         };
-        if selected {
-            tree.set_theme_variant(id, SEGMENT, SELECTED_SEGMENT)?;
-        } else {
-            tree.set_theme_type(id, SEGMENT)?;
-        }
-        if let Some(label) = self.label.node() {
-            if selected {
-                tree.set_theme_variant(label, "segment-label", "segment-label-selected")?;
-            } else {
-                tree.set_theme_type(label, "segment-label")?;
-            }
-        }
-        tree.set_focus_policy(id, focus_policy(selected))?;
-        update_semantics(tree, id, |sem| {
-            sem.checked = Some(CheckedState::from(selected));
-            sem.selected = Some(selected);
-        })
+        let selected = self.mounted.borrow().as_ref().and_then(Track::selected);
+        Ok(Some(selected.unwrap_or_else(|| initial.get())))
     }
-}
-
-fn option_label(option: &str, typography: TextStyle, selected: bool) -> View {
-    let label = label(option, typography, TypeRole::LabelLg, "segment-label");
-    if selected {
-        label.theme_variant("segment-label", "segment-label-selected")
-    } else {
-        label
-    }
-}
-
-fn focus_policy(selected: bool) -> FocusPolicy {
-    if selected {
-        FocusPolicy::Tab
-    } else {
-        FocusPolicy::Programmatic
-    }
-}
-
-fn arrow_keymap(action: &str) -> Result<Keymap, UiError> {
-    Keymap::new([KeyCode::ArrowLeft, KeyCode::ArrowRight].map(|key| {
-        KeyBinding::new(
-            action,
-            [KeyChord::logical(
-                LogicalKey::Named(key),
-                KeyModifiers::default(),
-            )],
-        )
-    }))
-    .map_err(|error| UiError::View(error.to_string()))
 }

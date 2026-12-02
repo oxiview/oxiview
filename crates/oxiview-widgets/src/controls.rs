@@ -10,12 +10,20 @@ mod checked;
 mod chip;
 #[cfg(any(feature = "button", feature = "text-field"))]
 use crate::glyph;
+#[cfg(any(feature = "segmented", feature = "tabs"))]
+#[path = "controls/segmented/shared.rs"]
+mod choice;
+#[cfg(any(feature = "segmented", feature = "tabs"))]
+#[path = "controls/segmented/thumb.rs"]
+mod indicator;
 #[cfg(feature = "scrollbar")]
 mod scroll_area;
 #[cfg(feature = "scrollbar")]
 mod scrollbar;
 #[cfg(feature = "segmented")]
 mod segmented;
+#[cfg(feature = "tabs")]
+mod tabs;
 #[cfg(feature = "text-field")]
 mod text_field;
 use crate::theme;
@@ -31,7 +39,9 @@ pub use scroll_area::{ScrollArea, ScrollViewport};
 #[cfg(feature = "scrollbar")]
 pub use scrollbar::{Scrollbar, ScrollbarAxis, ScrollbarMetrics};
 #[cfg(feature = "segmented")]
-pub use segmented::Segmented;
+pub use segmented::{SegmentOption, Segmented};
+#[cfg(feature = "tabs")]
+pub use tabs::{TabItem, TabOrientation, TabStyleVariant, Tabs};
 #[cfg(feature = "text-field")]
 pub use text_field::TextField;
 pub use theme::{CONTROL_THEME, install_theme};
@@ -43,6 +53,7 @@ use oxiview_style::Length;
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "scrollbar",
     feature = "toggle"
 ))]
@@ -51,22 +62,34 @@ use {
     std::{cell::Cell, rc::Rc},
 };
 
-#[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "tabs",
+    feature = "toggle"
+))]
 use oxiview_core::{Action, FocusPolicy, node};
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
 use oxiview_core::{TextStyle, linear_text_style, text};
-#[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "tabs",
+    feature = "toggle"
+))]
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, LayoutPatch, Position, linear::LinearMetrics,
 };
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -75,7 +98,12 @@ use oxiview_style::{
     linear::{LinearPalette, TypeRole},
 };
 
-#[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "tabs",
+    feature = "toggle"
+))]
 const ACTIVATE: &str = "oxiview.control.activate";
 
 fn px(value: f64) -> Length {
@@ -85,6 +113,7 @@ fn px(value: f64) -> Length {
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -105,6 +134,7 @@ fn typography(style: TextStyle, role: TypeRole) -> TextStyle {
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -120,6 +150,7 @@ fn label(value: &str, style: TextStyle, role: TypeRole, widget: &str) -> oxiview
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "scrollbar",
     feature = "toggle"
 ))]
@@ -129,6 +160,7 @@ struct Handle(Rc<Cell<Option<NodeId>>>);
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "scrollbar",
     feature = "toggle"
 ))]
@@ -166,6 +198,7 @@ fn update_semantics(
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -176,6 +209,7 @@ fn ui_reactive_error(error: oxiview_reactive::ReactiveError) -> UiError {
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -183,7 +217,12 @@ fn reactive_ui_error(error: UiError) -> oxiview_reactive::ReactiveError {
     oxiview_reactive::ReactiveError::User(error.to_string())
 }
 
-#[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "tabs",
+    feature = "toggle"
+))]
 fn face(widget: &str, focus: FocusPolicy, height: f64, padding: f64, uniform_width: f64) -> View {
     node()
         .theme_type(widget)
@@ -208,7 +247,12 @@ fn face(widget: &str, focus: FocusPolicy, height: f64, padding: f64, uniform_wid
         .focusable(focus)
 }
 
-#[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
+#[cfg(any(
+    feature = "button",
+    feature = "segmented",
+    feature = "tabs",
+    feature = "toggle"
+))]
 fn activating(view: View, name: &str, mut callback: impl FnMut() + 'static) -> View {
     view.on_action(Action::new(ACTIVATE, name), move |_, _, _| callback())
         .activate_with(ACTIVATE)

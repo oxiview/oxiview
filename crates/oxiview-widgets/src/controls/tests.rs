@@ -9,9 +9,13 @@ mod fields;
 #[cfg(feature = "scrollbar")]
 mod scroll;
 #[cfg(feature = "segmented")]
+mod segment_options;
+#[cfg(feature = "segmented")]
 mod segmented_motion;
 #[cfg(feature = "segmented")]
 mod segments;
+#[cfg(feature = "tabs")]
+mod tabs;
 #[cfg(feature = "text-field")]
 mod text_field_tests;
 #[cfg(feature = "toggle")]
@@ -25,18 +29,23 @@ use oxiview_base::Size;
     feature = "button",
     feature = "scrollbar",
     feature = "segmented",
+    feature = "tabs",
     feature = "toggle"
 ))]
 use oxiview_base::{Point, Rect};
-#[cfg(any(feature = "button", feature = "scrollbar"))]
-use oxiview_platform::PointerButton;
-#[cfg(any(feature = "button", feature = "scrollbar", feature = "segmented"))]
-use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, WindowEvent};
+#[cfg(any(
+    feature = "button",
+    feature = "scrollbar",
+    feature = "segmented",
+    feature = "tabs"
+))]
+use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton, WindowEvent};
 #[cfg(feature = "text-field")]
 use oxiview_platform::{TextCommitKind, TextInputEdit, TextInputEvent, TextInputSession};
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -50,6 +59,7 @@ use oxiview_style::{
     feature = "button",
     feature = "scrollbar",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field"
 ))]
 use std::time::Duration;
@@ -66,6 +76,7 @@ fn system()
 #[cfg(any(
     feature = "button",
     feature = "segmented",
+    feature = "tabs",
     feature = "text-field",
     feature = "toggle"
 ))]
@@ -83,7 +94,12 @@ fn point(bounds: Rect, offset: Point) -> Point {
     Point::new(origin.x() + offset.x(), origin.y() + offset.y())
 }
 
-#[cfg(any(feature = "button", feature = "scrollbar"))]
+#[cfg(any(
+    feature = "button",
+    feature = "scrollbar",
+    feature = "segmented",
+    feature = "tabs"
+))]
 fn pointer(position: Point, pressed: bool) -> WindowEvent {
     WindowEvent::PointerButton {
         button: PointerButton::Primary,
@@ -93,7 +109,12 @@ fn pointer(position: Point, pressed: bool) -> WindowEvent {
     }
 }
 
-#[cfg(any(feature = "button", feature = "scrollbar", feature = "segmented"))]
+#[cfg(any(
+    feature = "button",
+    feature = "scrollbar",
+    feature = "segmented",
+    feature = "tabs"
+))]
 fn key(code: KeyCode, pressed: bool) -> WindowEvent {
     WindowEvent::Key {
         code,
@@ -105,10 +126,24 @@ fn key(code: KeyCode, pressed: bool) -> WindowEvent {
     }
 }
 
-#[cfg(any(feature = "button", feature = "scrollbar", feature = "segmented"))]
+#[cfg(any(
+    feature = "button",
+    feature = "scrollbar",
+    feature = "segmented",
+    feature = "tabs"
+))]
 fn send(tree: &mut UiTree, event: WindowEvent) -> Result<(), UiError> {
     tree.dispatch(&event, VIEWPORT, |_, _, _| {})?;
     Ok(())
+}
+
+#[cfg(any(feature = "segmented", feature = "tabs"))]
+fn click_center(tree: &mut UiTree, id: NodeId) -> Result<(), UiError> {
+    tree.layout(VIEWPORT)?;
+    let [x0, y0, x1, y1] = tree.bounds(id)?.edges();
+    let center = Point::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1));
+    send(tree, pointer(center, true))?;
+    send(tree, pointer(center, false))
 }
 
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
@@ -132,7 +167,7 @@ fn offset_parent(tree: &mut UiTree) -> Result<NodeId, UiError> {
     )
 }
 
-#[cfg(any(feature = "segmented", feature = "toggle"))]
+#[cfg(any(feature = "segmented", feature = "tabs", feature = "toggle"))]
 fn fills(
     tree: &mut UiTree,
     color: oxiview_base::Color,
@@ -152,6 +187,21 @@ fn fills(
             _ => None,
         })
         .collect())
+}
+
+#[cfg(any(feature = "segmented", feature = "tabs"))]
+fn visible_fill(
+    tree: &mut UiTree,
+    ink: oxiview_base::Color,
+) -> Result<Rect, Box<dyn std::error::Error>> {
+    let fills = fills(tree, ink)?;
+    let [(rect, transform)] = fills.as_slice() else {
+        return Err(format!("expected one indicator fill, got {fills:?}").into());
+    };
+    let [x0, y0, x1, y1] = rect.edges();
+    let start = transform.transform_point(Point::new(x0, y0));
+    let end = transform.transform_point(Point::new(x1, y1));
+    Ok(Rect::new(start.x(), start.y(), end.x(), end.y()))
 }
 
 #[cfg(any(feature = "button", feature = "segmented", feature = "toggle"))]
@@ -178,6 +228,7 @@ fn legacy_theme_document_only_contains_enabled_control_rules()
         (cfg!(feature = "toggle"), "[rules.filter-chip]"),
         (cfg!(feature = "toggle"), "[rules.checkbox]"),
         (cfg!(feature = "segmented"), "[rules.segments]"),
+        (cfg!(feature = "tabs"), "[rules.tabs]"),
         (cfg!(feature = "text-field"), "[rules.text-field]"),
         (cfg!(feature = "scrollbar"), "[rules.scrollbar]"),
     ] {

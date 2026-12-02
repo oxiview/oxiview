@@ -27,15 +27,11 @@ fragment!(keycap, "button", "theme/keycap.toml");
 fragment!(toggle, "toggle", "theme/toggle.toml");
 fragment!(chip, "toggle", "theme/chip.toml");
 fragment!(segmented, "segmented", "theme/segmented.toml");
+fragment!(tabs, "tabs", "theme/tabs.toml");
 fragment!(text_field, "text-field", "theme/text-field.toml");
 fragment!(scrollbar, "scrollbar", "theme/scrollbar.toml");
 
-/// Adaptive Linear Precision rules for the controls enabled in this build.
-///
-/// Parse this document to use it as a theme, or append application rule tables
-/// to it before parsing. Mounting a visual control installs this document as the
-/// fallback when the tree has none. [install_theme] does the same eagerly.
-pub const CONTROL_THEME: &str = concat!(
+const STANDARD_THEME: &str = concat!(
     include_str!("theme.toml"),
     include_str!("theme/glyph.toml"),
     button!(),
@@ -43,9 +39,57 @@ pub const CONTROL_THEME: &str = concat!(
     toggle!(),
     chip!(),
     segmented!(),
+    tabs!(),
     text_field!(),
     scrollbar!(),
 );
+
+/// Adaptive Linear Precision rules for the controls enabled in this build.
+///
+/// Parse this document to use it as a theme, or append application rule tables
+/// to it before parsing. Mounting a visual control installs this document as the
+/// fallback when the tree has none. [install_theme] does the same eagerly.
+pub const CONTROL_THEME: &str = {
+    #[cfg(feature = "segmented")]
+    {
+        segment_palette::THEME
+    }
+    #[cfg(not(feature = "segmented"))]
+    {
+        STANDARD_THEME
+    }
+};
+
+#[cfg(feature = "segmented")]
+mod segment_palette {
+    // A TOML table cannot be reopened by a component fragment. Insert its token
+    // directly after each palette header while keeping the public document static.
+    macro_rules! add_entry {
+        ($source:expr, $table:literal, $entry:literal) => {{
+            let source: &[u8] = $source;
+            let mut after = $table.len();
+            while !matches!(source.split_at(after).0.last_chunk(), Some($table)) {
+                after += 1;
+            }
+            let mut result = [0; $source.len() + $entry.len()];
+            let (prefix, rest) = result.split_at_mut(after);
+            let (entry, suffix) = rest.split_at_mut($entry.len());
+            let (before, remaining) = source.split_at(after);
+            prefix.copy_from_slice(before);
+            entry.copy_from_slice($entry);
+            suffix.copy_from_slice(remaining);
+            result
+        }};
+    }
+    const SOURCE: &[u8] = super::STANDARD_THEME.as_bytes();
+    const LIGHT: &[u8] = &add_entry!(SOURCE, b"[tokens.colors]", b"\nsegment_thumb = \"#FFFFFF\"");
+    const BOTH: &[u8] = &add_entry!(LIGHT, b"[dark.colors]", b"\nsegment_thumb = \"#2C2F3A\"");
+    // All three string fragments are UTF-8 and both insertions follow ASCII headers.
+    pub(super) const THEME: &str = match str::from_utf8(BOTH) {
+        Ok(theme) => theme,
+        Err(_) => unreachable!(),
+    };
+}
 
 thread_local! {
     static PARSED_THEME: OnceCell<Result<Theme, String>> = const { OnceCell::new() };
