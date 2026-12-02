@@ -47,10 +47,19 @@ pub mod productivity;
 #[cfg_attr(not(feature = "overlay"), path = "controls/theme.rs")]
 pub mod theme;
 
-#[cfg(feature = "toggle")]
-pub use controls::FilterChip;
+#[cfg(feature = "collection")]
+pub use collection::{
+    CellKey, CellSelection, CollectionError, ListAnchor, ListRow, MountStats, RowOrderChange,
+    TableColumn, TableItem, TableMountStats, TableViewport, VirtualList, VirtualTable,
+};
+#[cfg(feature = "text-field")]
+pub use controls::TextField;
 #[cfg(feature = "button")]
-pub use controls::keycap;
+pub use controls::{Button, keycap};
+#[cfg(feature = "toggle")]
+pub use controls::{FilterChip, Toggle, ToggleKind};
+#[cfg(feature = "scrollbar")]
+pub use controls::{ScrollArea, ScrollViewport, Scrollbar, ScrollbarAxis, ScrollbarMetrics};
 #[cfg(feature = "segmented")]
 pub use controls::{SegmentOption, Segmented};
 #[cfg(feature = "split-pane")]

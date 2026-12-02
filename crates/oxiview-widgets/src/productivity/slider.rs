@@ -136,6 +136,8 @@ fn track(value: Signal<f64>, scale: Scale) -> View {
             Ok(Style {
                 hit_test: false,
                 layout: LayoutStyle {
+                    // The thumb's right inset tracks the filled portion at every value.
+                    position: Position::Relative,
                     width: Percent(scale.fraction(scale.snap(value.get()?))),
                     height: Percent(1.),
                     ..Default::default()

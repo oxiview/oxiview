@@ -22,3 +22,6 @@ oxiview-style.workspace = true
 oxiview-text.workspace = true
 oxiview-widgets.workspace = true
 oxiview-window.workspace = true
+
+[dev-dependencies]
+oxiview-testing.workspace = true

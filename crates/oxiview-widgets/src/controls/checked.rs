@@ -5,10 +5,19 @@ use oxiview_core::{CheckedState, NodeId, NodeSemantics, SemanticRole, UiError, U
 use oxiview_reactive::{Signal, effect, untrack};
 use std::{cell::Cell, rc::Rc};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct CheckedControl {
     face: Handle,
-    current: Rc<Cell<bool>>,
+    current: Rc<Cell<CheckedState>>,
+}
+
+impl Default for CheckedControl {
+    fn default() -> Self {
+        Self {
+            face: Handle::default(),
+            current: Rc::new(Cell::new(CheckedState::Unchecked)),
+        }
+    }
 }
 
 impl CheckedControl {
@@ -27,28 +36,29 @@ impl CheckedControl {
         let current = self.current.clone();
         let mounted = self.current.clone();
         self.face.mount(
-            activating(view, label, move || callback(!current.get()))
-                .semantics(
-                    NodeSemantics::new(role, label).with_checked(CheckedState::from(checked)),
-                )
-                .on_setup(move |_, _| {
-                    mounted.set(checked);
-                    Ok(())
-                }),
+            activating(view, label, move || {
+                callback(!current.get().is_checked());
+            })
+            .semantics(NodeSemantics::new(role, label).with_checked(CheckedState::from(checked)))
+            .on_setup(move |_, _| {
+                mounted.set(checked.into());
+                Ok(())
+            }),
         )
     }
 
     pub(super) fn set_checked(
         &self,
         tree: &mut UiTree,
-        checked: bool,
+        checked: impl Into<CheckedState>,
         paint: impl FnOnce(&mut UiTree, NodeId) -> Result<(), UiError>,
     ) -> Result<(), UiError> {
+        let checked = checked.into();
         if self.current.get() != checked {
             if let Some(id) = self.node() {
                 paint(tree, id)?;
                 update_semantics(tree, id, |sem| {
-                    sem.checked = Some(CheckedState::from(checked));
+                    sem.checked = Some(checked);
                 })?;
             }
             self.current.set(checked);

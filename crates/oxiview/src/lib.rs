@@ -12,11 +12,14 @@ pub use oxiview_app::{
     run_hosted_with_options, run_multi_window, run_multi_window_with_options, run_view,
     run_view as run, run_view_with_options, run_view_with_options as run_with_options, ui_error,
 };
-pub use oxiview_base::{Affine, Color, CornerRadii, Point, PointerCursor, Rect, Size};
+pub use oxiview_base::{
+    Affine, Color, CornerRadii, PixelSize, Point, PointerCursor, Rect, RgbaImage, Size,
+};
 pub use oxiview_core::{
-    AnchorPlacement, DismissReason, NodeId, OverlayLayer, OverlayOptions, OverlayPlacement,
-    ScrollAxes, TextOverflow, UiCommands, UiError, UiTree, View, component, editable_text,
-    for_each, keyed_for, node, rich_text, show, text,
+    AnchorPlacement, DismissReason, ImageFit, ImageView, InlineView, NodeId, OverlayLayer,
+    OverlayOptions, OverlayPlacement, ScrollAxes, TextOverflow, UiCommands, UiError, UiTree, View,
+    component, editable_text, for_each, image, image_mask, keyed_for, node, rich_text,
+    rich_text_inlines, show, text,
 };
 pub use oxiview_macros::Props;
 pub use oxiview_platform::WindowAttributes;
@@ -25,6 +28,16 @@ pub use oxiview_reactive::{
 };
 pub use oxiview_style::{
     BackgroundGradient, BlendMode, GradientStop, LinearGradient, TransformOrigin,
+};
+
+pub use oxiview_widgets::{
+    Button, CellKey, CellSelection, CollectionError, CommandItem, CommandPalette, ContextMenu,
+    Dialog, DropdownMenu, FilterChip, Icon, IconName, IconTone, ListAnchor, ListRow, MenuEntry,
+    MountStats, Progress, RowOrderChange, ScrollArea, ScrollViewport, Scrollbar, ScrollbarAxis,
+    ScrollbarMetrics, SegmentOption, Segmented, Select, SelectOption, Slider, SplitAxis, SplitPane,
+    TabItem, TabOrientation, TabStyleVariant, TableColumn, TableItem, TableMountStats,
+    TableViewport, Tabs, TextField, ToastHost, ToastId, ToastQueue, ToastSpec, ToastTone, Toggle,
+    ToggleKind, Tooltip, VirtualList, VirtualTable, icon, keycap,
 };
 
 #[doc(hidden)]
@@ -67,7 +80,9 @@ macro_rules! oxi_module {
 
 /// Safe geometry, color, and pointer cursor values.
 pub mod base {
-    pub use oxiview_base::{Affine, Color, CornerRadii, Point, PointerCursor, Rect, Size};
+    pub use oxiview_base::{
+        Affine, Color, CornerRadii, PixelSize, Point, PointerCursor, Rect, RgbaImage, Size,
+    };
 }
 
 /// Fine-grained reactive signals, memos, effects, scopes, and local tasks.
@@ -77,12 +92,15 @@ pub mod reactive {
 
 /// Typed layout styles, Linear Precision palettes, themes, and motion curves.
 pub mod style {
+    pub use oxiview_core::ImageFit;
     pub use oxiview_style::*;
 }
 
 /// Paragraph styling, rich text spans, editing models, and font management.
 pub mod text {
-    pub use oxiview_core::{linear_tabular_text_style, linear_text_style};
+    pub use oxiview_core::{
+        InlineView, linear_tabular_text_style, linear_text_style, rich_text_inlines,
+    };
     pub use oxiview_text::*;
 }
 
@@ -98,6 +116,7 @@ pub mod layout {
 
 /// Focus, keyboard shortcuts, Actions, overlay dismissal, text editing bridges, and UI diagnostics.
 pub mod input {
+    pub use oxiview_base::PointerCursor;
     pub use oxiview_core::{
         Action, ActionEvent, ActionSource, CheckedState, DismissReason, Editable, EditorInputError,
         EditorWindowState, FocusEvent, FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT,

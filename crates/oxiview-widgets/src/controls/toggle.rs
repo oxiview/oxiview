@@ -4,7 +4,9 @@ use super::checked::{CheckedControl, bind_checked, flip_signal};
 use super::theme::ensure_theme;
 use super::{Handle, face, label, px, reactive_ui_error, ui_reactive_error};
 use oxiview_base::{Affine, BezierPath, PathCommand, Point};
-use oxiview_core::{FocusPolicy, NodeId, SemanticRole, TextStyle, UiError, UiTree, View, node};
+use oxiview_core::{
+    CheckedState, FocusPolicy, NodeId, SemanticRole, TextStyle, UiError, UiTree, View, node,
+};
 use oxiview_reactive::{Signal, effect};
 use oxiview_scene::{Brush, Primitive, StrokeStyle};
 use oxiview_style::{
@@ -160,27 +162,36 @@ impl Toggle {
     }
 
     /// Updates the value, mark and semantic checked state without replacing the View.
+    /// A mixed checkbox draws a horizontal mark and proposes `true` on activation.
     ///
     /// # Errors
-    /// Returns the tree error if a mounted node cannot be updated.
+    /// Returns an error for a mixed switch or if a mounted node cannot be updated.
     pub fn set_checked(
         &self,
         tree: &mut UiTree,
         kind: ToggleKind,
-        checked: bool,
+        checked: impl Into<CheckedState>,
     ) -> Result<(), UiError> {
-        self.control.set_checked(tree, checked, |tree, _| {
+        let state = checked.into();
+        if kind == ToggleKind::Switch && state == CheckedState::Mixed {
+            return Err(UiError::View(
+                "a switch requires a binary checked state".into(),
+            ));
+        }
+        self.control.set_checked(tree, state, |tree, _| {
             if let (Some(mark), Some(detail)) = (self.mark.node(), self.detail.node()) {
-                tree.set_theme_type(mark, kind.mark(checked))?;
+                let active = state != CheckedState::Unchecked;
+                tree.set_theme_type(mark, kind.mark(active))?;
                 match kind {
                     ToggleKind::Checkbox => {
-                        tree.set_composite(detail, Affine::IDENTITY, f64::from(checked))?;
+                        paint_check(tree, detail, state)?;
+                        tree.set_composite(detail, Affine::IDENTITY, f64::from(active))?;
                     }
                     ToggleKind::Switch => {
                         if let Some(knob) = self.knob.node() {
-                            tree.set_theme_type(knob, knob_type(checked))?;
+                            tree.set_theme_type(knob, knob_type(active))?;
                         }
-                        move_knob(tree, detail, checked)?;
+                        move_knob(tree, detail, active)?;
                     }
                 }
             }
@@ -209,18 +220,28 @@ fn check(checked: bool) -> View {
             },
             ..Default::default()
         })
-        .on_setup(|tree, id| {
-            let path = check_path().map_err(|err| UiError::View(err.to_string()))?;
-            let ink = tree.linear_palette().on_accent;
-            tree.set_content(
-                id,
-                vec![Primitive::StrokePath(
-                    path,
-                    StrokeStyle::round(1.65),
-                    Brush::Solid(ink),
-                )],
-            )
-        })
+        .on_setup(move |tree, id| paint_check(tree, id, checked.into()))
+}
+
+fn paint_check(tree: &mut UiTree, id: NodeId, state: CheckedState) -> Result<(), UiError> {
+    let path = if state == CheckedState::Mixed {
+        BezierPath::new(vec![
+            PathCommand::MoveTo(Point::new(3., 7.)),
+            PathCommand::LineTo(Point::new(11., 7.)),
+        ])
+    } else {
+        check_path()
+    }
+    .map_err(|err| UiError::View(err.to_string()))?;
+    let ink = tree.linear_palette().on_accent;
+    tree.set_content(
+        id,
+        vec![Primitive::StrokePath(
+            path,
+            StrokeStyle::round(1.65),
+            Brush::Solid(ink),
+        )],
+    )
 }
 
 fn check_path() -> Result<BezierPath, oxiview_base::Error> {

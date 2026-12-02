@@ -1704,6 +1704,7 @@ dependencies = [
  "oxiview-reactive",
  "oxiview-scene",
  "oxiview-style",
+ "oxiview-testing",
  "oxiview-text",
  "oxiview-widgets",
  "oxiview-window",
