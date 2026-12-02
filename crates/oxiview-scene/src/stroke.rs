@@ -26,6 +26,18 @@ pub enum StrokeJoin {
     Bevel,
 }
 
+/// Alternating painted and skipped lengths in path-local logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+pub struct StrokeDash {
+    /// Inline interval storage, starting with a painted length.
+    pub intervals: [f64; 4],
+    /// Number of active intervals, either two or four.
+    pub len: u8,
+    /// Distance into the repeating pattern at each trimmed subpath's start, in logical points.
+    pub offset: f64,
+}
+
 /// Geometry of a centered stroke in the path's local coordinate space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
@@ -38,6 +50,60 @@ pub struct StrokeStyle {
     pub join: StrokeJoin,
     /// Maximum ratio of miter length to stroke width before beveling, at least one.
     pub miter_limit: f64,
+    /// Alternating painted and skipped lengths after trimming. `None` paints continuously.
+    pub dash: Option<StrokeDash>,
+    /// Start of the visible interval as a fraction of each subpath's arc length.
+    pub trim_start: f64,
+    /// End of the visible interval as a fraction of each subpath's arc length.
+    pub trim_end: f64,
+}
+
+impl StrokeDash {
+    /// Creates a repeating painted length and gap in path-local logical points.
+    pub const fn binary(on: f64, off: f64) -> Self {
+        Self {
+            intervals: [on, off, 0.0, 0.0],
+            len: 2,
+            offset: 0.0,
+        }
+    }
+
+    /// Creates two alternating paint/gap pairs in path-local logical points.
+    pub const fn quad(intervals: [f64; 4]) -> Self {
+        Self {
+            intervals,
+            len: 4,
+            offset: 0.0,
+        }
+    }
+
+    /// Sets the signed distance into the repeating pattern, in path-local logical points.
+    pub const fn with_offset(mut self, offset: f64) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Returns the active lengths in logical points, or an empty slice for an invalid count.
+    pub fn intervals(&self) -> &[f64] {
+        match self.len {
+            2 => &self.intervals[..2],
+            4 => &self.intervals,
+            _ => &[],
+        }
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        let intervals = self.intervals();
+        let period: f64 = intervals.iter().sum();
+        if !self.offset.is_finite()
+            || !period.is_finite()
+            || period <= 0.0
+            || intervals.iter().any(|&length| length < 0.0)
+        {
+            return Err(Error::InvalidDashPattern);
+        }
+        Ok(())
+    }
 }
 
 impl StrokeStyle {
@@ -48,6 +114,9 @@ impl StrokeStyle {
             cap: StrokeCap::Butt,
             join: StrokeJoin::Miter,
             miter_limit: 4.0,
+            dash: None,
+            trim_start: 0.0,
+            trim_end: 1.0,
         }
     }
 
@@ -76,12 +145,45 @@ impl StrokeStyle {
         self
     }
 
+    /// Repeats the dash pattern from the start of each trimmed subpath.
+    pub const fn with_dash(mut self, dash: StrokeDash) -> Self {
+        self.dash = Some(dash);
+        self
+    }
+
+    /// Sets a repeating painted length and gap in path-local logical points.
+    pub const fn dashed(self, on: f64, off: f64) -> Self {
+        self.with_dash(StrokeDash::binary(on, off))
+    }
+
+    /// Keeps the arc between ordered fractions in `0.0..=1.0` on each subpath.
+    /// Equal fractions paint nothing. A partial closed contour gains open caps.
+    /// Scene edits reject reversed, nonfinite, or out-of-range fractions.
+    pub const fn with_trim(mut self, start: f64, end: f64) -> Self {
+        self.trim_start = start;
+        self.trim_end = end;
+        self
+    }
+
     pub(super) fn validate(self) -> Result<(), Error> {
         if !self.width.is_finite() || self.width < 0.0 {
             return Err(Error::InvalidStrokeWidth);
         }
         if !self.miter_limit.is_finite() || self.miter_limit < 1.0 {
             return Err(Error::InvalidMiterLimit);
+        }
+        self.validate_trim()?;
+        if let Some(dash) = self.dash {
+            dash.validate()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_trim(&self) -> Result<(), Error> {
+        if !(0.0..=1.0).contains(&self.trim_start)
+            || !(self.trim_start..=1.0).contains(&self.trim_end)
+        {
+            return Err(Error::InvalidStrokeTrim);
         }
         Ok(())
     }

@@ -13,8 +13,9 @@ pub use oxiview_base::{BezierPath, PathCommand, PixelSize, RgbaImage};
 mod arena;
 mod encoding;
 mod stroke;
+mod trim;
 pub use encoding::{EncodedNode, EncodedScene, ResolvedClip};
-pub use stroke::{StrokeCap, StrokeJoin, StrokeStyle};
+pub use stroke::{StrokeCap, StrokeDash, StrokeJoin, StrokeStyle};
 
 /// Stable identity within the scene that allocated it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -145,6 +146,15 @@ pub enum Error {
     /// The stroke's dimensionless miter limit must be finite and at least one.
     #[error("stroke miter limit must be finite and at least one")]
     InvalidMiterLimit,
+    /// Stroke trim fractions must be finite, ordered, and within the inclusive unit interval.
+    #[error("stroke trim requires 0 <= start <= end <= 1")]
+    InvalidStrokeTrim,
+    /// A dash needs two or four nonnegative lengths, a finite positive period and a finite offset.
+    #[error("invalid stroke dash intervals or offset")]
+    InvalidDashPattern,
+    /// A subpath's arc length exceeds the finite range in path-local logical points.
+    #[error("stroke subpath length exceeds the finite range")]
+    InvalidPathLength,
     /// No further unique identities can be allocated.
     #[error("scene node identities exhausted")]
     IdentityExhausted,

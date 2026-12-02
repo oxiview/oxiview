@@ -22,6 +22,9 @@ fn stroke_style_builders_preserve_independent_geometry_settings() {
             cap: StrokeCap::Butt,
             join: StrokeJoin::Miter,
             miter_limit: 4.0,
+            dash: None,
+            trim_start: 0.0,
+            trim_end: 1.0,
         }
     );
     assert_eq!(
@@ -34,14 +37,85 @@ fn stroke_style_builders_preserve_independent_geometry_settings() {
         StrokeStyle::round(3.0)
             .with_cap(StrokeCap::Square)
             .with_join(StrokeJoin::Bevel)
-            .with_miter_limit(1.5),
+            .with_miter_limit(1.5)
+            .dashed(2.0, 3.0)
+            .with_trim(0.25, 0.75),
         StrokeStyle {
             width: 3.0,
             cap: StrokeCap::Square,
             join: StrokeJoin::Bevel,
-            miter_limit: 1.5
+            miter_limit: 1.5,
+            dash: Some(StrokeDash::binary(2.0, 3.0)),
+            trim_start: 0.25,
+            trim_end: 0.75,
         }
     );
+}
+
+#[test]
+fn stroke_trim_accepts_ordered_unit_fractions_and_rejects_invalid_ranges() {
+    let style = StrokeStyle::new(2.0);
+    for (start, end) in [(0.0, 0.0), (0.2, 0.2), (1.0, 1.0), (0.25, 1.0)] {
+        assert_eq!(style.with_trim(start, end).validate(), Ok(()));
+    }
+    for value in [-0.1, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            style.with_trim(value, 1.0).validate(),
+            Err(Error::InvalidStrokeTrim)
+        );
+        assert_eq!(
+            style.with_trim(0.0, value).validate(),
+            Err(Error::InvalidStrokeTrim)
+        );
+    }
+    assert_eq!(
+        style.with_trim(0.9, 0.1).validate(),
+        Err(Error::InvalidStrokeTrim)
+    );
+}
+
+#[test]
+fn stroke_dash_accepts_zero_lengths_and_validates_only_active_intervals() {
+    let style = StrokeStyle::new(2.0);
+    let pair = StrokeDash {
+        len: 2,
+        ..StrokeDash::quad([0.0, 3.0, f64::NAN, -1.0])
+    };
+    let quad = StrokeDash::quad([4.0, 0.0, 3.0, 0.0]).with_offset(-17.0);
+    assert_eq!(pair.intervals(), [0.0, 3.0]);
+    assert_eq!(quad.intervals(), [4.0, 0.0, 3.0, 0.0]);
+    assert_eq!(quad.offset, -17.0);
+    assert_eq!(style.with_dash(pair).validate(), Ok(()));
+    assert_eq!(style.with_dash(quad).validate(), Ok(()));
+}
+
+#[test]
+fn stroke_dash_rejects_invalid_counts_lengths_periods_and_offsets() {
+    let style = StrokeStyle::new(2.0);
+    let pair = StrokeDash::binary(2.0, 3.0);
+    for len in [0, 1, 3, 5, u8::MAX] {
+        let dash = StrokeDash { len, ..pair };
+        assert!(dash.intervals().is_empty());
+        assert_eq!(
+            style.with_dash(dash).validate(),
+            Err(Error::InvalidDashPattern)
+        );
+    }
+    for dash in [
+        StrokeDash::binary(0.0, 0.0),
+        StrokeDash::binary(4.0, -1.0),
+        StrokeDash::quad([1.0, 2.0, 3.0, f64::NAN]),
+        StrokeDash::binary(f64::INFINITY, 1.0),
+        StrokeDash::binary(f64::MAX, f64::MAX),
+        pair.with_offset(f64::NAN),
+        pair.with_offset(f64::INFINITY),
+        pair.with_offset(f64::NEG_INFINITY),
+    ] {
+        assert_eq!(
+            style.with_dash(dash).validate(),
+            Err(Error::InvalidDashPattern)
+        );
+    }
 }
 
 #[test]

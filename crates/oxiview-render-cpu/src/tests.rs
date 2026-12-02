@@ -6,7 +6,7 @@ mod scenes;
 use super::*;
 use oxiview_base::{Affine, Point};
 use oxiview_scene::{
-    BezierPath, ColorStop, NodeKind, PathCommand, StrokeCap, StrokeJoin, StrokeStyle,
+    BezierPath, ColorStop, NodeKind, PathCommand, StrokeCap, StrokeDash, StrokeJoin, StrokeStyle,
 };
 use oxiview_testing::{CompareOptions, compare};
 use scenes::{TestResult, blue, fill, red};
@@ -23,6 +23,20 @@ fn pixel(image: &RgbaImage, x: usize, y: usize) -> &[u8] {
     &image.pixels()[(y * image.width() as usize + x) * 4..][..4]
 }
 
+fn render_stroke(commands: &[PathCommand], style: StrokeStyle) -> TestResult<RgbaImage> {
+    let mut scene = Scene::new();
+    let root = scene.insert(
+        None,
+        0,
+        NodeKind::Draw(Primitive::StrokePath(
+            BezierPath::new(commands.to_vec())?,
+            style,
+            Brush::Solid(red()),
+        )),
+    )?;
+    Ok(CpuRenderer.render(&scene, root, SIZE)?)
+}
+
 #[test]
 fn stroke_path_caps_joins_and_explicit_close_control_coverage() -> TestResult {
     use PathCommand::{Close, LineTo, MoveTo};
@@ -31,32 +45,19 @@ fn stroke_path_caps_joins_and_explicit_close_control_coverage() -> TestResult {
         LineTo(Point::new(42.0, 16.0)),
         LineTo(Point::new(42.0, 42.0)),
     ];
-    let render = |commands: &[PathCommand], style| -> TestResult<RgbaImage> {
-        let mut scene = Scene::new();
-        let root = scene.insert(
-            None,
-            0,
-            NodeKind::Draw(Primitive::StrokePath(
-                BezierPath::new(commands.to_vec())?,
-                style,
-                Brush::Solid(red()),
-            )),
-        )?;
-        Ok(CpuRenderer.render(&scene, root, SIZE)?)
-    };
     let round = StrokeStyle::round(16.0);
-    let image = render(&commands, round)?;
+    let image = render_stroke(&commands, round)?;
     for (x, y) in [(10, 16), (42, 48), (46, 11)] {
         assert_eq!(pixel(&image, x, y), [255, 0, 0, 255]);
     }
     for (x, y) in [(8, 8), (49, 8), (28, 28)] {
         assert_eq!(pixel(&image, x, y)[3], 0);
     }
-    let miter = render(&commands, StrokeStyle::new(16.0))?;
+    let miter = render_stroke(&commands, StrokeStyle::new(16.0))?;
     assert_eq!(pixel(&miter, 10, 16)[3], 0);
     assert_eq!(pixel(&miter, 42, 48)[3], 0);
     assert_eq!(pixel(&miter, 49, 8)[3], 255);
-    let square = render(
+    let square = render_stroke(
         &commands,
         round
             .with_cap(StrokeCap::Square)
@@ -64,17 +65,105 @@ fn stroke_path_caps_joins_and_explicit_close_control_coverage() -> TestResult {
     )?;
     assert_eq!(pixel(&square, 8, 8)[3], 255);
     assert_eq!(pixel(&square, 46, 11)[3], 0);
-    let short_miter = render(&commands, StrokeStyle::new(16.0).with_miter_limit(1.0))?;
+    let short_miter = render_stroke(&commands, StrokeStyle::new(16.0).with_miter_limit(1.0))?;
     assert_eq!(pixel(&short_miter, 46, 11)[3], 0);
     assert!(
-        render(&commands, StrokeStyle::round(0.0))?
+        render_stroke(&commands, StrokeStyle::round(0.0))?
             .pixels()
             .iter()
             .all(|&v| v == 0)
     );
     commands.push(Close);
-    let closed = render(&commands, round)?;
+    let closed = render_stroke(&commands, round)?;
     assert_eq!(pixel(&closed, 28, 28)[3], 255);
+    Ok(())
+}
+
+#[test]
+fn stroke_dash_offset_shifts_ink_and_gaps_through_a_round_corner() -> TestResult {
+    use PathCommand::{LineTo, MoveTo};
+    let commands = [
+        MoveTo(Point::new(8.0, 16.0)),
+        LineTo(Point::new(44.0, 16.0)),
+        LineTo(Point::new(44.0, 56.0)),
+    ];
+    let style = StrokeStyle::round(4.0);
+    let image = render_stroke(&commands, style.dashed(8.0, 8.0))?;
+    let shifted = render_stroke(
+        &commands,
+        style.with_dash(StrokeDash::binary(8.0, 8.0).with_offset(8.0)),
+    )?;
+    for (x, y, alpha) in [(12, 16, 255), (20, 16, 0), (44, 16, 255), (44, 24, 0)] {
+        assert_eq!(pixel(&image, x, y)[3], alpha);
+        assert_eq!(pixel(&shifted, x, y)[3], 255 - alpha);
+    }
+    Ok(())
+}
+
+#[test]
+fn stroke_dash_that_cannot_advance_on_a_segment_returns_an_encoding_error() {
+    use PathCommand::{LineTo, MoveTo};
+    let line = [
+        MoveTo(Point::new(8.0, 16.0)),
+        LineTo(Point::new(28.0, 16.0)),
+    ];
+    let style = StrokeStyle::new(4.0).dashed(f64::MIN_POSITIVE, 0.0);
+    let error =
+        render_stroke(&line, style).expect_err("the dash iterator cannot advance on this segment");
+    assert!(matches!(
+        error.downcast_ref::<Error>(),
+        Some(Error::SceneEncoding(_))
+    ));
+}
+
+#[test]
+fn stroke_trim_quarter_circle_keeps_only_first_arc_with_two_round_caps() -> TestResult {
+    use PathCommand::{Close, CubicTo, MoveTo};
+    let p = Point::new;
+    // Cubic quarter circles share the same length by rotational symmetry.
+    let arm = 20.0 * (4.0 / 3.0) * (2.0_f64.sqrt() - 1.0);
+    let circle = [
+        MoveTo(p(32.0, 12.0)),
+        CubicTo(p(32.0 + arm, 12.0), p(52.0, 32.0 - arm), p(52.0, 32.0)),
+        CubicTo(p(52.0, 32.0 + arm), p(32.0 + arm, 52.0), p(32.0, 52.0)),
+        CubicTo(p(32.0 - arm, 52.0), p(12.0, 32.0 + arm), p(12.0, 32.0)),
+        CubicTo(p(12.0, 32.0 - arm), p(32.0 - arm, 12.0), p(32.0, 12.0)),
+        Close,
+    ];
+    let style = StrokeStyle::round(8.0);
+    let image = render_stroke(&circle, style.with_trim(0.0, 0.25))?;
+    for (x, y) in [(46, 18), (29, 12), (51, 34)] {
+        assert_eq!(pixel(&image, x, y), [255, 0, 0, 255]);
+    }
+    for (x, y) in [(28, 8), (55, 35), (12, 32), (32, 52), (42, 22)] {
+        assert_eq!(pixel(&image, x, y)[3], 0);
+    }
+    let empty = render_stroke(&circle, style.with_trim(0.2, 0.2))?;
+    assert!(empty.pixels().iter().all(|&v| v == 0));
+    Ok(())
+}
+
+#[test]
+fn trimmed_subpaths_restart_four_interval_dash_at_each_new_start() -> TestResult {
+    use PathCommand::{LineTo, MoveTo};
+    let p = Point::new;
+    let lines = [
+        MoveTo(p(8.0, 16.0)),
+        LineTo(p(56.0, 16.0)),
+        MoveTo(p(8.0, 40.0)),
+        LineTo(p(48.0, 40.0)),
+    ];
+    let style = StrokeStyle::new(4.0)
+        .with_dash(StrokeDash::quad([4.0, 4.0, 8.0, 2.0]))
+        .with_trim(0.25, 0.75);
+    let image = render_stroke(&lines, style)?;
+    for (start, y) in [(20, 16), (18, 40)] {
+        for (dx, alpha) in [(0, 255), (6, 0), (14, 255), (16, 0), (19, 255)] {
+            assert_eq!(pixel(&image, start + dx, y)[3], alpha);
+        }
+        assert_eq!(pixel(&image, start - 1, y)[3], 0);
+    }
+    assert_eq!(pixel(&image, 38, 40)[3], 0);
     Ok(())
 }
 

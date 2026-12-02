@@ -8,8 +8,8 @@ use crate::{
 };
 use oxiview_base::{Color, CornerRadii, GlyphKind, Point, Rect};
 use oxiview_scene::{
-    BezierPath, Brush, Clip, EncodedNode, EncodedScene, FillRule, PathCommand, Primitive,
-    ResolvedClip, StrokeCap, StrokeJoin, StrokeStyle,
+    Brush, Clip, EncodedNode, EncodedScene, FillRule, PathCommand, Primitive, ResolvedClip,
+    StrokeCap, StrokeDash, StrokeJoin, StrokeStyle,
 };
 use std::{
     collections::HashSet,
@@ -272,7 +272,7 @@ impl Paint<'_> {
                 }
             }
             Primitive::FillPath(path, rule, brush) => {
-                let path = bezier(path, transform)?;
+                let path = bezier(path.commands(), transform)?;
                 if self.brush(brush)? {
                     self.scene.set_fill_rule(match rule {
                         FillRule::NonZero => peniko::Fill::NonZero,
@@ -291,10 +291,17 @@ impl Paint<'_> {
                 }
             }
             Primitive::StrokePath(path, style, brush) if style.width > 0.0 => {
+                let commands = style
+                    .trimmed_commands(path)
+                    .map_err(|error| Error::SceneEncoding(error.to_string()))?;
+                if commands.is_empty() {
+                    return Ok(());
+                }
                 checked([style.width])?;
-                let path = bezier(path, transform)?;
+                let path = bezier(&commands, transform)?;
+                let stroke = stroke(*style, &path)?;
                 if self.brush(brush)? {
-                    self.scene.set_stroke(stroke(*style));
+                    self.scene.set_stroke(stroke);
                     self.scene.stroke_path(&path);
                 }
             }
@@ -401,7 +408,7 @@ fn affine(coefficients: [f64; 6]) -> Result<kurbo::Affine, Error> {
     Ok(kurbo::Affine::new(coefficients))
 }
 
-fn stroke(style: StrokeStyle) -> kurbo::Stroke {
+fn stroke(style: StrokeStyle, path: &kurbo::BezPath) -> Result<kurbo::Stroke, Error> {
     let cap = match style.cap {
         StrokeCap::Butt => kurbo::Cap::Butt,
         StrokeCap::Round => kurbo::Cap::Round,
@@ -412,13 +419,39 @@ fn stroke(style: StrokeStyle) -> kurbo::Stroke {
         StrokeJoin::Round => kurbo::Join::Round,
         StrokeJoin::Bevel => kurbo::Join::Bevel,
     };
-    kurbo::Stroke::new(style.width)
+    let stroke = kurbo::Stroke::new(style.width)
         .with_caps(cap)
         .with_join(join)
-        .with_miter_limit(style.miter_limit)
+        .with_miter_limit(style.miter_limit);
+    if let Some(dash) = style.dash {
+        check_dash_precision(path, dash)?;
+        return Ok(stroke.with_dashes(dash.offset, dash.intervals()));
+    }
+    Ok(stroke)
 }
 
-fn bezier(path: &BezierPath, transform: kurbo::Affine) -> Result<kurbo::BezPath, Error> {
+fn check_dash_precision(path: &kurbo::BezPath, dash: StrokeDash) -> Result<(), Error> {
+    use kurbo::ParamCurveArclen;
+
+    // Kurbo subtracts one interval at a time. If even the longest interval rounds
+    // away (possibly after a first subtraction rounds to an even mantissa), it loops.
+    let longest = dash.intervals().iter().copied().fold(0.0, f64::max);
+    let stalls = |length: f64| {
+        let remaining = length - longest;
+        !length.is_finite() || (remaining > 0.0 && remaining - longest == remaining)
+    };
+    // Every segment has at most three control-polygon edges inside this box.
+    let bounds = path.control_box();
+    let upper = 3.0 * bounds.width().hypot(bounds.height());
+    if stalls(upper) && path.segments().any(|segment| stalls(segment.arclen(1e-6))) {
+        return Err(invalid(
+            "dash interval is too small to advance along path segment",
+        ));
+    }
+    Ok(())
+}
+
+fn bezier(commands: &[PathCommand], transform: kurbo::Affine) -> Result<kurbo::BezPath, Error> {
     let point = |local: Point| {
         let local = kurbo::Point::new(local.x(), local.y());
         let device = transform * local;
@@ -426,7 +459,7 @@ fn bezier(path: &BezierPath, transform: kurbo::Affine) -> Result<kurbo::BezPath,
         Ok(local)
     };
     let mut geometry = kurbo::BezPath::new();
-    for &command in path.commands() {
+    for &command in commands {
         match command {
             PathCommand::MoveTo(start) => geometry.move_to(point(start)?),
             PathCommand::LineTo(end) => geometry.line_to(point(end)?),

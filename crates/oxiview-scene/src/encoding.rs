@@ -17,6 +17,10 @@ pub struct ResolvedClip {
 
 /// An owned operation in paint order, with no retained node references.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "draws carry their stroke geometry inline to avoid a heap allocation per encoded primitive"
+)]
 pub enum EncodedNode {
     /// Paint geometry with its resolved transform and complete clip intersection.
     Draw {
