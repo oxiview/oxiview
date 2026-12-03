@@ -164,7 +164,7 @@ fn doctor(root: &Path, report: &mut Report) {
         args: vec!["--version"],
         environment: true,
         required_rust: true,
-        remedy: "Rust stable 1.97 is required; install with: rustup toolchain install 1.97.0 --component rustfmt --component clippy",
+        remedy: "Rust stable 1.100.1 is required; install with: rustup toolchain install 1.100.1 --component rustfmt --component clippy",
     };
     let deny = CommandCheck {
         environment: true,

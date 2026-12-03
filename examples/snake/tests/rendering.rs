@@ -27,11 +27,17 @@ fn metrics(cpu: &[u8], gpu: &[u8], mask: Option<&[bool]>) -> Metrics {
     let mut maximum = 0;
     let mut differing = 0;
     let mut compared = 0;
-    for (index, (a, b)) in cpu.chunks_exact(4).zip(gpu.chunks_exact(4)).enumerate() {
+    for (index, (a, b)) in cpu
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(gpu.as_chunks::<4>().0)
+        .enumerate()
+    {
         if mask.is_some_and(|mask| !mask.get(index).copied().unwrap_or(false)) {
             continue;
         }
-        let premultiply = |p: &[u8]| {
+        let premultiply = |p: &[u8; 4]| {
             [
                 ((u16::from(p[0]) * u16::from(p[3]) + 127) / 255) as u8,
                 ((u16::from(p[1]) * u16::from(p[3]) + 127) / 255) as u8,
@@ -78,7 +84,12 @@ fn glyph_regions(nodes: &[EncodedNode], size: PixelSize) -> (Vec<bool>, usize) {
             continue;
         };
         assert!(
-            image.pixels().chunks_exact(4).any(|pixel| pixel[3] != 0),
+            image
+                .pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0),
             "empty glyph draw"
         );
         glyphs += 1;
@@ -131,7 +142,7 @@ fn include_vector_ink(frame: &PaintedScene, size: PixelSize, mask: &mut [bool]) 
         }
     }
     let ink = CpuRenderer.render(&scene, frame.root, size)?;
-    for (include, rgba) in mask.iter_mut().zip(ink.pixels().chunks_exact(4)) {
+    for (include, rgba) in mask.iter_mut().zip(ink.pixels().as_chunks::<4>().0) {
         *include |= rgba[3] > 0;
     }
     Ok(())

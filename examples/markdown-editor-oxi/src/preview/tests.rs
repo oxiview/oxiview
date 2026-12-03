@@ -199,7 +199,9 @@ fn fixture_paints_through_cpu_scene_at_two_display_scales() {
         assert_eq!(&pixels.pixels()[..4], &[0, 0, 0, 0]);
         let painted = pixels
             .pixels()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| pixel[3] > 32)
             .count();
         assert!(painted > 30_000);

@@ -126,7 +126,9 @@ fn vector_outlines_apply_normalized_variation_coordinates() -> Result<(), Box<dy
     let ink = |image: &RgbaImage| {
         image
             .pixels()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| usize::from(pixel[3]))
             .sum::<usize>()
     };

@@ -104,7 +104,11 @@ fn headless_cli_writes_isolated_acceptance_evidence() -> Result<(), Box<dyn std:
         assert_eq!((info.width, info.height), (640, 720), "{name}");
         assert_eq!(info.color_type, png::ColorType::Rgba, "{name}");
         assert!(
-            pixels.chunks_exact(4).any(|pixel| pixel != &pixels[..4]),
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel.as_slice() != &pixels[..4]),
             "{name} is blank"
         );
     }

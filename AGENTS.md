@@ -7,7 +7,7 @@ oxiview is a self-drawn Rust UI framework exclusively for native macOS / Windows
 - Target native platforms only; do not use WebView, HTML/CSS, WASM, or browser targets. Implement only the specified milestone step.
 - Follow the [Rust style guide](docs/conventions/style-guide.md). Mechanical limits run in verify; focus authoring and review on its `[Review-Only]` rules (`RO-RS-*`). When authoring or reviewing `.oxi` files, `view!` / `oxi_view!` / `oxi_module!` macros, or `oxiview-syntax` / `oxiview-lsp`, also follow the [.oxi style guide](docs/conventions/oxi-style-guide.md) (`RO-OXI-*`).
 - Follow [Linear Precision](docs/conventions/ui-design.md) when creating, modifying or reviewing any official control, extension component or first-party application chrome. Use its native semantic tokens, light and dark palettes, typography, state geometry and keyboard, IME and Reduce Motion rules.
-- Use Rust stable 1.97 and edition 2024; framework builds must not use nightly or unstable features.
+- Use Rust stable 1.100.1 and edition 2024; framework builds must not use nightly or unstable features.
 - `cargo xtask verify` must pass before committing. Run verification locally only ([ADR-0019](docs/adr/0019-local-only-verification.md)).
 - Before opening native measurement windows on the owner's desktop, give the expected duration and wait for the owner to confirm readiness. This applies to full benchmark runs, including `bench --record` and `verify --full`, the M5 and M6 AppKit input probes, both `bench --m7-native` and `bench --m7-hitches`, the M8 Motion Lab native smoke, and the M9 AppKit and workbench native probes. Ordinary `verify` and the numbered `--m2` through `--m9` benchmark scopes run without a visible window. The repository PreToolUse hook [confirm_gates.py](.agents/hooks/confirm_gates.py) prompts for these commands and for snapshot or baseline updates in Antigravity, Claude Code, and Codex; after the owner confirms, Codex reruns with `OXIVIEW_CONFIRMED=1`.
 - Library code must not use unwrap/expect/panic. See the [error conventions](docs/conventions/unsafe-panic-errors.md) for limited exceptions in tests, xtask, examples, and compile-time assertions.
@@ -46,7 +46,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 | `perf-report` / `perf-report --check` | Render or check the latest five measurement campaigns in both READMEs and the complete [performance history](docs/performance/history.md). Use `--start` and `--add` for [new measurements](docs/conventions/testing-performance.md). |
 | `new-crate <name> --context <context>` | Create a registered crate with inherited workspace settings; refuse overwrites |
 | `install-hooks` / `install-hooks --uninstall` | Optionally install a pre-push verify hook; `--force` backs up before overwriting; uninstall removes only matching hooks |
-| `doctor` | Check Rust 1.97 stable, the required `rustup` targets for cross-target checks, and `cargo-deny`. Suggest installation commands for missing requirements. |
+| `doctor` | Check Rust 1.100.1 stable, the required `rustup` targets for cross-target checks, and `cargo-deny`. Suggest installation commands for missing requirements. |
 | `verify` / `verify --full` | Run fmt, style, lint, targets, test, deps, and docs after doctor passes; full adds bench |
 | `help [subcommand]` / `--help` | Show help |
 

@@ -170,7 +170,9 @@ fn assert_code_paint(scene: &PaintedScene, scale: f64) -> TestResult {
             Primitive::Image(rect, image)
                 if image
                     .pixels()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|pixel| pixel[..3] == [24, 86, 37] && pixel[3] > 128) =>
             {
                 let capsule = capsule.ok_or("code glyph painted before its background")?;

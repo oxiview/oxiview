@@ -7,7 +7,7 @@ const CARGO_TOML: &str = r#"[package]
 name = "my-desktop-app"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100.1"
 
 [dependencies]
 oxiview = { version = "0.0.0", features = [
@@ -107,8 +107,8 @@ pub(super) fn page(s: &Studio, l: Locale) -> Ui {
                 .child(heading(l.tr("System Requirements & Cargo Setup", "环境要求与 Cargo 依赖配置"))),
         )
         .child(note(l.tr(
-            "oxiview targets native macOS, Windows and Linux desktops directly via wgpu — no WebView, HTML/CSS or WASM runtime. Use Rust 1.97 stable and edition 2024, enabling only the widget features your binary needs.",
-            "oxiview 基于 wgpu 自绘直出 macOS、Windows 与 Linux 原生桌面窗口，不依赖 WebView、HTML/CSS 或浏览器运行时。要求 Rust 1.97 stable（edition 2024），按需开启组件 Cargo feature。",
+            "oxiview targets native macOS, Windows and Linux desktops directly via wgpu — no WebView, HTML/CSS or WASM runtime. Use Rust 1.100.1 stable and edition 2024, enabling only the widget features your binary needs.",
+            "oxiview 基于 wgpu 自绘直出 macOS、Windows 与 Linux 原生桌面窗口，不依赖 WebView、HTML/CSS 或浏览器运行时。要求 Rust 1.100.1 stable（edition 2024），按需开启组件 Cargo feature。",
         )))
         .child(code_card(s, l, CARGO_TOML, "Cargo.toml", dark));
 

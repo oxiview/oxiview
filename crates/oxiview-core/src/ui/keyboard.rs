@@ -270,7 +270,7 @@ impl UiTree {
                     return Ok(false);
                 };
                 let id = NEXT_TEXT_COPY_ID
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_sub(1))
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_sub(1))
                     .map_err(|_| UiError::IdentityExhausted)?;
                 self.interaction
                     .state

@@ -72,7 +72,7 @@ fn deterministic_services() -> Result<(), Error> {
         let state = Arc::clone(&state);
         scheduler.schedule(Box::new(move || {
             state
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| Some(v * 10 + digit))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| Some(v * 10 + digit))
                 .ok();
         }));
     }

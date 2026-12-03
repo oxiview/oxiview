@@ -576,10 +576,7 @@ fn rgba_glyph(
             if image.data.len() as u64 != pixels * 4 {
                 return Err(Error::InvalidGlyphImage);
             }
-            for pixel in image.data.chunks_exact(4) {
-                let [r, g, b, a] = *pixel else {
-                    return Err(Error::InvalidGlyphImage);
-                };
+            for &[r, g, b, a] in image.data.as_chunks::<4>().0 {
                 if image.content == Content::Color {
                     // Swash composites COLR outline layers into premultiplied
                     // RGBA; bitmap PNG strikes are straight RGBA. The Scene
@@ -609,8 +606,10 @@ fn rgba_glyph(
     // from a fractional raster phase. Keep their logical advance, but
     // do not emit a transparent draw or vary draw count with DPI.
     let has_ink = rgba
-        .chunks_exact(4)
-        .any(|pixel| matches!(pixel, [_, _, _, alpha] if *alpha != 0));
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|[_, _, _, alpha]| *alpha != 0);
     let glyph = if pixels == 0 || !has_ink {
         None
     } else {

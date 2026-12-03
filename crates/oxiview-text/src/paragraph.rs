@@ -156,7 +156,7 @@ impl Paragraph<'_> {
             if let Some(height) = style.line_height {
                 builder.push(
                     StyleProperty::LineHeight(LineHeight::FontSizeRelative(height as f32)),
-                    range.clone(),
+                    range,
                 );
             }
         }

@@ -20,7 +20,7 @@ Milestones M-1 through M9, including M3+1, are complete.
 - **M8** delivered interruptible animation, timelines, and retained transform and opacity updates in Motion Lab. [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-record)
 - **M9** delivered multiple windows and desktop services in the workbench, including menus, file panels, the clipboard, and drag and drop. [M9 acceptance record](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record)
 
-The toolchain is pinned to Rust stable 1.97.0 with edition 2024.
+The toolchain is pinned to Rust stable 1.100.1 with edition 2024.
 
 ## Motion Lab
 
@@ -224,7 +224,7 @@ Run the standard local checks from the repository root.
 cargo xtask verify
 ```
 
-`doctor` checks for stable `rustc` 1.97, the required Linux and Windows target libraries in `rustlib` (`x86_64-unknown-linux-musl` and `x86_64-pc-windows-msvc`), and `cargo-deny`. It prints installation commands for missing requirements and leaves installation to the developer.
+`doctor` checks for stable `rustc` 1.100.1, the required Linux and Windows target libraries in `rustlib` (`x86_64-unknown-linux-musl` and `x86_64-pc-windows-msvc`), and `cargo-deny`. It prints installation commands for missing requirements and leaves installation to the developer.
 
 Once `doctor` passes, `verify` runs the formatting check (`fmt --check`), workspace style checks (`style`), host Clippy (`lint`), Linux and Windows cross-target Clippy (`targets`), parallel workspace tests including pixel snapshots (`test`), dependency direction and advisory checks (`deps`), and documentation checks including bilingual README parity (`docs`). It aggregates failures across these checks. The Windows and Linux native ports are scheduled for M14 and M15, respectively. [ADR-0058](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md) · [Roadmap](docs/roadmap.md)
 

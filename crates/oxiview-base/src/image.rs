@@ -30,7 +30,7 @@ impl RgbaImage {
         if len != Some(pixels.len() as u64) {
             return Err(crate::Error::InvalidImage);
         }
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             if let [r, g, b, 0] = pixel {
                 *r = 0;
                 *g = 0;

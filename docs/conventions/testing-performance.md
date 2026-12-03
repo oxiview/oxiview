@@ -1,6 +1,6 @@
 # Benchmarks and performance baselines
 
-`cargo xtask bench` is the workspace performance verification entry point. Ordinary `cargo xtask verify` runs without benchmark windows. Its `--full` option adds benchmarks, including real macOS windows for latency, idle and scrolling. Verification aggregates checks after doctor passes. Use Rust stable 1.97 and edition 2024.
+`cargo xtask bench` is the workspace performance verification entry point. Ordinary `cargo xtask verify` runs without benchmark windows. Its `--full` option adds benchmarks, including real macOS windows for latency, idle and scrolling. Verification aggregates checks after doctor passes. Use Rust stable 1.100.1 and edition 2024.
 
 ## Writing benchmarks
 

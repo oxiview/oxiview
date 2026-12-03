@@ -152,7 +152,13 @@ impl ColorRasterizer {
                 }
                 Command::Fill(paint) if skip_depth == 0 => {
                     let target = layers.last_mut()?;
-                    for (index, pixel) in target.chunks_exact_mut(4).take(pixels).enumerate() {
+                    for (index, pixel) in target
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .take(pixels)
+                        .enumerate()
+                    {
                         let width = usize::from(width);
                         let point = Point::new(
                             f64::from(x) + (index % width) as f64 + 0.5,
@@ -177,8 +183,10 @@ impl ColorRasterizer {
                     masks.fill_path(path);
                     masks.render(&mut coverage, &mut self.resources);
                     for (pixel, mask) in source
-                        .chunks_exact_mut(4)
-                        .zip(coverage.data_as_u8_slice().chunks_exact(4))
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(coverage.data_as_u8_slice().as_chunks::<4>().0)
                     {
                         let alpha = f32::from(mask[3]) / 255.0;
                         for channel in pixel {

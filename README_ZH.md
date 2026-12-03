@@ -20,7 +20,7 @@ M-1 至 M9（含 M3+1）均已完成。
 - **M8** 在 Motion Lab 中交付了可中断动画、时间轴以及保留式变换和不透明度更新。[M8 验收记录](docs/plans/m8-interruptible-animation.md#acceptance-record)
 - **M9** 在桌面工作台中交付了多窗口支持，以及菜单、文件面板、剪贴板和拖放等桌面服务。[M9 验收记录](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record)
 
-工具链固定为 Rust 1.97.0 稳定版，使用 2024 Edition。
+工具链固定为 Rust 1.100.1 稳定版，使用 2024 Edition。
 
 ## Motion Lab
 
@@ -192,7 +192,7 @@ cargo run --release -p window -- --headless
 cargo xtask verify
 ```
 
-`doctor` 检查 `rustc` 1.97 稳定版、`rustlib` 中用于 Linux 和 Windows 交叉目标检查的标准库（`x86_64-unknown-linux-musl` 和 `x86_64-pc-windows-msvc`），以及 `cargo-deny`。缺少必需项时，它会打印安装命令，由开发者自行安装。
+`doctor` 检查 `rustc` 1.100.1 稳定版、`rustlib` 中用于 Linux 和 Windows 交叉目标检查的标准库（`x86_64-unknown-linux-musl` 和 `x86_64-pc-windows-msvc`），以及 `cargo-deny`。缺少必需项时，它会打印安装命令，由开发者自行安装。
 
 `doctor` 通过后，`verify` 会检查格式（`fmt --check`）、检查工作区风格（`style`）、运行宿主平台的 Clippy（`lint`）和面向 Linux 与 Windows 的交叉目标 Clippy（`targets`）、并行运行工作区测试（`test`，含像素快照），并检查依赖方向和安全公告（`deps`）、文档与双语 README 一致性（`docs`）。各项检查的失败结果会汇总报告。Windows 和 Linux 原生移植分别安排在 M14 和 M15。[ADR-0058](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md) · [路线图](docs/roadmap.md)
 

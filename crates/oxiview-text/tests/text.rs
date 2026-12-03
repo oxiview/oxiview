@@ -43,7 +43,9 @@ fn unicode_shaping_fallback_and_wrapping_use_registered_fonts() -> Result<(), Er
         glyph
             .image
             .pixels()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[3] > 0)
     }));
     Ok(())
@@ -286,8 +288,10 @@ fn system_font_fallback_renders_chinese_and_color_emoji_without_a_window() -> Re
         glyph
             .image
             .pixels()
-            .chunks_exact(4)
-            .any(|pixel| matches!(pixel, [r, g, b, a] if *a > 0 && (r != g || g != b)))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|[r, g, b, a]| *a > 0 && (r != g || g != b))
     };
     assert!(
         system
@@ -333,8 +337,10 @@ fn hybrid_bitmap_emoji_fallback_has_colored_ink() -> Result<(), Error> {
         emoji
             .image
             .pixels()
-            .chunks_exact(4)
-            .all(|pixel| pixel == [240, 40, 180, 200])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&pixel| pixel == [240, 40, 180, 200])
     );
     Ok(())
 }
@@ -734,7 +740,9 @@ fn rich_spans_change_font_size_weight_family_and_foreground() -> Result<(), Erro
             glyph
                 .image
                 .pixels()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel[..3] == rgb && pixel[3] != 0)
         }));
     }

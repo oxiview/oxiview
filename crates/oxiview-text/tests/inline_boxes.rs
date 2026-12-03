@@ -297,7 +297,7 @@ fn end_aligned_wrapped_span_reserves_both_edges_inside_each_line() -> Result<(),
     }
     let glyphs = fonts.glyph_images(&wrapped, Point::default(), 1.0)?;
     assert_eq!(glyphs.len(), 4);
-    for (fragment, line) in wrapped.span_boxes().iter().zip(glyphs.chunks_exact(2)) {
+    for (fragment, line) in wrapped.span_boxes().iter().zip(glyphs.as_chunks::<2>().0) {
         let [left, top, right, bottom] = fragment.rect.edges();
         for glyph in line {
             let [x0, y0, x1, y1] = glyph.rect.edges();

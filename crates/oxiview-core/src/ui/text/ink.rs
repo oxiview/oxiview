@@ -33,7 +33,12 @@ fn raster_ink_center(glyphs: &[GlyphDraw]) -> Option<f64> {
         let pixel_area = row_height * size.width() / f64::from(width);
         let top = glyph.rect.origin().y();
         for (y, row) in pixels.chunks_exact(width as usize * 4).enumerate() {
-            let alpha: u64 = row.chunks_exact(4).map(|pixel| u64::from(pixel[3])).sum();
+            let alpha: u64 = row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| u64::from(pixel[3]))
+                .sum();
             let weight = alpha as f64 * pixel_area;
             ink += weight;
             moment += weight * (top + (y as f64 + 0.5) * row_height);

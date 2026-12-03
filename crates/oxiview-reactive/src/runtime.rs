@@ -180,7 +180,7 @@ impl Runtime {
         let mut scopes = Arena::default();
         let root = scopes.insert(ScopeState::new(None));
         let id = NEXT_RUNTIME
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .unwrap_or(0);

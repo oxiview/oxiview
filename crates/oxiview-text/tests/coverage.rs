@@ -37,7 +37,14 @@ fn text_mask(system: &mut TextSystem, ppem: f64, color: Color) -> TestResult<(Ve
     let [GlyphDraw::Image(glyph)] = draws.as_slice() else {
         return Err("expected a single hinted image".into());
     };
-    let alpha = glyph.image.pixels().chunks_exact(4).map(|p| p[3]).collect();
+    let alpha = glyph
+        .image
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[3])
+        .collect();
     Ok((alpha, layout.size().width()))
 }
 

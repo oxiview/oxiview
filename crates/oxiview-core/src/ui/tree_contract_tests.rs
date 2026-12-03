@@ -186,8 +186,9 @@ proptest! {
                         destination.children.insert(index, subtree);
                         Ok(())
                     })();
-                    prop_assert_eq!(tree.reparent(ids[source], ids[destination], index), expected.clone());
-                    if expected.is_ok() {
+                    let is_ok = expected.is_ok();
+                    prop_assert_eq!(tree.reparent(ids[source], ids[destination], index), expected);
+                    if is_ok {
                         model = candidate;
                     }
                 }

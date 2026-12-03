@@ -110,7 +110,7 @@ impl Workspace {
     fn open(&self, context: &AppContext) -> crate::Result<()> {
         let number = self
             .next_project
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |number| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |number| {
                 number.checked_add(1)
             })
             .map_err(|_| "Project numbers exhausted")?;

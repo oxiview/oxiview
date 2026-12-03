@@ -361,7 +361,9 @@ impl SnapshotHarness {
             Err(SnapshotError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let pixels = image
                     .pixels
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|_| [255, 0, 255, 255])
                     .collect();
                 (

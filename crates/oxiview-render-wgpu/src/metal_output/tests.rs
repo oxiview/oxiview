@@ -234,7 +234,7 @@ fn assert_texture_parity(
             0,
         );
     }
-    for p in raw.chunks_exact_mut(4) {
+    for p in raw.as_chunks_mut::<4>().0 {
         if matches!(
             format,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb

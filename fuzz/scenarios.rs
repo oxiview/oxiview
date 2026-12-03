@@ -26,8 +26,7 @@ fn invariants(editor: &Editor) {
 
 pub(crate) fn editing(input: &[u8]) {
     let mut editor = Editor::new("A👩‍💻 文 e\u{301} مرحبا", EditMode::MultiLine);
-    for (i, step) in input.chunks_exact(3).take(160).enumerate() {
-        let [op, a, b] = [step[0], step[1], step[2]];
+    for (i, &[op, a, b]) in input.as_chunks::<3>().0.iter().take(160).enumerate() {
         let before = (
             editor.source().to_owned(),
             editor.selection(),
@@ -75,8 +74,7 @@ pub(crate) fn input_session(input: &[u8]) {
     let mut editor = Editor::new("A🎵文", EditMode::MultiLine);
     let mut session = 1;
     let _ = editor.begin_session(session);
-    for (i, step) in input.chunks_exact(4).take(120).enumerate() {
-        let [op, a, b, d] = [step[0], step[1], step[2], step[3]];
+    for (i, &[op, a, b, d]) in input.as_chunks::<4>().0.iter().take(120).enumerate() {
         let kind = op % 7;
         let text = TOKENS[usize::from(d) % TOKENS.len()];
         let displayed = editor.presentation().text;

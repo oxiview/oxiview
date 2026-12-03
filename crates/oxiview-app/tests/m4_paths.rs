@@ -196,7 +196,9 @@ fn paragraph(
 fn alpha(image: &RgbaImage) -> u64 {
     image
         .pixels()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| u64::from(p[3]))
         .sum()
 }
@@ -309,8 +311,10 @@ fn assert_vector_ink(
     ] {
         let changed = plain
             .pixels()
-            .chunks_exact(4)
-            .zip(styled.pixels().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(styled.pixels().as_chunks::<4>().0)
             .filter(|(before, after)| before[3].abs_diff(after[3]) > 128)
             .count();
         assert!(

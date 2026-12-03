@@ -119,7 +119,11 @@ fn assert_native_sidebar(image: &RgbaImage, size: PhysicalSize) {
     for (y, row) in image.pixels().chunks_exact(stride).enumerate() {
         let width = if y < 28 { 80 } else { 10 };
         assert!(
-            row[..width * 4].chunks_exact(4).all(|pixel| pixel[3] == 0),
+            row[..width * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 0),
             "The rail must expose the native sidebar material and traffic-light area"
         );
     }

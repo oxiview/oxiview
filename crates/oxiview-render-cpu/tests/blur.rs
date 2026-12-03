@@ -202,8 +202,10 @@ fn backdrop_uniform_translucency_preserves_antialiased_corner_coverage() -> Test
     let image = CpuRenderer.render(&scene, root, SIZE)?;
     for (i, (actual, expected)) in image
         .pixels()
-        .chunks_exact(4)
-        .zip(reference.pixels().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(reference.pixels().as_chunks::<4>().0)
         .enumerate()
     {
         assert_eq!(actual, expected, "({}, {})", i % 64, i / 64);

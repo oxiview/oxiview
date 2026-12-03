@@ -148,8 +148,9 @@ fn real_tree_preserves_the_embedded_color_bitmap_above_the_vector_threshold() {
         assert!(
             image
                 .pixels()
-                .chunks_exact(4)
-                .any(|pixel| pixel == [240, 40, 180, 255])
+                .as_chunks::<4>()
+                .0
+                .contains(&[240, 40, 180, 255])
         );
     }
 }

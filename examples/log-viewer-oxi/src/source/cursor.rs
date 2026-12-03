@@ -69,8 +69,8 @@ impl Fingerprint {
             self.pending.clear();
             bytes = rest;
         }
-        let blocks = bytes.chunks_exact(HASH_BLOCK);
-        self.pending.extend_from_slice(blocks.remainder());
+        let (blocks, remainder) = bytes.as_chunks::<HASH_BLOCK>();
+        self.pending.extend_from_slice(remainder);
         for block in blocks {
             self.hash.write(block);
         }

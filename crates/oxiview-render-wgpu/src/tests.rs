@@ -336,8 +336,10 @@ fn vello_rect_fills_match_path_coverage_with_and_without_clips() -> TestResult {
         let path = render(true, clip.clone())?;
         let different = aligned
             .pixels()
-            .chunks_exact(4)
-            .zip(path.pixels().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(path.pixels().as_chunks::<4>().0)
             .position(|(aligned, path)| aligned != path);
         assert_eq!(different, None, "clip {clip:?}");
         assert_ne!(pixel(&aligned, 21, 21), &[0, 0, 0, 0]);
@@ -695,8 +697,10 @@ fn sparse_thousand_primitive_scene_keeps_tile_work_local() -> TestResult {
     };
     let data = encoding::Commands::new(&scene.encode(root)?, size)?.bytes();
     let words: Vec<_> = data
-        .chunks_exact(4)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| u32::from_le_bytes(b))
         .collect();
     let table = words[3] as usize;
     let tiles = size.width.div_ceil(16) * size.height.div_ceil(16);
@@ -987,8 +991,10 @@ fn sdf_and_polygon_path_selection() -> TestResult {
         scene.insert(Some(clip), 0, fill(Rect::new(4.0, 4.0, 28.0, 28.0), red()))?;
         let bytes = encoding::Commands::new(&scene.encode(root)?, SIZE)?.bytes();
         let words: Vec<u32> = bytes
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| u32::from_le_bytes(b))
             .collect();
         assert_eq!(words[words[6] as usize] == u32::MAX, expected);
         assert_eq!(words[words[10] as usize] == u32::MAX, expected);

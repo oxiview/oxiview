@@ -208,7 +208,7 @@ fn assert_highlight_pixels(nodes: &[EncodedNode], fill_index: usize, highlight: 
             continue;
         };
         let width = image.width() as usize;
-        for (pixel, rgba) in image.pixels().chunks_exact(4).enumerate() {
+        for (pixel, rgba) in image.pixels().as_chunks::<4>().0.iter().enumerate() {
             let x = rect.origin().x() + (pixel % width) as f64 + 0.5;
             let y = rect.origin().y() + (pixel / width) as f64 + 0.5;
             if rgba[3] > 0 && (left..right).contains(&x) && (top..bottom).contains(&y) {

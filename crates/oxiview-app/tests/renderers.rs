@@ -58,8 +58,8 @@ fn coincident_gradient_endpoints_sample_the_last_stop_at_zero() -> TestResult {
 fn metrics(a: &[u8], b: &[u8]) -> (u8, f64) {
     let mut max = 0;
     let mut differing = 0;
-    for (a, b) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
-        let premul = |p: &[u8]| {
+    for (a, b) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+        let premul = |p: &[u8; 4]| {
             [
                 ((u16::from(p[0]) * u16::from(p[3]) + 127) / 255) as u8,
                 ((u16::from(p[1]) * u16::from(p[3]) + 127) / 255) as u8,
@@ -83,7 +83,12 @@ fn metrics(a: &[u8], b: &[u8]) -> (u8, f64) {
 
 fn assert_shift_rejected(name: &str, cpu: &[u8], gpu: &[u8]) {
     let mut shifted = vec![0; gpu.len()];
-    for (out, row) in shifted.chunks_exact_mut(256).zip(gpu.chunks_exact(256)) {
+    for (out, row) in shifted
+        .as_chunks_mut::<256>()
+        .0
+        .iter_mut()
+        .zip(gpu.as_chunks::<256>().0)
+    {
         out[4..].copy_from_slice(&row[..252]);
     }
     let (max, ratio) = metrics(cpu, &shifted);

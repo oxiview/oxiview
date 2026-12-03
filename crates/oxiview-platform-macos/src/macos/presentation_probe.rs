@@ -86,7 +86,7 @@ impl Feedback {
             // Concurrent callbacks must not overwrite each other's EWMA updates.
             let _ = self
                 .estimate
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                     Some(if old == 0 {
                         sample
                     } else {

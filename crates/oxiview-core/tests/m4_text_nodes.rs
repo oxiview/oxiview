@@ -333,10 +333,7 @@ fn fractional_world_origins_select_glyph_phase_without_double_translation() {
             let mut tree = UiTree::with_text_system(Rc::clone(&system)).unwrap();
             let parent = tree.append(tree.root(), parent_style.clone()).unwrap();
             let label = tree
-                .mount(
-                    parent,
-                    text("Phase", font.clone()).style(label_style.clone()),
-                )
+                .mount(parent, text("Phase", font.clone()).style(label_style))
                 .unwrap();
             let first = device_glyphs(&tree.paint(viewport(), scale).unwrap());
             assert_pixel_aligned(&first);
@@ -495,7 +492,9 @@ fn paint_has_red(painted: &PaintedScene) -> bool {
     device_glyphs(painted).iter().any(|(_, glyph)| {
         glyph
             .pixels()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[..3] == [212, 28, 33] && pixel[3] != 0)
     })
 }
@@ -580,7 +579,9 @@ fn rich_reactive_updates_invalidate_baseline_and_paint_and_skip_equal_values() {
     assert!(device_glyphs(&painted).iter().any(|(_, glyph)| {
         glyph
             .pixels()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[..3] == [212, 28, 33] && pixel[3] != 0)
     }));
     tree.set_text(rich, "Café").unwrap();

@@ -461,10 +461,7 @@ impl Gpu {
             .map_err(|e| Error::DeviceLost(e.to_string()))?;
         let mut pixels = Vec::with_capacity(size.width as usize * size.height as usize * 4);
         for row in mapped.chunks_exact(padded_row as usize) {
-            for pixel in row.chunks_exact(4).take(size.width as usize) {
-                let [r, g, b, a] = *pixel else {
-                    continue;
-                };
+            for &[r, g, b, a] in row.as_chunks::<4>().0.iter().take(size.width as usize) {
                 let (r, b) = if matches!(
                     output.format(),
                     wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb

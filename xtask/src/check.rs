@@ -81,8 +81,8 @@ fn supported_rust(output: &str) -> bool {
             let parts: Vec<_> = version.split('.').collect();
             parts.len() == 3
                 && parts[0] == "1"
-                && parts[1] == "97"
-                && parts[2].parse::<u32>().is_ok()
+                && parts[1] == "100"
+                && parts[2].parse::<u32>().is_ok_and(|patch| patch >= 1)
         })
 }
 
@@ -131,13 +131,14 @@ mod tests {
 
     #[test]
     fn accepts_only_required_stable_release() {
-        assert!(supported_rust("rustc 1.97.0 (abc 2026-10-01)"));
+        assert!(supported_rust("rustc 1.100.1 (abc 2026-11-27)"));
         for version in [
-            "rustc 1.96.0",
-            "rustc 1.970.0",
-            "rustc 1.97.0-nightly",
-            "rustc 1.97.0-beta.1",
-            "cargo 1.97.0",
+            "rustc 1.99.0",
+            "rustc 1.100.0",
+            "rustc 1.1000.1",
+            "rustc 1.100.1-nightly",
+            "rustc 1.100.1-beta.1",
+            "cargo 1.100.1",
             "",
         ] {
             assert!(!supported_rust(version), "{version}");
