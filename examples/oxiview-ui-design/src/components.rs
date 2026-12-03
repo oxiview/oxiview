@@ -1,6 +1,7 @@
 //! Searchable component catalog and the shared interactive reference-page structure.
 mod collections;
 mod playground;
+mod standard;
 use crate::{
     app::Studio,
     catalog::{ENTRIES, GROUPS, Kind, Page},
@@ -23,15 +24,15 @@ pub(crate) fn overview(s: &Studio, l: Locale) -> Ui {
                 .view()
         })
         .with_placeholder(l.tr(
-            "Search 20 components by name, category, or Cargo feature...",
-            "按名称、分类或 Cargo feature 搜索 20 个原生组件...",
+            "Search 24 components by name, category, or Cargo feature...",
+            "按名称、分类或 Cargo feature 搜索 24 个原生组件...",
         ));
     Ok(col(17.)
         .child(title(
             l.tr("Component Overview", "组件总览"),
             l.tr(
-                "Explore the geometry, behavior and keyboard contracts of 20 native components.",
-                "浏览 20 个原生桌面组件的几何尺寸、状态交互与键盘无障碍契约。",
+                "Explore the geometry, behavior and keyboard contracts of 24 native components.",
+                "浏览 24 个原生桌面组件的几何尺寸、状态交互与键盘无障碍契约。",
             ),
         ))
         .child(field.bound_view("Search components", font(TypeRole::BodyMd), query))
@@ -41,8 +42,8 @@ pub(crate) fn overview(s: &Studio, l: Locale) -> Ui {
                 let query = value.trim().to_lowercase();
                 let count = ENTRIES.iter().filter(|e| e.matches(&query)).count();
                 let summary_text = match l {
-                    Locale::En => format!("{count} of 20 components"),
-                    Locale::Zh => format!("共匹配 {count} / 20 个组件"),
+                    Locale::En => format!("{count} of 24 components"),
+                    Locale::Zh => format!("共匹配 {count} / 24 个组件"),
                 };
                 let mut groups =
                     col(18.).child(label(&summary_text, TypeRole::LabelSm).theme_type("secondary"));

@@ -32,7 +32,8 @@ pub(super) fn exercise(r: &mut Replay) -> Result<()> {
     clipboard_and_spinner(r)?;
     form(r)?;
     archive(r)?;
-    collection(r)
+    collection(r)?;
+    extensions(r)
 }
 
 fn motion_scope_resets_across_pages(r: &mut Replay) -> Result<()> {
@@ -232,4 +233,53 @@ fn collection(r: &mut Replay) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn extensions(r: &mut Replay) -> Result<()> {
+    r.click("2D Lab")?;
+    r.require_page(Page::Extension(0))?;
+    let open = |r: &mut Replay, index| -> Result<()> {
+        let route = Page::Extension(index);
+        r.click(route.name())?;
+        r.require_page(route)
+    };
+    open(r, 2)?;
+    r.click("100,000 pts (LTTB)")?;
+    require_text(r, "100000 samples")?;
+    r.click("Append Burst")?;
+    require_text(r, "100120 samples")?;
+    open(r, 4)?;
+    r.click("Top to bottom")?;
+    r.click("Simulate Failure")?;
+    require_text(r, "ERR")?;
+    open(r, 5)?;
+    for (action, readout) in [
+        ("Disconnect last wire", "5 nodes   3 wires"),
+        ("Undo", "5 nodes   4 wires"),
+        ("Redo", "5 nodes   3 wires"),
+    ] {
+        r.click(action)?;
+        require_text(r, readout)?;
+    }
+    open(r, 6)?;
+    r.click("Split")?;
+    r.click("Next Hunk")?;
+    require_text(r, "2 / 2")?;
+    r.click("Unified")?;
+    open(r, 7)?;
+    r.click("Search spans")?;
+    r.input("render")?;
+    require_text(r, "Matched 4.64 ms (57.1%)")
+}
+
+fn require_text(r: &Replay, expected: &str) -> Result<()> {
+    let tree = r.window.tree();
+    let mut nodes = vec![tree.root()];
+    while let Some(id) = nodes.pop() {
+        if tree.text_source(id).is_ok_and(|s| s == expected) {
+            return Ok(());
+        }
+        nodes.extend(tree.children(id)?);
+    }
+    Err(format!("Expected readout {expected:?}").into())
 }

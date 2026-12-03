@@ -1,4 +1,4 @@
-//! Twenty scale-independent component schematics on a shared drawing grid.
+//! Scale-independent component schematics on a shared drawing grid.
 use crate::{
     art::{Drawing, alpha, artwork, centered},
     catalog::Kind,
@@ -37,6 +37,32 @@ fn draw(d: &mut Drawing, k: Kind) -> Ui<()> {
         Kind::Segments => segments_sample(d),
         Kind::Tabs => tabs_sample(d),
         Kind::Palette => palette_sample(d),
+        Kind::Radio => {
+            for i in 0..3 {
+                let y = 24. + f64::from(i) * 24.;
+                d.dot(40., y, 7., p.border_strong);
+                d.dot(40., y, 4., if i == 1 { p.accent } else { p.base });
+                lines(d, 58., y - 2., 72., 1);
+            }
+        }
+        Kind::Tree => {
+            for (i, x) in [22., 42., 62., 42.].into_iter().enumerate() {
+                let y = 19. + i as f64 * 21.;
+                d.fill([x, y, 11., 9.], 2., p.accent);
+                lines(d, x + 18., y + 3., 58., 1);
+            }
+        }
+        Kind::TextArea => {
+            d.window([15., 12., 160., 82.]);
+            lines(d, 27., 44., 112., 3);
+        }
+        Kind::NumberInput => {
+            d.outline([20., 34., 148., 36.], 5., p.border_strong);
+            lines(d, 66., 51., 48., 1);
+            d.fill([32., 51., 12., 2.], 1., p.accent);
+            d.fill([143., 51., 12., 2.], 1., p.accent);
+            d.fill([148., 46., 2., 12.], 1., p.accent);
+        }
         Kind::Field => field_sample(d),
         Kind::Toggle => toggle_sample(d)?,
         Kind::Select => select_sample(d)?,

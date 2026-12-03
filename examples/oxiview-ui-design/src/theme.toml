@@ -1,6 +1,10 @@
 version = 1
 palette = "linear"
 
+[tokens.colors]
+glass_shadow = "#00000019"
+glass_highlight = "#FFFFFF55"
+
 [rules.header]
 background = "@elevated"
 border_color = "@border_subtle"
@@ -55,7 +59,7 @@ border_radii = 6
 background = "@elevated"
 border_radii = 10
 border_color = "@border_subtle"
-box_shadow = [{color="#00000019",offset_y=5,blur=12},{color="#FFFFFF55",offset_y=1,inset=true}]
+box_shadow = [{color="@glass_shadow",offset_y=5,blur=12},{color="@glass_highlight",offset_y=1,inset=true}]
 
 [rules.code]
 background = "@base"

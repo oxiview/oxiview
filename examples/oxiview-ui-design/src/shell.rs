@@ -28,6 +28,7 @@ pub(crate) fn view(s: Studio) -> Ui {
                 Page::Design(i) => design::page(&content, i, l),
                 Page::Overview => components::overview(&content, l),
                 Page::Detail(k) => components::detail(&content, k, l),
+                Page::Extension(i) => crate::extensions::page(&content, i, l),
                 Page::Pattern(i) => patterns::page(&content, i, l),
             }?;
             ScrollArea::default().vertical("Page content", body.pad(28., 32.))
@@ -62,6 +63,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
         vec![
             TabItem::new(Portal::Design, l.portal_title(Portal::Design)),
             TabItem::new(Portal::Components, l.portal_title(Portal::Components)),
+            TabItem::new(Portal::Extensions, l.portal_title(Portal::Extensions)),
             TabItem::new(Portal::Patterns, l.portal_title(Portal::Patterns)),
         ],
     )
@@ -116,9 +118,8 @@ fn header(s: &Studio, l: Locale) -> Ui {
         }))
         .child(art::prism(s.appearance)?)
         .child(centered_label("Linear Precision", TypeRole::HeadlineMd))
-        .child(badge(l.tr("Design & Components", "设计规范与组件")))
         .child(node().grow())
-        .child(tabs.w(272.))
+        .child(tabs.w(356.))
         .child(node().grow())
         .child(jump)
         .child(lang)
@@ -225,6 +226,16 @@ fn sidebar(s: &Studio, portal: Portal, l: Locale) -> Ui {
                         .map(|e| Page::Detail(e.kind))
                         .collect(),
                 ));
+            }
+        }
+        Portal::Extensions => {
+            for (title, range) in [
+                (l.tr("Canvas", "画布"), 0..2),
+                (l.tr("Charts", "图表"), 2..4),
+                (l.tr("Graphs", "节点图"), 4..6),
+                (l.tr("Developer tools", "开发工具"), 6..8),
+            ] {
+                content = content.child(group(title, range.map(Page::Extension).collect()));
             }
         }
         Portal::Patterns => {

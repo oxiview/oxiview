@@ -160,7 +160,7 @@ fn verify_panel(s: &Studio, l: Locale, dark: bool) -> View {
         .child(code_card(s, l, CLI_COMMANDS, "CLI commands", dark))
         .child(
             row(10.)
-                .child(primary(l.tr("Explore 20 Components", "浏览 20 个内置组件"), move || {
+                .child(primary(l.tr("Explore 24 Components", "浏览 24 个内置组件"), move || {
                     to_components.go(Page::Overview);
                 }))
                 .child(button(l.tr("Inspect Workflow Patterns", "查看桌面交互范式"), move || {

@@ -3,6 +3,7 @@
 pub(crate) enum Portal {
     Design,
     Components,
+    Extensions,
     Patterns,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +11,7 @@ pub(crate) enum Page {
     Design(usize),
     Overview,
     Detail(Kind),
+    Extension(usize),
     Pattern(usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +36,10 @@ pub(crate) enum Kind {
     Tooltip,
     Dialog,
     Progress,
+    Radio,
+    TextArea,
+    NumberInput,
+    Tree,
 }
 pub(crate) struct Entry {
     pub kind: Kind,
@@ -56,6 +62,16 @@ pub(crate) const DESIGN: [&str; 7] = [
     "Elevation, Blur & Motion",
     "Icons",
 ];
+pub(crate) const EXTENSIONS: [&str; 8] = [
+    "2D Suite Overview",
+    "Interactive 2D Canvas",
+    "100k Time-Series & Linked Charts",
+    "Bar, Scatter, Donut & Sparklines",
+    "Layered DAG & Flowchart",
+    "Interactive Node Editor",
+    "Unified & Split Diff",
+    "Flamegraph & Trace Waterfall",
+];
 pub(crate) const PATTERNS: [&str; 3] = [
     "Form Validation & Recovery",
     "Filterable Data Explorer",
@@ -69,7 +85,7 @@ pub(crate) const GROUPS: [&str; 6] = [
     "Data Display",
     "Feedback & Overlays",
 ];
-pub(crate) const ENTRIES: [Entry; 20] = [
+pub(crate) const ENTRIES: [Entry; 24] = [
     Entry {
         kind: Kind::Button,
         name: "Button",
@@ -310,6 +326,54 @@ pub(crate) const ENTRIES: [Entry; 20] = [
         code: "let bar = Progress::determinate(upload_fraction).view();\ntoasts.push(ToastSpec::new(\"Revision published\")\n    .tone(ToastTone::Success)\n    .action(\"Undo\", on_undo))?;",
         oxi_code: "// status_shell.oxi: mount ToastHost once at the window root above workspace content.\npub(crate) view window_with_toasts(workspace: View, toast_host: View) {\n    <Node theme_type={CANVAS} style_patch={root_fill_patch()}>\n        {workspace}\n        {toast_host}\n    </Node>\n}",
     },
+    Entry {
+        kind: Kind::Radio,
+        group: 3,
+        name: "RadioGroup & Tri-State",
+        feature: "toggle",
+        summary: "Coordinate exclusive choices and partially selected groups.",
+        geometry: "Two orientations",
+        role: "Radio group",
+        keys: "Arrows choose an option",
+        code: "RadioGroup::new(mode, options).view(style)?",
+        oxi_code: "pub(crate) view delivery_settings(heading: View, control: View, delivery_status: View) {\n    <Node theme_type={\"card\"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>\n        {heading}\n        {control}\n        {delivery_status}\n    </Node>\n}",
+    },
+    Entry {
+        kind: Kind::TextArea,
+        group: 3,
+        name: "TextArea",
+        feature: "text-field",
+        summary: "Edit multiline notes with a Unicode character budget.",
+        geometry: "96 pt editor",
+        role: "Text box",
+        keys: "Enter inserts a newline",
+        code: "TextArea::new(\"\").max_chars(Some(240)).view(\"Notes\", style)",
+        oxi_code: "pub(crate) view release_notes(heading: View, notes: View, character_count: View) {\n    <Node theme_type={\"card\"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>\n        {heading}\n        {notes}\n        {character_count}\n    </Node>\n}",
+    },
+    Entry {
+        kind: Kind::NumberInput,
+        group: 3,
+        name: "NumberInput",
+        feature: "text-field",
+        summary: "Adjust dimensions with bounded steps and decimal precision.",
+        geometry: "Decimal step",
+        role: "Spin button",
+        keys: "Arrows step the value",
+        code: "NumberInput::new(width, 0.0..=100.0).unit(\"px\").view(style)",
+        oxi_code: "pub(crate) view dimensions(heading: View, width: View, range_hint: View) {\n    <Node theme_type={\"card\"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>\n        {heading}\n        {width}\n        {range_hint}\n    </Node>\n}",
+    },
+    Entry {
+        kind: Kind::Tree,
+        group: 4,
+        name: "TreeView",
+        feature: "tree",
+        summary: "Explore crate modules with independent focus and selection.",
+        geometry: "28 pt rows",
+        role: "Tree",
+        keys: "Arrows navigate, Enter selects",
+        code: "TreeView::new(roots, selected).default_expanded([\"src\"]).view(style)",
+        oxi_code: "pub(crate) view workspace(heading: View, outline: View, selection_status: View) {\n    <Node theme_type={\"card\"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>\n        {heading}\n        {outline}\n        {selection_status}\n    </Node>\n}",
+    },
 ];
 impl Kind {
     pub(crate) const fn entry(self) -> &'static Entry {
@@ -321,6 +385,7 @@ impl Page {
         match self {
             Self::Design(_) => Portal::Design,
             Self::Overview | Self::Detail(_) => Portal::Components,
+            Self::Extension(_) => Portal::Extensions,
             Self::Pattern(_) => Portal::Patterns,
         }
     }
@@ -329,6 +394,7 @@ impl Page {
             Self::Design(i) => DESIGN[i],
             Self::Overview => "Component Overview",
             Self::Detail(k) => k.entry().name,
+            Self::Extension(i) => EXTENSIONS[i],
             Self::Pattern(i) => PATTERNS[i],
         }
     }
@@ -337,6 +403,7 @@ impl Page {
             .map(Self::Design)
             .chain([Self::Overview])
             .chain(ENTRIES.iter().map(|e| Self::Detail(e.kind)))
+            .chain((0..EXTENSIONS.len()).map(Self::Extension))
             .chain((0..PATTERNS.len()).map(Self::Pattern))
     }
 }
@@ -345,6 +412,7 @@ impl Portal {
         match self {
             Self::Design => Page::Design(0),
             Self::Components => Page::Overview,
+            Self::Extensions => Page::Extension(0),
             Self::Patterns => Page::Pattern(0),
         }
     }

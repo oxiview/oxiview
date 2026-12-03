@@ -22,7 +22,7 @@ use std::{
 };
 
 const STEP: Duration = Duration::from_millis(16);
-const EXPORTS: [(&str, Page, usize); 10] = [
+const EXPORTS: [(&str, Page, usize); 17] = [
     ("01-design-intro-light.png", Page::Design(0), 0),
     ("01-design-intro-dark.png", Page::Design(0), 1),
     ("01b-design-get-started-light.png", Page::Design(1), 0),
@@ -41,6 +41,13 @@ const EXPORTS: [(&str, Page, usize); 10] = [
     ),
     ("05-patterns-explorer-light.png", Page::Pattern(1), 0),
     ("05b-patterns-form-light.png", Page::Pattern(0), 0),
+    ("12-2d-lab-overview-light.png", Page::Extension(0), 0),
+    ("13-2d-timeseries-100k-dark.png", Page::Extension(2), 1),
+    ("14-2d-charts-dashboard-light.png", Page::Extension(3), 0),
+    ("15-2d-dag-pipeline-light.png", Page::Extension(4), 0),
+    ("16-2d-node-editor-dark.png", Page::Extension(5), 1),
+    ("17-2d-diff-split-light.png", Page::Extension(6), 0),
+    ("18-2d-flamegraph-dark.png", Page::Extension(7), 1),
 ];
 
 struct QuietWake;
@@ -110,7 +117,8 @@ impl Replay {
     fn scene(&mut self, p: Page, mode: usize) -> Result<PaintedScene> {
         self.window.host().studio.go(p);
         self.window.host().studio.appearance.set(mode)?;
-        self.frame()?;
+        self.frame()
+            .map_err(|e| format!("Mount {p:?} in appearance {mode}: {e}"))?;
         self.time += Duration::from_secs(1);
         self.paint()
     }
@@ -157,9 +165,11 @@ impl Replay {
                 button: PointerButton::Primary,
                 pressed,
                 timestamp: self.time + STEP,
-            })?;
+            })
+            .map_err(|e| format!("Click {name:?}: {e}"))?;
         }
         self.frame()
+            .map_err(|e| format!("After clicking {name:?}: {e}").into())
     }
 
     fn input(&mut self, value: &str) -> Result<()> {
@@ -232,8 +242,8 @@ pub fn exercise() -> Result<()> {
     r.require_page(Page::Design(3))?;
     r.click("Components")?;
     r.require_page(Page::Overview)?;
-    if r.nodes(|n| n.starts_with("Explore "))?.len() != 20 {
-        return Err("Expected 20 component cards".into());
+    if r.nodes(|n| n.starts_with("Explore "))?.len() != 24 {
+        return Err("Expected 24 component cards".into());
     }
     r.click("Search components")?;
     r.input("split-pane")?;
@@ -293,7 +303,7 @@ pub fn audit_pages(
             let appearance = r.window.tree().appearance_mode();
             inspect(p.name(), appearance, &scene)?;
             let document = page_scroll_area(&r)?;
-            assert_contained(r.window.tree(), document, p.name())?;
+            assert_page_contained(&r, document, p)?;
             let viewport = r.window.tree().children(document)?[0];
             let scroll = r.window.tree().scroll_state(viewport)?;
             let mut y = 0.;
@@ -309,7 +319,7 @@ pub fn audit_pages(
                     r.window.host().studio.code_syntax.set(syntax)?;
                     r.window.host().studio.full_code.set(full)?;
                     inspect(p.name(), appearance, &r.paint()?)?;
-                    assert_contained(r.window.tree(), page_scroll_area(&r)?, p.name())?;
+                    assert_page_contained(&r, page_scroll_area(&r)?, p)?;
                 }
                 r.window.host().studio.code_syntax.set(0)?;
                 r.window.host().studio.full_code.set(false)?;
@@ -318,11 +328,11 @@ pub fn audit_pages(
             r.window
                 .tree_mut()
                 .set_scroll_offset(viewport, Point::default())?;
+            // Also verify horizontal containment at a narrower 980x720 window width.
+            r.window.tree_mut().layout(oxiview::Size::new(980., 720.))?;
+            assert_page_contained(&r, page_scroll_area(&r)?, p)?;
+            r.window.tree_mut().layout(SIZE)?;
         }
-        // Also verify horizontal containment at a narrower 980x720 window width.
-        r.window.tree_mut().layout(oxiview::Size::new(980., 720.))?;
-        assert_contained(r.window.tree(), page_scroll_area(&r)?, p.name())?;
-        r.window.tree_mut().layout(SIZE)?;
     }
     Ok(())
 }
@@ -346,12 +356,28 @@ pub fn audit_chinese_pages(
         Page::Detail(Kind::Typography),
         Page::Detail(Kind::Chip),
         Page::Detail(Kind::Image),
+        Page::Detail(Kind::Radio),
+        Page::Detail(Kind::TextArea),
+        Page::Detail(Kind::NumberInput),
+        Page::Detail(Kind::Tree),
+        Page::Extension(0),
+        Page::Extension(1),
+        Page::Extension(2),
+        Page::Extension(3),
+        Page::Extension(4),
+        Page::Extension(5),
+        Page::Extension(6),
+        Page::Extension(7),
         Page::Pattern(0),
         Page::Pattern(1),
     ] {
         let scene = r.scene(p, 0)?;
         inspect(p.name(), &scene)?;
-        assert_contained(r.window.tree(), page_scroll_area(&r)?, p.name())?;
+        let document = page_scroll_area(&r)?;
+        assert_contained(r.window.tree(), document, p.name())?;
+        r.window.tree_mut().layout(oxiview::Size::new(980., 720.))?;
+        assert_contained(r.window.tree(), document, p.name())?;
+        r.window.tree_mut().layout(SIZE)?;
     }
     Ok(())
 }
@@ -370,9 +396,32 @@ fn page_scroll_area(r: &Replay) -> Result<NodeId> {
         .ok_or_else(|| "Missing page scroll area".into())
 }
 
+fn assert_page_contained(r: &Replay, document: NodeId, p: Page) -> Result<()> {
+    let tree = r.window.tree();
+    if p == Page::Extension(3) {
+        let id = r
+            .nodes(|name| name == "Donut chart")?
+            .into_iter()
+            .next()
+            .ok_or("Missing donut plot")?;
+        assert_children_contained(tree, id, id, "Donut plot labels")?;
+    }
+    assert_contained(tree, document, p.name())
+}
+
 fn assert_contained(tree: &UiTree, document: NodeId, page: &str) -> Result<()> {
+    let viewport = tree.children(document)?[0];
+    assert_children_contained(tree, document, viewport, page)
+}
+
+fn assert_children_contained(
+    tree: &UiTree,
+    container: NodeId,
+    parent: NodeId,
+    page: &str,
+) -> Result<()> {
     use oxiview::style::{Display, Overflow};
-    let [doc_l, _, doc_r, _] = tree.bounds(document)?.edges();
+    let [doc_l, _, doc_r, _] = tree.bounds(container)?.edges();
     let active_overlays = tree.active_overlays();
     fn walk(
         tree: &UiTree,
@@ -415,8 +464,7 @@ fn assert_contained(tree: &UiTree, document: NodeId, page: &str) -> Result<()> {
         }
         Ok(())
     }
-    let viewport = tree.children(document)?[0];
-    for &child in tree.children(viewport)? {
+    for &child in tree.children(parent)? {
         walk(tree, child, [doc_l, doc_r], &active_overlays, page)?;
     }
     Ok(())
@@ -431,7 +479,16 @@ pub fn render(directory: &Path) -> Result<()> {
     for (name, page, mode) in EXPORTS {
         r.window.host().studio.code_syntax.set(0)?;
         r.window.host().studio.full_code.set(false)?;
-        let scene = r.scene(page, mode)?;
+        let mut scene = r.scene(page, mode)?;
+        if let Some(control) = match page {
+            Page::Extension(2) => Some("100,000 pts (LTTB)"),
+            Page::Extension(6) => Some("Split"),
+            _ => None,
+        } {
+            r.click(control)?;
+            r.time += Duration::from_secs(1);
+            scene = r.paint()?;
+        }
         write_png(&directory.join(name), &scene)?;
     }
     r.window.host().studio.full_code.set(true)?;

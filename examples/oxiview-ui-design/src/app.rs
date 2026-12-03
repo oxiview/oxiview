@@ -26,6 +26,9 @@ pub(crate) struct Studio {
     pub page: Signal<Page>,
     pub locale: Signal<Locale>,
     pub cjk_capable: bool,
+    pub appearance_mode: Signal<AppearanceMode>,
+    pub modifiers: Signal<oxiview::desktop::KeyModifiers>,
+    pub focused_row: Signal<String>,
     pub appearance: Signal<usize>,
     pub code_syntax: Signal<usize>,
     pub full_code: Signal<bool>,
@@ -49,6 +52,9 @@ impl Studio {
             page: signal(Page::Design(0))?,
             locale: signal(Locale::En)?,
             cjk_capable,
+            appearance_mode: signal(AppearanceMode::Light)?,
+            modifiers: signal(Default::default())?,
+            focused_row: signal(String::new())?,
             appearance: signal(0)?,
             code_syntax: signal(0)?,
             full_code: signal(false)?,
@@ -168,6 +174,7 @@ impl Host {
         } else {
             AppearanceMode::Light
         };
+        s.appearance_mode.set_if_changed(mode).map_err(failure)?;
         if tree.appearance_mode() != mode {
             tree.set_appearance_mode(mode)?;
         }
@@ -184,7 +191,7 @@ impl Host {
         if tree.reduced_motion_policy() != policy {
             tree.set_reduced_motion_policy(policy)?;
         }
-        self.next_tick = if page == Page::Design(4) {
+        self.next_tick = if matches!(page, Page::Design(4) | Page::Extension(0)) {
             s.tick.set_if_changed(now.as_secs()).map_err(failure)?;
             Some(Duration::from_secs(now.as_secs() + 1))
         } else {
@@ -214,6 +221,24 @@ impl WindowHost for Host {
         turn: &mut HostTurn<'_>,
     ) -> Result<(), Error> {
         check_dispatch(turn.dispatch)?;
+        if let WindowEvent::Key { modifiers, .. } = event {
+            self.studio
+                .modifiers
+                .set_if_changed(*modifiers)
+                .map_err(failure)?;
+        }
+        if self.studio.page.get().map_err(failure)? == Page::Detail(crate::catalog::Kind::Tree) {
+            let focused = tree
+                .focused_node()
+                .and_then(|id| tree.semantics(id).ok().flatten())
+                .filter(|s| s.role == oxiview::input::SemanticRole::TreeItem)
+                .map(|s| s.label.clone())
+                .unwrap_or_default();
+            self.studio
+                .focused_row
+                .set_if_changed(focused)
+                .map_err(failure)?;
+        }
         if let WindowEvent::Clipboard { id, result } = event
             && let Some(receipt) = self.receipts.remove(id)
         {

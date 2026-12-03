@@ -31,6 +31,10 @@ pub(super) fn demo(s: &Studio, k: Kind, l: Locale) -> Ui {
                     "也可在任意页面按下 ⌘K 或 Ctrl+K 快捷键唤起。",
                 ))))
         }
+        Kind::Radio => super::standard::radio(l),
+        Kind::TextArea => super::standard::notes(l),
+        Kind::NumberInput => super::standard::dimensions(l),
+        Kind::Tree => super::standard::tree(s, l),
         Kind::Field => field(l),
         Kind::Toggle => toggles(l),
         Kind::Select => region(l),

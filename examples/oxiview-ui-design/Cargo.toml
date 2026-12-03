@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-oxiview.workspace = true
+oxiview = { workspace = true, features = ["extra"] }
 png.workspace = true
 
 [dev-dependencies]

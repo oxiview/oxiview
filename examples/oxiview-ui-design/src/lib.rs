@@ -4,6 +4,7 @@ mod art;
 mod catalog;
 mod components;
 mod design;
+mod extensions;
 mod highlight;
 mod i18n;
 mod patterns;

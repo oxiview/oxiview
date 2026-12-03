@@ -31,6 +31,8 @@ impl Locale {
             (Self::Zh, Portal::Design) => "设计",
             (Self::En, Portal::Components) => "Components",
             (Self::Zh, Portal::Components) => "组件",
+            (Self::En, Portal::Extensions) => "2D Lab",
+            (Self::Zh, Portal::Extensions) => "2D 专题",
             (Self::En, Portal::Patterns) => "Patterns",
             (Self::Zh, Portal::Patterns) => "范式",
         }
@@ -61,6 +63,16 @@ impl Locale {
             (Self::Zh, Page::Design(i)) => DESIGN_ZH[i],
             (Self::Zh, Page::Overview) => "组件总览",
             (Self::Zh, Page::Detail(k)) => self.kind_title(k),
+            (Self::Zh, Page::Extension(i)) => [
+                "2D 扩展套件总览",
+                "2D 交互式画布",
+                "十万点时序与联动图表",
+                "分类柱图、散点、环图与微图",
+                "自动分层有向图 (DAG)",
+                "交互式节点流编辑器",
+                "双模式代码对比 (DiffView)",
+                "2D 火焰图与追踪瀑布流",
+            ][i],
             (Self::Zh, Page::Pattern(i)) => PATTERN_ZH[i],
         }
     }
@@ -68,6 +80,10 @@ impl Locale {
     pub(crate) const fn kind_title(self, k: Kind) -> &'static str {
         match (self, k) {
             (Self::En, _) => k.entry().name,
+            (Self::Zh, Kind::Radio) => "RadioGroup 单选组与三态勾选",
+            (Self::Zh, Kind::TextArea) => "TextArea 多行文本框",
+            (Self::Zh, Kind::NumberInput) => "NumberInput 数值步进框",
+            (Self::Zh, Kind::Tree) => "TreeView 树形视图",
             (Self::Zh, Kind::Button) => "Button 按钮",
             (Self::Zh, Kind::Icon) => "Icon 图标",
             (Self::Zh, Kind::Typography) => "Typography 排版与富文本",
@@ -94,6 +110,10 @@ impl Locale {
     pub(crate) const fn kind_summary(self, k: Kind) -> &'static str {
         match (self, k) {
             (Self::En, _) => k.entry().summary,
+            (Self::Zh, Kind::Radio) => "联动互斥选项和部分勾选的复选框。",
+            (Self::Zh, Kind::TextArea) => "编辑多行笔记并查看 Unicode 字符计数。",
+            (Self::Zh, Kind::NumberInput) => "按步长和小数精度调整尺寸。",
+            (Self::Zh, Kind::Tree) => "浏览模块层级，区分焦点与选中项。",
             (Self::Zh, Kind::Button) => "触发即时操作，具备清晰的就绪、加载中与禁用状态。",
             (Self::Zh, Kind::Icon) => "通过像素对齐矢量描边与语义着色快速传达操作意图。",
             (Self::Zh, Kind::Typography) => "构建支持文本涂抹选择与内联交互控件的原生段落。",
@@ -126,7 +146,7 @@ impl Locale {
     }
 }
 
-const ZH_SPECS: [(&str, &str, &str); 20] = [
+const ZH_SPECS: [(&str, &str, &str); 24] = [
     (
         "32 pt 高度 / 6 pt 圆角",
         "Space 或 Enter 激活",
@@ -227,4 +247,8 @@ const ZH_SPECS: [(&str, &str, &str); 20] = [
         "Tab 可聚焦通知动作按钮",
         "ProgressBar 进度条",
     ),
+    ("两种排列方向", "方向键选择", "单选组"),
+    ("96 pt 编辑区", "回车换行", "文本框"),
+    ("小数步进", "方向键步进", "步进框"),
+    ("28 pt 行高", "方向键移动，回车选择", "树形视图"),
 ];

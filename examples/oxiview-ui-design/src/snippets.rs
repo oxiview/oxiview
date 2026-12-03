@@ -4,6 +4,10 @@ use crate::catalog::Kind;
 
 pub(crate) const fn full_rust(kind: Kind) -> &'static str {
     match kind {
+        Kind::Radio => RADIO_RUST,
+        Kind::Tree => TREE_RUST,
+        Kind::TextArea => TEXT_AREA_RUST,
+        Kind::NumberInput => NUMBER_INPUT_RUST,
         Kind::Button => {
             r#"use oxiview::style::linear::{LinearPalette, TypeRole};
 use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
@@ -371,6 +375,10 @@ pub fn build_progress_with_toasts() -> Result<(View, ToastQueue), UiError> {
 
 pub(crate) const fn full_oxi(kind: Kind) -> &'static str {
     match kind {
+        Kind::Radio => RADIO_OXI,
+        Kind::Tree => TREE_OXI,
+        Kind::TextArea => TEXT_AREA_OXI,
+        Kind::NumberInput => NUMBER_INPUT_OXI,
         Kind::Button => {
             r#"// --- src/main.rs ---
 use oxiview::style::linear::{LinearPalette, TypeRole};
@@ -962,3 +970,121 @@ pub(crate) view window_with_toasts(workspace: View, toast_host: View) {
         }
     }
 }
+
+const RADIO_RUST: &str = r#"use oxiview::{RadioGroup, RadioOption, Signal, UiError, View};
+
+pub fn delivery(mode: Signal<usize>) -> Result<View, UiError> {
+    RadioGroup::new(mode, vec![
+        RadioOption::new(0, "Local"),
+        RadioOption::new(1, "Shared"),
+    ]).label("Delivery").view(Default::default())
+}"#;
+
+const TREE_RUST: &str = r#"use oxiview::{TreeNode, TreeView, Signal, View};
+
+pub fn outline(selected: Signal<Option<&'static str>>) -> View {
+    let src = TreeNode::new("src", "Source")
+        .child(TreeNode::new("lib", "lib.rs"));
+    TreeView::new(vec![src], selected)
+        .default_expanded(["src"]).view(Default::default())
+}"#;
+
+const TEXT_AREA_RUST: &str = r#"use oxiview::{TextArea, Signal, View};
+
+pub fn notes(value: Signal<String>) -> View {
+    TextArea::new("").with_placeholder("Write a note...")
+        .show_character_count(true).max_chars(Some(240))
+        .bound_view("Notes", Default::default(), value)
+}"#;
+
+const NUMBER_INPUT_RUST: &str = r#"use oxiview::{NumberInput, Signal, View};
+
+pub fn width(value: Signal<f64>) -> View {
+    NumberInput::new(value, 32.0..=240.0)
+        .step(4.0).precision(0).unit("px")
+        .label("Width").view(Default::default())
+}"#;
+
+const RADIO_OXI: &str = r#"// src/delivery_settings.rs
+use oxiview::View;
+
+mod delivery_settings_view {
+    oxiview::oxi_module!("src/delivery_settings_view.oxi");
+}
+
+pub fn mount(heading: View, control: View, delivery_status: View) -> View {
+    delivery_settings_view::panel(heading, control, delivery_status)
+}
+
+// src/delivery_settings_view.oxi
+use oxiview::{View, style::{LayoutPatch, Length::Points, StylePatch}};
+pub(crate) view panel(heading: View, control: View, delivery_status: View) {
+    <Node theme_type={"card"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>
+        {heading}
+        {control}
+        {delivery_status}
+    </Node>
+}"#;
+
+const TREE_OXI: &str = r#"// src/workspace.rs
+use oxiview::View;
+
+mod workspace_view {
+    oxiview::oxi_module!("src/workspace_view.oxi");
+}
+
+pub fn mount(heading: View, outline: View, selection_status: View) -> View {
+    workspace_view::panel(heading, outline, selection_status)
+}
+
+// src/workspace_view.oxi
+use oxiview::{View, style::{LayoutPatch, Length::Points, StylePatch}};
+pub(crate) view panel(heading: View, outline: View, selection_status: View) {
+    <Node theme_type={"card"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>
+        {heading}
+        {outline}
+        {selection_status}
+    </Node>
+}"#;
+
+const TEXT_AREA_OXI: &str = r#"// src/release_notes.rs
+use oxiview::View;
+
+mod release_notes_view {
+    oxiview::oxi_module!("src/release_notes_view.oxi");
+}
+
+pub fn mount(heading: View, notes: View, character_count: View) -> View {
+    release_notes_view::panel(heading, notes, character_count)
+}
+
+// src/release_notes_view.oxi
+use oxiview::{View, style::{LayoutPatch, Length::Points, StylePatch}};
+pub(crate) view panel(heading: View, notes: View, character_count: View) {
+    <Node theme_type={"card"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>
+        {heading}
+        {notes}
+        {character_count}
+    </Node>
+}"#;
+
+const NUMBER_INPUT_OXI: &str = r#"// src/dimensions.rs
+use oxiview::View;
+
+mod dimensions_view {
+    oxiview::oxi_module!("src/dimensions_view.oxi");
+}
+
+pub fn mount(heading: View, width: View, range_hint: View) -> View {
+    dimensions_view::panel(heading, width, range_hint)
+}
+
+// src/dimensions_view.oxi
+use oxiview::{View, style::{LayoutPatch, Length::Points, StylePatch}};
+pub(crate) view panel(heading: View, width: View, range_hint: View) {
+    <Node theme_type={"card"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>
+        {heading}
+        {width}
+        {range_hint}
+    </Node>
+}"#;
