@@ -1,0 +1,67 @@
+version = 1
+palette = "linear"
+
+[rules.header]
+background = "@elevated"
+border_color = "@border_subtle"
+[rules.canvas]
+background = "@canvas"
+[rules.base]
+background = "@base"
+[rules.panel]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+[rules.card]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+[rules.card.hovered]
+border_color = "@accent"
+[rules.card.focused]
+focus_ring = {color="@focus_ring",width=2,offset=1}
+[rules.badge]
+background = "@accent_container"
+border_radii = 12
+[rules.badge-ink]
+text_color = "@text_primary"
+[rules.ink]
+text_color = "@text_primary"
+[rules.secondary]
+text_color = "@text_secondary"
+[rules.muted]
+text_color = "@text_muted"
+[rules.line]
+background = "@border_subtle"
+[rules.mark]
+background = "@accent"
+border_radii = 2
+[rules.nav]
+transition = { duration_ms = 100, easing = "ease-out" }
+border_radii = 6
+[rules.nav.hovered]
+background = "@container"
+[rules.nav.focused]
+focus_ring = {color="@focus_ring",width=2,offset=-2}
+[rules.active]
+background = "@accent_container"
+border_radii = 6
+[rules.active.focused]
+focus_ring = {color="@focus_ring",width=2,offset=-2}
+[rules.sample]
+background = "@base"
+border_radii = 6
+[rules.glass]
+background = "@elevated"
+border_radii = 10
+border_color = "@border_subtle"
+box_shadow = [{color="#00000019",offset_y=5,blur=12},{color="#FFFFFF55",offset_y=1,inset=true}]
+
+[rules.code]
+background = "@base"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+border_radii = 6
+[rules.hero]
+background = "@accent_container"
+border_radii = 12

@@ -1931,6 +1931,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiview-ui-design"
+version = "0.0.0"
+dependencies = [
+ "oxiview",
+ "oxiview-testing",
+ "png",
+]
+
+[[package]]
 name = "oxiview-widgets"
 version = "0.0.0"
 dependencies = [

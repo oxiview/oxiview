@@ -2,7 +2,7 @@
 # The dev-only exception lets any checked crate use test tools in tests.
 # Skip crates not yet created; new workspace members must be registered.
 # Examples are applications, so they are exempt; the xtask ban still applies to them.
-exempt = ["xtask", "window", "snake", "snake-oxi", "snake-m5-oxi", "markdown-editor-oxi", "log-viewer-oxi", "animation-fps", "motion-lab", "desktop-workbench", "widget-gallery"]
+exempt = ["xtask", "window", "snake", "snake-oxi", "snake-m5-oxi", "markdown-editor-oxi", "log-viewer-oxi", "animation-fps", "motion-lab", "desktop-workbench", "widget-gallery", "oxiview-ui-design"]
 forbidden = ["xtask"]
 dev-only = ["oxiview-testing"]
 cross-targets = ["x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
