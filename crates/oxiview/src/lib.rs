@@ -33,11 +33,12 @@ pub use oxiview_style::{
 pub use oxiview_widgets::{
     Button, CellKey, CellSelection, CollectionError, CommandItem, CommandPalette, ContextMenu,
     Dialog, DropdownMenu, FilterChip, Icon, IconName, IconTone, ListAnchor, ListRow, MenuEntry,
-    MountStats, Progress, RowOrderChange, ScrollArea, ScrollViewport, Scrollbar, ScrollbarAxis,
-    ScrollbarMetrics, SegmentOption, Segmented, Select, SelectOption, Slider, SplitAxis, SplitPane,
-    TabItem, TabOrientation, TabStyleVariant, TableColumn, TableItem, TableMountStats,
-    TableViewport, Tabs, TextField, ToastHost, ToastId, ToastQueue, ToastSpec, ToastTone, Toggle,
-    ToggleKind, Tooltip, VirtualList, VirtualTable, icon, keycap,
+    MountStats, NumberInput, Progress, RadioGroup, RadioOption, RadioOrientation, RowOrderChange,
+    ScrollArea, ScrollViewport, Scrollbar, ScrollbarAxis, ScrollbarMetrics, SegmentOption,
+    Segmented, Select, SelectOption, Slider, SplitAxis, SplitPane, TabItem, TabOrientation,
+    TabStyleVariant, TableColumn, TableItem, TableMountStats, TableViewport, Tabs, TextArea,
+    TextField, ToastHost, ToastId, ToastQueue, ToastSpec, ToastTone, Toggle, ToggleKind, Tooltip,
+    TreeNode, TreeView, VirtualList, VirtualTable, icon, keycap,
 };
 
 #[doc(hidden)]
@@ -130,6 +131,17 @@ pub mod input {
 /// Official Linear Precision controls and virtual collections.
 pub mod widgets {
     pub use oxiview_widgets::*;
+}
+
+/// Opt-in 2D extension surfaces: interactive canvases, charts, graphs, diffs, and flamegraphs.
+#[cfg(any(
+    feature = "extra-canvas",
+    feature = "extra-charts",
+    feature = "extra-graph",
+    feature = "extra-devtools",
+))]
+pub mod extra {
+    pub use oxiview_widgets_extra::*;
 }
 
 /// Platform-neutral window events, menus, file panels, clipboard, and theme watching.

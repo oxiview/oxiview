@@ -40,6 +40,7 @@ allow = [
     "oxiview-window",
     "oxiview-core",
     "oxiview-widgets",
+    "oxiview-widgets-extra",
     "oxiview-app",
     "oxiview-macros",
 ]
@@ -122,6 +123,12 @@ context = "widgets"
 role = "context"
 pure-domain = true
 allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core"]
+
+[crates.oxiview-widgets-extra]
+context = "widgets"
+role = "context"
+pure-domain = true
+allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-widgets"]
 
 [crates.oxiview-app]
 context = "application-composition"

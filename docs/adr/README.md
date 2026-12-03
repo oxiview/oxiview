@@ -71,3 +71,4 @@ Language: **English**
 | [0065](0065-orthogonal-state-selectors-and-ancestor-propagation.md) | Match orthogonal state selectors and propagate ancestor interaction | 6 Retained tree / invalidation / 7 Styling and themes / 10 IME and input |
 | [0066](0066-shared-layout-ids-and-flip-motion.md) | Animate layout changes and shared layout IDs with FLIP | 6 Retained tree / invalidation / 8 Layout / 12 Animation |
 | [0067](0067-floating-overlay-controls-and-focus-restoration.md) | Share floating menu behavior and restore focus to the invoker | 5 Components and API / 8 Layout / 10 IME and input / 13 Accessibility |
+| [0068](0068-extension-widgets-and-interactive-2d-canvas.md) | Extension widgets and the hybrid interactive 2D canvas | 5 Components and API / 7 Styling and themes / 8 Layout / 11 Rendering |

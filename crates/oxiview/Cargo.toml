@@ -9,6 +9,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+extra = ["extra-canvas", "extra-charts", "extra-graph", "extra-devtools"]
+extra-canvas = ["oxiview-widgets-extra/canvas"]
+extra-charts = ["oxiview-widgets-extra/charts"]
+extra-graph = ["oxiview-widgets-extra/graph"]
+extra-devtools = ["oxiview-widgets-extra/devtools"]
+
 [dependencies]
 oxiview-app.workspace = true
 oxiview-base.workspace = true
@@ -21,6 +29,7 @@ oxiview-scene.workspace = true
 oxiview-style.workspace = true
 oxiview-text.workspace = true
 oxiview-widgets.workspace = true
+oxiview-widgets-extra = { workspace = true, optional = true }
 oxiview-window.workspace = true
 
 [dev-dependencies]

@@ -1,0 +1,105 @@
+[rules.extra-canvas]
+background = "@canvas"
+[rules.extra-canvas.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 0 }
+[rules.extra-strip]
+background = "@elevated"
+[rules.extra-text]
+text_color = "@text_primary"
+[rules.extra-muted]
+text_color = "@text_secondary"
+[rules.extra-empty]
+background = "@base"
+[rules.extra-empty.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 0 }
+[rules.extra-divider]
+background = "@border_subtle"
+[rules.extra-added]
+background = "@diff_add_bg"
+[rules.extra-added.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 0 }
+[rules.extra-removed]
+background = "@diff_del_bg"
+[rules.extra-removed.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 0 }
+[rules.extra-added-bar]
+background = "@diff_add_accent"
+[rules.extra-removed-bar]
+background = "@diff_del_accent"
+[rules.extra-added-text]
+text_color = "@diff_add_text"
+[rules.extra-removed-text]
+text_color = "@diff_del_text"
+[rules.extra-canvas-drag]
+background = "@canvas"
+cursor = "grabbing"
+[rules.extra-canvas-drag.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 0 }
+[rules.extra-surface]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+[rules.extra-surface.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 0 }
+[rules.extra-card]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+[rules.extra-card.hovered]
+border_color = "@border_strong"
+[rules.extra-card.selected]
+background = "@accent_container"
+border_color = "@accent"
+[rules.extra-card.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 1 }
+[rules.extra-node]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 8
+[rules.extra-node.hovered]
+border_color = "@border_strong"
+[rules.extra-node.selected]
+box_shadow = { color = "@accent", spread = 1.5, inset = true }
+border_color = "@accent"
+[rules.extra-node.focus_within]
+focus_ring = { color = "@focus_ring", width = 2, offset = 1 }
+[rules.extra-node.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 1 }
+[rules.extra-node-header]
+background = "@base"
+border_color = "@border_subtle"
+[rules.extra-pill]
+background = "@container"
+border_color = "@border_subtle"
+border_radii = 6
+[rules.extra-pill.hovered]
+background = "@container_high"
+border_color = "@border_strong"
+[rules.extra-pill.selected]
+background = "@accent_container"
+border_color = "@accent"
+[rules.extra-pill.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = 1 }
+[rules.extra-faint]
+text_color = "@text_muted"
+[rules.extra-accent-text]
+text_color = "@accent"
+[rules.extra-badge]
+background = "@accent_container"
+border_radii = 4
+[rules.extra-badge-ok]
+background = "@diff_add_bg"
+border_color = "@diff_add_accent"
+border_radii = 4
+[rules.extra-badge-warn]
+background = "@warning_bg"
+border_color = "@warning_border"
+border_radii = 4
+[rules.extra-badge-warn-text]
+text_color = "@warning_text"
+[rules.extra-badge-err]
+background = "@error_bg"
+border_color = "@error"
+border_radii = 4
+[rules.extra-badge-err-text]
+text_color = "@error"

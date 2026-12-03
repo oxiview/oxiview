@@ -85,7 +85,7 @@ mod tests {
     use crate::deps::read_rules;
 
     #[test]
-    fn live_roles_pass_with_seven_pure_domains() {
+    fn live_roles_pass_with_eight_pure_domains() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let rules = read_rules(&root).expect("live role rules");
         let pure: Vec<_> = rules
@@ -103,6 +103,7 @@ mod tests {
                 "oxiview-scene",
                 "oxiview-style",
                 "oxiview-widgets",
+                "oxiview-widgets-extra",
             ]
         );
     }

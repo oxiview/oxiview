@@ -1,0 +1,51 @@
+[package]
+name = "oxiview-widgets-extra"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+canvas = [
+    "dep:oxiview-base",
+    "dep:oxiview-core",
+    "dep:oxiview-layout",
+    "dep:oxiview-platform",
+    "dep:oxiview-reactive",
+    "dep:oxiview-scene",
+    "dep:oxiview-style",
+    "dep:oxiview-text",
+    "dep:oxiview-widgets",
+    "dep:thiserror",
+]
+charts = ["canvas"]
+graph = ["canvas"]
+devtools = ["canvas"]
+
+[dependencies]
+oxiview-base = { workspace = true, optional = true }
+oxiview-core = { workspace = true, optional = true }
+oxiview-layout = { workspace = true, optional = true }
+oxiview-platform = { workspace = true, optional = true }
+oxiview-reactive = { workspace = true, optional = true }
+oxiview-scene = { workspace = true, optional = true }
+oxiview-style = { workspace = true, optional = true }
+oxiview-text = { workspace = true, optional = true }
+oxiview-widgets = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+
+[dev-dependencies]
+oxiview-base.workspace = true
+oxiview-core.workspace = true
+oxiview-platform.workspace = true
+oxiview-reactive.workspace = true
+oxiview-scene.workspace = true
+oxiview-style.workspace = true
+oxiview-testing.workspace = true
+oxiview-text.workspace = true
+oxiview-widgets.workspace = true

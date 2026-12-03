@@ -1707,6 +1707,7 @@ dependencies = [
  "oxiview-testing",
  "oxiview-text",
  "oxiview-widgets",
+ "oxiview-widgets-extra",
  "oxiview-window",
 ]
 
@@ -1954,6 +1955,23 @@ dependencies = [
  "oxiview-text",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "oxiview-widgets-extra"
+version = "0.0.0"
+dependencies = [
+ "oxiview-base",
+ "oxiview-core",
+ "oxiview-layout",
+ "oxiview-platform",
+ "oxiview-reactive",
+ "oxiview-scene",
+ "oxiview-style",
+ "oxiview-testing",
+ "oxiview-text",
+ "oxiview-widgets",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
