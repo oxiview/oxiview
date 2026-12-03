@@ -24,6 +24,7 @@ macro_rules! fragment {
 
 fragment!(button, "button", "theme/button.toml");
 fragment!(keycap, "button", "theme/keycap.toml");
+fragment!(tree, "tree", "theme/tree.toml");
 fragment!(toggle, "toggle", "theme/toggle.toml");
 fragment!(chip, "toggle", "theme/chip.toml");
 fragment!(segmented, "segmented", "theme/segmented.toml");
@@ -38,6 +39,7 @@ const STANDARD_THEME: &str = concat!(
     button!(),
     keycap!(),
     toggle!(),
+    tree!(),
     chip!(),
     segmented!(),
     tabs!(),

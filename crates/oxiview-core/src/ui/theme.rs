@@ -22,6 +22,7 @@ use std::{
 /// Tracks the native preferences of one retained window. Each read observes its own field.
 #[derive(Clone, Copy, Debug)]
 pub struct PreferenceSignals {
+    dark: Signal<bool>,
     appearance: Signal<Option<SystemAppearance>>,
     accent_color: Signal<Option<Color>>,
     increased_contrast: Signal<Option<bool>>,
@@ -30,6 +31,11 @@ pub struct PreferenceSignals {
 }
 
 impl PreferenceSignals {
+    /// Reads and tracks whether the window's effective palette is dark.
+    pub fn is_dark(self) -> Result<bool, ReactiveError> {
+        self.dark.get()
+    }
+
     /// Reads and tracks the system appearance, when available.
     pub fn appearance(self) -> Result<Option<SystemAppearance>, ReactiveError> {
         self.appearance.get()
@@ -55,8 +61,13 @@ impl PreferenceSignals {
         self.text_scale.get()
     }
 
-    fn publish(self, preferences: SystemPreferences) -> Result<(), UiError> {
+    fn publish(
+        self,
+        preferences: SystemPreferences,
+        next_environment: ThemeEnvironment,
+    ) -> Result<(), UiError> {
         batch(|| {
+            self.dark.set_if_changed(next_environment.dark)?;
             self.appearance.set_if_changed(preferences.appearance)?;
             self.accent_color.set_if_changed(preferences.accent_color)?;
             self.increased_contrast
@@ -360,6 +371,7 @@ impl ThemeState {
             preferences: SystemPreferences::default(),
             reduced_transparency: false,
             signals: PreferenceSignals {
+                dark: signal(false)?,
                 appearance: signal(None)?,
                 accent_color: signal(None)?,
                 increased_contrast: signal(None)?,
@@ -473,6 +485,11 @@ impl UiTree {
         )
     }
 
+    /// Returns the window's installed fallback rules.
+    pub fn theme_fallback(&self) -> &Theme {
+        &self.visual.theme.fallback
+    }
+
     /// Returns whether a non-default theme fallback is installed.
     pub fn has_theme_fallback(&self) -> bool {
         self.visual.theme.fallback != Theme::default()
@@ -579,9 +596,12 @@ impl UiTree {
             changed |= self.repaint_visible_placeholders();
         }
         self.visual.theme.mode = mode;
-        if preferences != self.visual.theme.preferences {
+        if palette_changed || preferences != self.visual.theme.preferences {
             self.visual.theme.preferences = preferences;
-            self.visual.theme.signals.publish(preferences)?;
+            self.visual
+                .theme
+                .signals
+                .publish(preferences, next_environment)?;
         }
         if previous_backdrop != self.backdrop_surface() {
             changed |= self.repaint_backdrops();

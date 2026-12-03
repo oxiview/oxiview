@@ -10,7 +10,7 @@ mod checked;
 mod chip;
 #[cfg(any(feature = "button", feature = "text-field"))]
 use crate::glyph;
-#[cfg(any(feature = "segmented", feature = "tabs"))]
+#[cfg(any(feature = "segmented", feature = "tabs", feature = "toggle"))]
 #[path = "controls/segmented/shared.rs"]
 mod choice;
 #[cfg(any(feature = "segmented", feature = "tabs"))]
@@ -32,10 +32,23 @@ use crate::theme;
 #[cfg(feature = "toggle")]
 mod toggle;
 
+#[cfg(feature = "text-field")]
+mod number_input;
+#[cfg(feature = "toggle")]
+mod radio;
+#[cfg(feature = "text-field")]
+mod text_area;
+#[cfg(feature = "tree")]
+mod tree;
+
 #[cfg(feature = "button")]
 pub use button::{Button, keycap};
 #[cfg(feature = "toggle")]
 pub use chip::FilterChip;
+#[cfg(feature = "text-field")]
+pub use number_input::NumberInput;
+#[cfg(feature = "toggle")]
+pub use radio::{RadioGroup, RadioOption, RadioOrientation};
 #[cfg(feature = "scrollbar")]
 pub use scroll_area::{ScrollArea, ScrollViewport};
 #[cfg(feature = "scrollbar")]
@@ -47,10 +60,14 @@ pub use split_pane::{SplitAxis, SplitPane};
 #[cfg(feature = "tabs")]
 pub use tabs::{TabItem, TabOrientation, TabStyleVariant, Tabs};
 #[cfg(feature = "text-field")]
+pub use text_area::TextArea;
+#[cfg(feature = "text-field")]
 pub use text_field::TextField;
 pub use theme::{CONTROL_THEME, install_theme};
 #[cfg(feature = "toggle")]
 pub use toggle::{Toggle, ToggleKind};
+#[cfg(feature = "tree")]
+pub use tree::{TreeNode, TreeView};
 
 use oxiview_core::{NodeId, NodeSemantics, UiError, UiTree};
 use oxiview_style::Length;
@@ -78,6 +95,7 @@ use oxiview_core::{Action, FocusPolicy, node};
     feature = "segmented",
     feature = "tabs",
     feature = "text-field",
+    feature = "tree",
     feature = "toggle"
 ))]
 use oxiview_core::{TextStyle, linear_text_style, text};
@@ -95,6 +113,7 @@ use oxiview_style::{
     feature = "segmented",
     feature = "tabs",
     feature = "text-field",
+    feature = "tree",
     feature = "toggle"
 ))]
 use oxiview_style::{
@@ -119,6 +138,7 @@ fn px(value: f64) -> Length {
     feature = "segmented",
     feature = "tabs",
     feature = "text-field",
+    feature = "tree",
     feature = "toggle"
 ))]
 fn typography(style: TextStyle, role: TypeRole) -> TextStyle {
@@ -140,6 +160,7 @@ fn typography(style: TextStyle, role: TypeRole) -> TextStyle {
     feature = "segmented",
     feature = "tabs",
     feature = "text-field",
+    feature = "tree",
     feature = "toggle"
 ))]
 fn label(value: &str, style: TextStyle, role: TypeRole, widget: &str) -> oxiview_core::View {
@@ -205,6 +226,7 @@ fn update_semantics(
     feature = "tabs",
     feature = "text-field",
     feature = "split-pane",
+    feature = "tree",
     feature = "toggle"
 ))]
 fn ui_reactive_error(error: oxiview_reactive::ReactiveError) -> UiError {
@@ -217,6 +239,7 @@ fn ui_reactive_error(error: oxiview_reactive::ReactiveError) -> UiError {
     feature = "tabs",
     feature = "text-field",
     feature = "split-pane",
+    feature = "tree",
     feature = "toggle"
 ))]
 fn reactive_ui_error(error: UiError) -> oxiview_reactive::ReactiveError {

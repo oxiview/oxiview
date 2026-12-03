@@ -227,6 +227,9 @@ fn legacy_theme_document_only_contains_enabled_control_rules()
         (cfg!(feature = "button"), "[rules.keycap]"),
         (cfg!(feature = "toggle"), "[rules.filter-chip]"),
         (cfg!(feature = "toggle"), "[rules.checkbox]"),
+        (cfg!(feature = "toggle"), "[rules.radio-option]"),
+        (cfg!(feature = "tree"), "[rules.tree-row]"),
+        (cfg!(feature = "text-field"), "[rules.number-step]"),
         (cfg!(feature = "segmented"), "[rules.segments]"),
         (cfg!(feature = "tabs"), "[rules.tabs]"),
         (cfg!(feature = "text-field"), "[rules.text-field]"),
@@ -279,3 +282,6 @@ fn spinner_transform(
     let color = tree.linear_palette().text_secondary;
     button_ink::assert_spinner_arc(tree, color, None)
 }
+
+#[cfg(all(feature = "tree", feature = "text-field", feature = "toggle"))]
+mod additions;

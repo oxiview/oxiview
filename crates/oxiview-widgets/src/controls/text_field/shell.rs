@@ -26,6 +26,7 @@ impl TextField {
             .style_patch(StylePatch {
                 layout: LayoutPatch {
                     position: Some(Position::Relative),
+                    min_height: self.area_height.map(px),
                     min_width: Some(px(MIN_WIDTH)),
                     max_height: Some(oxiview_style::Length::Percent(1.)),
                     flex_shrink: Some(0.),
@@ -33,10 +34,18 @@ impl TextField {
                     padding: Some(Edges {
                         left: px(12.),
                         right: px(12.),
-                        ..Edges::all(px(0.))
+                        ..Edges::all(px(if self.area_height.is_some() { 10. } else { 0. }))
                     }),
-                    flex_direction: Some(FlexDirection::Row),
-                    align_items: Some(Alignment::Center),
+                    flex_direction: Some(if self.area_height.is_some() {
+                        FlexDirection::Column
+                    } else {
+                        FlexDirection::Row
+                    }),
+                    align_items: Some(if self.area_height.is_some() {
+                        Alignment::Stretch
+                    } else {
+                        Alignment::Center
+                    }),
                     column_gap: Some(px(6.)),
                     ..Default::default()
                 },
@@ -125,7 +134,7 @@ pub(super) fn parent(tree: &UiTree, editor: NodeId) -> Result<NodeId, UiError> {
         .ok_or_else(|| UiError::View("missing text field shell".into()))
 }
 
-pub(super) fn sync_focus(tree: &mut UiTree, editor: NodeId) -> Result<(), UiError> {
+pub(in crate::controls) fn sync_focus(tree: &mut UiTree, editor: NodeId) -> Result<(), UiError> {
     let shell = parent(tree, editor)?;
     let focused = tree.focused_node() == Some(editor);
     let invalid = tree.semantics(editor)?.is_some_and(|sem| sem.invalid);

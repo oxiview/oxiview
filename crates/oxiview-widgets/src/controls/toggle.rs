@@ -82,12 +82,79 @@ impl Toggle {
         checked: bool,
         callback: impl FnMut(bool) + 'static,
     ) -> View {
+        self.build(name, typography, kind, checked.into(), callback)
+    }
+
+    /// Builds a controlled tri-state checkbox. Activating a mixed mark proposes checked.
+    #[must_use = "mount the returned view"]
+    pub fn mixed_view(
+        &self,
+        name: &str,
+        typography: TextStyle,
+        state: CheckedState,
+        mut callback: impl FnMut(CheckedState) + 'static,
+    ) -> View {
+        self.build(name, typography, ToggleKind::Checkbox, state, move |next| {
+            callback(next.into());
+        })
+    }
+
+    /// Binds a tri-state checkbox to a window-thread signal.
+    #[must_use = "mount the returned view"]
+    pub fn bound_mixed_view(
+        &self,
+        name: &str,
+        typography: TextStyle,
+        state: Signal<CheckedState>,
+    ) -> View {
+        let initial = oxiview_reactive::untrack(|| state.get()).unwrap_or(CheckedState::Unchecked);
+        let view = self.mixed_view(name, typography, initial, move |_| {
+            if let Ok(old) = oxiview_reactive::untrack(|| state.get()) {
+                let _ = state.set_if_changed((!old.is_checked()).into());
+            }
+        });
+        let toggle = self.clone();
+        super::choice::bind_selection(view, state, move |tree, next| {
+            toggle.set_checked_state(tree, next).map(|_| ())
+        })
+    }
+
+    /// Updates a mounted checkbox, returning whether its checked state changed.
+    ///
+    /// # Errors
+    /// Returns an error for a switch, a stale node, or an unavailable paint target.
+    pub fn set_checked_state(
+        &self,
+        tree: &mut UiTree,
+        state: CheckedState,
+    ) -> Result<bool, UiError> {
+        let Some(id) = self.node() else {
+            return Ok(false);
+        };
+        let semantics = tree.semantics(id)?;
+        if semantics.is_some_and(|sem| sem.role == SemanticRole::Switch) {
+            return Err(UiError::View(
+                "tri-state checkbox operation on a switch".into(),
+            ));
+        }
+        if semantics.is_some_and(|sem| sem.checked == Some(state)) {
+            return Ok(false);
+        }
+        self.set_checked(tree, ToggleKind::Checkbox, state)?;
+        Ok(true)
+    }
+
+    fn build(
+        &self,
+        name: &str,
+        typography: TextStyle,
+        kind: ToggleKind,
+        state: CheckedState,
+        callback: impl FnMut(bool) + 'static,
+    ) -> View {
+        let checked = state != CheckedState::Unchecked;
         let (width, height, detail) = match kind {
-            ToggleKind::Checkbox => (
-                LinearMetrics::ICON_MD,
-                LinearMetrics::ICON_MD,
-                check(checked),
-            ),
+            ToggleKind::Checkbox => (LinearMetrics::ICON_MD, LinearMetrics::ICON_MD, check(state)),
             ToggleKind::Switch => (SWITCH_WIDTH, SWITCH_HEIGHT, knob(checked, &self.knob)),
         };
         let label = label(name, typography, TypeRole::LabelLg, "toggle-label");
@@ -123,7 +190,7 @@ impl Toggle {
         .child(label);
         ensure_theme(
             self.control
-                .mount(face, kind.semantic_role(), name, checked, callback),
+                .mount(face, kind.semantic_role(), name, state, callback),
         )
     }
 
@@ -208,11 +275,11 @@ impl Toggle {
     }
 }
 
-fn check(checked: bool) -> View {
+fn check(state: CheckedState) -> View {
     node()
         .style_patch(StylePatch {
             hit_test: Some(false),
-            opacity: Some(f64::from(checked)),
+            opacity: Some(f64::from(state != CheckedState::Unchecked)),
             layout: LayoutPatch {
                 width: Some(Length::Percent(1.)),
                 height: Some(Length::Percent(1.)),
@@ -220,7 +287,7 @@ fn check(checked: bool) -> View {
             },
             ..Default::default()
         })
-        .on_setup(move |tree, id| paint_check(tree, id, checked.into()))
+        .on_setup(move |tree, id| paint_check(tree, id, state))
 }
 
 fn paint_check(tree: &mut UiTree, id: NodeId, state: CheckedState) -> Result<(), UiError> {

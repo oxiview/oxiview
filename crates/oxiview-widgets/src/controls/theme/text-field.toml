@@ -43,3 +43,21 @@ border_radii = 10
 [rules.text-field-validation]
 text_color = "@error"
 text_weight = 500
+
+[rules.area-count]
+text_color = "@text_secondary"
+[rules.number-step]
+cursor = "pointer"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+[rules.number-step.hovered]
+background = "@container"
+[rules.number-step.disabled]
+cursor = "not-allowed"
+[rules.number-step-limit]
+cursor = "not-allowed"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+opacity = 0.50
+[rules.number-step-label]
+text_color = "@text_primary"

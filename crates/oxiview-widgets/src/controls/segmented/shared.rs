@@ -11,7 +11,7 @@ pub(super) enum Axis {
     Horizontal,
     #[cfg(feature = "tabs")]
     Vertical,
-    #[cfg(feature = "segmented")]
+    #[cfg(any(feature = "segmented", feature = "toggle"))]
     Both,
 }
 
@@ -36,7 +36,7 @@ impl Navigation {
             Axis::Horizontal => &[(ArrowLeft, PREVIOUS), (ArrowRight, NEXT)],
             #[cfg(feature = "tabs")]
             Axis::Vertical => &[(ArrowUp, PREVIOUS), (ArrowDown, NEXT)],
-            #[cfg(feature = "segmented")]
+            #[cfg(any(feature = "segmented", feature = "toggle"))]
             Axis::Both => &[
                 (ArrowLeft, PREVIOUS),
                 (ArrowRight, NEXT),

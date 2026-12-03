@@ -11,6 +11,7 @@ use std::{cell::RefCell, rc::Rc};
 
 mod alert;
 mod shell;
+pub(super) use shell::sync_focus;
 
 const MIN_WIDTH: f64 = 50.;
 
@@ -18,6 +19,7 @@ const MIN_WIDTH: f64 = 50.;
 #[derive(Clone)]
 pub struct TextField {
     editable: Editable,
+    pub(super) area_height: Option<f64>,
     placeholder: String,
     leading: Option<Rc<dyn Fn() -> View>>,
     trailing: Option<Rc<dyn Fn() -> View>>,
@@ -40,8 +42,13 @@ impl TextField {
     /// Creates a field with its initial committed text.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
+        Self::with_mode(value, EditMode::SingleLine)
+    }
+
+    pub(super) fn with_mode(value: impl Into<String>, mode: EditMode) -> Self {
         Self {
-            editable: Editable::new(value, EditMode::SingleLine),
+            area_height: None,
+            editable: Editable::new(value, mode),
             placeholder: String::new(),
             leading: None,
             trailing: None,
@@ -109,6 +116,7 @@ impl TextField {
             alert_style.family.clone_from(&style.family);
         }
         let shell = self.field(name, style);
+        let area_height = self.area_height;
         ensure_theme(
             node()
                 .theme_type("text-field-host")
@@ -126,7 +134,7 @@ impl TextField {
                     // A caller's final height declaration sizes the editing row even while
                     // a separate error caption occupies the next line.
                     let height = match tree.style(host)?.layout.height {
-                        Length::Auto => px(36.),
+                        Length::Auto => px(area_height.unwrap_or(36.)),
                         Length::Percent(_) => Length::Percent(1.),
                         points => points,
                     };
@@ -261,8 +269,16 @@ impl TextField {
     /// # Errors
     /// Returns an error if the mounted field cannot be updated.
     pub fn set_error(&self, tree: &mut UiTree, message: Option<&str>) -> Result<(), UiError> {
+        self.update_error(tree, message).map(|_| ())
+    }
+
+    pub(super) fn update_error(
+        &self,
+        tree: &mut UiTree,
+        message: Option<&str>,
+    ) -> Result<bool, UiError> {
         let Some(id) = self.node() else {
-            return Ok(());
+            return Ok(false);
         };
         let message = message.filter(|message| !message.is_empty());
         let mut validation = self
@@ -285,16 +301,20 @@ impl TextField {
                 validation.explanation = Some(explanation);
             }
             (Some(explanation), Some(message)) => {
+                if explanation.message(tree)? == message {
+                    return Ok(false);
+                }
                 explanation.set_message(tree, message)?;
             }
             (Some(explanation), None) => {
                 explanation.remove(tree)?;
                 validation.explanation = None;
             }
-            (None, None) => {}
+            (None, None) => return Ok(false),
         }
         update_semantics(tree, id, |sem| sem.invalid = message.is_some())?;
-        shell::sync_focus(tree, id)
+        shell::sync_focus(tree, id)?;
+        Ok(true)
     }
 
     /// Publishes committed text as the semantic value.

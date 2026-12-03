@@ -53,3 +53,26 @@ box_shadow = { color = "@shadow_knob", offset_x = 0, offset_y = 1, blur = 2, spr
 
 [rules.toggle-label]
 text_color = "@text_primary"
+
+[rules.radio-option]
+cursor = "pointer"
+border_radii = 6
+[rules.radio-option.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.radio-option.hovered]
+background = "@container"
+[rules.radio-option.disabled]
+opacity = 0.50
+[rules.radio-ring]
+background = "@elevated"
+border_color = "@border_strong"
+border_radii = 8
+[rules.radio-selected]
+background = "@accent"
+border_color = "@accent"
+border_radii = 8
+[rules.radio-dot]
+background = "@on_accent"
+border_radii = 3
+[rules.radio-description]
+text_color = "@text_secondary"

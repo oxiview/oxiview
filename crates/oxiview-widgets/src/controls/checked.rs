@@ -30,18 +30,19 @@ impl CheckedControl {
         view: View,
         role: SemanticRole,
         label: &str,
-        checked: bool,
+        checked: impl Into<CheckedState>,
         mut callback: impl FnMut(bool) + 'static,
     ) -> View {
+        let checked = checked.into();
         let current = self.current.clone();
         let mounted = self.current.clone();
         self.face.mount(
             activating(view, label, move || {
                 callback(!current.get().is_checked());
             })
-            .semantics(NodeSemantics::new(role, label).with_checked(CheckedState::from(checked)))
+            .semantics(NodeSemantics::new(role, label).with_checked(checked))
             .on_setup(move |_, _| {
-                mounted.set(checked.into());
+                mounted.set(checked);
                 Ok(())
             }),
         )

@@ -10,21 +10,22 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["button", "toggle", "segmented", "tabs", "text-field", "scrollbar", "split-pane", "collection", "icon", "overlay", "productivity"]
+default = ["tree", "button", "toggle", "segmented", "tabs", "text-field", "scrollbar", "split-pane", "collection", "icon", "overlay", "productivity"]
 productivity = ["overlay", "text-field"]
 overlay = ["button", "icon", "dep:oxiview-platform"]
 icon = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-scene", "dep:oxiview-style"]
 button = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style"]
-toggle = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style"]
+tree = ["icon", "scrollbar", "dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-platform", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style", "dep:oxiview-text"]
+toggle = ["dep:oxiview-platform", "dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style"]
 segmented = ["icon", "dep:oxiview-platform", "dep:oxiview-reactive"]
 tabs = ["icon", "dep:oxiview-platform", "dep:oxiview-reactive"]
 text-field = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-platform", "dep:oxiview-reactive", "dep:oxiview-scene", "dep:oxiview-style", "dep:oxiview-text"]
 scrollbar = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-platform", "dep:oxiview-style"]
 split-pane = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-platform", "dep:oxiview-reactive", "dep:oxiview-style"]
-collection = ["dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-layout", "dep:oxiview-style", "dep:thiserror"]
+collection = ["dep:tracing", "dep:oxiview-base", "dep:oxiview-core", "dep:oxiview-layout", "dep:oxiview-style", "dep:thiserror"]
 
 [dependencies]
-tracing.workspace = true
+tracing = { workspace = true, optional = true }
 oxiview-base = { workspace = true, optional = true }
 oxiview-core = { workspace = true, optional = true }
 oxiview-layout = { workspace = true, optional = true }

@@ -1,0 +1,20 @@
+
+[rules.tree-row]
+border_radii = 6
+cursor = "pointer"
+[rules.tree-row.hovered]
+background = "@container"
+[rules.tree-row.focused]
+focus_ring = { color = "@focus_ring", width = 2, offset = -2 }
+[rules.tree-row.disabled]
+opacity = 0.5
+[rules.tree-selected]
+background = "@accent_container"
+[rules.tree-bar]
+background = "@accent"
+[rules.tree-guide]
+background = "@border_subtle"
+[rules.tree-label]
+text_color = "@text_primary"
+[rules.tree-badge]
+text_color = "@text_secondary"

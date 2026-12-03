@@ -47,6 +47,12 @@ impl Alert {
         Ok(Self { icon, row })
     }
 
+    pub(super) fn message(self, tree: &UiTree) -> Result<&str, UiError> {
+        tree.semantics(self.row)?
+            .map(|sem| sem.label.as_str())
+            .ok_or_else(|| UiError::View("missing validation alert".into()))
+    }
+
     pub(super) fn set_message(self, tree: &mut UiTree, message: &str) -> Result<(), UiError> {
         tree.set_text(self.row, message)?;
         tree.set_semantics(
