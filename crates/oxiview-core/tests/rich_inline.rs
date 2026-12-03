@@ -347,3 +347,77 @@ fn absolute_keycap_reserves_its_declared_width_and_reflows_after_style_change() 
     assert!(next.origin().y() > first.origin().y());
     Ok(())
 }
+
+#[test]
+fn inline_view_centers_optically_on_line_cap_height_and_vector_labels_center_ink() -> TestResult {
+    let Paragraph {
+        mut tree,
+        paragraph,
+        keycap,
+        ..
+    } = fixture()?;
+    tree.paint(WIDE, 1.0)?;
+    let baseline = PAD
+        + tree
+            .text_system()
+            .borrow_mut()
+            .layout(
+                "Press",
+                &TextStyle {
+                    family: Some("Noto Sans".into()),
+                    ..Default::default()
+                },
+                None,
+            )?
+            .first_baseline()
+            .ok_or("missing baseline")?;
+    let [_, top, _, bottom] = tree.bounds(keycap)?.edges();
+    // An optically centered inline box extends below the baseline rather than sitting on top of it.
+    assert!(
+        bottom > baseline + 2.0,
+        "inline box bottom {bottom} should extend below {baseline}"
+    );
+    assert!(
+        top < baseline - 6.0,
+        "inline box top {top} should extend above {baseline}"
+    );
+    let _ = paragraph;
+
+    let style = TextStyle {
+        font_size: 12.0,
+        line_height: 1.0,
+        family: Some("Noto Sans".into()),
+        ..Default::default()
+    };
+    let mut box_style = Style::default();
+    box_style.layout.height = Length::Points(28.0);
+    let plain = tree.mount(
+        tree.root(),
+        text("Space", style.clone()).style(box_style.clone()),
+    )?;
+    let centered = tree.mount(
+        tree.root(),
+        text("Space", style)
+            .center_single_line_ink()
+            .style(box_style),
+    )?;
+    let painted = tree.paint(WIDE, 8.0)?;
+    let glyph_y = |node: NodeId| -> TestResult<f64> {
+        let root = tree
+            .painted_content_node(node)
+            .ok_or("missing content node")?;
+        for child in painted.scene.children(Some(root))? {
+            if let oxiview_scene::NodeKind::Draw(Primitive::Glyph(g)) =
+                painted.scene.content(*child)?
+            {
+                return Ok(g.origin.y());
+            }
+        }
+        Err("missing vector glyph".into())
+    };
+    assert!(
+        glyph_y(centered)? > glyph_y(plain)? + 4.0,
+        "vector glyph should shift down into 28pt box center"
+    );
+    Ok(())
+}

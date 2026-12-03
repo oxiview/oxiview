@@ -2,7 +2,11 @@
 
 use crate::{TextBrush, TextLayout, TextSpan};
 use oxiview_base::{Color, CornerRadii, Rect};
-use parley::{Layout, PositionedLayoutItem};
+use parley::{GlyphRun, Layout, PositionedLayoutItem};
+use skrifa::{
+    MetadataProvider,
+    instance::{LocationRef, NormalizedCoord, Size as FontSize},
+};
 use std::sync::Arc;
 
 /// A reservation in a rich paragraph's logical text flow.
@@ -15,8 +19,11 @@ pub struct InlineBoxSpec {
     pub index: usize,
     /// Intrinsic width in logical points.
     pub width: f64,
-    /// Intrinsic height in logical points. The bottom edge aligns with the text baseline.
+    /// Intrinsic height in logical points.
     pub height: f64,
+    /// Optional distance from the box's top edge to the line baseline. When `None`,
+    /// the bottom edge aligns with the text baseline.
+    pub baseline: Option<f64>,
 }
 
 /// Visible reservation in paragraph-local logical points.
@@ -59,6 +66,63 @@ impl TextLayout {
     pub fn inline_boxes(&self) -> &[PositionedInlineBox] {
         self.inline.as_ref().map_or(&[], |g| g.boxes.as_slice())
     }
+
+    /// Returns the optical vertical midpoint of a single shaped line in paragraph-local points,
+    /// measured halfway up each run's cap-height from its alphabetic baseline.
+    pub fn optical_ink_center(&self) -> Option<f64> {
+        if self.line_count() != 1 {
+            return None;
+        }
+        let line = self.layout.lines().next()?;
+        let mut weighted_sum = 0.0;
+        let mut total_weight = 0.0;
+        for (item, _) in crate::padding::items(line) {
+            if let PositionedLayoutItem::GlyphRun(run) = item {
+                if run.glyphs().next().is_none() {
+                    continue;
+                }
+                let weight = f64::from(run.advance()).max(1.0);
+                let baseline = f64::from(run.baseline());
+                weighted_sum += (baseline - run_cap_half(&run)) * weight;
+                total_weight += weight;
+            }
+        }
+        (total_weight > 0.0).then(|| weighted_sum / total_weight)
+    }
+
+    /// Returns half the cap-height of the first shaped glyph run, if any.
+    pub fn first_cap_half_height(&self) -> Option<f64> {
+        for line in self.layout.lines() {
+            for (item, _) in crate::padding::items(line) {
+                if let PositionedLayoutItem::GlyphRun(run) = item {
+                    return Some(run_cap_half(&run));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn run_cap_half(run: &GlyphRun<'_, TextBrush>) -> f64 {
+    let shaped = run.run();
+    let size = shaped.font_size();
+    let font = shaped.font();
+    let cap = skrifa::FontRef::from_index(font.data.as_ref(), font.index)
+        .ok()
+        .and_then(|face| {
+            let coords: Vec<_> = shaped
+                .normalized_coords()
+                .iter()
+                .copied()
+                .map(|coord| NormalizedCoord::from_bits(coord.to_bits()))
+                .collect();
+            face.metrics(FontSize::new(size), LocationRef::new(&coords))
+                .cap_height
+        })
+        .filter(|&h| h > 0.0 && h.is_finite())
+        .map(f64::from)
+        .unwrap_or_else(|| f64::from(size) * 0.72);
+    cap * 0.5
 }
 
 impl InlineGeometry {

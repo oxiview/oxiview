@@ -62,6 +62,7 @@ impl Progress {
             overflow: Some(Overflow::Clip),
             border_radii: Some(radius),
             layout: LayoutPatch {
+                position: Some(Position::Relative),
                 width: Some(Length::Percent(1.)),
                 height: Some(Length::Points(self.height)),
                 ..Default::default()

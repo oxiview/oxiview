@@ -70,6 +70,7 @@ impl Slider {
                 .theme_type("slider")
                 .style_patch(StylePatch {
                     layout: LayoutPatch {
+                        position: Some(Position::Relative),
                         width: Some(Length::Percent(1.)),
                         min_width: Some(Length::Points(2. * THUMB_RADIUS)),
                         height: Some(Length::Points(32.)),

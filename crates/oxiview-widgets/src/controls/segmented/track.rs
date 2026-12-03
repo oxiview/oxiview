@@ -175,7 +175,8 @@ impl Segment {
             typography,
             TypeRole::LabelLg,
             "segment-label",
-        );
+        )
+        .ellipsis();
         if selected {
             view = view.theme_variant("segment", "segment-selected");
             label = label.theme_variant("segment-label", "segment-label-selected");

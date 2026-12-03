@@ -733,4 +733,51 @@ mod numeric_controls {
         assert!(!f.tree.frame_demand().style_animation);
         Ok(())
     }
+
+    #[test]
+    fn slider_and_progress_stay_within_padded_offset_container() -> TestResult {
+        use oxiview_style::{Edges, FlexDirection, LayoutPatch, Length, Position, StylePatch};
+        let mut f = Fixture::new()?;
+        let val = signal(50.0)?;
+        let frac = signal(0.5)?;
+        let card = f.mount(
+            oxiview_core::node()
+                .style_patch(StylePatch {
+                    layout: LayoutPatch {
+                        position: Some(Position::Absolute),
+                        inset: Some(Edges {
+                            left: Length::Points(48.0),
+                            top: Length::Points(64.0),
+                            ..Edges::all(Length::Auto)
+                        }),
+                        width: Some(Length::Points(220.0)),
+                        flex_direction: Some(FlexDirection::Column),
+                        padding: Some(Edges::all(Length::Points(20.0))),
+                        row_gap: Some(Length::Points(12.0)),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(Slider::new(val, 0.0..=100.0).label("Quota").view())
+                .child(Progress::determinate(frac).view()),
+        )?;
+        f.tree.layout(f.viewport)?;
+        let [c_l, c_t, c_r, c_b] = f.tree.bounds(card)?.edges();
+        let slider = f.labeled(card, "Quota")?;
+        let track = f.tree.children(slider)?[0];
+        let [t_l, t_t, t_r, t_b] = f.tree.bounds(track)?.edges();
+        assert!(
+            t_l >= c_l + 20.0 && t_r <= c_r - 20.0,
+            "{t_l}..{t_r} vs {c_l}..{c_r}"
+        );
+        assert!(
+            t_t >= c_t + 20.0 && t_b <= c_b - 20.0,
+            "{t_t}..{t_b} vs {c_t}..{c_b}"
+        );
+        let progress = f.labeled(card, "Progress")?;
+        let bar = f.tree.children(progress)?[0];
+        let [b_l, b_t, b_r, b_b] = f.tree.bounds(bar)?.edges();
+        assert_eq!([b_l, b_t, b_r, b_b], f.tree.bounds(progress)?.edges());
+        Ok(())
+    }
 }

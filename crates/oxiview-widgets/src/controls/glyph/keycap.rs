@@ -42,7 +42,7 @@ pub(crate) fn keycap(label_text: &str) -> View {
 
 pub(crate) fn keycap_content(label_text: &str) -> View {
     match ShortcutGlyph::split(label_text) {
-        None => caption(label_text),
+        None => caption(label_text).center_single_line_cap(),
         Some((symbol, "")) => symbol.view(),
         Some((symbol, suffix)) => node()
             .style_patch(StylePatch {

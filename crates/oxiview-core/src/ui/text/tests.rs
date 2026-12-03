@@ -233,6 +233,7 @@ fn span_box_text_scaling_preserves_reservations_and_scales_border_geometry() {
         index: 0,
         width: 12.0,
         height: 8.0,
+        baseline: None,
     }])
     .unwrap();
     let mut tree = UiTree::with_text_system(registered_fonts()).unwrap();

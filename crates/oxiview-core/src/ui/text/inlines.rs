@@ -32,7 +32,7 @@ impl InlineView {
 
 /// Shapes text and retained child views in one flow. Runs at the same UTF-8 byte
 /// offset follow their input order. Each view's measured border box (including
-/// outer margins inside its inline reservation) sits on the line baseline.
+/// outer margins inside its inline reservation) centers optically on the line's cap-height.
 ///
 /// Invalid initial offsets fail the mount. Replacing the paragraph's text preserves
 /// insertion offsets and hides runs whose offsets are no longer character boundaries.
@@ -103,6 +103,24 @@ struct MeasuredRun {
 }
 
 impl TextNode {
+    pub(super) fn cap_half_height(&self) -> Result<f64, UiError> {
+        let appearance = self.appearance();
+        let style = TextStyle {
+            font_size: appearance.font_size,
+            weight: appearance.weight,
+            ..self.style.clone()
+        };
+        let probe = self
+            .system
+            .try_borrow_mut()
+            .map_err(|_| UiError::HandlerBusy)?
+            .layout("H", &style, None)
+            .map_err(|err| UiError::Text(err.to_string()))?;
+        Ok(probe
+            .first_cap_half_height()
+            .unwrap_or(appearance.font_size * 0.36))
+    }
+
     pub(super) fn inline_source(&self, source: &RichText) -> Result<Option<RichText>, UiError> {
         let Some(paragraph) = self.inlines.get() else {
             return Ok(None);
@@ -218,6 +236,7 @@ impl UiTree {
         paragraph: &MountedParagraph,
         viewport: Size,
     ) -> Result<MeasuredParagraph, UiError> {
+        let cap_half = text.cap_half_height()?;
         let source = text.source.try_borrow().map_err(|_| UiError::HandlerBusy)?;
         let authored: HashSet<_> = source.inline_boxes().iter().map(|b| b.id).collect();
         let mut available_ids = (0..=u64::MAX).filter(|candidate| !authored.contains(candidate));
@@ -250,6 +269,7 @@ impl UiTree {
                     index: run.index,
                     width: size.width(),
                     height: size.height(),
+                    baseline: Some((size.height() * 0.5 + cap_half).max(0.0)),
                 };
                 reservations.push(spec);
                 Some(spec)

@@ -38,6 +38,7 @@ fn reservation(id: u64, index: usize, width: f64, height: f64) -> InlineBoxSpec 
         index,
         width,
         height,
+        baseline: None,
     }
 }
 
@@ -445,6 +446,7 @@ fn selection_inline_boxes_and_padding_keep_original_source_offsets() -> Result<(
         index: 1,
         width: 24.0,
         height: 14.0,
+        baseline: None,
     }])?;
     let layout = fonts.layout_rich(&content, &style, None)?;
     let [left, top, right, bottom] = layout.inline_boxes()[0].rect.edges();

@@ -1,7 +1,9 @@
 //! Retained text nodes, measurement, and drawing for the UI tree.
 
+mod ink;
 mod inlines;
 mod selection;
+use ink::{CenterRequest, InkCenter, align_single_line_ink};
 pub use inlines::{InlineView, rich_text_inlines};
 use selection::TextSelection;
 
@@ -27,11 +29,12 @@ struct Cached {
     layout: TextLayout,
     appearance: TextAppearance,
 }
+
 struct RasterCache {
     width: f64,
     left: f64,
     top: f64,
-    ink_target: Option<f64>,
+    ink_target: Option<CenterRequest>,
     scale: f64,
     phase_x: f64,
     phase_y: f64,
@@ -39,32 +42,6 @@ struct RasterCache {
     selection_index: usize,
     primitives: Vec<Primitive>,
     appearance: TextAppearance,
-}
-
-fn raster_ink_center(glyphs: &[GlyphDraw]) -> Option<f64> {
-    let mut ink = 0.0;
-    let mut moment = 0.0;
-    for draw in glyphs {
-        let GlyphDraw::Image(glyph) = draw else {
-            return None;
-        };
-        let pixels = glyph.image.pixels();
-        if pixels.is_empty() {
-            continue;
-        }
-        let width = glyph.image.width();
-        let size = glyph.rect.size();
-        let row_height = size.height() / f64::from(glyph.image.height());
-        let pixel_area = row_height * size.width() / f64::from(width);
-        let top = glyph.rect.origin().y();
-        for (y, row) in pixels.chunks_exact(width as usize * 4).enumerate() {
-            let alpha: u64 = row.chunks_exact(4).map(|pixel| u64::from(pixel[3])).sum();
-            let weight = alpha as f64 * pixel_area;
-            ink += weight;
-            moment += weight * (top + (y as f64 + 0.5) * row_height);
-        }
-    }
-    (ink > 0.0).then(|| moment / ink)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,7 +59,7 @@ pub(super) struct TextNode {
     style: TextStyle,
     overflow: Cell<TextOverflow>,
     max_lines: Cell<Option<usize>>,
-    center_ink: Cell<bool>,
+    center_ink: Cell<InkCenter>,
     selection: Cell<Option<TextSelection>>,
     appearance: Cell<TextAppearance>,
     cached: RefCell<VecDeque<Cached>>,
@@ -168,7 +145,19 @@ impl TextNode {
             return Ok(cached.layout.clone());
         }
         let layout = if let Some(cached) = cache.back() {
-            cached.layout.rewrap(width)
+            let rewrap_width = width.map(|w| {
+                // Layout engines round box edges in f32, which can trim an intrinsic
+                // max-content width by one ULP after adding and subtracting padding.
+                if cache
+                    .iter()
+                    .any(|c| c.width.is_none() && c.layout.size().width() <= w + 1e-3)
+                {
+                    w + 1e-3
+                } else {
+                    w
+                }
+            });
+            cached.layout.rewrap(rewrap_width)
         } else {
             let source = self.source.try_borrow().map_err(|_| UiError::HandlerBusy)?;
             let style = TextStyle {
@@ -207,9 +196,13 @@ impl TextNode {
     ) -> Result<Vec<Primitive>, UiError> {
         let (origin, width) = content_geometry(geometry);
         let (left, top) = (origin.x(), origin.y());
-        let ink_target = self.center_ink.get().then(|| {
+        let mode = self.center_ink.get();
+        let ink_target = (mode != InkCenter::None).then(|| {
             let bottom = geometry.size.height() - geometry.border.bottom - geometry.padding.bottom;
-            top.midpoint(bottom.max(top))
+            CenterRequest {
+                mode,
+                target: top.midpoint(bottom.max(top)),
+            }
         });
         let device_x = (window_origin.x() + left) * scale;
         let device_y = (window_origin.y() + top) * scale;
@@ -252,7 +245,8 @@ impl TextNode {
             .map_err(|error| UiError::Text(error.to_string()))?;
         // A reserved view shares the paragraph baseline and keeps its layout position.
         let centerable = layout.line_count() == 1 && layout.inline_boxes().is_empty();
-        let offset = align_raster_ink(&mut glyphs, ink_target, centerable, scale);
+        let offset =
+            align_single_line_ink(&layout, &mut glyphs, top, ink_target, centerable, scale);
         let paint_top = top + offset;
         let (primitives, selection_index) = paint_paragraph(
             &layout,
@@ -339,32 +333,6 @@ fn content_geometry(geometry: LayoutBox) -> (Point, f64) {
     (Point::new(left, top), width)
 }
 
-fn align_raster_ink(
-    glyphs: &mut [GlyphDraw],
-    ink_target: Option<f64>,
-    single_line: bool,
-    scale: f64,
-) -> f64 {
-    let offset = ink_target
-        .filter(|_| single_line)
-        .and_then(|target| {
-            let center = raster_ink_center(glyphs)?;
-            // Translate the masks already drawn by a whole device-pixel distance.
-            Some(((target - center) * scale).round() / scale)
-        })
-        .filter(|offset| offset.is_finite())
-        .unwrap_or(0.0);
-    if offset != 0.0 {
-        for draw in glyphs {
-            if let GlyphDraw::Image(glyph) = draw {
-                let [x0, y0, x1, y1] = glyph.rect.edges();
-                glyph.rect = Rect::new(x0, y0 + offset, x1, y1 + offset);
-            }
-        }
-    }
-    offset
-}
-
 impl NodeMeasure for Rc<TextNode> {
     fn measure(
         &self,
@@ -442,7 +410,7 @@ pub fn rich_text(source: RichText, style: TextStyle) -> View {
             overflow: Cell::new(style.overflow),
             max_lines: Cell::new(style.max_lines),
             style,
-            center_ink: Cell::new(false),
+            center_ink: Cell::new(InkCenter::None),
             selection: Cell::new(None),
             appearance: Cell::new(appearance),
             cached: RefCell::new(VecDeque::new()),
@@ -519,13 +487,22 @@ impl View {
         self.max_lines(lines).text_overflow(TextOverflow::Ellipsis)
     }
 
-    /// Centers single-line raster ink in the text node's content box. Glyphs and
-    /// decorations move together by whole device pixels. Empty, wrapped, and
-    /// vector-containing labels use their ordinary placement. Intrinsic size and
-    /// the layout baseline are preserved.
+    /// Centers single-line raster ink in the text node's content box (falling back to
+    /// cap-height metrics for vector glyphs). Glyphs and decorations move together by
+    /// whole device pixels. Intrinsic size and the layout baseline are preserved.
     pub fn center_single_line_ink(mut self) -> Self {
         self.setup.push(Box::new(|tree, id, _| {
-            tree.text_node(id)?.center_ink.set(true);
+            tree.text_node(id)?.center_ink.set(InkCenter::Raster);
+            Ok(())
+        }));
+        self
+    }
+
+    /// Optically centers single-line ink in the text node's content box using font
+    /// cap-height metrics so words with and without descenders share one baseline.
+    pub fn center_single_line_cap(mut self) -> Self {
+        self.setup.push(Box::new(|tree, id, _| {
+            tree.text_node(id)?.center_ink.set(InkCenter::Cap);
             Ok(())
         }));
         self

@@ -80,7 +80,7 @@ impl Paragraph<'_> {
                 index: spec.index,
                 width: spec.width as f32,
                 height: spec.height as f32,
-                baseline: None,
+                baseline: spec.baseline.map(|b| b as f32),
                 vertical_align: parley::VerticalAlign::BASELINE,
             });
         }

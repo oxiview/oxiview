@@ -147,6 +147,7 @@ impl RichText {
             if !self.text.is_char_boundary(spec.index)
                 || !valid_length(spec.width)
                 || !valid_length(spec.height)
+                || !spec.baseline.is_none_or(valid_length)
             {
                 return Err(Error::InvalidInput);
             }
