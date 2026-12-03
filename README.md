@@ -2,103 +2,139 @@
 
 **English** | [简体中文](README_ZH.md)
 
-A self-drawn Rust UI framework exclusively for native macOS, Windows, and Linux platforms.
+**A GPU-accelerated, self-drawn Rust UI framework exclusively for native macOS, Windows, and Linux desktops — zero WebView, zero HTML/CSS, zero virtual-DOM diffing.**
 
-Official controls and application chrome follow Linear Precision, the native light and dark house style. Run `cargo run -p widget-gallery` to try both appearances, validate an input and operate a virtual list by keyboard. [UI design principles](docs/conventions/ui-design.md) · [Widget Gallery](examples/widget-gallery/README.md)
+> **1.0 Release Goal**: Deliver a production-grade native desktop Rust UI framework across **macOS, Windows, and Linux** from a single codebase. Today (`0.0.0` pre-release on Rust `1.100.1` stable, Edition 2024), the core architecture, dual GPU/CPU renderers, fine-grained reactive retained tree, 20+ official controls, interruptible physics motion engine, multi-window desktop services, and the native macOS and deterministic headless backends are complete (`M-1` through `M9`). Native Windows (`M14`) and Linux (`M15`) backends are scheduled on the [roadmap](docs/roadmap.md).
 
-Applications use the public `oxiview` facade in `crates/oxiview`. `ManagedWindow` handles viewport scaling, input, and frame scheduling for retained views, and `WindowHost` provides hooks for custom window logic. Official controls publish typed `NodeSemantics` and support both direct `Signal` bindings and imperative updates in `UiTree`. The self-managed `ScrollArea` measures content and synchronizes its scrollbars. The window-level `Overlay` plane keeps anchored surfaces within the viewport by flipping or shifting them and traps keyboard focus in the active modal. [Public facade](docs/adr/0055-public-facade-and-managed-window-host.md) · [Overlays](docs/adr/0056-window-overlay-plane-and-modal-focus-stack.md) · [Reactive controls](docs/adr/0057-typed-semantics-reactive-controls-and-scroll-area.md)
+![oxiview Linear Precision UI showcase](docs/assets/ui-showcase.png)
 
-Milestones M-1 through M9, including M3+1, are complete.
-
-- **M1** delivered the first native macOS window, a deterministic headless backend, on-demand scheduling on a dedicated window thread, and GPU presentation with an SDF fast path for rounded rectangles. Native visual review, fresh-clone verification, and the local performance baseline comparison passed. [M1 execution record](docs/plans/m1-first-window.md)
-- **M2** exercised the retained node tree, incremental Flex/Grid/Block layout, stacking, rounded clipping, and pointer capture in Layout Lab. The demo passed native review and all eight tree and layout benchmarks passed against their recorded baselines. [M2 execution record](docs/plans/m2-node-tree-and-layout.md#execution-record)
-- **M3** introduced `Signal`, function components, and optional JSX-like `view!` expressions in Rust source files. Snake passed native review and all four reactive and component benchmarks passed against their baselines. [Snake game](examples/snake/README.md) · [M3 acceptance record](docs/plans/m3-reactivity-and-components.md#acceptance-record)
-- **M4** added text rendering with small glyphs cached at the display scale and large outlines rendered through Vello GPU. The owner confirmed text clarity in the native Snake window. [M4 acceptance record](docs/plans/m4-text-and-snake.md#acceptance-record)
-- **M5** added keyboard focus, `Action` dispatch through layered `Keymap` bindings, and themes. The Snake fork passed native review for keyboard navigation, persistent rebinding, and live appearance changes. Three focus-ring snapshots and three performance workloads have accepted baselines. [M5 acceptance record](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record)
-- **M6** added text editing and inline IME. The Markdown editor passed native macOS review for Chinese input, candidate positioning, undo, and opening and saving files. The release replay covers editing and preview behavior. [M6 acceptance record](docs/plans/m6-text-editing-and-markdown.md#acceptance-record)
-- **M7** delivered widgets and virtualized scrolling in Oxiview Logs. [M7 acceptance record](docs/plans/m7-widgets-and-scrolling.md#acceptance-record)
-- **M8** delivered interruptible animation, timelines, and retained transform and opacity updates in Motion Lab. [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-record)
-- **M9** delivered multiple windows and desktop services in the workbench, including menus, file panels, the clipboard, and drag and drop. [M9 acceptance record](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record)
-
-The toolchain is pinned to Rust stable 1.100.1 with edition 2024.
-
-## Motion Lab
-
-Drag the spring puck, change its destination during flight, or compare four easing curves and three timeline arrangements. The same retained view runs interactively on macOS and under a virtual clock in the headless replay. [Motion Lab controls](examples/motion-lab/README.md) · [M8 acceptance record](docs/plans/m8-interruptible-animation.md#acceptance-record)
+Explore the interactive **Linear Precision** design system, 20 live component sandboxes, bilingual (`EN` / `中文`) UI switching, Light and Dark appearances, and copyable Rust / `.oxi` snippets:
 
 ```sh
-cargo run --release -p motion-lab
-cargo run --release -p motion-lab -- --headless
+cargo run --release -p oxiview-ui-design
+cargo run --release -p oxiview-ui-design -- --headless
 ```
 
-## Desktop workbench
+[Linear Precision design guide](docs/conventions/ui-design.md) · [Design & Component Studio](examples/oxiview-ui-design/README.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md)
 
-Open two native project windows, attach files, paste an image or switch window materials. The same workbench runs with one thread per window or a shared window thread. Its headless replay exercises both placements. [Workbench controls](examples/desktop-workbench/README.md) · [M9 acceptance record](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record)
+## Why oxiview?
+
+- **100% Self-Drawn Native Pixels**: `oxiview` requests only a window surface from the operating system. Every glyph, Bezier path, gradient, blur filter, control, and overlay is laid out and painted in Rust through a unified `Scene` contract — no browser engine, DOM, or system widget wrappers.
+- **Near-Zero Idle CPU & True 120 Hz Pacing**: Strict **on-demand rendering** produces frames only when state, input, or active motion requires them — achieving **0.008% idle CPU** (`0` submitted frames and `0` display-link wakeups at rest), **119.6 FPS** continuous presentation on 120 Hz Retina displays, and **4.31 ms P95** windowed input-to-submission latency.
+- **Fine-Grained Signals on a Retained UI Tree**: Components execute once at mount time. `Signal`, `Memo`, and `effect` bindings push targeted style, text, transform, and structural updates directly to arena-backed `UiTree` nodes without virtual-DOM diffing or full-tree re-execution.
+- **Pure Rust First, Optional `.oxi` Markup**: Build views with ordinary Rust Builders, inline `view!` tags, or precompiled `.oxi` modules backed by compile-time `@role` theme token checks, a dedicated formatter, standalone `oxiview-lsp`, and the [Neovim / LazyVim plugin](editors/oxi.nvim/README.md).
+- **Deterministic Window-Free Verification**: Every application, keyboard shortcut, CJK IME preedit session, and spring animation runs identically on the `HeadlessPlatform` + `vello_cpu` backend under virtual clocks — powering pixel snapshots, CPU/GPU parity tests, and automated WCAG/APCA contrast and missing-glyph audits without opening a desktop window.
+
+## What Ships Today
+
+### Rendering, Typography & Motion
+
+- **Dual GPU + CPU Scene Engine**: Hardware presentation via `wgpu` + `vello_gpu` with an analytical **SDF fast path** for rounded rectangles, hairline borders, and box shadows; linear, radial, and sweep gradients; layer blend modes; dashed and arc-length trimmed strokes; offscreen `LayerBlur` and rounded `BackdropBlur` frosted surfaces; and `ImageFit` scaling, rounded clipping, and alpha-mask tinting — paired with a deterministic `vello_cpu` software renderer. ([Renderer & glyph atlas](docs/adr/0038-vello-gpu-and-glyph-atlas.md))
+- **Hybrid Desktop Typography**: `parley` + `harfrust` + `skrifa` + `swash` text pipeline combining a display-scale hinted small-glyph atlas with GPU vector outlines for display type, stem darkening, OpenType `tnum` tabular figures, COLRv1 color glyphs, CJK and bidirectional script shaping, engine-level ellipsis truncation and multi-line clamping, inline child views (`rich_text_inlines`), and selectable read-only `Text` / `RichText` with clipboard copy.
+- **Interruptible Physics Motion & FLIP**: Velocity-preserving springs that retarget smoothly mid-flight, cubic-bezier curves, parallel/sequential/staggered `Timeline`s, declarative theme state transitions, shared `layout_id` handoffs with automatic **FLIP** layout motion, retained transform and opacity updates without re-layout, and automatic OS Reduce Motion compliance. ([Motion in the retained tree](docs/adr/0050-sample-motion-in-the-retained-tree.md))
+
+### Linear Precision & 20+ Official Controls
+
+- **House Style & Theme Engine**: Native Light and Dark `LinearPalette` (27 contrast-audited semantic roles, 12 optical type roles on a 4-point grid, 26 vector icons plus an SVG path parser), orthogonal state variants (hover, pressed, keyboard focus ring, selected, disabled, busy, and group propagation), and live `theme.toml` hot reload.
+- **General & Data Display**: `Button` (primary, secondary, destructive, and loading spinner), `Icon`, `FilterChip`, `keycap`, `Progress`, `ImageView`, and selectable `Text` / `RichText`.
+- **Data Entry & Inline IME**: `TextField` built on a fuzzed Unicode editing core (grapheme boundaries, inline CJK IME preedit and candidate geometry, undo/redo), `Toggle` (Switch and Checkbox), `Select`, and `Slider`. ([Committed text & preedit](docs/adr/0042-publish-committed-editor-text.md))
+- **Layout, Scrolling & Virtualized Collections**: Incremental Taffy `Flex`, `Grid`, and `Block` layout; resizable `SplitPane` with pointer capture and keyboard nudging; self-managed `ScrollArea` and `Scrollbar`; animated `Segmented` and `Tabs`; plus `VirtualList` and `VirtualTable` scaling to **100,000+ rows** at ~119 FPS (`0.83 ms/s` Apple hitch time) with inline row expansion, column sorting/resizing, and rectangular TSV selection copy. ([Reactive controls & scroll areas](docs/adr/0057-typed-semantics-reactive-controls-and-scroll-area.md))
+- **Window-Level Overlays & Productivity**: `CommandPalette` (`⌘K` / `Ctrl+K`), `Dialog` (scrim and modal focus trap), `DropdownMenu`, `ContextMenu`, `Tooltip` (same-pass viewport flip and shift), and `ToastHost` / `ToastQueue`. ([Overlay plane & modal focus](docs/adr/0056-window-overlay-plane-and-modal-focus-stack.md))
+
+### Multi-Window Runtime & Clean Architecture
+
+- **Multi-Window & Native Desktop Capabilities**: Applications build against the unified `oxiview` facade (`ManagedWindow` and `WindowHost`), running windows on dedicated window threads (default) or in shared-thread mode (`Rc` state sharing). Includes per-window native menus, open/save file panels and window sheets, shared text/PNG clipboard, drag and drop, custom title bars, native window materials, and layered `Keymap` + `Action` dispatch. ([Public facade](docs/adr/0055-public-facade-and-managed-window-host.md))
+- **Strict Architectural & Safety Gates**: Concentric Clean Architecture rings enforced by [`xtask/layers.toml`](xtask/layers.toml) ([ADR-0060](docs/adr/0060-clean-architecture-invariants-and-pure-domain-gates.md)) keep pure-domain crates (`base`, `reactive`, `scene`, `layout`, `style`, `core`, `widgets`) free of ambient OS clocks, I/O, and thread spawning. Library code forbids `unwrap`, `expect`, and `panic!`, and restricts `unsafe` to platform and GPU adapter boundaries ([safety conventions](docs/conventions/unsafe-panic-errors.md)).
+
+## Quick Start
+
+Mount a reactive native window in pure Rust through the `oxiview` facade — binding a `Signal<String>` directly to a `TextField`, a live `Text` node, and a `Button` without re-running the component closure:
+
+```rust
+use std::time::Duration;
+use oxiview::style::linear::{LinearPalette, TypeRole};
+use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
+use oxiview::text::linear_text_style;
+use oxiview::{Button, Size, TextField, WindowAttributes, node, run_view, signal, text};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let attrs = WindowAttributes {
+        title: "Hello oxiview".into(),
+        logical_size: Size::new(480.0, 260.0),
+        resize_timeout: Duration::from_millis(250),
+    };
+
+    run_view(attrs, |_ctx, _tree| {
+        let name = signal(String::from("Rustacean")).map_err(oxiview::ui_error)?;
+        let palette = LinearPalette::light();
+        let body = linear_text_style(TypeRole::BodyMd, palette.text_primary);
+        let label = linear_text_style(TypeRole::LabelLg, palette.text_primary);
+
+        let input = TextField::new("Rustacean")
+            .with_placeholder("Workspace name")
+            .bound_view("Workspace", body.clone(), name.clone());
+        let greeting = text("", body)
+            .bind_text(move || Ok(format!("Hello, {}!", name.get()?)));
+        let reset = Button::default().primary_view("Reset", label, move || {
+            let _ = name.set("Rustacean".into());
+        });
+
+        Ok(node()
+            .style_patch(StylePatch::layout(
+                LayoutPatch::column(Points(12.0)).padding(Edges::all(Points(24.0))),
+            ))
+            .children([input, greeting, reset]))
+    })?;
+    Ok(())
+}
+```
+
+When declarative tag topology reads cleaner, optional `view!`, `oxi_view!`, and `.oxi` modules lower directly to the exact same Rust Builders ([`.oxi` style guide](docs/conventions/oxi-style-guide.md)):
+
+```rust
+use oxiview::{Signal, View, show, view};
+
+pub fn inspector_card(header: View, expanded: Signal<bool>, details: fn() -> View) -> View {
+    view! {
+        <Node theme_type="elevated">
+            {header}
+            {show(move || expanded.get(), move || Ok(details()))}
+        </Node>
+    }
+}
+```
+
+## Showcase Applications
+
+Every showcase runs both interactively on macOS (Metal GPU) and window-free via `--headless` (deterministic CPU rendering and input replay):
+
+| Application | What it demonstrates | Documentation |
+| --- | --- | --- |
+| `oxiview-ui-design` | Flagship bilingual (`EN` / `中文`), Light & Dark Linear Precision studio, 20 interactive component playgrounds, workflow patterns, and Rust / `.oxi` code snippets | [Guide](examples/oxiview-ui-design/README.md) |
+| `desktop-workbench` | Multi-window workspace (dedicated vs. shared window threads), native menus, file panels, text/PNG clipboard, drag & drop, title bars, and window materials | [Guide](examples/desktop-workbench/README.md) · [M9](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record) |
+| `log-viewer-oxi` | **Oxiview Logs** — 100,000-row virtualized list and sortable/resizable table, inline expansion, rectangular TSV copy, CJK IME filtering, and live file `Follow` | [Guide](examples/log-viewer-oxi/README.md) · [M7](docs/plans/m7-widgets-and-scrolling.md#acceptance-record) |
+| `markdown-editor-oxi` | Two-pane multilingual Markdown editor with inline CJK IME, undo/redo, find & replace, and self-drawn preview of tables, images, Mermaid diagrams, and LaTeX math | [Guide](examples/markdown-editor-oxi/README.md) · [M6](docs/plans/m6-text-editing-and-markdown.md#acceptance-record) |
+| `motion-lab` | Interruptible physics springs, mid-flight velocity handoff, easing curves, staggered timelines, retained transforms, and Reduce Motion verification | [Guide](examples/motion-lab/README.md) · [M8](docs/plans/m8-interruptible-animation.md#acceptance-record) |
+| `widget-gallery` | Compact Linear Precision reference for reactive form validation, busy states, Light/Dark switching, and keyboard-operated virtual lists | [Guide](examples/widget-gallery/README.md) |
+| `snake` / `snake-oxi` / `snake-m5-oxi` | Reactive game in pure Rust Builders and precompiled `.oxi` modules, layered `Keymap` focus contexts, persistent shortcut recording, and `--debug-overlay` diagnostics | [Snake](examples/snake/README.md) · [.oxi](examples/snake-oxi/README.md) · [M5](examples/snake-m5-oxi/README.md) · [M3](docs/plans/m3-reactivity-and-components.md#acceptance-record) · [M4](docs/plans/m4-text-and-snake.md#acceptance-record) · [M5 plan](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record) |
+| `animation-fps` / `window` | 120 Hz Metal presentation & FIFO pacing benchmark, pointer-to-display latency probe, and incremental Flex/Grid/pointer-capture Layout Lab | [FPS probe](examples/animation-fps/README.md) · [Window lab](examples/window/README.md) · [M1](docs/plans/m1-first-window.md) · [M2](docs/plans/m2-node-tree-and-layout.md#execution-record) |
 
 ```sh
+# Interactive native desktop showcases (macOS 14+ with Metal)
+cargo run --release -p oxiview-ui-design
 cargo run --release -p desktop-workbench
-cargo run --release -p desktop-workbench -- --headless
-```
-
-## Log viewer
-
-M7 delivered Oxiview Logs. Open a local log or explore 100,000 sample records. The list expands messages inline. The table supports column sorting and resizing, cell navigation and copying rectangular selections. Follow keeps the latest matching record visible until the reader scrolls back. [Log viewer and keyboard controls](examples/log-viewer-oxi/README.md) · [Delivery and scrolling follow-up](docs/plans/m7-widgets-and-scrolling.md#acceptance-record)
-
-```sh
 cargo run --release -p log-viewer-oxi
-cargo run --release -p log-viewer-oxi -- --headless --json
-```
-
-## Markdown editor
-
-Run the native two-pane editor on macOS, or exercise the same application through its release headless replay.
-
-```sh
 cargo run --release -p markdown-editor-oxi
+cargo run --release -p motion-lab
+
+# Deterministic window-free headless replays (any host)
+cargo run --release -p oxiview-ui-design -- --headless
+cargo run --release -p desktop-workbench -- --headless
+cargo run --release -p log-viewer-oxi -- --headless --json
 cargo run --release -p markdown-editor-oxi -- --headless --json
 ```
 
-Open a Markdown file, edit multilingual source with inline IME, and preview tables, local images, Mermaid diagrams and LaTeX. [Editor and keyboard controls](examples/markdown-editor-oxi/README.md) · [M6 plan](docs/plans/m6-text-editing-and-markdown.md)
-
-## Snake
-
-Run Snake on macOS 14+ with a visible display session and Metal GPU.
-
-```sh
-cargo run --release -p snake
-```
-
-Run `cargo run --release -p snake-oxi` for the same game with Rust logic and
-precompiled `.oxi` views and styles. [Snake in .oxi](examples/snake-oxi/README.md)
-
-Run `cargo run --release -p snake-m5-oxi` for the M5 fork. Use Tab to reach its inline Settings, switch appearance, or record a game shortcut that persists across launches. The board and settings resolve the arrow keys in their own focus contexts. [Snake M5 demo](examples/snake-m5-oxi/README.md)
-
-The [Neovim and LazyVim plugin](editors/oxi.nvim/README.md) enables `.oxi`
-highlighting, live syntax diagnostics and navigation between views and Rust.
-
-Add `-- --debug-overlay` to show application FPS, display cadence, CPU timings,
-scene/layout counts and viewport scale in the top-right corner. At Classic
-pace the snake initially advances every 125 ms, so about 8 application FPS
-is expected during steady play. The overlay is off by default and stops
-refreshing after one final idle update.
-
-Enter starts a new game, Space pauses/resumes, and arrows or WASD steer. Mouse
-controls, selectable pace, score, session best, and recent runs are included.
-Ready/paused/finished games schedule no periodic ticks. Losing activation pauses
-the game; returning waits for explicit resume.
-
-For real-font images and deterministic acceptance without a visible window:
-
-```sh
-cargo run --release -p snake -- --headless --json
-```
-
-Artifacts and the pass/fail manifest are written to `target/xtask/snake/`.
-`./examples/snake/package-macos.sh` builds a directly openable local application
-bundle there. The [M3 acceptance record](docs/plans/m3-reactivity-and-components.md#acceptance-record)
-covers reactive components. The [M4 acceptance record](docs/plans/m4-text-and-snake.md#acceptance-record) covers text and rendering.
-
-## Performance
+## Measured Performance
 
 <!-- oxiview-perf:start -->
 
@@ -147,95 +183,44 @@ An asterisk marks a measurement taken with local changes on top of the displayed
 
 <!-- oxiview-perf:end -->
 
-[Full performance history](docs/performance/history.md) · [Measurement and update procedure](docs/conventions/testing-performance.md)
+[Full performance history](docs/performance/history.md) · [Measurement protocol](docs/conventions/testing-performance.md) · [FIFO drawable readiness](docs/adr/0036-fifo-drawable-readiness.md) · [M1 latency gates](docs/adr/0026-m1-native-latency-gates.md)
 
-### Reproduce the animation measurements
-
-Run `cargo run --release -p animation-fps` for the live panel. For a repeatable
-comparison, run these commands separately on the same display.
+Reproduce the continuous 120 Hz presentation measurements on the same display:
 
 ```sh
 cargo run --release -p animation-fps -- --objects 128 --measure 5 --json
 cargo run --release -p animation-fps -- --objects 128 --measure 5 --fullscreen --json
 ```
 
-The demo reports submissions and actual displayed frames separately. Compare
-`displayed_fps` and `display_gap_p95_ms` alongside the physical pixel
-dimensions. See the [measurement guide](examples/animation-fps/README.md) and
-the [native frame pacing results](docs/adr/0036-fifo-drawable-readiness.md).
+## Platform Status & Roadmap to 1.0
 
-## Layout Lab
+`oxiview`'s **1.0 target** is a complete, self-drawn **Rust UI framework across native macOS, Windows, and Linux desktop platforms** — sharing one pure-domain core, widget suite, styling system, and `wgpu` / `vello` rendering pipeline while binding directly to each OS's native windowing, IME, accessibility, and GPU presentation APIs.
 
-Run the M2 Layout Lab on macOS 14+ with a visible display session and Metal GPU.
+| Platform / Backend | Status | Native Stack & Coverage |
+| --- | --- | --- |
+| **macOS** (`14+`) | **Complete (`M1`–`M9`)** | AppKit + Metal (`wgpu`), 120 Hz display-link pacing, multi-window, inline IME, menus, file panels/sheets, clipboard, drag & drop, window materials |
+| **Headless** (macOS / Windows / Linux) | **Complete (`M0`–`M9`)** | `HeadlessPlatform` + `vello_cpu`, virtual clocks, deterministic input/IME replay, pixel snapshots, contrast & glyph audits |
+| **Windows** | **Scheduled (`M14`)** | Win32 + Direct3D 12, modal resize loop, Per-Monitor DPI, TSF IME, accessibility & packaging (`x86_64-pc-windows-msvc` Clippy enforced today) |
+| **Linux** | **Scheduled (`M15`)** | Wayland-first + X11 compatibility, Vulkan (`wgpu`), IME, accessibility & packaging (`x86_64-unknown-linux-musl` Clippy enforced today) |
 
-```sh
-cargo run --release -p window -- --layout-demo
-```
+Upcoming milestones toward **1.0** ([full roadmap](docs/roadmap.md)):
 
-Use **ADD / REMOVE** to change the live tree, **WRAP / RESIZE** to change Flex
-layout, **LAYER** to change stacking, and **RESET** to restore positions and
-dimensions. Hover over the tiles; click a flow tile to change its width or a
-Grid tile to change its opacity. Drag the orange tile across its clip or outside
-the window, then release. Resize the window to inspect responsive layout.
-This older example retains its bitmap diagnostic captions. Snake exercises the
-new real-font text path.
+- **M10 — Compositing & External Content**: Independent compositing layers, window/layer continuous frame policies, external 3D `wgpu` textures, and native child views.
+- **M11 — Developer Tools**: Live node inspector, reactive `Signal` dependency graph, hot patching, and event recording/replay.
+- **M12 — Accessibility**: Native screen-reader and assistive integration via AccessKit over the typed `NodeSemantics` contract already published by official controls.
+- **M13 — Distribution**: Application packaging, code signing, automatic updates, and full desktop lifecycle hooks.
+- **M14 & M15 — Windows & Linux Native Ports**: Full parity across all three desktop operating systems for the `1.0` release. ([Cross-target gates](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md))
 
-For deterministic interaction checks and CPU-rendered preview images:
+## Development & Verification
 
-```sh
-cargo run --release -p window -- --layout-demo --headless
-```
-
-This checks creation/removal, stale IDs, reflow, Grid placement, capture dragging,
-stacking, and unchanged-input redraw suppression. The three preview images are
-written to `target/xtask/m2-preview/{initial,interacted,resized}.png`. The
-application integration suite renders dedicated CPU snapshot fixtures at 1×,
-1.5× and 2×. Layout Lab can also record pointer delivery during the
-[native capture review](examples/window/README.md#native-capture-review).
-
-## M1 window diagnostics
-
-On macOS 14+ with a visible display session and Metal GPU, run the pointer-following demo.
-
-```sh
-cargo run --release -p window -- --debug-overlay
-```
-
-Move the pointer, resize the window, and use Ctrl+Cmd+F to toggle fullscreen.
-The overlay shows paint-to-submit and oldest-input-to-submit latency against one
-refresh interval. Continuous-input bars can exceed that line; the M1 baseline
-uses a separate phase-swept workload. Actual pixel latency is checked against a
-human-recorded baseline, not an absolute one-frame bound. See
-[the accepted latency gates](docs/adr/0026-m1-native-latency-gates.md).
-
-For a CPU-rendered demo image without a native window:
-
-```sh
-cargo run --release -p window -- --headless
-```
-
-The image is written to `target/xtask/window.png`.
-
-## Verification
-
-Run the standard local checks from the repository root.
+The workspace is pinned to **Rust stable `1.100.1`** (Edition 2024). Run all local engineering gates from the repository root:
 
 ```sh
 cargo xtask verify
 ```
 
-`doctor` checks for stable `rustc` 1.100.1, the required Linux and Windows target libraries in `rustlib` (`x86_64-unknown-linux-musl` and `x86_64-pc-windows-msvc`), and `cargo-deny`. It prints installation commands for missing requirements and leaves installation to the developer.
+`doctor` verifies `rustc 1.100.1`, the Linux (`x86_64-unknown-linux-musl`) and Windows (`x86_64-pc-windows-msvc`) standard library targets, and `cargo-deny`, printing install hints without modifying your machine. `verify` then runs formatting (`fmt --check`), architectural and `.oxi` style checks (`style`), host Clippy (`lint`), cross-target Linux and Windows Clippy (`targets`), parallel tests including pixel snapshots and contrast/glyph audits (`test`), dependency direction and advisory checks (`deps`), and documentation and bilingual README parity checks (`docs`). `cargo xtask verify --full` additionally runs native windowed latency and idle CPU baseline comparisons.
 
-Once `doctor` passes, `verify` runs the formatting check (`fmt --check`), workspace style checks (`style`), host Clippy (`lint`), Linux and Windows cross-target Clippy (`targets`), parallel workspace tests including pixel snapshots (`test`), dependency direction and advisory checks (`deps`), and documentation checks including bilingual README parity (`docs`). It aggregates failures across these checks. The Windows and Linux native ports are scheduled for M14 and M15, respectively. [ADR-0058](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md) · [Roadmap](docs/roadmap.md)
-
-The individual commands are `cargo xtask fmt [--check]`, `cargo xtask style`, `cargo xtask lint`, `cargo xtask targets`, `cargo xtask test`, `cargo xtask deps`, and `cargo xtask doctor`. The global `--json` option restricts stdout to the JSON report. Each run overwrites `target/xtask/report.json` and saves subprocess logs in the same directory. Each check reports `name`, `status` (`pass`, `fail`, or `error`), `duration_ms`, `failure_summary`, and `artifacts` (paths relative to the repository root). Exit code `0` indicates success, `1` indicates failed checks, and `2` indicates missing requirements, invalid arguments, or xtask errors.
-
-`cargo xtask verify --full` also measures native windowed latency and idle CPU
-and compares this machine's performance baselines. It requires a visible macOS
-session; keep the mouse still during the idle check. Missing baselines fail and
-may be recorded only after human confirmation. See
-[the performance protocol](docs/conventions/testing-performance.md).
-
-Framework terminology is defined in the [glossary](GLOSSARY.md).
+[Glossary](GLOSSARY.md) · [ADR index](docs/adr/README.md) · [Rust style guide](docs/conventions/style-guide.md)
 
 Licensed under MIT OR Apache-2.0. Copyright The oxiview Authors.
