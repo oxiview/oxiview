@@ -200,16 +200,19 @@ cargo run --release -p animation-fps -- --objects 128 --measure 5 --fullscreen -
 | --- | --- | --- |
 | **macOS**（`14+`） | **已完成（`M1`–`M9`）** | AppKit + Metal（`wgpu`）、120 Hz 显示链路同步呈现、多窗口、内联 IME、原生菜单、文件面板/Sheet、剪贴板、拖放与窗口材质 |
 | **Headless**（macOS / Windows / Linux） | **已完成（`M0`–`M9`）** | `HeadlessPlatform` + `vello_cpu`、虚拟时钟、确定性输入/IME 回放、像素快照、对比度与字形完整性审计 |
-| **Windows** | **规划中（`M14`）** | Win32 + Direct3D 12、模态缩放循环、Per-Monitor DPI、TSF 输入法、无障碍与打包分发（当前每次验证均强制执行 `x86_64-pc-windows-msvc` Clippy 检查） |
-| **Linux** | **规划中（`M15`）** | Wayland 优先 + X11 兼容、Vulkan（`wgpu`）、输入法、无障碍与打包分发（当前每次验证均强制执行 `x86_64-unknown-linux-musl` Clippy 检查） |
+| **Windows** | **规划中（`M14`）** | Win32 + Direct3D 12、模态缩放循环、Per-Monitor DPI、TSF 输入法、无障碍；打包分发见 `M13`（当前每次验证均强制执行 `x86_64-pc-windows-msvc` Clippy 检查） |
+| **Linux** | **规划中（`M15`）** | Wayland 优先 + X11 兼容、Vulkan（`wgpu`）、输入法、无障碍；打包分发见 `M13`（当前每次验证均强制执行 `x86_64-unknown-linux-musl` Clippy 检查） |
 
 通往 **1.0 正式版**的后续里程碑（详见[完整路线图](docs/roadmap.md)）：
 
 - **M10 —— 合成层与外部内容**：独立合成层（Compositing layers）、窗口级与图层级连续帧策略、外部 3D `wgpu` 纹理接入及原生子视图嵌入。
 - **M11 —— 开发者工具**：实时节点检查器（Inspector）、响应式 `Signal` 依赖图、代码热补丁与事件录制/回放。
 - **M12 —— 无障碍支持**：基于官方控件已发布的强类型 `NodeSemantics` 契约，通过 AccessKit 接入系统级屏幕阅读器与辅助功能。
-- **M13 —— 打包与分发**：原生应用打包、代码签名、自动更新与完整应用生命周期管理。
-- **M14 & M15 —— Windows 与 Linux 原生后端**：实现三大桌面平台完整特性对齐，达成 `1.0` 跨端原生发布目标。（[本地交叉目标门禁](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md)）
+- **设计系统收尾**：在 M12 之后完成 Linear Precision 设计指南剩余页面及标准、扩展组件的剩余交付波次，验收包含 macOS 屏幕阅读器检查。（[交付计划](docs/plans/native-design-system-and-component-libraries.md)）
+- **M7 原生滚动后续工作**：在 M14 之前，让原生 10 万行列表达到稳定 120 FPS，并将 Apple 平均卡顿时间降至 ≤ 1.2 ms/s。（[后续工作](docs/plans/m7-widgets-and-scrolling.md#native-scrolling-follow-up)）
+- **M14 —— Windows 原生后端**：Win32 + Direct3D 12 后端，含完整无障碍支持。（[本地交叉目标门禁](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md)）
+- **M15 —— Linux 原生后端**：Wayland 优先的后端，含完整无障碍支持与全平台矩阵。
+- **M13 —— 打包与分发**：两个移植完成后，统一为 macOS、Windows、Linux 提供原生应用打包、代码签名、自动更新与完整应用生命周期管理。（[移植后再分发](docs/adr/0069-distribution-after-native-ports.md)）
 
 ## 开发与本地验证
 

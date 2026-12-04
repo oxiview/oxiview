@@ -56,7 +56,7 @@ The inventory assigns each item to a wave. Deliver individual components as thei
 
 S1 supplies shared geometry and input. S2 and S3 unlock keyboard-heavy extensions. E1–E4 can proceed in parallel where their prerequisites exist. For an early Tachu integration, take a working slice through Command Palette, Diff, command output and Approval Card. The other items retain their delivery waves.
 
-Evaluate M10 continuous presentation or external surfaces for video backends that need them. OS screen-reader verification follows M12, distribution follows M13, and native Windows and Linux validation follows M14 and M15. Record these facets separately from macOS and headless evidence. [Framework roadmap](../roadmap.md) · [External content and native children](../adr/0013-external-content-compositing.md)
+The remaining waves complete after M12, so the final acceptance includes macOS screen-reader verification. Evaluate M10 continuous presentation or external surfaces for video backends that need them. Native Windows and Linux validation follows M14 and M15, and distribution follows M13, which comes after both ports. Record these facets separately from macOS and headless evidence. [Framework roadmap](../roadmap.md) · [External content and native children](../adr/0013-external-content-compositing.md)
 
 ## Packaging and acceptance
 

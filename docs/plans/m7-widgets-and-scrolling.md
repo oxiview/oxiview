@@ -143,4 +143,4 @@ Two subsequent recordings of that executable each had 8.33 ms of confirmed Apple
 | Stable 120 FPS | The three untraced runs reached 119.2, 116.0 and 118.6 FPS. They missed 8, 40 and 14 of 1,200 slots. | Reproduce 1,200 advancing presentations in 1,200 slots in an independent release comparison. |
 | Average Apple hitch time ≤ 1.2 ms/s | Both ten-second traces confirmed at least 0.83 ms/s. Incomplete attribution leaves the total unresolved. | Establish the ratio across the full scroll with Apple events corroborated by Metal presentation and display records. |
 
-Both items are post-delivery performance work. The scoped benchmarks continue to report the measured verdict for each goal. [Measurement protocol](../adr/0046-native-scroll-cadence-and-hitches.md)
+Both items are post-delivery performance work, scheduled before M14 in the [roadmap](../roadmap.md). The scoped benchmarks continue to report the measured verdict for each goal. [Measurement protocol](../adr/0046-native-scroll-cadence-and-hitches.md)

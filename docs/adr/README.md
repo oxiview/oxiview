@@ -21,7 +21,7 @@ Language: **English**
 | [0015](0015-interruptible-animation.md) | Animation: interruptible springs/easing, compositing fast path | 14 Animation |
 | [0016](0016-devtools-in-framework.md) | Developer tools: hot reload, Inspector, performance, snapshots, replay | 15 Developer experience |
 | [0017](0017-native-system-integration.md) | Native integration: title bars/materials, preferences, lifecycle, distribution | 16 Native integration |
-| [0018](0018-macos-first-headless-backend-hedge.md) | Platform order: macOS first, headless safeguard, Windows/Linux later | 2 Platform abstraction |
+| [0018](0018-macos-first-headless-backend-hedge.md) | Platform order: macOS first, headless safeguard, Windows/Linux later (distribution order partially superseded by [0069](0069-distribution-after-native-ports.md)) | 2 Platform abstraction |
 | [0019](0019-local-only-verification.md) | Verification: local only, cargo xtask entry point, no CI | Engineering |
 | [0020](0020-cargo-workspace-xtask-stable.md) | Build: Cargo workspace + xtask, pinned stable, edition 2024 | Engineering |
 | [0021](0021-crate-layout-strategic-ddd.md) | Directories and crates: flat layout, oxiview- prefix, strategic DDD, ports/adapters | Engineering |
@@ -72,3 +72,4 @@ Language: **English**
 | [0066](0066-shared-layout-ids-and-flip-motion.md) | Animate layout changes and shared layout IDs with FLIP | 6 Retained tree / invalidation / 8 Layout / 12 Animation |
 | [0067](0067-floating-overlay-controls-and-focus-restoration.md) | Share floating menu behavior and restore focus to the invoker | 5 Components and API / 8 Layout / 10 IME and input / 13 Accessibility |
 | [0068](0068-extension-widgets-and-interactive-2d-canvas.md) | Extension widgets and the hybrid interactive 2D canvas | 5 Components and API / 7 Styling and themes / 8 Layout / 11 Rendering |
+| [0069](0069-distribution-after-native-ports.md) | Distribute macOS, Windows and Linux together after the native ports | 2 Platform abstraction / 16 Native integration |

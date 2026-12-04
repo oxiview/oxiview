@@ -200,16 +200,19 @@ cargo run --release -p animation-fps -- --objects 128 --measure 5 --fullscreen -
 | --- | --- | --- |
 | **macOS** (`14+`) | **Complete (`M1`–`M9`)** | AppKit + Metal (`wgpu`), 120 Hz display-link pacing, multi-window, inline IME, menus, file panels/sheets, clipboard, drag & drop, window materials |
 | **Headless** (macOS / Windows / Linux) | **Complete (`M0`–`M9`)** | `HeadlessPlatform` + `vello_cpu`, virtual clocks, deterministic input/IME replay, pixel snapshots, contrast & glyph audits |
-| **Windows** | **Scheduled (`M14`)** | Win32 + Direct3D 12, modal resize loop, Per-Monitor DPI, TSF IME, accessibility & packaging (`x86_64-pc-windows-msvc` Clippy enforced today) |
-| **Linux** | **Scheduled (`M15`)** | Wayland-first + X11 compatibility, Vulkan (`wgpu`), IME, accessibility & packaging (`x86_64-unknown-linux-musl` Clippy enforced today) |
+| **Windows** | **Scheduled (`M14`)** | Win32 + Direct3D 12, modal resize loop, Per-Monitor DPI, TSF IME, accessibility; packaging in `M13` (`x86_64-pc-windows-msvc` Clippy enforced today) |
+| **Linux** | **Scheduled (`M15`)** | Wayland-first + X11 compatibility, Vulkan (`wgpu`), IME, accessibility; packaging in `M13` (`x86_64-unknown-linux-musl` Clippy enforced today) |
 
 Upcoming milestones toward **1.0** ([full roadmap](docs/roadmap.md)):
 
 - **M10 — Compositing & External Content**: Independent compositing layers, window/layer continuous frame policies, external 3D `wgpu` textures, and native child views.
 - **M11 — Developer Tools**: Live node inspector, reactive `Signal` dependency graph, hot patching, and event recording/replay.
 - **M12 — Accessibility**: Native screen-reader and assistive integration via AccessKit over the typed `NodeSemantics` contract already published by official controls.
-- **M13 — Distribution**: Application packaging, code signing, automatic updates, and full desktop lifecycle hooks.
-- **M14 & M15 — Windows & Linux Native Ports**: Full parity across all three desktop operating systems for the `1.0` release. ([Cross-target gates](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md))
+- **Design System Completion**: Remaining Linear Precision guide pages and standard and extension component waves, accepted with macOS screen-reader checks after M12. ([Delivery plan](docs/plans/native-design-system-and-component-libraries.md))
+- **M7 Native Scrolling Follow-up**: Stable 120 FPS and average Apple hitch time ≤ 1.2 ms/s on the native 100,000-row list, closed before M14. ([Follow-up](docs/plans/m7-widgets-and-scrolling.md#native-scrolling-follow-up))
+- **M14 — Windows Native Port**: Win32 + Direct3D 12 backend with complete accessibility. ([Cross-target gates](docs/adr/0058-local-cross-target-gates-and-parallel-verification.md))
+- **M15 — Linux Native Port**: Wayland-first backend with complete accessibility and the full platform matrix.
+- **M13 — Distribution**: Application packaging, code signing, automatic updates, and full desktop lifecycle hooks for macOS, Windows, and Linux after both ports. ([Distribution after ports](docs/adr/0069-distribution-after-native-ports.md))
 
 ## Development & Verification
 
