@@ -190,6 +190,7 @@ pub(super) struct PlatformFlush {
     pub(super) completed_input: Option<u64>,
 }
 pub(super) struct Shared {
+    pub(super) geometry: super::underlay::Geometry,
     pub(super) frames: Arc<AtomicU64>,
     pub(super) feedback: Arc<presentation_probe::Feedback>,
     pub(super) metal: Option<MetalFrames>,
@@ -263,6 +264,7 @@ impl Shared {
     }
 }
 pub(super) struct Endpoint {
+    pub(super) underlay_handle: NativeSurfaceHandle,
     pub(super) shared: Arc<Shared>,
     pub(super) handle: NativeSurfaceHandle,
     pub(super) dispatched_frame: Option<Duration>,
@@ -338,6 +340,7 @@ impl Endpoint {
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
+        self.shared.geometry.cancel();
         let mut notifier = None;
         if let Ok(mut q) = self.shared.lock() {
             q.detach_endpoint();
@@ -448,6 +451,18 @@ impl WindowEndpoint for Endpoint {
             return Err(Error::WindowDestroyed);
         }
         Ok(Some(self.handle.clone()))
+    }
+    fn underlay_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error> {
+        if !self.underlay_handle.is_valid() {
+            return Err(Error::WindowDestroyed);
+        }
+        Ok(Some(self.underlay_handle.clone()))
+    }
+    fn set_underlay_rect(&mut self, rect: Option<oxiview_base::Rect>) -> Result<(), Error> {
+        if !self.underlay_handle.is_valid() {
+            return Err(Error::WindowDestroyed);
+        }
+        self.shared.geometry.stage(rect)
     }
     fn flush_platform(&mut self, commands: Vec<PlatformCommand>) -> Result<(), Error> {
         if commands.is_empty() && self.completed_input.is_none() {

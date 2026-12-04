@@ -117,7 +117,11 @@ impl Application for Probe {
             .unwrap();
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
-        Ok(PaintedScene { scene, root })
+        Ok(PaintedScene {
+            scene,
+            root,
+            underlay: None,
+        })
     }
 }
 

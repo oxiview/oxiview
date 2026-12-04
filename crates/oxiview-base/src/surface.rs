@@ -64,6 +64,11 @@ pub trait NativeFrameLease: Send {
     /// Reports whether this frame still belongs to the active surface generation and deadline.
     fn can_submit(&self) -> bool;
 
+    /// Whether submission schedules GPU work and the platform presents the drawable in a native transaction.
+    fn presents_with_transaction(&self) -> bool {
+        false
+    }
+
     /// Returns stage telemetry that remains valid after [`Self::submit`] consumes the lease.
     ///
     /// The default reports nothing. Native scheduling and completion can arrive
@@ -89,6 +94,18 @@ pub enum NativeFrameClaim {
 
 /// Supplies at most one native target lease for a predicted presentation time.
 pub trait NativeFrameSource: Send + Sync + 'static {
+    /// Whether ordinary opportunities carry a platform drawable. Otherwise the renderer may pre-acquire.
+    fn display_timed(&self) -> bool {
+        true
+    }
+    /// Whether the next UI presentation must accompany pending native geometry.
+    fn needs_transaction(&self) -> bool {
+        false
+    }
+    /// Claims a transaction-synchronized target after painting, preserving a prepared display lease.
+    fn transaction_frame(&self, prepared: Option<Box<dyn NativeFrameLease>>) -> NativeFrameClaim {
+        prepared.map_or(NativeFrameClaim::Skipped, NativeFrameClaim::Lease)
+    }
     /// Claims the target lease matching `predicted_presentation_timestamp` at most once.
     fn take_frame(&self, predicted_presentation_timestamp: std::time::Duration)
     -> NativeFrameClaim;

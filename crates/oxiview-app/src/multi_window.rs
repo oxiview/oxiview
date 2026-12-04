@@ -166,6 +166,8 @@ impl AppWindow {
 /// Window identity, observation, and access to the running application loop.
 #[derive(Clone)]
 pub struct AppContext {
+    underlay: oxiview_base::UnderlayContent,
+    underlay_handle: Option<oxiview_base::NativeSurfaceHandle>,
     id: WindowId,
     capabilities: Capabilities,
     waker: WindowWaker,
@@ -252,6 +254,16 @@ impl Drop for OpenRequest {
 }
 
 impl AppContext {
+    /// Content to mount with View::underlay. Producers may publish fallback pixels from any thread.
+    pub fn underlay_content(&self) -> oxiview_base::UnderlayContent {
+        self.underlay.clone()
+    }
+
+    /// Window-owned independent native surface, when available.
+    pub fn underlay_surface_handle(&self) -> Option<oxiview_base::NativeSurfaceHandle> {
+        self.underlay_handle.clone()
+    }
+
     /// Acquires the shared GPU device on any application thread.
     ///
     /// # Errors

@@ -46,6 +46,7 @@ pub(super) struct WindowLoop {
     scheduler: Scheduler,
     size: PhysicalSize,
     scale: f64,
+    underlay: crate::underlay::WindowUnderlay,
     pending_resize: Option<ResizeToken>,
     waiting_frame: Option<FrameTiming>,
     closing: bool,
@@ -74,6 +75,7 @@ impl WindowLoop {
             scheduler,
             size,
             scale: 1.0,
+            underlay: Default::default(),
             pending_resize: None,
             waiting_frame: None,
             closing,
@@ -185,6 +187,9 @@ impl WindowLoop {
         if *event == WindowEvent::Wake {
             // Bindings must be ready for application Wake handling and its UI flush.
             turn.runtime.poll_ready()?;
+            if self.underlay.fallback_changed() {
+                self.scheduler.invalidate();
+            }
         }
         match event {
             WindowEvent::RedrawRequested => self.scheduler.redraw(),
@@ -259,6 +264,9 @@ impl WindowLoop {
             .configure(self.size, self.scale, resize.display_sync)?;
         self.pending_resize = Some(resize.token);
         let painted = self.scheduler.resize(self.size);
+        if !painted {
+            self.underlay.sync(turn.endpoint, None)?;
+        }
         // Zero size suspends without requiring a drawable.
         if !painted || self.produce(turn, resize.timing)? == PresentationOutcome::Presented {
             acknowledge_pending(turn.endpoint, &mut self.pending_resize)?;
@@ -300,10 +308,22 @@ impl WindowLoop {
         turn: &mut Turn<'_>,
         timing: FrameTiming,
     ) -> Result<PresentationOutcome, Error> {
-        produce(
-            || turn.endpoint.now(),
+        produce_frame(
+            |scene| {
+                self.underlay.sync(turn.endpoint, scene.underlay.as_ref())?;
+                let outcome = turn.presenter.present(scene)?;
+                if outcome == PresentationOutcome::Presented
+                    && let Some(underlay) = &scene.underlay
+                {
+                    // A skipped UI frame must not advance the native producer to uncommitted geometry.
+                    underlay.publish_extent();
+                }
+                Ok((
+                    outcome,
+                    (outcome == PresentationOutcome::Presented).then(|| turn.endpoint.now()),
+                ))
+            },
             turn.application,
-            turn.presenter,
             &mut self.scheduler,
             Frame {
                 window_id: self.id,
@@ -390,10 +410,31 @@ pub(super) struct Frame {
     pub(super) scale: f64,
 }
 
+#[cfg(test)]
 pub(super) fn produce(
     now: impl FnOnce() -> Duration,
     application: &mut dyn Application,
     presenter: &mut dyn Presenter,
+    scheduler: &mut Scheduler,
+    frame: Frame,
+) -> Result<PresentationOutcome, Error> {
+    produce_frame(
+        |scene| {
+            let outcome = presenter.present(scene)?;
+            Ok((
+                outcome,
+                (outcome == PresentationOutcome::Presented).then(now),
+            ))
+        },
+        application,
+        scheduler,
+        frame,
+    )
+}
+
+fn produce_frame(
+    submit: impl FnOnce(&crate::PaintedScene) -> Result<(PresentationOutcome, Option<Duration>), Error>,
+    application: &mut dyn Application,
     scheduler: &mut Scheduler,
     frame: Frame,
 ) -> Result<PresentationOutcome, Error> {
@@ -413,8 +454,7 @@ pub(super) fn produce(
         window_id,
         present_outcome = tracing::field::Empty
     );
-    let outcome = present.in_scope(|| presenter.present(&scene))?;
-    let submission_timestamp = (outcome == PresentationOutcome::Presented).then(now);
+    let (outcome, submission_timestamp) = present.in_scope(|| submit(&scene))?;
     present.record(
         "present_outcome",
         match outcome {

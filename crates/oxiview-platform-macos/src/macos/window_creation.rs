@@ -127,10 +127,13 @@ pub(super) fn create(
         Ordering::Relaxed,
     );
     let (layer, handle) = presentation_probe::layer(feedback.clone())?;
-    let chrome = host_layer(&window, &view, &layer, rect);
+    let underlay = super::underlay::Host::new(context.mtm, &feedback)?;
+    let underlay_handle = underlay.handle.clone();
+    let chrome = host_layer(&window, &view, &layer, rect, underlay);
     window.setAcceptsMouseMovedEvents(true);
     window.setTitle(&NSString::from_str(&attributes.title));
     let shared = Arc::new(Shared {
+        geometry: Default::default(),
         frames: context.control.frames.clone(),
         feedback,
         metal: context
@@ -187,12 +190,9 @@ pub(super) fn create(
     native.window.makeFirstResponder(Some(&native.view));
     #[cfg(feature = "presentation-diagnostics")]
     native.record_key_exposure();
-    let handle = if let Some(metal) = &shared.metal {
-        let source: Arc<dyn NativeFrameSource> = Arc::new(metal.clone());
-        handle.with_frame_source(source)
-    } else {
-        handle
-    };
+    let source: Arc<dyn NativeFrameSource> =
+        Arc::new(super::underlay::Frames::new(&shared, handle.clone()));
+    let handle = handle.with_frame_source(source);
     Ok(CreatedWindow {
         main: Box::new(Main {
             shared: shared.clone(),
@@ -201,6 +201,7 @@ pub(super) fn create(
         endpoint: Box::new(Endpoint {
             shared,
             handle,
+            underlay_handle,
             dispatched_frame: None,
             terminal: false,
             initial_preferences,
@@ -279,6 +280,7 @@ fn host_layer(
     view: &ContentView,
     layer: &CAMetalLayer,
     rect: NSRect,
+    underlay: super::underlay::Host,
 ) -> chrome::Chrome {
     CATransaction::begin();
     CATransaction::setDisableActions(true);
@@ -299,7 +301,7 @@ fn host_layer(
     // The window thread has no run loop to commit implicit CA transactions.
     // Only interactive live-resize transactions temporarily enable this flag.
     layer.setPresentsWithTransaction(false);
-    let chrome = chrome::Chrome::attach(window, view);
+    let chrome = chrome::Chrome::attach(window, view, underlay);
     CATransaction::commit();
     chrome
 }

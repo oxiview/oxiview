@@ -5,6 +5,8 @@
 mod scheduler;
 mod task;
 mod turn;
+mod underlay;
+pub use underlay::PaintedUnderlay;
 mod window_options;
 mod window_runtime;
 
@@ -99,6 +101,8 @@ pub struct FrameSubmission {
 }
 /// Scene and its selected root, in physical window pixels.
 pub struct PaintedScene {
+    /// Independently presented content beneath the entire UI.
+    pub underlay: Option<PaintedUnderlay>,
     /// Retained scene instructions.
     pub scene: Scene,
     /// Subtree to present.

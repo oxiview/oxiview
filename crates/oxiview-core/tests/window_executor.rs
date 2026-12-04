@@ -138,6 +138,7 @@ impl WindowEndpoint for Endpoint {
         Capabilities {
             frame_policies: vec![oxiview_platform::FramePolicyKind::OnDemand],
             native_surface: false,
+            underlay_surface: false,
             system_preferences: vec![],
             desktop: DesktopCapabilities {
                 pointer_cursor: self.observed.lock().unwrap().pointer_cursor_supported,

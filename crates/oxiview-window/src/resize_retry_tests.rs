@@ -31,6 +31,7 @@ impl WindowEndpoint for Endpoint {
         Capabilities {
             frame_policies: vec![oxiview_platform::FramePolicyKind::OnDemand],
             native_surface: false,
+            underlay_surface: false,
             system_preferences: vec![],
             desktop: Default::default(),
         }
@@ -119,7 +120,11 @@ impl Application for App {
         let root = scene
             .insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))
             .unwrap();
-        Ok(PaintedScene { scene, root })
+        Ok(PaintedScene {
+            scene,
+            root,
+            underlay: None,
+        })
     }
     fn presented(&mut self, _: Option<LatencyRecord>) {
         self.0.lock().unwrap().presented += 1;

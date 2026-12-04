@@ -151,6 +151,10 @@ impl GpuContext {
         Ok(self.current()?.generation())
     }
 
+    pub(crate) fn scoped<T>(&self, operation: impl FnOnce() -> T) -> Result<T, crate::Error> {
+        crate::device::scoped(&self.device, &self.lost, operation)
+    }
+
     pub(crate) fn check_current(&self, state: &Process) -> Result<(), GpuError> {
         if state.generation == Some(self.generation) && self.is_current() {
             Ok(())

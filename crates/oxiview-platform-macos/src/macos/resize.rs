@@ -64,6 +64,10 @@ pub(super) fn physical(size: NSSize, scale: f64) -> PhysicalSize {
     }
 }
 pub(super) fn resize(w: &Native) {
+    resize_with_mode(w, w.view.inLiveResize());
+}
+
+pub(super) fn resize_with_mode(w: &Native, live: bool) {
     if w.awaiting_initial_resize() || w.is_closed() {
         return;
     }
@@ -83,14 +87,27 @@ pub(super) fn resize(w: &Native) {
     // A hosting view owns layer geometry. Keep this nested transaction open
     // through acknowledgement, merging it into AppKit's enclosing transaction.
     // Disable implicit animations so old contents never animate between sizes.
-    // Only interactive live resize needs transaction-synchronized presentation.
+    // Live resize and visible underlay changes need transaction-synchronized presentation.
     // AppKit reparents the layer during fullscreen transitions; presenting their
     // final frame with a transaction can discard it and leave the window blank
     // until new input. Normal asynchronous presentation survives that transition.
     CATransaction::begin();
     RESIZE_DEPTH.set(RESIZE_DEPTH.get() + 1);
     CATransaction::setDisableActions(true);
-    w.layer.setPresentsWithTransaction(w.view.inLiveResize());
+    let fullscreen =
+        w.window.styleMask().contains(NSWindowStyleMask::FullScreen) || w.transitioning.get();
+    let synchronize = live || (!fullscreen && w.chrome.underlay.active());
+    use super::underlay::ResizeMode;
+    let mode = if synchronize && w.chrome.underlay.active() {
+        ResizeMode::Transaction
+    } else if fullscreen {
+        ResizeMode::FullscreenTransition
+    } else {
+        ResizeMode::Ordinary
+    };
+    w.shared.geometry.begin_resize(mode);
+    w.layer.setPresentsWithTransaction(synchronize);
+    w.refresh_underlay();
     w.layer.setFrame(bounds);
     w.layer.setContentsScale(scale);
     w.layer
@@ -121,9 +138,10 @@ pub(super) fn resize(w: &Native) {
         predicted_presentation_timestamp: predicted,
         refresh_interval: w.interval.get(),
     });
-    wait_for_resize(w, token, deadline);
-    w.layer.setPresentsWithTransaction(false);
+    let acknowledged = wait_for_resize(w, token, deadline);
+    w.finish_underlay_resize(acknowledged);
     CATransaction::commit();
+    w.layer.setPresentsWithTransaction(false);
     RESIZE_DEPTH.set(RESIZE_DEPTH.get() - 1);
     w.resizing.set(outer_resize);
     w.request_initial_redraw();
@@ -145,7 +163,7 @@ pub(super) fn resize(w: &Native) {
     }
 }
 
-fn wait_for_resize(w: &Native, token: ResizeToken, deadline: Duration) {
+fn wait_for_resize(w: &Native, token: ResizeToken, deadline: Duration) -> bool {
     loop {
         service();
         let pending = w
@@ -153,7 +171,7 @@ fn wait_for_resize(w: &Native, token: ResizeToken, deadline: Duration) {
             .lock()
             .is_ok_and(|q| q.resize.is_some_and(|(t, _)| t == token));
         if !pending {
-            break;
+            return !w.is_closed() && ResizeToken::new(w.shared.id, w.sequence.get()) == token;
         }
         let now = native_time();
         if now >= deadline {
@@ -163,7 +181,7 @@ fn wait_for_resize(w: &Native, token: ResizeToken, deadline: Duration) {
                 q.resize = None;
             }
             tracing::warn!(window = ?w.shared.id, ?token, timeout = ?w.timeout, "macOS resize timed out; a transaction-enabled drawable may present late");
-            break;
+            return false;
         }
         run_source::wait_in_resize_mode(deadline - now, w.view.mtm());
     }

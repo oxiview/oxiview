@@ -133,6 +133,9 @@ fn service_window(w: &Native) {
         ),
         Err(_) => std::process::abort(),
     };
+    if !close && endpoint && !w.is_closed() {
+        w.service_underlay();
+    }
     if !w.is_closed() && RESIZE_DEPTH.get() == 0 && (editor_work || w.input.has_pending()) {
         w.flush_editor_commands();
     }

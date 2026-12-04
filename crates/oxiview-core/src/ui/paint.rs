@@ -20,7 +20,7 @@ use super::{
     text::{IDENTITY_LINEAR, TextTransformKey},
     theme::PositionedFocusRing,
 };
-use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
+use oxiview_base::{Affine, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_platform::FramePolicy;
 use oxiview_scene::{Brush, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
@@ -54,8 +54,9 @@ struct ContentPainting {
 
 #[derive(Default)]
 struct PaintFrame {
+    frosted: Vec<NodeId>,
     scale: f64,
-    backdrop_surface: Option<Color>,
+    underlay_rect: Option<Rect>,
     scene: Scene,
     prepared: Vec<(NodeId, Box<NodePainting>)>,
     editors: HashMap<NodeId, EditorDraws>,
@@ -111,6 +112,7 @@ pub(super) struct DrawChanges {
 }
 
 pub(super) struct PaintCache {
+    frosted: Vec<NodeId>,
     scene: Scene,
     root: SceneNodeId,
     scale: f64,
@@ -277,7 +279,8 @@ impl UiTree {
             self.prepare_external_textures(scale, None, FramePolicy::OnDemand)?;
             return self.paint_scene(scale);
         }
-        if self.layout_is_current(viewport)
+        if self.visual.underlay.is_none()
+            && self.layout_is_current(viewport)
             && let Some(cache) = self.current_paint_cache()
             && cache.scale == scale
             && cache.changes.is_empty()
@@ -356,6 +359,13 @@ impl UiTree {
     }
 
     fn paint_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {
+        let underlay = self.sample_underlay(scale)?;
+        let mut scene = self.paint_retained_scene(scale)?;
+        scene.underlay = underlay;
+        Ok(scene)
+    }
+
+    fn paint_retained_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {
         if let Some(cache) = self.current_paint_cache()
             && cache.scale == scale
             && cache.changes.is_empty()
@@ -427,10 +437,11 @@ impl UiTree {
 
     pub(super) fn repaint_backdrops(&mut self) -> bool {
         if self.current_paint_cache().is_some_and(|cache| {
-            cache
-                .groups
-                .iter()
-                .any(|(_, group)| group.draws.backdrop.is_some())
+            !cache.frosted.is_empty()
+                || cache
+                    .groups
+                    .iter()
+                    .any(|(_, group)| group.draws.backdrop.is_some())
         }) {
             self.invalidate_paint_geometry();
             return true;
@@ -456,7 +467,7 @@ impl UiTree {
         let _entered = span.enter();
         let mut frame = PaintFrame {
             scale,
-            backdrop_surface: self.backdrop_surface(),
+            underlay_rect: self.underlay_rect()?,
             ..PaintFrame::default()
         };
         let root = frame.scene.insert(
@@ -489,8 +500,9 @@ impl UiTree {
             }
         }
         let PaintFrame {
+            frosted,
             scale: _,
-            backdrop_surface: _,
+            underlay_rect: _,
             scene,
             prepared,
             editors,
@@ -508,6 +520,7 @@ impl UiTree {
             .diagnostics
             .record_scene_build(groups.len(), painted_nodes);
         self.visual.paint_cache = Some(PaintCache {
+            frosted,
             scene: scene.clone(),
             root,
             scale,
@@ -518,7 +531,11 @@ impl UiTree {
             composites: Vec::new(),
         });
         self.set_paint_dirty(false);
-        Ok(PaintedScene { scene, root })
+        Ok(PaintedScene {
+            scene,
+            root,
+            underlay: None,
+        })
     }
 }
 

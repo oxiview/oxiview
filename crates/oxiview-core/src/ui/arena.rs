@@ -534,6 +534,14 @@ impl UiTree {
         self.visual.composites.remove(slot);
         self.visual.layers.remove(slot);
         self.visual.external.remove(slot);
+        if self
+            .visual
+            .underlay
+            .as_ref()
+            .is_some_and(|m| m.id.slot == slot)
+        {
+            self.visual.underlay = None;
+        }
         self.spatial.viewports.remove(slot);
         match self.spatial.scroll_signals.try_borrow_mut() {
             Ok(mut signals) => {

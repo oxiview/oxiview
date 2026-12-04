@@ -60,6 +60,8 @@ pub enum ResizeOutcome {
 /// Per-window cumulative counters, retained after destruction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
+    /// Logical underlay rectangle publications.
+    pub underlay_rect_updates: u64,
     /// Frame events enqueued.
     pub frames: u64,
     /// Successful resize acknowledgements.
@@ -113,6 +115,7 @@ struct Window {
     resize_waiters: usize,
     text_input: Option<TextInputSnapshot>,
     pointer_cursor: PointerCursor,
+    underlay_rect: Option<oxiview_base::Rect>,
     pointer_cursor_commands: u64,
     clipboard_requests: Vec<ClipboardRequest>,
     file_panel_requests: Vec<FilePanelRequest>,
@@ -214,6 +217,7 @@ fn capabilities() -> Capabilities {
             FramePolicyKind::ContinuousLayer,
         ],
         native_surface: false,
+        underlay_surface: false,
         system_preferences: vec![
             Appearance,
             AccentColor,
@@ -461,6 +465,7 @@ impl EventLoopContext for Context {
             resize_waiters: 0,
             text_input: None,
             pointer_cursor: PointerCursor::default(),
+            underlay_rect: None,
             pointer_cursor_commands: 0,
             clipboard_requests: Vec::new(),
             file_panel_requests: Vec::new(),

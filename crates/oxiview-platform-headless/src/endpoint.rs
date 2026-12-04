@@ -200,6 +200,22 @@ impl WindowEndpoint for Endpoint {
         live(window(&mut state, self.id)?)?;
         Ok(None)
     }
+    fn underlay_surface_handle(
+        &mut self,
+    ) -> std::result::Result<Option<NativeSurfaceHandle>, Error> {
+        self.native_surface_handle()
+    }
+    fn set_underlay_rect(
+        &mut self,
+        rect: Option<oxiview_base::Rect>,
+    ) -> std::result::Result<(), Error> {
+        let mut state = self.shared.lock()?;
+        let w = window(&mut state, self.id)?;
+        live(w)?;
+        w.underlay_rect = rect;
+        w.counters.underlay_rect_updates += 1;
+        Ok(())
+    }
     fn flush_platform(&mut self, commands: Vec<PlatformCommand>) -> std::result::Result<(), Error> {
         if commands.is_empty() {
             return Ok(());

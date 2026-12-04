@@ -14,6 +14,82 @@ use std::time::Duration;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const VIEW: Size = Size::new(60.0, 40.0);
 
+#[test]
+fn underlay_mount_move_and_removal_update_retained_frosted_bounds() -> TestResult {
+    use oxiview_base::{Affine, UnderlayContent};
+    use oxiview_style::Position;
+    let mut tree = UiTree::new()?;
+    let mut style = panel();
+    style.layout.position = Position::Absolute;
+    style.background = Color::from_rgba8(0, 0, 0, 0);
+    let mount = || {
+        node()
+            .style(style.clone())
+            .underlay(UnderlayContent::default())
+    };
+    let slot = tree.mount(tree.root(), mount())?;
+    assert!(matches!(
+        tree.mount(tree.root(), mount()),
+        Err(oxiview_core::UiError::DuplicateUnderlay)
+    ));
+    let frost = tree.append(
+        tree.root(),
+        Style {
+            backdrop_blur: 8.0,
+            ..style.clone()
+        },
+    )?;
+    assert_eq!(
+        paints(&mut tree)?,
+        [Paint::Fill(Color::from_rgba8(255, 255, 255, 237))]
+    );
+    tree.set_appearance_mode(AppearanceMode::Dark)?;
+    assert_eq!(
+        paints(&mut tree)?,
+        [Paint::Fill(Color::from_rgba8(34, 37, 46, 242))]
+    );
+    tree.set_reduced_transparency(true)?;
+    assert_eq!(
+        paints(&mut tree)?,
+        [Paint::Fill(LinearPalette::dark().elevated)]
+    );
+    tree.set_reduced_transparency(false)?;
+    let mut moved = style.clone();
+    moved.layout.inset.left = Length::Points(45.0);
+    tree.set_style(slot, moved)?;
+    assert!(paint(&mut tree)?.has_blurs());
+    tree.set_style(slot, style.clone())?;
+    assert!(!paint(&mut tree)?.has_blurs());
+    let shift = Affine::new([1.0, 0.0, 0.0, 1.0, 45.0, 0.0]);
+    tree.set_composite(slot, shift, 1.0)?;
+    let rect = tree
+        .paint(VIEW, 2.0)?
+        .underlay
+        .ok_or("missing underlay")?
+        .rect;
+    assert_eq!(rect, Rect::new(0.0, 0.0, 40.0, 24.0));
+    tree.set_composite(frost, shift, 1.0)?;
+    assert!(paint(&mut tree)?.has_blurs());
+    tree.clear_composite(frost)?;
+    let tint = Color::from_rgba8(40, 50, 60, 160);
+    tree.set_style(
+        frost,
+        Style {
+            background: tint,
+            backdrop_blur: 8.0,
+            ..style.clone()
+        },
+    )?;
+    assert_eq!(paints(&mut tree)?, [Paint::Fill(tint)]);
+    tree.command_sender().remove(slot)?;
+    tree.flush_updates(VIEW, |_, _, _| {})?;
+    assert!(tree.paint(VIEW, 1.0)?.underlay.is_none());
+    assert!(paint(&mut tree)?.has_blurs());
+    tree.mount(tree.root(), mount())?;
+    assert!(!paint(&mut tree)?.has_blurs());
+    Ok(())
+}
+
 fn panel() -> Style {
     Style {
         layout: LayoutStyle {

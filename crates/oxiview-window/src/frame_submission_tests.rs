@@ -21,7 +21,11 @@ fn scene() -> PaintedScene {
     let root = scene
         .insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))
         .unwrap();
-    PaintedScene { scene, root }
+    PaintedScene {
+        scene,
+        root,
+        underlay: None,
+    }
 }
 #[derive(Default)]
 struct SubmissionApp {

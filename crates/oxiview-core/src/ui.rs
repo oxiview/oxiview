@@ -27,6 +27,7 @@ mod sparse;
 mod spatial;
 mod text;
 mod theme;
+mod underlay;
 mod view;
 mod visual;
 pub use action::{Action, ActionEvent, ActionSource};
@@ -98,6 +99,9 @@ pub struct NodeId {
 /// Rejected UI operations; no platform or layout-engine types escape this boundary.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum UiError {
+    /// A live node already owns this window's underlay.
+    #[error("window already has an underlay")]
+    DuplicateUnderlay,
     /// The identity belongs to another UI tree.
     #[error("node belongs to another UI tree")]
     ForeignNode,
@@ -308,6 +312,7 @@ impl UiTree {
                 composites: sparse::SparseColumn::new(),
                 layers: layers::Layers::default(),
                 external: Default::default(),
+                underlay: None,
                 paint_cache: None,
                 paint_dirty: true,
                 frame_clock: frame_clock::FrameClock::default(),

@@ -45,7 +45,11 @@ fn config(width: f64) -> WindowAttributes {
 fn empty_scene() -> PaintedScene {
     let mut scene = Scene::new();
     let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
-    PaintedScene { scene, root }
+    PaintedScene {
+        scene,
+        root,
+        underlay: None,
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -712,4 +716,109 @@ fn exit_discards_batched_opens_and_drops_the_local_factory_on_its_worker() {
 #[test]
 fn exit_before_worker_initialization_cancels_an_open_with_an_endpoint() {
     assert_exit_cancels_open(true);
+}
+
+#[test]
+fn headless_underlay_publication_repaints_without_republishing_geometry()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_base::{PixelSize, Rect, RgbaImage};
+    use oxiview_style::{Length, Style};
+    let (mounted, source) = mpsc::channel();
+    let run = Run::start(vec![AppWindow::view(config(8.0), move |context, _| {
+        let content = context.underlay_content();
+        let _ = mounted.send(content.clone());
+        let mut style = Style::default();
+        style.layout.width = Length::Percent(1.0);
+        style.layout.height = Length::Percent(1.0);
+        oxiview_core::node().style(style).underlay(content)
+    })]);
+    let (id, output) = &run.windows[0];
+    let id = *id;
+    let content = source.recv_timeout(WAIT)?;
+    let initial = output
+        .wait_frame_timeout(0, WAIT)?
+        .ok_or("missing first presentation")?;
+    assert_eq!(
+        &initial
+            .image
+            .as_ref()
+            .ok_or("missing placeholder")?
+            .pixels()[..4],
+        &[156, 156, 156, 255]
+    );
+    assert_eq!(
+        content.physical_size(),
+        PixelSize {
+            width: 8,
+            height: 6
+        }
+    );
+    assert_eq!(
+        run.driver.underlay_rect(id)?,
+        Some(Rect::new(0.0, 0.0, 8.0, 6.0))
+    );
+    assert_eq!(run.driver.counters(id)?.underlay_rect_updates, 1);
+    content.publish_fallback(Some(RgbaImage::new(
+        PixelSize {
+            width: 1,
+            height: 1,
+        },
+        vec![12, 34, 56, 255],
+    )?));
+    let limit = Instant::now() + WAIT;
+    let next = loop {
+        run.driver.advance_by(INTERVAL)?;
+        if let Some(output) =
+            output.wait_frame_timeout(initial.presents, Duration::from_millis(5))?
+        {
+            break output;
+        }
+        assert!(
+            Instant::now() < limit,
+            "published fallback did not wake the window"
+        );
+    };
+    assert_eq!(
+        &next.image.ok_or("missing CPU frame")?.pixels()[..4],
+        &[12, 34, 56, 255]
+    );
+    assert_eq!(run.driver.counters(id)?.underlay_rect_updates, 1);
+    let size = PhysicalSize {
+        width: 24,
+        height: 10,
+    };
+    let token = run.driver.resize(id, size, 2.0)?;
+    run.driver.wait_resize(id, token)?;
+    assert_eq!(
+        run.driver.underlay_rect(id)?,
+        Some(Rect::new(0.0, 0.0, 12.0, 5.0))
+    );
+    assert_eq!(run.driver.counters(id)?.underlay_rect_updates, 2);
+    assert_eq!(
+        content.physical_size(),
+        PixelSize {
+            width: 24,
+            height: 10
+        }
+    );
+    let suspended = run.driver.resize(
+        id,
+        PhysicalSize {
+            width: 0,
+            height: 0,
+        },
+        2.0,
+    )?;
+    run.driver.wait_resize(id, suspended)?;
+    assert!(run.driver.underlay_rect(id)?.is_none());
+    assert_eq!(
+        content.physical_size(),
+        PixelSize {
+            width: 0,
+            height: 0
+        }
+    );
+    run.close(id);
+    run.finish()?;
+    Ok(())
 }

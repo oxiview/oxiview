@@ -11,7 +11,7 @@ workspace = true
 
 [features]
 default = []
-diagnostics = ["presentation-diagnostics", "dep:libc", "objc2-foundation/NSDate", "objc2-foundation/NSTimer"]
+diagnostics = ["presentation-diagnostics", "dep:libc", "objc2-foundation/NSDate", "objc2-foundation/NSTimer", "objc2-metal/MTLCommandEncoder", "objc2-metal/MTLCommandQueue", "objc2-metal/MTLCommandBuffer", "objc2-metal/MTLRenderCommandEncoder", "objc2-metal/MTLRenderPass", "objc2-metal/MTLDevice", "objc2-metal/MTLTexture"]
 presentation-diagnostics = []
 
 [[example]]
@@ -24,6 +24,10 @@ required-features = ["diagnostics"]
 
 [[example]]
 name = "m9_desktop_probe"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "m10_compositing_probe"
 required-features = ["diagnostics"]
 
 [dependencies]

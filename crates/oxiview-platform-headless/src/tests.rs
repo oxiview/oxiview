@@ -55,6 +55,8 @@ fn idle_and_coalesced_vsync_policy_surface_and_clock() {
         );
         assert_eq!(e.capabilities().system_preferences.len(), 5);
         assert_eq!(e.preferences(), SystemPreferences::default());
+        assert!(!e.capabilities().underlay_surface);
+        assert!(e.underlay_surface_handle().unwrap().is_none());
         assert!(e.native_surface_handle().unwrap().is_none());
         d.advance_by(ms(10_000)).unwrap();
         assert_eq!(d.now().unwrap(), e.now());
@@ -498,6 +500,10 @@ fn deadline_waits_virtual_time_event_precedence_and_termination() {
         ));
         assert!(matches!(e.wait_event(), Err(Error::WindowDestroyed)));
         assert!(matches!(e.poll_event(), Err(Error::WindowDestroyed)));
+        assert!(matches!(
+            e.underlay_surface_handle(),
+            Err(Error::WindowDestroyed)
+        ));
         assert!(matches!(
             e.native_surface_handle(),
             Err(Error::WindowDestroyed)

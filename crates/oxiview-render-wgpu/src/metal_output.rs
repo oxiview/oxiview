@@ -317,7 +317,7 @@ impl<'a> MetalPresentation<'a> {
     /// Commits the final output command using the same resource supplied by the
     /// platform lease's submission callback. Returns false on a stale device or
     /// if the resource is for a different opportunity.
-    pub(crate) fn present(self, resource: &dyn Any) -> bool {
+    pub(crate) fn present(self, resource: &dyn Any, transaction: bool) -> bool {
         if !drawable_resource(resource)
             .is_some_and(|drawable| ptr::eq(&**drawable, &*self.drawable))
             || self
@@ -328,9 +328,14 @@ impl<'a> MetalPresentation<'a> {
         {
             return false;
         }
-        self.command
-            .presentDrawable(ProtocolObject::from_ref(&*self.drawable));
-        self.command.commit();
+        if transaction {
+            self.command.commit();
+            self.command.waitUntilScheduled();
+        } else {
+            self.command
+                .presentDrawable(ProtocolObject::from_ref(&*self.drawable));
+            self.command.commit();
+        }
         true
     }
 }

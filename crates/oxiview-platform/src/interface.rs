@@ -68,6 +68,8 @@ pub struct Capabilities {
     /// Whether this backend supplies a native presentation object.
     /// Headless backends report false and return no native surface handle.
     pub native_surface: bool,
+    /// Independent native presentation beneath the UI canvas.
+    pub underlay_surface: bool,
     /// Preference fields the backend can observe or inject. A snapshot carries
     /// the values currently available for its particular window.
     pub system_preferences: Vec<SystemPreference>,
@@ -518,6 +520,15 @@ pub trait WindowEndpoint: Send {
     /// Gets an owning surface handle on the window thread. Headless returns
     /// None. After destruction returns `Error::WindowDestroyed`.
     fn native_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error>;
+    /// Returns the exclusive-lease-capable underlay handle, or None on a headless backend.
+    /// Returns WindowDestroyed after teardown.
+    fn underlay_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error> {
+        Ok(None)
+    }
+    /// Stages a top-left logical window rectangle for the next UI presentation.
+    fn set_underlay_rect(&mut self, _rect: Option<oxiview_base::Rect>) -> Result<(), Error> {
+        Ok(())
+    }
     /// Publishes editor and cursor state and queues desktop requests in command order.
     /// Call after processing a received event, even when no commands were
     /// generated. Native backends can use the turn boundary to release input

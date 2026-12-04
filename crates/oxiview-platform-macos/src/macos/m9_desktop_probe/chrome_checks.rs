@@ -18,7 +18,7 @@ pub(super) fn check_chrome(native: &Native, extended: bool) -> Result<(), Error>
         .contentView()
         .ok_or_else(|| failure("missing native content hierarchy"))?;
     let views = root.subviews().to_vec();
-    let expected_count = if extended { 2 } else { 1 };
+    let expected_count = if extended { 3 } else { 2 };
     if views.len() != expected_count
         || views.last().is_none_or(|view| {
             let canvas: &objc2_app_kit::NSView = &native.view;

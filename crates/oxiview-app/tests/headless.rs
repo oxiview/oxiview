@@ -67,7 +67,11 @@ impl Application for App {
     ) -> Result<PaintedScene, oxiview_window::Error> {
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
-        Ok(PaintedScene { scene, root })
+        Ok(PaintedScene {
+            scene,
+            root,
+            underlay: None,
+        })
     }
     #[expect(
         clippy::unwrap_used,
@@ -408,7 +412,11 @@ impl Application for TimelineApp {
     ) -> Result<PaintedScene, oxiview_window::Error> {
         let mut scene = Scene::new();
         let root = scene.insert(None, 0, NodeKind::Opacity(1.0)).unwrap();
-        Ok(PaintedScene { scene, root })
+        Ok(PaintedScene {
+            scene,
+            root,
+            underlay: None,
+        })
     }
 
     #[expect(

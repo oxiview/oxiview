@@ -22,6 +22,7 @@ const FILL: NSAutoresizingMaskOptions =
 
 pub(super) struct Chrome {
     root: Retained<NSView>,
+    pub(super) underlay: super::underlay::Host,
     sidebar: RefCell<Option<Retained<NSVisualEffectView>>>,
     background: Retained<NSColor>,
     title_bar: Cell<TitleBarStyle>,
@@ -29,13 +30,20 @@ pub(super) struct Chrome {
 }
 
 impl Chrome {
-    pub(super) fn attach(window: &NSWindow, canvas: &ContentView) -> Self {
+    pub(super) fn attach(
+        window: &NSWindow,
+        canvas: &ContentView,
+        underlay: super::underlay::Host,
+    ) -> Self {
         let root = NSView::initWithFrame(NSView::alloc(canvas.mtm()), canvas.frame());
+        root.setWantsLayer(true);
         canvas.setAutoresizingMask(FILL);
+        root.addSubview(&underlay.view);
         root.addSubview(canvas);
         window.setContentView(Some(&root));
         Self {
             root,
+            underlay,
             sidebar: RefCell::new(None),
             background: window.backgroundColor(),
             title_bar: Cell::new(TitleBarStyle::System),
@@ -91,7 +99,7 @@ impl Chrome {
                 self.root.addSubview_positioned_relativeTo(
                     &effect,
                     NSWindowOrderingMode::Below,
-                    Some(&native.view),
+                    Some(&self.underlay.view),
                 );
                 self.sidebar.replace(Some(effect));
             }

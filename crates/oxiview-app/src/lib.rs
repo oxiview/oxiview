@@ -17,6 +17,8 @@ use oxiview_app::gpu;
 pub mod gpu;
 
 mod file_watch;
+mod underlay;
+pub use oxiview_base::UnderlayContent;
 mod host;
 mod multi_window;
 mod theme_file;
@@ -40,7 +42,7 @@ use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttribute
 pub use oxiview_platform_headless::Driver as HeadlessControl;
 /// Headless platform backend paired with [`HeadlessControl`].
 pub use oxiview_platform_headless::HeadlessPlatform;
-use oxiview_render_cpu::{CpuRenderer, Renderer};
+use oxiview_render_cpu::CpuRenderer;
 pub use oxiview_scene::{PixelSize, RgbaImage};
 use oxiview_window::{Application, PaintedScene, PresentationOutcome, Presenter};
 use std::{
@@ -224,17 +226,14 @@ impl Presenter for CpuPresenter {
         &mut self,
         scene: &PaintedScene,
     ) -> Result<PresentationOutcome, oxiview_window::Error> {
-        let image = self
-            .renderer
-            .render(
-                &scene.scene,
-                scene.root,
-                PixelSize {
-                    width: self.size.width,
-                    height: self.size.height,
-                },
-            )
-            .map_err(|error| oxiview_window::Error::Present(error.to_string()))?;
+        let image = underlay::render(
+            &mut self.renderer,
+            scene,
+            PixelSize {
+                width: self.size.width,
+                height: self.size.height,
+            },
+        )?;
         let mut output = self
             .output
             .0
@@ -375,10 +374,7 @@ pub fn run_app_with_options<A: Application + 'static>(
 
 /// Rasterizes one painted scene with the CPU renderer.
 pub fn render_headless_scene(scene: &PaintedScene, size: PixelSize) -> Result<RgbaImage, Error> {
-    let mut renderer = CpuRenderer;
-    renderer
-        .render(&scene.scene, scene.root, size)
-        .map_err(|error| Error::Core(oxiview_window::Error::Present(error.to_string())))
+    Ok(underlay::render(&mut CpuRenderer, scene, size)?)
 }
 
 pub(crate) struct SurfacePresenter {

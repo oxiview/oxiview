@@ -268,6 +268,8 @@ impl Job {
         WindowTask::new_with_options(self.endpoint, self.options, |endpoint| {
             let presenter = self.presenter.start(endpoint)?;
             let application = (self.factory)(AppContext {
+                underlay: Default::default(),
+                underlay_handle: endpoint.underlay_surface_handle()?,
                 id: self.id,
                 capabilities: endpoint.capabilities(),
                 waker: endpoint.waker(),

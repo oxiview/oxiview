@@ -77,12 +77,12 @@ fn native_resource_validation_checks_type_extent_format_and_device()
         drop(device);
 
         let presentation = MetalPresentation::new(process, command.clone(), drawable, None);
-        assert!(!presentation.present(&second));
+        assert!(!presentation.present(&second, false));
         assert_eq!(command.status(), MTLCommandBufferStatus::NotEnqueued);
 
         let process = context.process.lock().map_err(|e| e.to_string())?;
         let presentation = MetalPresentation::new(process, command.clone(), drawable, None);
-        assert!(presentation.present(&first));
+        assert!(presentation.present(&first, false));
         assert_ne!(command.status(), MTLCommandBufferStatus::NotEnqueued);
         Ok(())
     })

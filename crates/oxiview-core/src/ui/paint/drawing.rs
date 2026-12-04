@@ -219,17 +219,15 @@ impl UiTree {
             .is_some()
             .then_some((node.layout, frame.scale, text_transform));
         let layer_content = self.enclosing_layer(node.id).is_some();
+        if node.style.backdrop_blur > 0.0 {
+            frame.frosted.push(node.id);
+        }
+        let backdrop = self.backdrop_treatment(node, frame.underlay_rect)?;
         if let Some(painting) = &node.painting
             && (!layer_content || painting.content.is_some())
             && can_reuse_painting(painting, rect, text_key)
         {
-            return painting.emit(
-                &mut frame.scene,
-                group,
-                node,
-                frame.backdrop_surface,
-                text_transform,
-            );
+            return painting.emit(&mut frame.scene, group, node, backdrop, text_transform);
         }
 
         let has_content = layer_content || !node.content.is_empty() || text.is_some();
@@ -244,13 +242,7 @@ impl UiTree {
             text,
             content_clip,
         )?);
-        let draws = painting.emit(
-            &mut frame.scene,
-            group,
-            node,
-            frame.backdrop_surface,
-            text_transform,
-        )?;
+        let draws = painting.emit(&mut frame.scene, group, node, backdrop, text_transform)?;
         frame.prepared.push((node.id, painting));
         Ok(draws)
     }
@@ -391,18 +383,14 @@ impl NodePainting {
         scene: &mut Scene,
         parent: SceneNodeId,
         node: &Node,
-        backdrop_surface: Option<oxiview_base::Color>,
+        backdrop: super::background::Backdrop,
         text_transform: TextTransformKey,
     ) -> Result<DrawHandles, UiError> {
         let mut draws = DrawHandles {
             shadow_layers: self.update_outer_shadow(scene, parent, 0, &node.style.box_shadow)?,
             ..DrawHandles::default()
         };
-        draws.update_backdrop(
-            scene,
-            parent,
-            self.backdrop(node.style.backdrop_blur, backdrop_surface),
-        )?;
+        draws.update_backdrop(scene, parent, self.backdrop(backdrop))?;
         if let Some(background) = self.background(&node.style) {
             draws.background = Some(background.mount(scene, parent)?);
         }

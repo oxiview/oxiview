@@ -18,7 +18,19 @@ impl WindowSurface {
     /// GPU submission fails.
     pub fn render(&mut self, scene: &Scene, root: NodeId) -> Result<FrameOutcome, Error> {
         with_surface_pool(|| {
-            if let Some(lease) = self.leased_frame.take() {
+            let mut lease = self.leased_frame.take();
+            if let Some(source) = &self.frame_source
+                && source.needs_transaction()
+            {
+                // A fallback texture acquired before layout cannot participate in this transaction.
+                drop(self.prepared.take());
+                let oxiview_base::NativeFrameClaim::Lease(target) = source.transaction_frame(lease)
+                else {
+                    return Ok(FrameOutcome::Skipped);
+                };
+                lease = Some(target);
+            }
+            if let Some(lease) = lease {
                 self.present_leased_frame(scene, root, lease)
             } else {
                 self.render_frame(scene, root)
@@ -76,10 +88,11 @@ impl WindowSurface {
                         return Ok(FrameOutcome::Skipped);
                     };
                     let mut presentation = Some(presentation);
+                    let transaction = lease.presents_with_transaction();
                     let presented = lease.submit(&mut |resource| {
                         presentation
                             .take()
-                            .is_some_and(|pending| pending.present(resource))
+                            .is_some_and(|pending| pending.present(resource, transaction))
                     });
                     return Ok(if presented {
                         FrameOutcome::Presented

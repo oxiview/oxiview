@@ -15,11 +15,15 @@ mod file_drop;
 mod input_dispatch;
 mod keyboard;
 #[cfg(feature = "diagnostics")]
+mod m10_compositing_probe;
+#[cfg(feature = "diagnostics")]
 mod m5_input_probe;
 #[cfg(feature = "diagnostics")]
 mod m6_input_probe;
 #[cfg(feature = "diagnostics")]
 mod m9_desktop_probe;
+#[cfg(feature = "diagnostics")]
+pub use m10_compositing_probe::diagnostic_m10_compositing_probe;
 mod menu;
 mod metal_frames;
 mod native_window;
@@ -30,6 +34,7 @@ mod run_source;
 mod startup_ordering;
 mod text_input;
 mod text_state;
+mod underlay;
 mod utf16;
 mod window_creation;
 mod window_delegate;
@@ -80,6 +85,7 @@ fn capabilities() -> Capabilities {
             FramePolicyKind::ContinuousLayer,
         ],
         native_surface: true,
+        underlay_surface: true,
         system_preferences: vec![Appearance, AccentColor, IncreasedContrast, ReducedMotion],
         desktop: DesktopCapabilities::all(),
     }

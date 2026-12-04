@@ -47,6 +47,11 @@ pub struct KeyTransition {
 }
 
 impl Driver {
+    /// Last published logical rectangle, in top-left window coordinates.
+    pub fn underlay_rect(&self, id: WindowId) -> Result<Option<oxiview_base::Rect>> {
+        Ok(window(&mut *self.shared.lock()?, id)?.underlay_rect)
+    }
+
     /// Returns the last requested cursor for this window. Destroyed windows report the default.
     pub fn pointer_cursor(&self, id: WindowId) -> Result<PointerCursor> {
         let mut state = self.shared.lock()?;

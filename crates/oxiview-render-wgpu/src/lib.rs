@@ -34,7 +34,7 @@ pub use gpu::{GpuContext, GpuListenerGuard};
 pub use offscreen::OffscreenTarget;
 pub use process::prepare_gpu;
 pub use requirements::{DeviceGeneration, GpuError, GpuRequirements};
-pub use surface::{FrameOutcome, WindowSurface};
+pub use surface::{FrameOutcome, UnderlaySurface, WindowSurface};
 pub use texture::GpuTexture;
 pub use vector::LayerCacheStats;
 

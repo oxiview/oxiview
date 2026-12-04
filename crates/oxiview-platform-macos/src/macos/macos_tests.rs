@@ -12,6 +12,7 @@ use std::time::Duration;
 
 #[test]
 fn capabilities_report_observable_preferences() {
+    assert!(capabilities().underlay_surface);
     let fields = capabilities().system_preferences;
     assert_eq!(
         fields,

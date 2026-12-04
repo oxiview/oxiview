@@ -204,7 +204,9 @@ impl WindowSurface {
             },
             display_sync: false,
             #[cfg(target_os = "macos")]
-            metal_drawables: frame_source.is_some(),
+            metal_drawables: frame_source
+                .as_ref()
+                .is_some_and(|source| source.display_timed()),
             frame_source,
             lease,
         })
@@ -398,7 +400,9 @@ impl WindowSurface {
         notify: impl FnOnce() + Send + 'static,
     ) -> Result<Poll<bool>, Error> {
         self.leased_frame = None;
-        if let Some(source) = &self.frame_source {
+        if let Some(source) = &self.frame_source
+            && source.display_timed()
+        {
             match source.take_frame(predicted_presentation_timestamp) {
                 NativeFrameClaim::Lease(lease) if lease.can_submit() => {
                     self.leased_frame = Some(lease);
@@ -535,6 +539,8 @@ fn metal_observer(
 }
 
 mod frame;
+mod underlay;
+pub use underlay::UnderlaySurface;
 
 #[cfg(all(test, target_os = "macos"))]
 mod transaction_tests;

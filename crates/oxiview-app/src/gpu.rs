@@ -5,12 +5,25 @@ use oxiview_core::{ExternalTextureSource, UiError, View};
 use oxiview_platform::WindowWaker;
 use oxiview_render_wgpu::FrameTextureTarget;
 pub use oxiview_render_wgpu::{
-    DeviceGeneration, GpuContext, GpuError, GpuListenerGuard, GpuRequirements, GpuTexture,
-    TextureConsumer, TextureProducer, TextureSubscription, TextureTripleBuffer,
+    DeviceGeneration, FrameOutcome, GpuContext, GpuError, GpuListenerGuard, GpuRequirements,
+    GpuTexture, TextureConsumer, TextureProducer, TextureSubscription, TextureTripleBuffer,
+    UnderlaySurface,
 };
 use oxiview_scene::ExternalTexture;
 use oxiview_window::FrameTiming;
 pub use wgpu;
+
+impl crate::AppContext {
+    /// Claims the independent native presenter. Headless windows use underlay_content for replay.
+    ///
+    /// # Errors
+    /// Returns the layer acquisition failure if the window closed or a producer already owns it.
+    pub fn underlay_surface(&self) -> Result<Option<UnderlaySurface>, GpuError> {
+        self.underlay_surface_handle()
+            .map(|h| UnderlaySurface::new(h, self.underlay_content()))
+            .transpose()
+    }
+}
 
 type Draw = dyn FnMut(&GpuContext, &GpuTexture, FrameTiming) -> Result<(), GpuError>;
 

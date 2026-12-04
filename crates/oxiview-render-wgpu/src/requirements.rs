@@ -96,6 +96,15 @@ impl GpuRequirements {
 /// Failures negotiating a device or using a generation-stamped texture.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum GpuError {
+    /// Another presenter holds the window's exclusive underlay lease.
+    #[error("underlay surface is already leased")]
+    SurfaceInUse,
+    /// The native window invalidated its underlay.
+    #[error("underlay window is closed")]
+    WindowClosed,
+    /// Native surface configuration or acquisition failed.
+    #[error("underlay surface operation failed: {0}")]
+    Surface(String),
     /// No compatible native adapter was available.
     #[error("no GPU adapter available: {0}")]
     NoAdapter(String),

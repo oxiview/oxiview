@@ -148,6 +148,8 @@ impl Native {
             .key_exposed
             .store(false, Ordering::Release);
         self.handle.invalidate();
+        self.chrome.underlay.handle.invalidate();
+        self.shared.geometry.cancel();
         self.stop_metal_link();
         self.link.setPaused(true);
         if let Ok(mut q) = self.shared.lock()
@@ -180,6 +182,7 @@ impl Native {
         CATransaction::setDisableActions(true);
         self.window.close();
         self.window.setContentView(None);
+        self.chrome.underlay.detach();
         self.view.removeFromSuperview();
         self.view.setWantsLayer(false);
         self.view.setLayer(None);
@@ -189,7 +192,9 @@ impl Native {
     pub(super) fn stop_metal_link(&self) {
         if let Some(frames) = &self.shared.metal {
             frames.detach();
-            self.metal_link.borrow_mut().take();
+            if self.metal_link.borrow_mut().take().is_some() {
+                self.shared.geometry.detach();
+            }
             self.shared
                 .feedback
                 .link_owned

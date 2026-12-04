@@ -10,15 +10,51 @@ pub(super) struct Background {
     overlay: Option<Primitive>,
 }
 
-impl NodePainting {
-    pub(super) fn backdrop(&self, sigma: f64, surface: Option<Color>) -> Option<Primitive> {
-        let radii = self.background_radii?;
-        if sigma == 0.0 {
-            return None;
+#[derive(Clone, Copy)]
+pub(super) enum Backdrop {
+    None,
+    Blur(f64),
+    Tint(Color),
+}
+
+impl super::UiTree {
+    pub(super) fn backdrop_treatment(
+        &self,
+        node: &super::Node,
+        underlay: Option<Rect>,
+    ) -> Result<Backdrop, UiError> {
+        if node.style.backdrop_blur <= 0.0 {
+            return Ok(Backdrop::None);
         }
-        Some(match surface {
-            Some(color) => Primitive::Fill(self.rect, radii, Brush::Solid(color)),
-            None => Primitive::BackdropBlur {
+        if let Some(color) = self.backdrop_surface() {
+            return Ok(Backdrop::Tint(color));
+        }
+        if let Some(rect) = underlay {
+            let [l, t, r, b] = self.layout_motion_bounds(node.id, true)?.edges();
+            let [x, y, right, bottom] = rect.edges();
+            if l.max(x) < r.min(right) && t.max(y) < b.min(bottom) {
+                return Ok(
+                    if node.style.background.to_srgb()[3] > 0.0
+                        || node.style.background_gradient.is_some()
+                    {
+                        Backdrop::None
+                    } else {
+                        Backdrop::Tint(self.overlay_surface())
+                    },
+                );
+            }
+        }
+        Ok(Backdrop::Blur(node.style.backdrop_blur))
+    }
+}
+
+impl NodePainting {
+    pub(super) fn backdrop(&self, treatment: Backdrop) -> Option<Primitive> {
+        let radii = self.background_radii?;
+        Some(match treatment {
+            Backdrop::None => return None,
+            Backdrop::Tint(color) => Primitive::Fill(self.rect, radii, Brush::Solid(color)),
+            Backdrop::Blur(sigma) => Primitive::BackdropBlur {
                 rect: self.rect,
                 radii,
                 sigma,

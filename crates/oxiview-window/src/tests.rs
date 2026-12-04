@@ -106,7 +106,11 @@ impl Application for LatencyApp {
         let root = scene
             .insert(None, 0, oxiview_scene::NodeKind::Opacity(1.0))
             .unwrap();
-        Ok(PaintedScene { scene, root })
+        Ok(PaintedScene {
+            scene,
+            root,
+            underlay: None,
+        })
     }
     fn presented(&mut self, record: Option<LatencyRecord>) {
         self.records.push(record);

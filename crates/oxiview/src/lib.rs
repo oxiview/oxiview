@@ -10,9 +10,9 @@
 #[cfg(feature = "gpu")]
 pub mod gpu {
     pub use oxiview_app::gpu::{
-        DeviceGeneration, FrameTexture, GpuContext, GpuError, GpuListenerGuard, GpuRequirements,
-        GpuTexture, TextureConsumer, TextureProducer, TextureSubscription, TextureTripleBuffer,
-        mount_texture_consumer,
+        DeviceGeneration, FrameOutcome, FrameTexture, GpuContext, GpuError, GpuListenerGuard,
+        GpuRequirements, GpuTexture, TextureConsumer, TextureProducer, TextureSubscription,
+        TextureTripleBuffer, UnderlaySurface, mount_texture_consumer,
     };
     pub use wgpu;
 }
@@ -25,6 +25,7 @@ pub use oxiview_app::{
 };
 pub use oxiview_base::{
     Affine, Color, CornerRadii, PixelSize, Point, PointerCursor, Rect, RgbaImage, Size,
+    UnderlayContent,
 };
 pub use oxiview_core::{
     AnchorPlacement, DismissReason, ImageFit, ImageView, InlineView, NodeId, OverlayLayer,

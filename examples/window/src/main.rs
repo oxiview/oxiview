@@ -63,7 +63,11 @@ fn scene(
             )),
         )?;
     }
-    Ok(PaintedScene { scene, root })
+    Ok(PaintedScene {
+        scene,
+        root,
+        underlay: None,
+    })
 }
 struct Demo {
     pointer: Point,

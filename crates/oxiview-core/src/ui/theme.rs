@@ -439,6 +439,14 @@ impl UiTree {
         Ok(previous != self.backdrop_surface() && self.repaint_backdrops())
     }
 
+    pub(super) fn overlay_surface(&self) -> Color {
+        if environment(self.visual.theme.mode, self.visual.theme.preferences).dark {
+            Color::from_rgba8(0x22, 0x25, 0x2e, 0xf2)
+        } else {
+            Color::from_rgba8(255, 255, 255, 0xed)
+        }
+    }
+
     pub(super) fn backdrop_surface(&self) -> Option<Color> {
         (self.visual.theme.reduced_transparency
             || self.visual.theme.preferences.increased_contrast == Some(true))
@@ -603,7 +611,9 @@ impl UiTree {
                 .signals
                 .publish(preferences, next_environment)?;
         }
-        if previous_backdrop != self.backdrop_surface() {
+        if previous_backdrop != self.backdrop_surface()
+            || (palette_changed && self.visual.underlay.is_some())
+        {
             changed |= self.repaint_backdrops();
         }
         if cursor_changed {

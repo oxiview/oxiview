@@ -196,6 +196,8 @@ SELF_TEST_CASES = {
     "cargo run --release -p motion-lab -- --native-smoke": True,
     "cargo run -p widget-gallery -- --render examples/widget-gallery/.artifacts": False,
     "cargo run --release -p oxiview-platform-macos --features diagnostics --example m9_desktop_probe -- --run": True,
+    "cargo run --release -p oxiview-platform-macos --features diagnostics --example m10_compositing_probe -- --run": True,
+    "cargo run --release -p oxiview-platform-macos --features diagnostics --example m10_compositing_probe -- --help": False,
     "cargo run -p xtask -- verify": False,
     "RUST_LOG=debug cargo run -p desktop-workbench": True,
     "echo 'cargo xtask bench --record'": False,

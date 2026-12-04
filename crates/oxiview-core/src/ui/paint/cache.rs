@@ -17,6 +17,7 @@ impl PaintCache {
         PaintedScene {
             scene: self.scene.clone(),
             root: self.root,
+            underlay: None,
         }
     }
 
@@ -40,6 +41,9 @@ impl PaintCache {
             // A suppressed node has no draws in the retained Scene.
             if let Some(group) = self.groups.get_mut(id.slot) {
                 let node = tree.node(id)?;
+                if changes.background && tree.visual.underlay.is_some() {
+                    group.update_filters(&mut self.scene, node, tree)?;
+                }
                 if changes.box_shadow
                     && let Some(painting) = &node.painting
                 {
@@ -96,6 +100,13 @@ impl PaintCache {
                 self.scene.replace(placement, kind)?;
             }
             group.update_filters(&mut self.scene, node, tree)?;
+            if node.style.backdrop_blur > 0.0 {
+                if !self.frosted.contains(&id) {
+                    self.frosted.push(id);
+                }
+            } else if !self.frosted.is_empty() {
+                self.frosted.retain(|frost| *frost != id);
+            }
             // A non-identity sample is already a stacking context. Skip the
             // second column lookup and z-index walk on that hot path.
             let context = id == tree.arena.root
@@ -110,6 +121,15 @@ impl PaintCache {
                 }
                 if context {
                     reflow.insert(id);
+                }
+            }
+        }
+        // Moving a parent can change a descendant's backdrop treatment without dirtying
+        // that descendant. Preserve the retained UI and revisit only the frosted nodes.
+        if tree.visual.underlay.is_some() {
+            for &id in &self.frosted {
+                if let Some(group) = self.groups.get_mut(id.slot) {
+                    group.update_filters(&mut self.scene, tree.node(id)?, tree)?;
                 }
             }
         }
@@ -250,7 +270,7 @@ impl CompositeGroup {
         {
             let scope = self.draw_scope;
             let had_backdrop = usize::from(self.draws.backdrop.is_some());
-            let backdrop = painting.backdrop(node.style.backdrop_blur, tree.backdrop_surface());
+            let backdrop = painting.backdrop(tree.backdrop_treatment(node, tree.underlay_rect()?)?);
             self.draws.update_backdrop(scene, scope, backdrop)?;
             self.own_draws =
                 self.own_draws - had_backdrop + usize::from(self.draws.backdrop.is_some());
