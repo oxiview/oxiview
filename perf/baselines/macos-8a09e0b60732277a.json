@@ -287,14 +287,14 @@
       "target": null
     },
     "m10/continuous_layer_core_frame": {
-      "value": 1010.9999999999999,
+      "value": 1066.0,
       "unit": "ns",
       "direction": "lower",
       "regression_percent": 10.0,
       "target": null
     },
     "m10/continuous_layer_gpu_frame": {
-      "value": 2863000.0,
+      "value": 1717000.0,
       "unit": "ns",
       "direction": "lower",
       "regression_percent": 10.0,
