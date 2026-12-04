@@ -56,7 +56,9 @@ Vsync boundaries are positive multiples of the configured nonzero interval.
 A request arms the first boundary strictly after the current virtual time.
 Crossing it enqueues exactly one Frame and disarms the request. Its predicted
 presentation timestamp is the boundary itself: presentation latency is zero.
-Additional elapsed boundaries do not generate frames without another request.
+In either continuous mode, every elapsed boundary enqueues a frame. An explicit
+request for the same boundary shares that frame. Switching back to on-demand
+discards queued automatic frames and preserves explicitly requested frames.
 Counters count enqueued Frame events. Destruction may discard queued events.
 
 Every Resized event, including the initial resize after initialization, carries

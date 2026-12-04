@@ -38,33 +38,24 @@ fn prediction(w: &Native, slot: Duration) -> Duration {
     slot + w.shared.feedback.offset()
 }
 pub(super) fn deliver(w: &Native, slot: Duration) {
-    // A queued tick may arrive after an immediate delivery paused the link.
-    // Never re-arm it unless there is still pending work.
-    if !w.shared.lock().is_ok_and(|q| q.is_live() && q.frame) {
+    let exposed = !w.is_closed() && w.is_exposed();
+    let Ok(mut q) = w.shared.lock() else {
         w.link.setPaused(true);
+        return;
+    };
+    if !exposed || !q.can_queue_frame() {
+        w.link
+            .setPaused(!(exposed && q.is_live() && !q.close_requested() && q.wants_frames()));
         return;
     }
     if !unused_slot(slot, w.used_slot.get(), w.interval.get()) {
         w.link.setPaused(false);
         return;
     }
-    let predicted = prediction(w, slot);
-    if let Ok(mut q) = w.shared.lock()
-        && q.is_live()
-        && q.frame
-    {
-        q.frame = false;
-        w.used_slot.set(slot);
-        w.link.setPaused(true);
-        q.events.push_back((
-            WindowEvent::Frame {
-                predicted_presentation_timestamp: predicted,
-                refresh_interval: w.interval.get(),
-            },
-            None,
-        ));
-        w.shared.notify_events(&q);
-    }
+    q.queue_frame(prediction(w, slot), w.interval.get());
+    w.used_slot.set(slot);
+    w.link.setPaused(!q.policy.is_continuous());
+    w.shared.notify_events(&q);
 }
 pub(super) fn physical(size: NSSize, scale: f64) -> PhysicalSize {
     PhysicalSize {

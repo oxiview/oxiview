@@ -139,14 +139,17 @@ define_class!(
         }); }
         #[unsafe(method(tick:))]
         fn tick(&self, link: &CADisplayLink) { boundary(|| {
-            link.setPaused(true);
             if let Some(w) = self.ivars().id.get().and_then(find) {
-                if w.service_metal_link(false) || !w.is_exposed() { return; }
+                let wants_frames = w.shared.lock().is_ok_and(|q| q.wants_frames());
+                if w.is_closed() || !w.is_exposed() || w.service_metal_link(wants_frames) {
+                    link.setPaused(true);
+                    return;
+                }
                 let interval = seconds(link.duration()); if !interval.is_zero() { w.interval.set(interval); }
                 let target = seconds(link.targetTimestamp()); w.target.set(target);
                 w.shared.frames.fetch_add(1, Ordering::Relaxed);
                 deliver(&w, target);
-            }
+            } else { link.setPaused(true); }
         }); }
         #[unsafe(method(mouseMoved:))]
         fn moved(&self, event: &NSEvent) { boundary(|| self.pointer(event, None)); }

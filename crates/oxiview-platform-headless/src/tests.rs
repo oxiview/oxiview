@@ -62,10 +62,12 @@ fn idle_and_coalesced_vsync_policy_surface_and_clock() {
         assert_eq!(d.counters(e.id()).unwrap().frames, 0);
         e.request_frame().unwrap();
         e.request_frame().unwrap();
-        for policy in [FramePolicy::ContinuousWindow, FramePolicy::ContinuousLayer] {
-            assert!(
-                matches!(e.set_frame_policy(policy), Err(Error::UnsupportedFramePolicy(p)) if p == policy)
-            );
+        for policy in [
+            FramePolicy::ContinuousWindow,
+            FramePolicy::ContinuousLayer(LayerId::allocate()),
+        ] {
+            assert!(e.capabilities().supports_frame_policy(policy));
+            e.set_frame_policy(policy).unwrap();
         }
         e.set_frame_policy(FramePolicy::OnDemand).unwrap();
         d.advance_by(ms(9)).unwrap();
@@ -89,6 +91,9 @@ fn idle_and_coalesced_vsync_policy_surface_and_clock() {
         );
     });
 }
+
+#[path = "frame_policy_tests.rs"]
+mod frame_policy_tests;
 
 #[test]
 fn injected_events_preserve_capture_time_and_fifo() {

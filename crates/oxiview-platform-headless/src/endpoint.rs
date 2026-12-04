@@ -44,8 +44,18 @@ impl Endpoint {
         let mut registered = false;
         let result = loop {
             let now = state.clock.now();
+            let refresh_interval = state.interval;
             let w = window(&mut state, self.id)?;
             if let Some(event) = w.events.pop_front() {
+                let event = match event {
+                    super::QueuedEvent::Requested(event) => event,
+                    super::QueuedEvent::AutomaticFrame(predicted_presentation_timestamp) => {
+                        WindowEvent::Frame {
+                            predicted_presentation_timestamp,
+                            refresh_interval,
+                        }
+                    }
+                };
                 if event == WindowEvent::Wake {
                     w.wake = false;
                 }
@@ -151,10 +161,25 @@ impl WindowEndpoint for Endpoint {
     }
     fn set_frame_policy(&mut self, policy: FramePolicy) -> std::result::Result<(), Error> {
         let mut state = self.shared.lock()?;
-        live(window(&mut state, self.id)?)?;
-        if policy != FramePolicy::OnDemand {
-            return Err(Error::UnsupportedFramePolicy(policy));
+        let now = state.clock.now();
+        let interval = state.interval;
+        let w = window(&mut state, self.id)?;
+        live(w)?;
+        if policy == w.frame_policy {
+            return Ok(());
         }
+        if policy.is_continuous() {
+            if w.continuous_vsync.is_none() {
+                w.continuous_vsync = Some(next_vsync(now, interval)?);
+            }
+        } else {
+            w.continuous_vsync = None;
+            w.events
+                .retain(|event| matches!(event, super::QueuedEvent::Requested(_)));
+        }
+        w.frame_policy = policy;
+        w.notify_events();
+        self.shared.changed.notify_all();
         Ok(())
     }
     fn acknowledge_resize(&mut self, token: ResizeToken) -> std::result::Result<(), Error> {

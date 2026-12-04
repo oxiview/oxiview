@@ -9,12 +9,15 @@ use std::cell::Cell;
 pub struct WindowRunOptions {
     /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
     pub state_transitions_enabled: bool,
+    /// Initial display policy, applied on the window thread before the first event.
+    pub frame_policy: oxiview_platform::FramePolicy,
 }
 
 impl Default for WindowRunOptions {
     fn default() -> Self {
         Self {
             state_transitions_enabled: true,
+            frame_policy: Default::default(),
         }
     }
 }
@@ -56,6 +59,7 @@ mod tests {
         let enabled = WindowRunOptions::default();
         let disabled = WindowRunOptions {
             state_transitions_enabled: false,
+            ..WindowRunOptions::default()
         };
 
         assert_eq!(WindowRunOptions::active(), enabled);

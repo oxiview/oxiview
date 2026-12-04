@@ -24,7 +24,7 @@ pub(super) fn window_loop(
     application: &mut impl Application,
     presenter: &mut impl Presenter,
 ) -> Result<(), Error> {
-    let runtime = window_runtime::WindowRuntime::new(endpoint.waker())?;
+    let runtime = window_runtime::WindowRuntime::new(endpoint.waker(), Default::default())?;
     let waker = endpoint.waker();
     runtime.enter(|| {
         let mut state = WindowLoop::new(endpoint, application, &runtime)?;
@@ -57,7 +57,7 @@ impl WindowLoop {
         application: &mut dyn Application,
         runtime: &window_runtime::WindowRuntime,
     ) -> Result<Self, Error> {
-        let mut scheduler = Scheduler::default();
+        let mut scheduler = runtime.scheduler();
         let size = PhysicalSize {
             width: 0,
             height: 0,
@@ -85,6 +85,9 @@ impl WindowLoop {
         endpoint: &mut dyn WindowEndpoint,
         runtime: &window_runtime::WindowRuntime,
     ) -> Result<Option<Duration>, Error> {
+        if !self.closing {
+            self.sync_policy(endpoint)?;
+        }
         let output = self.scheduler.schedule_if_available(
             self.waiting_frame.is_none() && !self.closing,
             runtime.refresh_frame_demand().needs_frame(),
@@ -100,6 +103,15 @@ impl WindowLoop {
             }
         }
         Ok(output.deadline)
+    }
+
+    fn sync_policy(&mut self, endpoint: &mut dyn WindowEndpoint) -> Result<(), Error> {
+        self.scheduler.sync_policy(endpoint)?;
+        if self.waiting_frame.is_some() && !self.scheduler.wants_paint() {
+            // A pending drawable for an automatic frame can become ready after the clock stops.
+            self.waiting_frame = None;
+        }
+        Ok(())
     }
 
     pub(super) fn deadline_reached(&mut self, deadline: Duration) {
@@ -154,6 +166,7 @@ impl WindowLoop {
             return Ok(true);
         }
 
+        self.sync_policy(turn.endpoint)?;
         if self.paint_for_event(turn, event)?
             && flush_platform(turn.endpoint, turn.application, turn.runtime, false)?
         {
@@ -392,8 +405,9 @@ pub(super) fn produce(
     } = frame;
     let window_id = window_id.as_u64();
     let _frame = tracing::debug_span!("window.frame", window_id).entered();
-    let scene =
-        window_runtime::with_frame_timing(timing, || application.paint(timing, size, scale))?;
+    let scene = window_runtime::with_frame_timing(timing, scheduler.frame_policy(), || {
+        application.paint(timing, size, scale)
+    })?;
     let present = tracing::debug_span!(
         "window.present",
         window_id,

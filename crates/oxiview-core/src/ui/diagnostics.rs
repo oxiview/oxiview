@@ -32,6 +32,8 @@ pub struct UiDiagnostics {
     /// Node painting preparations used by successfully built complete Scenes.
     /// Reassembling a Scene from retained node painting does not count.
     pub painted_nodes: u64,
+    /// Frame-bound custom content callbacks evaluated on selected layers.
+    pub content_paints: u64,
     /// Node-owned pointer callbacks invoked, including boundary and cancel callbacks.
     /// Route observers and batch report callbacks are excluded.
     pub dispatched_handlers: u64,

@@ -84,16 +84,10 @@ impl Driver {
         }
         state.clock.set(target);
         for w in &mut state.windows {
-            if let Some(boundary) = w.frame.filter(|b| *b <= target) {
-                w.enqueue(WindowEvent::Frame {
-                    predicted_presentation_timestamp: boundary,
-                    refresh_interval: state.interval,
-                });
-                w.frame = None;
-                w.counters.frames += 1;
-            } else if w.is_live() {
-                w.notify_events();
+            if !w.is_live() {
+                continue;
             }
+            w.advance_frames(target, state.interval);
             for r in &mut w.resizes {
                 if r.outcome.is_none() && r.deadline <= target {
                     r.outcome = Some(ResizeOutcome::TimedOut);

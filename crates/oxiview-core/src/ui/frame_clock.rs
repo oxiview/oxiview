@@ -7,10 +7,18 @@ use oxiview_window::{
 };
 use std::rc::Rc;
 
-#[derive(Default)]
 pub(super) struct FrameClock {
     window: WindowFrameLink,
     slot: Option<Rc<WindowFrameSlot>>,
+}
+
+impl Default for FrameClock {
+    fn default() -> Self {
+        Self {
+            window: WindowFrameLink::new(),
+            slot: WindowFrameSlot::for_current_window().map(Rc::new),
+        }
+    }
 }
 
 impl FrameClock {
@@ -38,6 +46,26 @@ impl FrameClock {
 }
 
 impl UiTree {
+    /// Requested display policy for this tree's window.
+    pub fn frame_policy(&self) -> oxiview_platform::FramePolicy {
+        self.visual
+            .frame_clock
+            .slot
+            .as_ref()
+            .map_or(oxiview_platform::FramePolicy::OnDemand, |slot| {
+                slot.frame_policy()
+            })
+    }
+
+    /// Requests a new window display policy on the tree's owning thread.
+    pub fn set_frame_policy(&mut self, policy: oxiview_platform::FramePolicy) {
+        self.visual
+            .frame_clock
+            .slot
+            .get_or_insert_with(|| Rc::new(WindowFrameSlot::new()))
+            .set_frame_policy(policy);
+    }
+
     pub(super) fn register_painted_tree(&mut self, window: &WindowFrameContext) {
         let demand = self.frame_demand();
         self.visual.frame_clock.window = window.downgrade();

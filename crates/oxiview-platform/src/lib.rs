@@ -5,15 +5,17 @@
 mod desktop;
 mod dispatch;
 mod editor;
+mod frame_policy;
 mod interface;
 mod keyboard;
 
 pub use desktop::*;
 pub use dispatch::{EventLoopDispatcher, EventLoopQueue};
 pub use editor::*;
+pub use frame_policy::{FramePolicy, FramePolicyKind};
 pub use interface::*;
 pub use keyboard::{KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform};
-pub use oxiview_base::PointerCursor;
+pub use oxiview_base::{LayerId, PointerCursor};
 
 /// Platform failures in owned, platform-neutral terms.
 #[derive(Debug, thiserror::Error)]

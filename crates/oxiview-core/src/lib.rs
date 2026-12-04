@@ -5,6 +5,7 @@
 mod ui;
 mod ui_projection;
 
+pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
 pub use oxiview_text::{
     Affinity, Caret, EditCommand, EditError, EditMode, Editor, InlineBoxSpec, NativeEdit, RichText,
     Selection, TextAlign, TextOverflow, TextSpan, TextSpanStyle, TextStyle, TextSystem,

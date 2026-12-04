@@ -198,6 +198,15 @@ impl Native {
         }
     }
 
+    pub(super) fn pause_metal_link(&self) {
+        if let Some(link) = self.metal_link.borrow().as_ref() {
+            link.link.setPaused(true);
+            if let Some(frames) = &self.shared.metal {
+                frames.discard_unclaimed();
+            }
+        }
+    }
+
     pub(super) fn service_metal_link(&self, frame: bool) -> bool {
         let Some(frames) = &self.shared.metal else {
             return false;
@@ -275,7 +284,7 @@ impl Native {
             link.setPaused(true);
             return;
         }
-        if q.frame {
+        if q.wants_frames() {
             self.metal_idle.set(0);
         } else {
             let idle = self.metal_idle.get().saturating_add(1);

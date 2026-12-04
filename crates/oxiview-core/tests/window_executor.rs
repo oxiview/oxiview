@@ -136,7 +136,7 @@ impl WindowEndpoint for Endpoint {
     )]
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            frame_policies: vec![FramePolicy::OnDemand],
+            frame_policies: vec![oxiview_platform::FramePolicyKind::OnDemand],
             native_surface: false,
             system_preferences: vec![],
             desktop: DesktopCapabilities {

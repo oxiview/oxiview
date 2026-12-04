@@ -33,6 +33,7 @@ pub use multi_window::{
 };
 #[cfg(target_os = "macos")]
 pub use multi_window::{run_macos_multi_window, run_macos_multi_window_with_options};
+pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
 pub use theme_file::{ThemeFile, ThemeReloadError};
 
 pub use oxiview_core::{
@@ -123,6 +124,7 @@ impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
     fn from(options: AppRunOptions) -> Self {
         Self {
             state_transitions_enabled: options.state_transitions_enabled,
+            ..Self::default()
         }
     }
 }

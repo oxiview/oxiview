@@ -50,7 +50,9 @@ use app_loop::{RESIZE_DEPTH, find, natives, service};
 use content_view::ContentView;
 use endpoint::Shared;
 use native_window::Native;
-use oxiview_platform::{Capabilities, DesktopCapabilities, Error, FramePolicy, SystemPreference};
+use oxiview_platform::{
+    Capabilities, DesktopCapabilities, Error, FramePolicyKind, SystemPreference,
+};
 #[cfg(feature = "diagnostics")]
 use resize::physical;
 use std::time::Duration;
@@ -72,7 +74,11 @@ fn seconds(value: f64) -> Duration {
 fn capabilities() -> Capabilities {
     use SystemPreference::*;
     Capabilities {
-        frame_policies: vec![FramePolicy::OnDemand],
+        frame_policies: vec![
+            FramePolicyKind::OnDemand,
+            FramePolicyKind::ContinuousWindow,
+            FramePolicyKind::ContinuousLayer,
+        ],
         native_surface: true,
         system_preferences: vec![Appearance, AccentColor, IncreasedContrast, ReducedMotion],
         desktop: DesktopCapabilities::all(),

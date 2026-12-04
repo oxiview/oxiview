@@ -95,7 +95,7 @@ impl<'a> WindowTask<'a> {
     ) -> Result<Self, Error> {
         window_boundary(move || {
             let waker = endpoint.waker();
-            let runtime = window_runtime::WindowRuntime::new(waker.clone())?;
+            let runtime = window_runtime::WindowRuntime::new(waker.clone(), options.frame_policy)?;
             let (application, presenter, state) = options.scope(|| {
                 runtime.enter(|| {
                     let (mut application, presenter) = initialize(&mut *endpoint)?;

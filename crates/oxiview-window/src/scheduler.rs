@@ -2,8 +2,9 @@
 //! remain independent so a resize cannot discard a previously issued opportunity.
 
 use crate::{FrameTiming, LatencyRecord};
-use oxiview_platform::PhysicalSize;
+use oxiview_platform::{FramePolicy, PhysicalSize, WindowEndpoint};
 use std::time::Duration;
+use std::{cell::Cell, rc::Rc};
 
 /// Commands to the endpoint. Taking these outputs coalesces frame arming.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,9 +36,36 @@ impl FrameDemand {
         self.needs_paint || self.style_animation || self.scroll_animation
     }
 }
-/// Pure on-demand state machine. No I/O or clock reads.
+/// Shared by the scheduler and its retained trees on one window thread.
+#[derive(Debug, Default)]
+pub(super) struct WindowPolicy {
+    policy: Cell<FramePolicy>,
+    pending_policy: Cell<Option<FramePolicy>>,
+}
+
+impl WindowPolicy {
+    pub(super) fn requested(&self) -> FramePolicy {
+        self.pending_policy.get().unwrap_or(self.policy.get())
+    }
+
+    pub(super) fn request(&self, policy: FramePolicy) {
+        self.pending_policy
+            .set((policy != self.policy.get()).then_some(policy));
+    }
+
+    fn sync(&self, endpoint: &mut dyn WindowEndpoint) -> Result<(), oxiview_platform::Error> {
+        if let Some(policy) = self.pending_policy.take() {
+            endpoint.set_frame_policy(policy)?;
+            self.policy.set(policy);
+        }
+        Ok(())
+    }
+}
+
+/// Window-thread demand, display policy, and deadline state.
 #[derive(Debug, Default)]
 pub struct Scheduler {
+    policy: Rc<WindowPolicy>,
     demand: FrameDemand,
     armed: bool,
     suspended: bool,
@@ -45,6 +73,30 @@ pub struct Scheduler {
     input: Option<Duration>,
 }
 impl Scheduler {
+    pub(super) fn for_window(policy: Rc<WindowPolicy>) -> Self {
+        Self {
+            policy,
+            ..Self::default()
+        }
+    }
+
+    /// The latest policy requested on this window thread.
+    pub fn frame_policy(&self) -> FramePolicy {
+        self.policy.requested()
+    }
+
+    /// Requests a display policy for the current window turn.
+    pub fn set_frame_policy(&mut self, policy: FramePolicy) {
+        self.policy.request(policy);
+    }
+
+    pub(super) fn sync_policy(
+        &self,
+        endpoint: &mut dyn WindowEndpoint,
+    ) -> Result<(), oxiview_platform::Error> {
+        self.policy.sync(endpoint)
+    }
+
     /// Marks application state dirty.
     pub fn invalidate(&mut self) {
         self.demand.needs_paint = true;
@@ -98,7 +150,11 @@ impl Scheduler {
     /// Consumes a display opportunity; stale opportunities do not paint twice.
     pub fn frame(&mut self) -> bool {
         self.armed = false;
-        self.demand.needs_paint && !self.suspended
+        self.wants_paint()
+    }
+
+    pub(super) fn wants_paint(&self) -> bool {
+        !self.suspended && (self.demand.needs_paint || self.frame_policy().is_continuous())
     }
     /// Commits a produced frame and returns its input record, if any.
     /// A resize does not disarm a previously requested backend opportunity.
@@ -126,6 +182,7 @@ impl Scheduler {
         ui_needs_frame: bool,
     ) -> Schedule {
         let request_frame = can_arm
+            && !self.frame_policy().is_continuous()
             && (self.demand.needs_frame() || ui_needs_frame)
             && !self.armed
             && !self.suspended;

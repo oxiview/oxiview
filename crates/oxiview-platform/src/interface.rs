@@ -3,8 +3,8 @@
 
 use crate::{
     ClipboardResponse, DesktopCapabilities, DesktopEvent, EditorCapabilities, Error,
-    EventLoopDispatcher, KeyCode, KeyModifiers, LogicalKey, PlatformCommand, RequestId,
-    TextInputEvent,
+    EventLoopDispatcher, FramePolicy, FramePolicyKind, KeyCode, KeyModifiers, LogicalKey,
+    PlatformCommand, RequestId, TextInputEvent,
 };
 use oxiview_base::{Color, NativeSurfaceHandle, Point, Size};
 use std::path::PathBuf;
@@ -60,24 +60,11 @@ pub struct WindowAttributes {
     pub resize_timeout: Duration,
 }
 
-/// When a window produces frames. Only on-demand is supported in M1.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FramePolicy {
-    /// One frame on the next vsync after a request, then silence.
-    #[default]
-    OnDemand,
-    /// Reserved for M10: a whole-window frame every vsync.
-    ContinuousWindow,
-    /// Reserved for M10: one compositing layer every vsync.
-    ContinuousLayer,
-}
-
 /// Window capabilities reported explicitly by a backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capabilities {
-    /// Supported policies; M1 backends report only `OnDemand`.
-    pub frame_policies: Vec<FramePolicy>,
+    /// Display scheduling modes accepted by this backend.
+    pub frame_policies: Vec<FramePolicyKind>,
     /// Whether this backend supplies a native presentation object.
     /// Headless backends report false and return no native surface handle.
     pub native_surface: bool,
@@ -86,6 +73,13 @@ pub struct Capabilities {
     pub system_preferences: Vec<SystemPreference>,
     /// Desktop services implemented by this backend.
     pub desktop: DesktopCapabilities,
+}
+
+impl Capabilities {
+    /// Whether this backend accepts the requested mode for a window.
+    pub fn supports_frame_policy(&self, policy: FramePolicy) -> bool {
+        self.frame_policies.contains(&policy.kind())
+    }
 }
 
 /// Identifies a system preference in a backend capability query.
@@ -509,11 +503,13 @@ pub trait WindowEndpoint: Send {
     }
     /// Arms one frame on the next display (or virtual) vsync, from the window thread.
     /// Repeated requests before delivery coalesce. Delivery disarms the request;
-    /// no further frames arrive until rearmed. A resize wait must not block delivery.
+    /// on-demand delivery then stops until rearmed. A resize wait must not block delivery.
     fn request_frame(&mut self) -> Result<(), Error>;
-    /// Sets policy on the window thread. Both continuous variants return
-    /// `Error::UnsupportedFramePolicy` in M1 without changing state. Reapplying
-    /// OnDemand preserves any pending frame request and does not arm a new one.
+    /// Sets the display policy on the window thread. Reapplying on-demand preserves an armed request.
+    ///
+    /// # Errors
+    /// Returns [`Error::UnsupportedFramePolicy`] for an unavailable mode or
+    /// [`Error::WindowDestroyed`] after destruction. The accepted policy survives rejection.
     fn set_frame_policy(&mut self, policy: FramePolicy) -> Result<(), Error>;
     /// Acknowledges on the window thread only after presenting at the token's size
     /// with the resize transaction (or suspending presentation for zero size).

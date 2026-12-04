@@ -35,6 +35,7 @@ pub struct AppWindow {
     factory: Factory,
     shared: bool,
     display_sync: bool,
+    frame_policy: oxiview_platform::FramePolicy,
 }
 
 impl AppWindow {
@@ -66,6 +67,7 @@ impl AppWindow {
             factory: Box::new(move |context| Ok(Box::new(factory(context)?))),
             shared: false,
             display_sync: false,
+            frame_policy: Default::default(),
         }
     }
 
@@ -78,6 +80,12 @@ impl AppWindow {
             shared: true,
             ..Self::try_new(config, factory)
         }
+    }
+
+    /// Selects the initial display policy before the window factory runs.
+    pub fn with_frame_policy(mut self, policy: oxiview_platform::FramePolicy) -> Self {
+        self.frame_policy = policy;
+        self
     }
 
     /// Synchronizes ordinary windowed presentation to display scanout when supported by the presenter.
@@ -343,6 +351,7 @@ impl AppContext {
             factory: Box::new(move |context| ticket.take()?(context)),
             shared: true,
             display_sync: false,
+            frame_policy: Default::default(),
         })
     }
 

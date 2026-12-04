@@ -157,41 +157,7 @@ impl UiTree {
             None
         };
         let group = blur_layer.unwrap_or(placement.node);
-        let (text_transform, _) = text_scale.transform_key();
-        let text_key = self.arena.texts.contains(node.id.slot).then_some((
-            node.layout,
-            frame.scale,
-            text_transform,
-        ));
-        let draws = if let Some(painting) = &node.painting
-            && can_reuse_painting(painting, rect, text_key)
-        {
-            painting.emit(
-                &mut frame.scene,
-                group,
-                node,
-                frame.backdrop_surface,
-                text_transform,
-            )?
-        } else {
-            let painting = Box::new(NodePainting::prepare(
-                node,
-                rect,
-                text_key,
-                text_scale,
-                self.arena.texts.get(node.id.slot),
-                self.clips_descendants(node.id)?,
-            )?);
-            let draws = painting.emit(
-                &mut frame.scene,
-                group,
-                node,
-                frame.backdrop_surface,
-                text_transform,
-            )?;
-            frame.prepared.push((id, painting));
-            draws
-        };
+        let draws = self.mount_draws(frame, group, node, rect, text_scale)?;
         if !self.interaction.editors.is_empty()
             && let Some(editor) = self.interaction.editors.get(id.slot)
         {
@@ -232,6 +198,56 @@ impl UiTree {
             },
         );
         Ok((group, linear))
+    }
+
+    fn mount_draws(
+        &self,
+        frame: &mut PaintFrame,
+        group: SceneNodeId,
+        node: &Node,
+        rect: Rect,
+        text_scale: TextScale,
+    ) -> Result<DrawHandles, UiError> {
+        let (text_transform, _) = text_scale.transform_key();
+        let text = self.arena.texts.get(node.id.slot);
+        let text_key = text
+            .is_some()
+            .then_some((node.layout, frame.scale, text_transform));
+        let layer_content = self.enclosing_layer(node.id).is_some();
+        if let Some(painting) = &node.painting
+            && (!layer_content || painting.content.is_some())
+            && can_reuse_painting(painting, rect, text_key)
+        {
+            return painting.emit(
+                &mut frame.scene,
+                group,
+                node,
+                frame.backdrop_surface,
+                text_transform,
+            );
+        }
+
+        let has_content = layer_content || !node.content.is_empty() || text.is_some();
+        let content_clip = has_content
+            .then(|| self.clips_descendants(node.id))
+            .transpose()?;
+        let painting = Box::new(NodePainting::prepare(
+            node,
+            rect,
+            text_key,
+            text_scale,
+            text,
+            content_clip,
+        )?);
+        let draws = painting.emit(
+            &mut frame.scene,
+            group,
+            node,
+            frame.backdrop_surface,
+            text_transform,
+        )?;
+        frame.prepared.push((node.id, painting));
+        Ok(draws)
     }
 
     fn paint_focus_ring(
@@ -326,16 +342,14 @@ impl NodePainting {
         text_key: Option<(LayoutBox, f64, TextTransformKey)>,
         text_scale: TextScale,
         text: Option<&Rc<crate::ui::text::TextNode>>,
-        clips: bool,
+        content_clip: Option<bool>,
     ) -> Result<Self, UiError> {
         let radii = normalized_radii(rect, node.style.border_radii);
         let border_width = node.style.layout.border_width;
         let size = rect.size();
         let background_radii = (size.width() > 0.0 && size.height() > 0.0).then_some(radii);
         let border = BorderPainting::prepare(rect, radii, border_width)?;
-        let content = if node.content.is_empty() && text.is_none() {
-            None
-        } else {
+        let content = if let Some(clips_content) = content_clip {
             let origin = rect.origin();
             let (glyphs, text_transform, has_bitmap_glyphs) = match (text, text_key) {
                 (Some(text), Some((layout, _, tf))) => {
@@ -345,12 +359,14 @@ impl NodePainting {
                 _ => (Vec::new(), TextTransformKey::DeviceGrid, false),
             };
             Some(ContentPainting {
-                clips_content: clips,
+                clips_content,
                 transform: Affine::new([1.0, 0.0, 0.0, 1.0, origin.x(), origin.y()]),
                 glyphs,
                 text_transform,
                 has_bitmap_glyphs,
             })
+        } else {
+            None
         };
         Ok(Self {
             rect,

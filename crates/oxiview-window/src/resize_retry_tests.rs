@@ -29,7 +29,7 @@ impl WindowEndpoint for Endpoint {
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            frame_policies: vec![FramePolicy::OnDemand],
+            frame_policies: vec![oxiview_platform::FramePolicyKind::OnDemand],
             native_surface: false,
             system_preferences: vec![],
             desktop: Default::default(),
@@ -63,8 +63,12 @@ impl WindowEndpoint for Endpoint {
         self.requests += 1;
         Ok(())
     }
-    fn set_frame_policy(&mut self, _: FramePolicy) -> Result<(), oxiview_platform::Error> {
-        Ok(())
+    fn set_frame_policy(&mut self, policy: FramePolicy) -> Result<(), oxiview_platform::Error> {
+        if self.capabilities().supports_frame_policy(policy) {
+            Ok(())
+        } else {
+            Err(oxiview_platform::Error::UnsupportedFramePolicy(policy))
+        }
     }
     fn acknowledge_resize(&mut self, token: ResizeToken) -> Result<(), oxiview_platform::Error> {
         let mut observed = self.observed.lock().unwrap();
@@ -82,6 +86,29 @@ impl WindowEndpoint for Endpoint {
         Ok(())
     }
 }
+#[test]
+fn rejected_window_policy_restores_scheduler_before_propagating_error() {
+    let mut endpoint = Endpoint {
+        events: VecDeque::new(),
+        observed: Arc::default(),
+        requests: 0,
+    };
+    let runtime = window_runtime::WindowRuntime::new(endpoint.waker(), Default::default()).unwrap();
+    let mut scheduler = runtime.scheduler();
+    let mut state =
+        turn::WindowLoop::new(&mut endpoint, &mut App(Arc::default()), &runtime).unwrap();
+    scheduler.set_frame_policy(FramePolicy::ContinuousWindow);
+    assert!(matches!(
+        state.schedule(&mut endpoint, &runtime),
+        Err(Error::Platform(
+            oxiview_platform::Error::UnsupportedFramePolicy(FramePolicy::ContinuousWindow)
+        ))
+    ));
+    assert_eq!(scheduler.frame_policy(), FramePolicy::OnDemand);
+    assert!(!scheduler.frame());
+    assert_eq!(state.schedule(&mut endpoint, &runtime).unwrap(), None);
+}
+
 struct App(Arc<Mutex<Observed>>);
 impl Application for App {
     fn event(&mut self, _: &WindowEvent, _: &mut Scheduler, _: &WindowWaker) -> Result<(), Error> {

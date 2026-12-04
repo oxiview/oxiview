@@ -6,6 +6,7 @@ mod color;
 mod geometry;
 mod glyph;
 mod image;
+mod layer;
 mod path;
 mod services;
 mod surface;
@@ -19,6 +20,7 @@ pub use color::Color;
 pub use geometry::{Affine, CornerRadii, Point, Rect, Size};
 pub use glyph::{Glyph, GlyphFont, GlyphKind};
 pub use image::{PixelSize, RgbaImage};
+pub use layer::LayerId;
 pub use path::{BezierPath, PathCommand};
 pub use services::{Clock, ManualClock, ManualRng, ManualScheduler, Rng, Scheduler};
 pub use surface::{

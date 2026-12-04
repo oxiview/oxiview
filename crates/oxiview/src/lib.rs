@@ -31,7 +31,7 @@ pub use oxiview_core::{
     rich_text_inlines, show, text,
 };
 pub use oxiview_macros::Props;
-pub use oxiview_platform::WindowAttributes;
+pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId, WindowAttributes};
 pub use oxiview_reactive::{
     Memo, Owner, ReactiveError, Scope, Signal, batch, effect, memo, signal, spawn_local,
 };
@@ -161,6 +161,7 @@ pub mod desktop {
 
 /// Low-level window scheduling, turn execution, and retained Scene primitives.
 pub mod window {
+    pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
     pub use oxiview_scene::{
         BezierPath, BlendMode, Brush, Clip, ColorStop, EncodedNode, EncodedNodes, EncodedOperation,
         EncodedScene, FillRule, GaussianKernel, NodeId as SceneNodeId, NodeKind, PathCommand,

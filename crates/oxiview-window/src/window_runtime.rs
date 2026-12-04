@@ -1,9 +1,9 @@
 //! Owns reactive work and per-tree frame demand on the window thread. Scoped
 //! timing and weak frame links prevent work from leaking between windows.
 
-use crate::{Error, FrameDemand, FrameTiming};
+use crate::{Error, FrameDemand, FrameTiming, Scheduler, scheduler::WindowPolicy};
 use oxiview_base::Point;
-use oxiview_platform::{PlatformCommand, PointerCursor, WindowEvent, WindowWaker};
+use oxiview_platform::{FramePolicy, PlatformCommand, PointerCursor, WindowEvent, WindowWaker};
 use oxiview_reactive::{LocalExecutor, Scope};
 use std::{
     cell::{Cell, RefCell},
@@ -17,6 +17,8 @@ const LOCAL_TASK_BUDGET: usize = 256;
 #[derive(Default)]
 pub struct WindowFrameSlot {
     demand: Cell<FrameDemand>,
+    window_policy: RefCell<Weak<WindowPolicy>>,
+    detached_policy: Cell<Option<FramePolicy>>,
     cursor: Cell<PointerCursor>,
 }
 
@@ -25,6 +27,34 @@ impl WindowFrameSlot {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a slot bound to the window currently running on this thread, if any.
+    pub fn for_current_window() -> Option<Self> {
+        FRAME_SCOPE.with_borrow(|scope| {
+            let policy = &scope.as_ref()?.window.policy;
+            Some(Self {
+                window_policy: RefCell::new(Rc::downgrade(policy)),
+                ..Self::default()
+            })
+        })
+    }
+
+    /// The owning window's requested policy, or this detached tree's initial request.
+    pub fn frame_policy(&self) -> FramePolicy {
+        self.window_policy.borrow().upgrade().map_or_else(
+            || self.detached_policy.get().unwrap_or_default(),
+            |policy| policy.requested(),
+        )
+    }
+
+    /// Publishes a request on the window thread. A detached slot keeps it until first paint.
+    pub fn set_frame_policy(&self, policy: FramePolicy) {
+        if let Some(window) = self.window_policy.borrow().upgrade() {
+            window.request(policy);
+        } else {
+            self.detached_policy.set(Some(policy));
+        }
     }
 
     /// Demand last published by the tree that owns this slot.
@@ -68,6 +98,7 @@ struct WindowPointer {
 
 #[derive(Default)]
 struct WindowFrames {
+    policy: Rc<WindowPolicy>,
     trees: RefCell<Vec<Weak<WindowFrameSlot>>>,
     pointer: RefCell<Option<WindowPointer>>,
     sent_cursor: Cell<PointerCursor>,
@@ -75,6 +106,16 @@ struct WindowFrames {
 
 impl WindowFrames {
     fn register(&self, frame: &Rc<WindowFrameSlot>) {
+        if !frame
+            .window_policy
+            .borrow()
+            .ptr_eq(&Rc::downgrade(&self.policy))
+        {
+            frame.window_policy.replace(Rc::downgrade(&self.policy));
+            if let Some(request) = frame.detached_policy.take() {
+                self.policy.request(request);
+            }
+        }
         let token = Rc::downgrade(frame);
         let mut trees = self.trees.borrow_mut();
         trees.retain(|tree| tree.strong_count() != 0 && !tree.ptr_eq(&token));
@@ -163,6 +204,7 @@ impl WindowFrames {
 struct FrameScope {
     window: Rc<WindowFrames>,
     timing: Option<FrameTiming>,
+    paint_policy: FramePolicy,
 }
 
 static ACTIVE_PAINT_SCOPES: AtomicUsize = AtomicUsize::new(0);
@@ -224,7 +266,11 @@ fn is_current_window(window: &Rc<WindowFrames>) -> bool {
     })
 }
 
-pub(crate) fn with_frame_timing<T>(timing: FrameTiming, paint: impl FnOnce() -> T) -> T {
+pub(crate) fn with_frame_timing<T>(
+    timing: FrameTiming,
+    paint_policy: FramePolicy,
+    paint: impl FnOnce() -> T,
+) -> T {
     let window = FRAME_SCOPE.with_borrow(|scope| scope.as_ref().map(|s| Rc::clone(&s.window)));
     let _scope = window.map(|window| {
         // Only trees painted by this application callback contribute further demand.
@@ -232,6 +278,7 @@ pub(crate) fn with_frame_timing<T>(timing: FrameTiming, paint: impl FnOnce() -> 
         FrameScope {
             window,
             timing: Some(timing),
+            paint_policy,
         }
         .enter()
     });
@@ -253,6 +300,15 @@ impl WindowFrameContext {
     #[inline]
     pub fn current_paint() -> Option<(Self, FrameTiming)> {
         current_paint_frame().map(|(frames, timing)| (Self(frames), timing))
+    }
+
+    /// Display policy sampled at entry to this thread's active paint callback.
+    pub fn current_frame_policy() -> FramePolicy {
+        FRAME_SCOPE.with_borrow(|scope| {
+            scope
+                .as_ref()
+                .map_or(FramePolicy::OnDemand, |s| s.paint_policy)
+        })
     }
 
     /// Whether this registry is the thread's active window scope.
@@ -280,7 +336,7 @@ impl WindowFrameContext {
     /// Runs `paint` against the active window using `timing`.
     /// Without an active window scope, `paint` still runs and no timing is published.
     pub fn with_frame_timing<T>(timing: FrameTiming, paint: impl FnOnce() -> T) -> T {
-        with_frame_timing(timing, paint)
+        with_frame_timing(timing, Self::current_frame_policy(), paint)
     }
 
     /// Enters a window frame scope that is not attached to a platform endpoint.
@@ -289,6 +345,7 @@ impl WindowFrameContext {
         let _guard = FrameScope {
             window: Rc::clone(&context.0),
             timing: None,
+            paint_policy: FramePolicy::OnDemand,
         }
         .enter();
         callback(&context)
@@ -330,26 +387,33 @@ pub(crate) struct WindowRuntime {
     frames: Rc<WindowFrames>,
 }
 impl WindowRuntime {
-    pub(crate) fn new(waker: WindowWaker) -> Result<Self, Error> {
+    pub(crate) fn new(waker: WindowWaker, initial_policy: FramePolicy) -> Result<Self, Error> {
         let scope = Scope::new()?;
         let executor = LocalExecutor::new(move || match waker.wake() {
             Ok(()) | Err(oxiview_platform::Error::WindowDestroyed) => {}
             Err(error) => tracing::error!(%error, "local task could not wake its window"),
         });
+        let frames = Rc::new(WindowFrames::default());
+        frames.policy.request(initial_policy);
         Ok(Self {
             scope,
             executor,
-            frames: Rc::new(WindowFrames::default()),
+            frames,
         })
     }
     pub(crate) fn enter<T>(&self, callback: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
         let _frame_scope = FrameScope {
             window: Rc::clone(&self.frames),
             timing: None,
+            paint_policy: FramePolicy::OnDemand,
         }
         .enter();
         self.executor.enter(|| self.scope.run(|| Ok(callback())))?
     }
+    pub(crate) fn scheduler(&self) -> Scheduler {
+        Scheduler::for_window(Rc::clone(&self.frames.policy))
+    }
+
     pub(crate) fn refresh_frame_demand(&self) -> FrameDemand {
         self.frames.refresh_demand()
     }

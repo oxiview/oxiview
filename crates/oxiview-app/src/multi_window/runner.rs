@@ -113,7 +113,10 @@ impl Runner {
         let observed = output.clone().map(|output| (id, output));
         let job = Job {
             id,
-            options: self.options,
+            options: oxiview_window::WindowRunOptions {
+                frame_policy: window.frame_policy,
+                ..self.options
+            },
             dispatcher,
             runner: Arc::downgrade(self),
             cancelled_open: self.cancelled_open.clone(),

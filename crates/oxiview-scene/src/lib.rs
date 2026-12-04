@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-pub use oxiview_base::{BezierPath, PathCommand, PixelSize, RgbaImage};
+pub use oxiview_base::{BezierPath, LayerId, PathCommand, PixelSize, RgbaImage};
 
 mod arena;
 mod blur;

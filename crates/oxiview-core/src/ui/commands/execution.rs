@@ -279,6 +279,10 @@ impl UiTree {
                 .transition_local_style(id, style, spec, handler, work)
                 .map(|_| ()),
             Command::ScrollOffset(id, offset) => self.set_scroll_offset(id, offset).map(|_| ()),
+            Command::FramePolicy(_, policy) => {
+                self.set_frame_policy(policy);
+                Ok(())
+            }
             Command::Content(id, content) => self.set_content(id, content),
             Command::Text(id, text) => self.set_rich_text(id, text),
             Command::Handler(id, callback) => {

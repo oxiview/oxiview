@@ -152,7 +152,7 @@ impl Placement {
 
 impl DrawHandles {
     fn replace(
-        &self,
+        &mut self,
         scene: &mut Scene,
         node: &Node,
         ring: Option<SceneNodeId>,
@@ -177,10 +177,21 @@ impl DrawHandles {
                 scene.replace(id, NodeKind::Draw(primitive))?;
             }
         }
-        if changes.custom {
-            // A length change invalidates the Scene and its handles before paint.
-            for (&id, primitive) in self.custom.iter().zip(&node.content) {
-                scene.replace(id, NodeKind::Draw(primitive.clone()))?;
+        if changes.custom
+            && let Some(scope) = self.content_root
+        {
+            for (index, primitive) in node.content.iter().enumerate() {
+                let kind = NodeKind::Draw(primitive.clone());
+                if let Some(&draw) = self.custom.get(index) {
+                    scene.replace(draw, kind)?;
+                } else {
+                    self.custom.push(append(scene, scope, kind)?);
+                }
+            }
+            while self.custom.len() > node.content.len() {
+                if let Some(draw) = self.custom.pop() {
+                    scene.remove(draw)?;
+                }
             }
         }
         Ok(())
@@ -301,6 +312,12 @@ impl UiTree {
         let frame = self.visual.frame_clock.paint_frame();
         if let Some((_, timing)) = &frame {
             self.advance_style_transitions(timing.predicted_presentation_timestamp)?;
+            if timing.kind == FrameKind::Vsync {
+                self.refresh_layer_frames(
+                    oxiview_window::WindowFrameContext::current_frame_policy(),
+                    *timing,
+                )?;
+            }
         }
         if !self.layout_is_current(viewport) {
             self.layout(viewport)?;

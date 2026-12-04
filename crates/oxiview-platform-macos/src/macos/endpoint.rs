@@ -38,6 +38,11 @@ enum QueueLifecycle {
     Detached,
 }
 
+enum QueuedFrame {
+    Explicit,
+    Automatic(Duration),
+}
+
 pub(super) struct Queue {
     pub(super) events: VecDeque<(WindowEvent, Option<u64>)>,
     pub(super) event_notifier: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -46,6 +51,9 @@ pub(super) struct Queue {
     lifecycle: QueueLifecycle,
     pub(super) wake: bool,
     pub(super) frame: bool,
+    pub(super) policy: FramePolicy,
+    queued_frame: Option<QueuedFrame>,
+    pub(super) policy_change: Option<FramePolicy>,
     #[cfg(feature = "diagnostics")]
     pub(super) fullscreen: bool,
     #[cfg(feature = "diagnostics")]
@@ -68,6 +76,9 @@ impl Queue {
             lifecycle: QueueLifecycle::Open,
             wake: false,
             frame: false,
+            policy: FramePolicy::OnDemand,
+            queued_frame: None,
+            policy_change: None,
             #[cfg(feature = "diagnostics")]
             fullscreen: false,
             #[cfg(feature = "diagnostics")]
@@ -78,6 +89,54 @@ impl Queue {
             next_input_number: -1,
             resize: None,
         }
+    }
+
+    pub(super) fn wants_frames(&self) -> bool {
+        self.frame || self.policy.is_continuous()
+    }
+
+    pub(super) fn can_queue_frame(&self) -> bool {
+        self.is_live()
+            && !self.close_requested()
+            && self.wants_frames()
+            && self.queued_frame.is_none()
+    }
+
+    // The caller checked can_queue_frame under this same lock before claiming a drawable.
+    pub(super) fn queue_frame(&mut self, target: Duration, interval: Duration) {
+        self.queued_frame = Some(if self.frame {
+            QueuedFrame::Explicit
+        } else {
+            QueuedFrame::Automatic(target)
+        });
+        self.frame = false;
+        self.events.push_back((
+            WindowEvent::Frame {
+                predicted_presentation_timestamp: target,
+                refresh_interval: interval,
+            },
+            None,
+        ));
+    }
+
+    fn set_policy(&mut self, policy: FramePolicy) -> Result<Option<Duration>, Error> {
+        if !self.is_live() {
+            return Err(Error::WindowDestroyed);
+        }
+        if self.policy == policy {
+            return Ok(None);
+        }
+        self.policy = policy;
+        self.policy_change = Some(policy);
+        if !self.wants_frames()
+            && let Some(QueuedFrame::Automatic(target)) = self.queued_frame
+        {
+            self.queued_frame = None;
+            self.events
+                .retain(|(event, _)| !matches!(event, WindowEvent::Frame { .. }));
+            return Ok(Some(target));
+        }
+        Ok(None)
     }
 
     pub(super) fn is_live(&self) -> bool {
@@ -113,6 +172,7 @@ impl Queue {
     }
 
     pub(super) fn destroy(&mut self) {
+        self.queued_frame = None;
         self.lifecycle = if self.endpoint_attached() {
             QueueLifecycle::Destroyed
         } else {
@@ -120,6 +180,10 @@ impl Queue {
         };
     }
 }
+
+#[cfg(test)]
+#[path = "frame_policy_tests.rs"]
+mod frame_policy_tests;
 
 pub(super) struct PlatformFlush {
     pub(super) commands: Vec<PlatformCommand>,
@@ -176,7 +240,7 @@ impl Shared {
         }
     }
     pub(super) fn deliver_metal(&self, q: &mut Queue) -> bool {
-        if !q.is_live() || q.close_requested() || !q.frame {
+        if !q.can_queue_frame() {
             return false;
         }
         let Some((target, interval)) = self.metal.as_ref().and_then(MetalFrames::claim) else {
@@ -185,15 +249,8 @@ impl Shared {
         self.feedback
             .interval
             .store(interval.as_nanos() as u64, Ordering::Release);
-        q.frame = false;
+        q.queue_frame(target, interval);
         self.frames.fetch_add(1, Ordering::Relaxed);
-        q.events.push_back((
-            WindowEvent::Frame {
-                predicted_presentation_timestamp: target,
-                refresh_interval: interval,
-            },
-            None,
-        ));
         self.notify_events(q);
         true
     }
@@ -234,6 +291,9 @@ impl Endpoint {
             if let Some((event, input)) = q.events.pop_front() {
                 if let Some(input) = input {
                     self.completed_input = Some(input);
+                }
+                if matches!(event, WindowEvent::Frame { .. }) {
+                    q.queued_frame = None;
                 }
                 if event == WindowEvent::Wake {
                     q.wake = false;
@@ -357,12 +417,17 @@ impl WindowEndpoint for Endpoint {
         Ok(())
     }
     fn set_frame_policy(&mut self, policy: FramePolicy) -> Result<(), Error> {
-        if !self.shared.lock()?.is_live() {
-            return Err(Error::WindowDestroyed);
+        let mut q = self.shared.lock()?;
+        if let Some(timestamp) = q.set_policy(policy)?
+            && let Some(metal) = &self.shared.metal
+        {
+            metal.discard(timestamp);
         }
-        if policy != FramePolicy::OnDemand {
-            return Err(Error::UnsupportedFramePolicy(policy));
+        if policy.is_continuous() {
+            self.shared.deliver_metal(&mut q);
         }
+        drop(q);
+        self.shared.signal();
         Ok(())
     }
     fn acknowledge_resize(&mut self, token: ResizeToken) -> Result<(), Error> {

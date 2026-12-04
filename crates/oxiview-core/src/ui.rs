@@ -12,6 +12,7 @@ mod image;
 mod interaction;
 mod keyboard;
 mod keymap;
+mod layers;
 mod layout;
 mod mailbox;
 mod motion;
@@ -300,6 +301,7 @@ impl UiTree {
                 node_styles: sparse::SparseColumn::new(),
                 style_motion: motion::StyleMotion::new(options.state_transitions_enabled),
                 composites: sparse::SparseColumn::new(),
+                layers: layers::Layers::default(),
                 paint_cache: None,
                 paint_dirty: true,
                 frame_clock: frame_clock::FrameClock::default(),
@@ -485,11 +487,12 @@ impl UiTree {
     }
     /// Replaces node-local custom Scene primitives, drawn after its box background.
     pub fn set_content(&mut self, id: NodeId, content: Vec<Primitive>) -> Result<(), UiError> {
+        let retained_layer = !self.visual.layers.is_empty() && self.enclosing_layer(id).is_some();
         let node = self.node_mut(id)?;
         if node.content != content {
             let same_count = node.content.len() == content.len();
             node.content = content;
-            if same_count {
+            if same_count || retained_layer {
                 if let Some(draws) = self.dirty_draws(id) {
                     draws.custom = true;
                 }

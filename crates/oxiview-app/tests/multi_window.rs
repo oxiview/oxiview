@@ -6,7 +6,7 @@ use oxiview_app::{
 };
 use oxiview_base::{Point, Size};
 use oxiview_platform::{
-    DesktopCapabilities, FramePolicy, PhysicalSize, WindowAttributes, WindowEvent, WindowId,
+    DesktopCapabilities, FramePolicyKind, PhysicalSize, WindowAttributes, WindowEvent, WindowId,
     WindowWaker,
 };
 use oxiview_platform_headless::{Driver, HeadlessPlatform};
@@ -527,7 +527,14 @@ fn shared_peer_can_capture_rc_and_outlive_its_parent_without_synthetic_wakes() {
     let (parent, owner) = contexts.recv_timeout(WAIT).unwrap();
     let capabilities = parent.capabilities();
     assert!(!capabilities.native_surface);
-    assert_eq!(capabilities.frame_policies, [FramePolicy::OnDemand]);
+    assert_eq!(
+        capabilities.frame_policies,
+        [
+            FramePolicyKind::OnDemand,
+            FramePolicyKind::ContinuousWindow,
+            FramePolicyKind::ContinuousLayer
+        ]
+    );
     assert_eq!(capabilities.desktop, DesktopCapabilities::all());
     assert!(
         parent

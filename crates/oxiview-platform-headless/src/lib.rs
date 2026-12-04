@@ -90,16 +90,23 @@ enum Lifecycle {
     Detached,
 }
 
+enum QueuedEvent {
+    Requested(WindowEvent),
+    AutomaticFrame(Duration),
+}
+
 struct Window {
     id: WindowId,
     size: PhysicalSize,
     scale: f64,
     timeout: Duration,
-    events: VecDeque<WindowEvent>,
+    events: VecDeque<QueuedEvent>,
     event_notifier: Option<Arc<dyn Fn() + Send + Sync>>,
     lifecycle: Lifecycle,
     resizes: Vec<Resize>,
     frame: Option<Duration>,
+    continuous_vsync: Option<Duration>,
+    frame_policy: FramePolicy,
     wake: bool,
     counters: Counters,
     event_waiters: usize,
@@ -119,8 +126,34 @@ impl Window {
         )
     }
 
-    fn enqueue(&mut self, event: WindowEvent) {
+    fn advance_frames(&mut self, target: Duration, interval: Duration) {
+        while let Some(boundary) = self.continuous_vsync.filter(|b| *b <= target) {
+            self.queue_frame(boundary, interval);
+            self.continuous_vsync = boundary.checked_add(interval);
+        }
+        if let Some(boundary) = self.frame.filter(|b| *b <= target) {
+            self.queue_frame(boundary, interval);
+        }
+        self.notify_events();
+    }
+
+    fn queue_frame(&mut self, boundary: Duration, refresh_interval: Duration) {
+        // A coalesced explicit request survives cancellation of automatic frames.
+        let event = if self.frame == Some(boundary) {
+            self.frame = None;
+            QueuedEvent::Requested(WindowEvent::Frame {
+                predicted_presentation_timestamp: boundary,
+                refresh_interval,
+            })
+        } else {
+            QueuedEvent::AutomaticFrame(boundary)
+        };
         self.events.push_back(event);
+        self.counters.frames = self.counters.frames.saturating_add(1);
+    }
+
+    fn enqueue(&mut self, event: WindowEvent) {
+        self.events.push_back(QueuedEvent::Requested(event));
         self.notify_events();
     }
 
@@ -175,7 +208,11 @@ fn live(w: &Window) -> Result<()> {
 fn capabilities() -> Capabilities {
     use SystemPreference::*;
     Capabilities {
-        frame_policies: vec![FramePolicy::OnDemand],
+        frame_policies: vec![
+            FramePolicyKind::OnDemand,
+            FramePolicyKind::ContinuousWindow,
+            FramePolicyKind::ContinuousLayer,
+        ],
         native_surface: false,
         system_preferences: vec![
             Appearance,
@@ -191,6 +228,7 @@ fn destroy(w: &mut Window) {
     if w.is_live() {
         w.lifecycle = Lifecycle::Destroyed;
         w.frame = None;
+        w.continuous_vsync = None;
         w.wake = false;
         w.events.clear();
         w.text_input = None;
@@ -415,6 +453,8 @@ impl EventLoopContext for Context {
             lifecycle: Lifecycle::AwaitingInitialResize,
             resizes: Vec::new(),
             frame: None,
+            continuous_vsync: None,
+            frame_policy: FramePolicy::OnDemand,
             wake: false,
             counters: Counters::default(),
             event_waiters: 0,

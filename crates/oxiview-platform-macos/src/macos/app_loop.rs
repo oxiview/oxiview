@@ -122,11 +122,13 @@ pub(super) fn service() {
 fn service_window(w: &Native) {
     let _batch =
         tracing::debug_span!("platform.event_batch", window_id = w.shared.id.as_u64()).entered();
-    let (close, endpoint, frame, editor_work) = match w.shared.lock() {
-        Ok(q) => (
+    let (close, endpoint, frame, continuous, pause_metal, editor_work) = match w.shared.lock() {
+        Ok(mut q) => (
             q.close_requested(),
             q.endpoint_attached(),
             q.frame,
+            q.policy.is_continuous(),
+            q.policy_change.take() == Some(oxiview_platform::FramePolicy::OnDemand),
             !q.platform_flushes.is_empty(),
         ),
         Err(_) => std::process::abort(),
@@ -164,10 +166,15 @@ fn service_window(w: &Native) {
         {
             w.window.toggleFullScreen(None);
         }
-        if w.service_metal_link(frame) {
+        if pause_metal && !frame && !continuous {
+            w.pause_metal_link();
+        }
+        if w.service_metal_link(frame || continuous) {
             return;
         }
-        if frame && w.is_exposed() {
+        if continuous {
+            w.link.setPaused(!w.is_exposed());
+        } else if frame && w.is_exposed() {
             let slot = next_slot(w, native_time());
             if w.target.get() != Duration::ZERO {
                 deliver(w, slot);

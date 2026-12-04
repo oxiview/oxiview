@@ -85,6 +85,7 @@ pub(super) enum Command {
     Style(NodeId, Style),
     TransitionStyle(NodeId, Style, oxiview_style::motion::MotionSpec),
     ScrollOffset(NodeId, Point),
+    FramePolicy(NodeId, oxiview_platform::FramePolicy),
     Content(NodeId, Vec<Primitive>),
     Text(NodeId, RichText),
     Handler(NodeId, Box<NodeHandler>),
@@ -118,6 +119,7 @@ impl Command {
             Self::Style(id, _)
             | Self::TransitionStyle(id, _, _)
             | Self::ScrollOffset(id, _)
+            | Self::FramePolicy(id, _)
             | Self::Content(id, _)
             | Self::Text(id, _)
             | Self::Handler(id, _)
@@ -233,6 +235,11 @@ impl UiCommands {
     pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point) {
         self.push(Command::ScrollOffset(id, offset));
     }
+    /// Queues a window display policy change in this callback's command order.
+    pub fn set_frame_policy(&mut self, policy: oxiview_platform::FramePolicy) {
+        self.push(Command::FramePolicy(self.root, policy));
+    }
+
     /// Queues replacement of node-local painting content.
     pub fn set_content(&mut self, id: NodeId, content: Vec<Primitive>) {
         self.push(Command::Content(id, content));

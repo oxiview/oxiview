@@ -1,0 +1,85 @@
+//! Stable compositing layer identities shared across window and Scene boundaries.
+
+use std::{
+    fmt,
+    num::NonZeroU64,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// A nonzero compositing layer identity, independent of window-thread ownership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LayerId(NonZeroU64);
+
+impl LayerId {
+    /// Uses a caller-assigned identity.
+    pub const fn new(raw: NonZeroU64) -> Self {
+        Self(raw)
+    }
+
+    /// Uses a caller-assigned identity when its value is nonzero.
+    pub const fn from_raw(raw: u64) -> Option<Self> {
+        match NonZeroU64::new(raw) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// Allocates a process-unique identity on any thread, returning `None` if all nonzero
+    /// `u64` values have been issued.
+    pub fn try_allocate() -> Option<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self::allocate_from(&NEXT)
+    }
+
+    /// Allocates a process-unique identity on any thread.
+    /// If all nonzero `u64` values have been issued, further callers park permanently.
+    /// This infallible API can never return a previously allocated identity.
+    pub fn allocate() -> Self {
+        match Self::try_allocate() {
+            Some(id) => id,
+            None => loop {
+                std::thread::park();
+            },
+        }
+    }
+
+    fn allocate_from(next: &AtomicU64) -> Option<Self> {
+        let raw = next.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            NonZeroU64::new(n).map(|_| n.checked_add(1).unwrap_or(0))
+        });
+        raw.ok().and_then(Self::from_raw)
+    }
+
+    /// Returns the underlying nonzero identity.
+    pub const fn as_u64(self) -> u64 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for LayerId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_layer_identity_is_issued_once_without_wraparound() {
+        let next = AtomicU64::new(u64::MAX);
+        assert_eq!(LayerId::allocate_from(&next), LayerId::from_raw(u64::MAX));
+        assert_eq!(LayerId::allocate_from(&next), None);
+    }
+
+    #[test]
+    fn allocated_layers_are_ordered_nonzero_and_round_trip() {
+        let first = LayerId::allocate();
+        let second = LayerId::allocate();
+        assert!(first < second);
+        assert_eq!(LayerId::from_raw(first.as_u64()), Some(first));
+        assert_eq!(LayerId::from_raw(0), None);
+        assert_eq!(first.to_string(), first.as_u64().to_string());
+    }
+}
