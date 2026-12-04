@@ -37,17 +37,27 @@ pub fn paint_grid(
         return result;
     }
     let raw = base_step * viewport.zoom();
-    let mut step = if raw.is_finite() && raw > 0. {
-        raw
+    let step = if raw.is_finite() && raw > 0. {
+        let mut s = raw;
+        if s < 16. {
+            if s < 1e-200 {
+                s *= 900_f64.exp2();
+            }
+            s *= (16. / s).log2().ceil().exp2();
+        } else if s > 64. {
+            if s > 1e200 {
+                s *= (-900_f64).exp2();
+            }
+            s *= (-(s / 64.).log2().ceil()).exp2();
+        }
+        if s.is_finite() {
+            s.clamp(16., 64.)
+        } else {
+            24.
+        }
     } else {
         24.
     };
-    while step < 16. {
-        step *= 2.;
-    }
-    while step > 64. {
-        step *= 0.5;
-    }
     let x0 = viewport.pan().x().rem_euclid(step);
     let y0 = viewport.pan().y().rem_euclid(step);
     let xs = (0..4096)

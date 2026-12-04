@@ -3,7 +3,7 @@ use super::{
     DagDirection, EdgeCurve, GraphDocument, GraphHistory, GraphWire, hit_test_edge, routing::Stroke,
 };
 use crate::{canvas::Viewport2D, palette::SeriesPalette};
-use oxiview_base::Point;
+use oxiview_base::{Point, Size};
 use oxiview_core::{NodeId, UiTree};
 use oxiview_platform::KeyModifiers;
 use oxiview_reactive::Signal;
@@ -114,18 +114,19 @@ impl EditorController {
         let (Ok(curve), Ok(v)) = (self.curve.get(), self.camera.get()) else {
             return;
         };
+        let tolerance = (6. / v.zoom()).max(1.5);
         let wire = self.wires.with(|wires| {
             wires
                 .iter()
                 .rev()
-                .find(|w| hit_test_edge(p, w.start, w.end, curve, 6. / v.zoom()))
+                .find(|w| hit_test_edge(p, w.start, w.end, curve, tolerance))
                 .map(|w| w.wire.clone())
         });
         if let Ok(wire) = wire {
             let _ = self.wire.set(wire);
         }
     }
-    pub(super) fn paint(&self, v: Viewport2D, p: LinearPalette) -> Vec<Primitive> {
+    pub(super) fn paint(&self, v: Viewport2D, size: Size, p: LinearPalette) -> Vec<Primitive> {
         let Ok(curve) = self.curve.get() else {
             return vec![];
         };
@@ -146,7 +147,7 @@ impl EditorController {
                     curve,
                     axis: DagDirection::LeftToRight,
                 }
-                .paint(w.start, w.end, v, &mut out);
+                .paint(w.start, w.end, v, size, &mut out);
             }
         });
         if let Ok(Some(w)) = self.pending.get()
@@ -161,7 +162,7 @@ impl EditorController {
                 curve,
                 axis: DagDirection::LeftToRight,
             }
-            .paint(a, w.tip, v, &mut out);
+            .paint(a, w.tip, v, size, &mut out);
         }
         out
     }

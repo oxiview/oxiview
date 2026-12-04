@@ -6,7 +6,10 @@ use super::{
     geometry::{PaddingBox, append, focus_ring_shape, normalized_radii, padding_box},
 };
 use crate::ui::{
-    Node, NodeId, UiError, UiTree, composition::place_transform, editable::EditorDraws,
+    Node, NodeId, UiError, UiTree,
+    composition::place_transform,
+    editable::EditorDraws,
+    text::{IDENTITY_LINEAR, TextScale, TextTransformKey},
     theme::PositionedFocusRing,
 };
 use oxiview_base::{Affine, CornerRadii, Point, Rect};
@@ -15,6 +18,32 @@ use oxiview_scene::{BlendMode, NodeId as SceneNodeId, NodeKind, Primitive, Scene
 use oxiview_style::BlendMode as StyleBlendMode;
 use std::rc::Rc;
 
+#[derive(Clone, Copy)]
+struct PaintScope {
+    parent: SceneNodeId,
+    context: Option<NodeId>,
+    linear: [f64; 4],
+}
+
+pub(super) fn linear_of(transform: Affine) -> [f64; 4] {
+    let [a, b, c, d, _, _] = transform.coefficients();
+    [a, b, c, d]
+}
+
+pub(super) fn compose_linear(local: [f64; 4], parent: [f64; 4]) -> [f64; 4] {
+    if parent == IDENTITY_LINEAR {
+        return local;
+    }
+    if local == IDENTITY_LINEAR {
+        return parent;
+    }
+    linear_of(
+        Affine::new([local[0], local[1], local[2], local[3], 0.0, 0.0]).then(Affine::new([
+            parent[0], parent[1], parent[2], parent[3], 0.0, 0.0,
+        ])),
+    )
+}
+
 impl UiTree {
     pub(super) fn paint_context(
         &self,
@@ -22,14 +51,25 @@ impl UiTree {
         parent: SceneNodeId,
         id: NodeId,
         clip_from: Option<NodeId>,
+        parent_linear: [f64; 4],
     ) -> Result<(), UiError> {
         let mut focus_rings = Vec::new();
-        let scope = self.paint_node(frame, parent, id, clip_from, &mut focus_rings)?;
+        let root_scope = PaintScope {
+            parent,
+            context: clip_from,
+            linear: parent_linear,
+        };
+        let (scope, scope_linear) = self.paint_node(frame, root_scope, id, &mut focus_rings)?;
+        let child_scope = PaintScope {
+            parent: scope,
+            context: Some(id),
+            linear: scope_linear,
+        };
         for item in self.items(id)? {
             if item.context {
-                self.paint_context(frame, scope, item.id, Some(id))?;
+                self.paint_context(frame, scope, item.id, Some(id), scope_linear)?;
             } else {
-                self.paint_node(frame, scope, item.id, Some(id), &mut focus_rings)?;
+                self.paint_node(frame, child_scope, item.id, &mut focus_rings)?;
             }
         }
         for node in focus_rings {
@@ -89,20 +129,23 @@ impl UiTree {
     fn paint_node(
         &self,
         frame: &mut PaintFrame,
-        parent: SceneNodeId,
+        scope: PaintScope,
         id: NodeId,
-        context: Option<NodeId>,
         focus_rings: &mut Vec<NodeId>,
-    ) -> Result<SceneNodeId, UiError> {
+    ) -> Result<(SceneNodeId, [f64; 4]), UiError> {
         let node = self.node(id)?;
         let rect = self.bounds(id)?;
         let origin = rect.origin();
+        let composite = self.composite(node);
+        let own_linear = linear_of(composite.transform);
+        let linear = compose_linear(own_linear, scope.linear);
+        let text_scale = TextScale::new(frame.scale, linear);
         let placement = self.mount_placement(
             &mut frame.scene,
-            parent,
+            scope.parent,
             id,
-            context,
-            composite_kind(self.composite(node), origin, node.style.blend_mode),
+            scope.context,
+            composite_kind(composite, origin, node.style.blend_mode),
         )?;
         let blur_layer = if node.style.blur > 0.0 {
             Some(append(
@@ -114,27 +157,38 @@ impl UiTree {
             None
         };
         let group = blur_layer.unwrap_or(placement.node);
-        // Absolute logical origin is part of rect. A fractional ancestor
-        // translation can change device glyph phase even with a clean local box.
-        let text_key = self
-            .arena
-            .texts
-            .contains(node.id.slot)
-            .then_some((node.layout, frame.scale));
+        let (text_transform, _) = text_scale.transform_key();
+        let text_key = self.arena.texts.contains(node.id.slot).then_some((
+            node.layout,
+            frame.scale,
+            text_transform,
+        ));
         let draws = if let Some(painting) = &node.painting
-            && painting.rect == rect
-            && painting.text_key == text_key
+            && can_reuse_painting(painting, rect, text_key)
         {
-            painting.emit(&mut frame.scene, group, node, frame.backdrop_surface)?
+            painting.emit(
+                &mut frame.scene,
+                group,
+                node,
+                frame.backdrop_surface,
+                text_transform,
+            )?
         } else {
             let painting = Box::new(NodePainting::prepare(
                 node,
                 rect,
                 text_key,
+                text_scale,
                 self.arena.texts.get(node.id.slot),
                 self.clips_descendants(node.id)?,
             )?);
-            let draws = painting.emit(&mut frame.scene, group, node, frame.backdrop_surface)?;
+            let draws = painting.emit(
+                &mut frame.scene,
+                group,
+                node,
+                frame.backdrop_surface,
+                text_transform,
+            )?;
             frame.prepared.push((id, painting));
             draws
         };
@@ -149,7 +203,7 @@ impl UiTree {
                     group,
                     editor,
                     viewport,
-                    frame.scale,
+                    text_scale,
                     self.linear_palette().text_muted,
                 )?,
             );
@@ -171,12 +225,13 @@ impl UiTree {
                 ring: None,
                 draws,
                 origin,
+                own_linear,
                 own_draws: frame.scene.children(Some(group))?.len(),
-                context: context.is_none() || self.stacking_context(node)?,
+                context: scope.context.is_none() || self.stacking_context(node)?,
                 composite_dirty: false,
             },
         );
-        Ok(group)
+        Ok((group, linear))
     }
 
     fn paint_focus_ring(
@@ -241,11 +296,35 @@ pub(super) fn composite_kind(
     }
 }
 
+fn can_reuse_painting(
+    painting: &NodePainting,
+    rect: Rect,
+    text_key: Option<(LayoutBox, f64, TextTransformKey)>,
+) -> bool {
+    if painting.rect != rect {
+        return false;
+    }
+    match (painting.text_key, text_key) {
+        (None, None) => true,
+        (Some((a_box, a_scale, a_tf)), Some((b_box, b_scale, b_tf))) => {
+            let has_bitmaps = painting
+                .content
+                .as_ref()
+                .is_some_and(|c| c.has_bitmap_glyphs);
+            a_box == b_box
+                && a_tf.matches(b_tf, has_bitmaps)
+                && (b_tf != TextTransformKey::DeviceGrid || a_scale == b_scale)
+        }
+        _ => false,
+    }
+}
+
 impl NodePainting {
     pub(super) fn prepare(
         node: &Node,
         rect: Rect,
-        text_key: Option<(LayoutBox, f64)>,
+        text_key: Option<(LayoutBox, f64, TextTransformKey)>,
+        text_scale: TextScale,
         text: Option<&Rc<crate::ui::text::TextNode>>,
         clips: bool,
     ) -> Result<Self, UiError> {
@@ -258,14 +337,19 @@ impl NodePainting {
             None
         } else {
             let origin = rect.origin();
-            let glyphs = match (text, text_key) {
-                (Some(text), Some((layout, scale))) => text.primitives(layout, origin, scale)?,
-                _ => Vec::new(),
+            let (glyphs, text_transform, has_bitmap_glyphs) = match (text, text_key) {
+                (Some(text), Some((layout, _, tf))) => {
+                    let (glyphs, has_bitmaps) = text.primitives(layout, origin, text_scale)?;
+                    (glyphs, tf, has_bitmaps)
+                }
+                _ => (Vec::new(), TextTransformKey::DeviceGrid, false),
             };
             Some(ContentPainting {
                 clips_content: clips,
                 transform: Affine::new([1.0, 0.0, 0.0, 1.0, origin.x(), origin.y()]),
                 glyphs,
+                text_transform,
+                has_bitmap_glyphs,
             })
         };
         Ok(Self {
@@ -287,6 +371,7 @@ impl NodePainting {
         parent: SceneNodeId,
         node: &Node,
         backdrop_surface: Option<oxiview_base::Color>,
+        text_transform: TextTransformKey,
     ) -> Result<DrawHandles, UiError> {
         let mut draws = DrawHandles {
             shadow_layers: self.update_outer_shadow(scene, parent, 0, &node.style.box_shadow)?,
@@ -324,8 +409,16 @@ impl NodePainting {
             }
             let scope = append(scene, scope, NodeKind::Transform(content.transform))?;
             draws.content_root = Some(scope);
+            draws.text_transform = if content.has_bitmap_glyphs {
+                content.text_transform
+            } else {
+                text_transform
+            };
+            draws.has_bitmap_glyphs = content.has_bitmap_glyphs;
             for primitive in &content.glyphs {
-                append(scene, scope, NodeKind::Draw(primitive.clone()))?;
+                draws
+                    .text_draws
+                    .push(append(scene, scope, NodeKind::Draw(primitive.clone()))?);
             }
             for primitive in &node.content {
                 draws

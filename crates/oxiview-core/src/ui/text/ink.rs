@@ -1,7 +1,64 @@
-//! Optical cap-height and raster-coverage vertical centering for single-line text nodes.
+//! Optical cap-height, raster-coverage centering, and transform keys for text nodes.
 
 use oxiview_base::{BezierPath, PathCommand, Point, Rect};
 use oxiview_text::{GlyphDraw, TextLayout};
+
+pub(in crate::ui) const IDENTITY_LINEAR: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::ui) struct TextScale {
+    pub(in crate::ui) scale: f64,
+    pub(in crate::ui) linear: [f64; 4],
+}
+
+impl TextScale {
+    pub(in crate::ui) fn new(scale: f64, linear: [f64; 4]) -> Self {
+        Self { scale, linear }
+    }
+
+    pub(in crate::ui) fn transform_key(self) -> (TextTransformKey, f64) {
+        TextTransformKey::from_linear(self.linear, self.scale)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::ui) enum TextTransformKey {
+    #[default]
+    DeviceGrid,
+    Vector {
+        strike_ppem: u16,
+    },
+}
+
+impl TextTransformKey {
+    pub(in crate::ui) fn from_linear(linear: [f64; 4], scale: f64) -> (Self, f64) {
+        if linear == IDENTITY_LINEAR {
+            return (Self::DeviceGrid, scale);
+        }
+        let [a, b, c, d] = linear;
+        let stretch = ((a + d).hypot(b - c) + (a - d).hypot(b + c)) * 0.5 * scale;
+        let display_scale = if stretch.is_finite() && stretch > 0.0 {
+            stretch.clamp(1e-6, f64::from(u16::MAX))
+        } else {
+            scale.clamp(1e-6, f64::from(u16::MAX))
+        };
+        (
+            Self::Vector {
+                strike_ppem: display_scale.ceil() as u16,
+            },
+            display_scale,
+        )
+    }
+
+    pub(in crate::ui) fn matches(self, other: Self, has_bitmap_glyphs: bool) -> bool {
+        match (self, other) {
+            (Self::DeviceGrid, Self::DeviceGrid) => true,
+            (Self::Vector { .. }, Self::Vector { .. }) if !has_bitmap_glyphs => true,
+            (Self::Vector { strike_ppem: a }, Self::Vector { strike_ppem: b }) => a == b,
+            _ => false,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InkCenter {
@@ -53,7 +110,7 @@ pub(super) fn align_single_line_ink(
     top: f64,
     ink_target: Option<CenterRequest>,
     single_line: bool,
-    scale: f64,
+    device_scale: Option<f64>,
 ) -> f64 {
     let offset = ink_target
         .filter(|_| single_line && !glyphs.is_empty())
@@ -67,8 +124,12 @@ pub(super) fn align_single_line_ink(
                     .map(|local| top + local)
                     .or_else(|| raster_ink_center(glyphs)),
             }?;
-            // Translate glyph draws by a whole device-pixel distance to preserve crispness.
-            Some(((request.target - center) * scale).round() / scale)
+            // Translate device-grid draws by a whole device-pixel distance to preserve crispness;
+            // keep exact logical coordinates when an ancestor transform scales vector outlines.
+            Some(match device_scale {
+                Some(scale) => ((request.target - center) * scale).round() / scale,
+                None => request.target - center,
+            })
         })
         .filter(|offset| offset.is_finite())
         .unwrap_or(0.0);

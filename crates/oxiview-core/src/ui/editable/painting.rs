@@ -3,6 +3,7 @@
 use super::{
     EditorAppearance, EditorNode, PreparedGeometry, Rect, UiError, translate_rect, ui_layout_error,
 };
+use crate::ui::text::{TextScale, TextTransformKey};
 use oxiview_base::{Affine, Color, CornerRadii, Point};
 use oxiview_scene::{Brush, Clip, FillRule, NodeId, NodeKind, Primitive, Scene};
 use oxiview_style::linear::LinearMetrics;
@@ -16,6 +17,8 @@ pub(in crate::ui) struct EditorDraws {
     underline: DrawGroup,
     caret: NodeId,
     glyph_key: Option<GlyphKey>,
+    glyph_transform: TextTransformKey,
+    has_bitmap_glyphs: bool,
     selection_key: Option<(DrawKey, Range<usize>, Color)>,
     underline_key: Option<UnderlineKey>,
     caret_key: Option<(Rect, Color)>,
@@ -34,6 +37,7 @@ struct GlyphKey {
     draw: DrawKey,
     color: Color,
     placeholder: Option<Rc<str>>,
+    scale_bits: u64,
 }
 
 #[derive(PartialEq)]
@@ -51,7 +55,7 @@ impl EditorDraws {
         parent: NodeId,
         editor: &EditorNode,
         viewport: Rect,
-        scale: f64,
+        scale: TextScale,
         muted: Color,
     ) -> Result<Self, UiError> {
         let clip = append(scene, parent, NodeKind::Clip(Clip::Rect(viewport)))?;
@@ -66,6 +70,8 @@ impl EditorDraws {
             underline,
             caret,
             glyph_key: None,
+            glyph_transform: TextTransformKey::DeviceGrid,
+            has_bitmap_glyphs: false,
             selection_key: None,
             underline_key: None,
             caret_key: None,
@@ -79,7 +85,7 @@ impl EditorDraws {
         scene: &mut Scene,
         editor: &EditorNode,
         viewport: Rect,
-        scale: f64,
+        scale: TextScale,
         muted: Color,
     ) -> Result<(), UiError> {
         let geometry = editor.prepare_geometry(viewport)?;
@@ -102,6 +108,7 @@ impl EditorDraws {
                 appearance.color
             },
             placeholder,
+            scale_bits: scale.scale.to_bits(),
         };
         self.update_glyphs(scene, editor, &geometry, glyph_key, scale)?;
         let selection_color = match (appearance.decorations, focused) {
@@ -140,7 +147,7 @@ impl EditorDraws {
         editor: &EditorNode,
         geometry: &PreparedGeometry,
         glyph_key: GlyphKey,
-        scale: f64,
+        scale: TextScale,
     ) -> Result<(), UiError> {
         let viewport = glyph_key.draw.viewport;
         if self
@@ -150,7 +157,11 @@ impl EditorDraws {
         {
             scene.replace(self.clip, NodeKind::Clip(Clip::Rect(viewport)))?;
         }
-        if self.glyph_key.as_ref() != Some(&glyph_key) {
+        let (transform, display_scale) = scale.transform_key();
+        let transform_matches = self
+            .glyph_transform
+            .matches(transform, self.has_bitmap_glyphs);
+        if self.glyph_key.as_ref() != Some(&glyph_key) || !transform_matches {
             let mut fonts = editor
                 .system
                 .try_borrow_mut()
@@ -165,15 +176,28 @@ impl EditorDraws {
             } else {
                 (&geometry.layout, geometry.origin, visible_y(geometry))
             };
-            let glyphs = fonts
-                .editable_glyph_draws_with_color(
+            let glyphs = if transform == TextTransformKey::DeviceGrid {
+                let s = scale.scale;
+                fonts.editable_glyph_draws_with_color(
                     layout,
                     origin,
-                    Affine::new([scale, 0.0, 0.0, scale, 0.0, 0.0]),
+                    Affine::new([s, 0.0, 0.0, s, 0.0, 0.0]),
                     visible,
                     Some(glyph_key.color),
                 )
-                .map_err(ui_layout_error)?;
+            } else {
+                fonts.editable_vector_glyph_draws_with_color(
+                    layout,
+                    origin,
+                    display_scale,
+                    visible,
+                    Some(glyph_key.color),
+                )
+            }
+            .map_err(ui_layout_error)?;
+            self.has_bitmap_glyphs = glyphs
+                .iter()
+                .any(|draw| matches!(draw, GlyphDraw::Image(_)));
             self.glyphs.update(
                 scene,
                 glyphs.into_iter().map(|draw| match draw {
@@ -185,6 +209,7 @@ impl EditorDraws {
                 }),
             )?;
             self.glyph_key = Some(glyph_key);
+            self.glyph_transform = transform;
         }
         Ok(())
     }

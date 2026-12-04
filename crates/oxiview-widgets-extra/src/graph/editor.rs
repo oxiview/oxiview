@@ -187,7 +187,7 @@ impl NodeEditor {
         );
         let canvas = surface
             .canvas(cards, self.label)
-            .paint_world(move |v, _, p| painting.paint(v, p))
+            .paint_world(move |v, size, p| painting.paint(v, size, p))
             .view()
             .on_mount(move |id| mounted.set(Some(id)));
         let toolbar = self.toolbar.then(|| {

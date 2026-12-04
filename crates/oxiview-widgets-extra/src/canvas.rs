@@ -60,8 +60,10 @@ impl CanvasWorldItem {
     fn mount(self, camera: Signal<Viewport2D>) -> View {
         node().child(self.view).bind_style(move || {
             let v = camera.get()?;
-            let mut s = ui::absolute(v.world_to_view(self.origin), self.size);
+            let pos = v.world_to_view(self.origin);
+            let mut s = ui::absolute(Point::default(), self.size);
             s.transform_origin = TransformOrigin::TOP_LEFT;
+            s.transform = oxiview_base::Affine::new([1., 0., 0., 1., pos.x(), pos.y()]);
             if self.pin_mode == CanvasPinMode::ScaleWithZoom {
                 s.scale = v.zoom();
             }
@@ -107,7 +109,7 @@ impl InteractiveCanvas {
     pub fn new(viewport: Signal<Viewport2D>) -> Self {
         Self {
             viewport,
-            limits: 0.2..=4.,
+            limits: Viewport2D::UNBOUNDED_LIMITS,
             grid: Default::default(),
             step: 24.,
             bounds: None,

@@ -294,6 +294,42 @@ impl TextSystem {
         }
         Ok(glyphs)
     }
+
+    /// Draws visible editable glyphs as resolution-independent vector outlines.
+    ///
+    /// Outline and color-paint faces emit [`GlyphDraw::Vector`] or [`GlyphDraw::Path`]
+    /// regardless of font size, while bitmap-only faces select their strike from
+    /// `display_scale` (physical pixels per logical point after ancestor stretch).
+    ///
+    /// # Errors
+    /// Returns an error for invalid local coordinates, a non-positive or non-finite
+    /// `display_scale`, an invalid foreground color, or an unsupported font or glyph.
+    pub fn editable_vector_glyph_draws_with_color(
+        &mut self,
+        layout: &EditLayout,
+        origin: Point,
+        display_scale: f64,
+        visible_y: Range<f64>,
+        foreground: Option<Color>,
+    ) -> Result<Vec<GlyphDraw>, Error> {
+        if foreground.is_some_and(|color| !super::valid_color(color)) {
+            return Err(Error::InvalidInput);
+        }
+        let mut glyphs = Vec::new();
+        for paragraph in layout.paragraphs_for_y(&visible_y) {
+            let range = paragraph.lines_for_y(&visible_y);
+            let origin = Point::new(origin.x(), origin.y() + paragraph.top);
+            let lines = range.start.saturating_sub(1)..range.end.saturating_add(1);
+            glyphs.extend(self.vector_glyph_draws_in_lines(
+                &paragraph.shape.text,
+                origin,
+                display_scale,
+                lines,
+                foreground,
+            )?);
+        }
+        Ok(glyphs)
+    }
 }
 
 impl EditLayout {

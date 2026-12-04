@@ -59,7 +59,7 @@ pub(super) fn page(s: &Studio, l: Locale) -> Ui {
     let amount = state(50.)?;
     let threshold = state(0.65)?;
     let enabled = state(true)?;
-    let bar = toolbar(l, &history, curve, snap)?;
+    let bar = toolbar(l, &history, curve, snap, camera)?;
     let appearance = s.appearance_mode;
     let mods = s.modifiers;
     let surface = changing(
@@ -116,7 +116,13 @@ pub(super) fn page(s: &Studio, l: Locale) -> Ui {
         .child(surface))
 }
 
-fn toolbar(l: Locale, history: &GraphHistory, curve: Signal<EdgeCurve>, snap: Signal<bool>) -> Ui {
+fn toolbar(
+    l: Locale,
+    history: &GraphHistory,
+    curve: Signal<EdgeCurve>,
+    snap: Signal<bool>,
+    camera: Signal<Viewport2D>,
+) -> Ui {
     let doc = history.document();
     let undo = history.clone();
     let redo = history.clone();
@@ -156,5 +162,9 @@ fn toolbar(l: Locale, history: &GraphHistory, curve: Signal<EdgeCurve>, snap: Si
             font(TypeRole::LabelSm),
             ToggleKind::Switch,
             snap,
-        )))
+        ))
+        .child(button(l.tr("Reset Camera", "重置相机"), move || {
+            let _ = camera.set(Viewport2D::default());
+        }))
+        .child(live(move || Ok(camera.get()?.format_percent()))))
 }

@@ -191,7 +191,7 @@ impl DagView {
                 node().style(ui::layer_style()).child(cards).child(labels),
                 self.label,
             )
-            .paint_world(move |camera, _, p| {
+            .paint_world(move |camera, size, p| {
                 let mut out = vec![];
                 if let (Ok(layout), Ok(axis), Ok(curve), Ok(lineage), Ok(edges)) = (
                     layout.get(),
@@ -219,7 +219,7 @@ impl DagView {
                             curve,
                             axis,
                         }
-                        .paint(a, b, camera, &mut out);
+                        .paint(a, b, camera, size, &mut out);
                     }
                 }
                 out

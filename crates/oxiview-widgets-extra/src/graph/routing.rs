@@ -1,7 +1,7 @@
 //! Shared directed paths, stroke styles and picking geometry.
 use super::DagDirection;
 use crate::canvas::Viewport2D;
-use oxiview_base::{BezierPath, Color, PathCommand, Point};
+use oxiview_base::{BezierPath, Color, PathCommand, Point, Size};
 use oxiview_scene::{Brush, Primitive, StrokeStyle};
 
 /// Shape of connections between directed ports.
@@ -169,11 +169,16 @@ impl Stroke {
         start: Point,
         end: Point,
         camera: Viewport2D,
+        viewport: Size,
         out: &mut Vec<Primitive>,
     ) {
         use PathCommand::{Close, CubicTo, LineTo, MoveTo, QuadTo};
+        let z = camera.zoom();
+        let width = (self.width * z).max(0.75);
+        let arrow_len = (7. * z).max(3.5);
+        let arrow_half = (3.5 * z).max(1.75);
         let map = |p| camera.world_to_view(p);
-        let cmds = commands(start, end, self.curve, self.axis)
+        let cmds: Vec<PathCommand> = commands(start, end, self.curve, self.axis)
             .into_iter()
             .map(|cmd| match cmd {
                 MoveTo(a) => MoveTo(map(a)),
@@ -183,10 +188,14 @@ impl Stroke {
                 Close => Close,
             })
             .collect();
+        if !hull_intersects(&cmds, viewport, width.max(arrow_len) + 2.) {
+            return;
+        }
         if let Ok(path) = BezierPath::new(cmds) {
-            let mut style = StrokeStyle::round(self.width);
+            let mut style = StrokeStyle::round(width);
             if self.dashed {
-                style = style.dashed(6., 4.);
+                let dash_scale = z.max(0.5);
+                style = style.dashed(6. * dash_scale, 4. * dash_scale);
             }
             out.push(Primitive::StrokePath(path, style, Brush::Solid(self.ink)));
         }
@@ -194,8 +203,8 @@ impl Stroke {
         let (x, y) = self.axis.axes(tip);
         if let Ok(arrow) = BezierPath::new(vec![
             MoveTo(tip),
-            LineTo(self.axis.point(x - 7., y - 3.5)),
-            LineTo(self.axis.point(x - 7., y + 3.5)),
+            LineTo(self.axis.point(x - arrow_len, y - arrow_half)),
+            LineTo(self.axis.point(x - arrow_len, y + arrow_half)),
             Close,
         ]) {
             out.push(Primitive::FillPath(
@@ -205,4 +214,37 @@ impl Stroke {
             ));
         }
     }
+}
+
+fn hull_intersects(cmds: &[PathCommand], viewport: Size, margin: f64) -> bool {
+    if !(viewport.width() > 0. && viewport.height() > 0.) {
+        return true;
+    }
+    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut visit = |p: Point| {
+        min_x = min_x.min(p.x());
+        min_y = min_y.min(p.y());
+        max_x = max_x.max(p.x());
+        max_y = max_y.max(p.y());
+    };
+    for &cmd in cmds {
+        match cmd {
+            PathCommand::MoveTo(a) | PathCommand::LineTo(a) => visit(a),
+            PathCommand::QuadTo(a, b) => {
+                visit(a);
+                visit(b);
+            }
+            PathCommand::CubicTo(a, b, c) => {
+                visit(a);
+                visit(b);
+                visit(c);
+            }
+            PathCommand::Close => {}
+        }
+    }
+    max_x + margin >= 0.
+        && min_x - margin <= viewport.width()
+        && max_y + margin >= 0.
+        && min_y - margin <= viewport.height()
 }

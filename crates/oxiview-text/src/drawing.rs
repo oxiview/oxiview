@@ -187,6 +187,25 @@ impl TextSystem {
         self.glyph_draws_for(layout, origin, local_to_device, layout.layout.lines(), None)
     }
 
+    /// Produces resolution-independent vector glyph draws at local logical positions.
+    ///
+    /// Outline and color-paint faces emit [`GlyphDraw::Vector`] or [`GlyphDraw::Path`]
+    /// regardless of font size so ancestor scaling or animation never magnifies a
+    /// cached raster bitmap. Bitmap-only faces select their strike using `display_scale`
+    /// (physical pixels per logical point after ancestor stretch).
+    ///
+    /// # Errors
+    /// Returns an error for invalid local coordinates, a non-positive or non-finite
+    /// `display_scale`, or an unsupported font or glyph.
+    pub fn vector_glyph_draws(
+        &mut self,
+        layout: &TextLayout,
+        origin: Point,
+        display_scale: f64,
+    ) -> Result<Vec<GlyphDraw>, Error> {
+        self.vector_glyph_draws_for(layout, origin, display_scale, layout.layout.lines(), None)
+    }
+
     pub(super) fn glyph_draws_in_lines(
         &mut self,
         layout: &TextLayout,
@@ -197,6 +216,40 @@ impl TextSystem {
     ) -> Result<Vec<GlyphDraw>, Error> {
         let selected = layout.layout.lines().skip(lines.start).take(lines.len());
         self.glyph_draws_for(layout, origin, local_to_device, selected, foreground)
+    }
+
+    pub(super) fn vector_glyph_draws_in_lines(
+        &mut self,
+        layout: &TextLayout,
+        origin: Point,
+        display_scale: f64,
+        lines: Range<usize>,
+        foreground: Option<Color>,
+    ) -> Result<Vec<GlyphDraw>, Error> {
+        let selected = layout.layout.lines().skip(lines.start).take(lines.len());
+        self.vector_glyph_draws_for(layout, origin, display_scale, selected, foreground)
+    }
+
+    fn vector_glyph_draws_for<'a>(
+        &mut self,
+        layout: &TextLayout,
+        origin: Point,
+        display_scale: f64,
+        lines: impl Iterator<Item = Line<'a, TextBrush>>,
+        foreground: Option<Color>,
+    ) -> Result<Vec<GlyphDraw>, Error> {
+        self.collect_draws(
+            layout.glyphs,
+            origin,
+            Placement {
+                scale: display_scale,
+                translation: Point::default(),
+                complex: true,
+                hybrid: true,
+                foreground,
+            },
+            lines,
+        )
     }
 
     fn glyph_draws_for<'a>(

@@ -1,7 +1,13 @@
 //! Retained Scene cache updates for paint-only edits.
 
-use super::{CompositeGroup, NodeId, PaintCache, SceneNodeId, UiError, UiTree, composite_kind};
-use crate::ui::Node;
+use super::{
+    CompositeGroup, NodeId, PaintCache, SceneNodeId, UiError, UiTree, composite_kind,
+    drawing::{compose_linear, linear_of},
+};
+use crate::ui::{
+    Node,
+    text::{IDENTITY_LINEAR, TextScale},
+};
 use oxiview_scene::{NodeKind, Scene};
 use oxiview_window::PaintedScene;
 use std::collections::HashSet;
@@ -27,7 +33,7 @@ impl PaintCache {
                     &mut self.scene,
                     editor,
                     tree.editor_viewport(id)?,
-                    self.scale,
+                    TextScale::new(self.scale, tree.effective_linear(id)?),
                     tree.linear_palette().text_muted,
                 )?;
             }
@@ -70,6 +76,7 @@ impl PaintCache {
 
     fn update_composites(&mut self, tree: &UiTree) -> Result<(), UiError> {
         let mut reflow = HashSet::new();
+        let mut scaled_roots = Vec::new();
         for id in self.composites.drain(..) {
             let Some(group) = self.groups.get_mut(id.slot) else {
                 continue;
@@ -79,6 +86,11 @@ impl PaintCache {
             let placement = group.placement.node;
             let node = tree.node(id)?;
             let resolved = tree.composite(node);
+            let new_linear = linear_of(resolved.transform);
+            if group.own_linear != new_linear {
+                group.own_linear = new_linear;
+                scaled_roots.push(id);
+            }
             let kind = composite_kind(resolved, origin, node.style.blend_mode);
             if self.scene.content(placement)? != &kind {
                 self.scene.replace(placement, kind)?;
@@ -109,6 +121,68 @@ impl PaintCache {
         // Publish each final order after all of these moves are complete.
         for (scope, order) in orders {
             self.scene.reorder_children(Some(scope), order)?;
+        }
+        if !scaled_roots.is_empty() {
+            self.refresh_scaled_subtrees(tree, scaled_roots)?;
+        }
+        Ok(())
+    }
+
+    fn refresh_scaled_subtrees(
+        &mut self,
+        tree: &UiTree,
+        roots: Vec<NodeId>,
+    ) -> Result<(), UiError> {
+        let mut visited = HashSet::new();
+        let mut stack = Vec::new();
+        for root in roots {
+            if !visited.contains(&root) {
+                stack.push((root, tree.parent_linear(root)?));
+            }
+            while let Some((id, inherited)) = stack.pop() {
+                if !visited.insert(id) {
+                    continue;
+                }
+                let Some(group) = self.groups.get_mut(id.slot) else {
+                    continue;
+                };
+                let linear = compose_linear(group.own_linear, inherited);
+                let text_scale = TextScale::new(self.scale, linear);
+                let origin = group.origin;
+                let node = tree.node(id)?;
+                if let Some(text) = tree.arena.texts.get(id.slot)
+                    && group.draws.content_root.is_some()
+                {
+                    let (target, _) = text_scale.transform_key();
+                    if !group
+                        .draws
+                        .text_transform
+                        .matches(target, group.draws.has_bitmap_glyphs)
+                    {
+                        let (glyphs, has_bitmaps) =
+                            text.primitives(node.layout, origin, text_scale)?;
+                        group
+                            .draws
+                            .update_text(&mut self.scene, glyphs, target, has_bitmaps)?;
+                    }
+                }
+                if let Some(draws) = self.editors.get_mut(&id)
+                    && let Some(editor) = tree.interaction.editors.get(id.slot)
+                {
+                    draws.update(
+                        &mut self.scene,
+                        editor,
+                        tree.editor_viewport(id)?,
+                        text_scale,
+                        tree.linear_palette().text_muted,
+                    )?;
+                }
+                for &child in &node.children {
+                    if !tree.is_overlay_node(child) {
+                        stack.push((child, linear));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -182,5 +256,34 @@ impl CompositeGroup {
                 self.own_draws - had_backdrop + usize::from(self.draws.backdrop.is_some());
         }
         Ok(())
+    }
+}
+
+impl UiTree {
+    fn effective_linear(&self, id: NodeId) -> Result<[f64; 4], UiError> {
+        let mut linear = IDENTITY_LINEAR;
+        for ancestor in self.ancestors(id) {
+            let ancestor = ancestor?;
+            linear = compose_linear(linear, linear_of(self.composite(ancestor).transform));
+            if self.is_overlay_node(ancestor.id) {
+                break;
+            }
+        }
+        Ok(linear)
+    }
+
+    fn parent_linear(&self, id: NodeId) -> Result<[f64; 4], UiError> {
+        if self.is_overlay_node(id) {
+            return Ok(IDENTITY_LINEAR);
+        }
+        let mut linear = IDENTITY_LINEAR;
+        for ancestor in self.ancestors(id).skip(1) {
+            let ancestor = ancestor?;
+            linear = compose_linear(linear, linear_of(self.composite(ancestor).transform));
+            if self.is_overlay_node(ancestor.id) {
+                break;
+            }
+        }
+        Ok(linear)
     }
 }

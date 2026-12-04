@@ -14,7 +14,10 @@ use geometry::append;
 pub(super) use geometry::paint_span_box;
 
 use super::{
-    Node, NodeId, UiError, UiTree, editable::EditorDraws, sparse::SparseColumn,
+    Node, NodeId, UiError, UiTree,
+    editable::EditorDraws,
+    sparse::SparseColumn,
+    text::{IDENTITY_LINEAR, TextTransformKey},
     theme::PositionedFocusRing,
 };
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
@@ -34,7 +37,7 @@ struct PaintItem {
 // Prepared drawing is independent of its placement in the stacking order.
 pub(super) struct NodePainting {
     rect: Rect,
-    text_key: Option<(LayoutBox, f64)>,
+    text_key: Option<(LayoutBox, f64, TextTransformKey)>,
     background_radii: Option<CornerRadii>,
     border: Option<BorderPainting>,
     content: Option<ContentPainting>,
@@ -44,6 +47,8 @@ struct ContentPainting {
     clips_content: bool,
     transform: Affine,
     glyphs: Vec<Primitive>,
+    text_transform: TextTransformKey,
+    has_bitmap_glyphs: bool,
 }
 
 #[derive(Default)]
@@ -62,6 +67,7 @@ struct CompositeGroup {
     ring: Option<Box<Placement>>,
     draws: DrawHandles,
     origin: Point,
+    own_linear: [f64; 4],
     own_draws: usize,
     context: bool,
     composite_dirty: bool,
@@ -81,6 +87,9 @@ struct DrawHandles {
     backdrop: Option<SceneNodeId>,
     background: Option<SceneNodeId>,
     content_root: Option<SceneNodeId>,
+    text_draws: Vec<SceneNodeId>,
+    text_transform: TextTransformKey,
+    has_bitmap_glyphs: bool,
     border: Option<SceneNodeId>,
     custom: Vec<SceneNodeId>,
 }
@@ -174,6 +183,35 @@ impl DrawHandles {
                 scene.replace(id, NodeKind::Draw(primitive.clone()))?;
             }
         }
+        Ok(())
+    }
+
+    fn update_text(
+        &mut self,
+        scene: &mut Scene,
+        glyphs: Vec<Primitive>,
+        text_transform: TextTransformKey,
+        has_bitmap_glyphs: bool,
+    ) -> Result<(), UiError> {
+        let Some(scope) = self.content_root else {
+            return Ok(());
+        };
+        let mut count = 0;
+        for (index, primitive) in glyphs.into_iter().enumerate() {
+            let kind = NodeKind::Draw(primitive);
+            if let Some(&draw) = self.text_draws.get(index) {
+                scene.replace(draw, kind)?;
+            } else {
+                self.text_draws
+                    .push(scene.insert(Some(scope), index, kind)?);
+            }
+            count += 1;
+        }
+        for draw in self.text_draws.drain(count..).rev() {
+            scene.remove(draw)?;
+        }
+        self.text_transform = text_transform;
+        self.has_bitmap_glyphs = has_bitmap_glyphs;
         Ok(())
     }
 }
@@ -390,7 +428,7 @@ impl UiTree {
             NodeKind::Transform(Affine::new([scale, 0.0, 0.0, scale, 0.0, 0.0])),
         )?;
         if !self.suppressed(self.arena.root)? {
-            self.paint_context(&mut frame, root, self.arena.root, None)?;
+            self.paint_context(&mut frame, root, self.arena.root, None, IDENTITY_LINEAR)?;
             if !self.spatial.overlays.is_empty() {
                 for overlay_id in self.active_overlays() {
                     if let Some(scrim) = self.overlay_scrim(overlay_id) {
@@ -409,7 +447,7 @@ impl UiTree {
                             )?;
                         }
                     }
-                    self.paint_context(&mut frame, root, overlay_id, None)?;
+                    self.paint_context(&mut frame, root, overlay_id, None, IDENTITY_LINEAR)?;
                 }
             }
         }

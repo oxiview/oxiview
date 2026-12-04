@@ -4,6 +4,7 @@ mod ink;
 mod inlines;
 mod selection;
 use ink::{CenterRequest, InkCenter, align_single_line_ink};
+pub(in crate::ui) use ink::{IDENTITY_LINEAR, TextScale, TextTransformKey};
 pub use inlines::{InlineView, rich_text_inlines};
 use selection::TextSelection;
 
@@ -38,6 +39,8 @@ struct RasterCache {
     scale: f64,
     phase_x: f64,
     phase_y: f64,
+    transform: TextTransformKey,
+    has_bitmap_glyphs: bool,
     paint_top: f64,
     selection_index: usize,
     primitives: Vec<Primitive>,
@@ -192,8 +195,9 @@ impl TextNode {
         &self,
         geometry: LayoutBox,
         window_origin: Point,
-        scale: f64,
-    ) -> Result<Vec<Primitive>, UiError> {
+        text_scale: TextScale,
+    ) -> Result<(Vec<Primitive>, bool), UiError> {
+        let scale = text_scale.scale;
         let (origin, width) = content_geometry(geometry);
         let (left, top) = (origin.x(), origin.y());
         let mode = self.center_ink.get();
@@ -204,10 +208,14 @@ impl TextNode {
                 target: top.midpoint(bottom.max(top)),
             }
         });
-        let device_x = (window_origin.x() + left) * scale;
-        let device_y = (window_origin.y() + top) * scale;
-        let phase_x = device_x - device_x.floor();
-        let phase_y = device_y - device_y.floor();
+        let (transform, display_scale) = text_scale.transform_key();
+        let (phase_x, phase_y) = if transform == TextTransformKey::DeviceGrid {
+            let device_x = (window_origin.x() + left) * scale;
+            let device_y = (window_origin.y() + top) * scale;
+            (device_x - device_x.floor(), device_y - device_y.floor())
+        } else {
+            (0.0, 0.0)
+        };
         let appearance = self.appearance();
         if let Some(cached) = self
             .raster
@@ -218,43 +226,43 @@ impl TextNode {
             && cached.left == left
             && cached.top == top
             && cached.ink_target == ink_target
-            && cached.scale == scale
-            && cached.phase_x == phase_x
-            && cached.phase_y == phase_y
             && cached.appearance == appearance
+            && cached
+                .transform
+                .matches(transform, cached.has_bitmap_glyphs)
+            && (transform != TextTransformKey::DeviceGrid
+                || (cached.scale == scale
+                    && cached.phase_x == phase_x
+                    && cached.phase_y == phase_y))
         {
-            return cached.with_selection(self);
+            return Ok((cached.with_selection(self)?, cached.has_bitmap_glyphs));
         }
         let layout = self.paragraph(Some(width))?;
-        let mut glyphs = self
-            .system
-            .try_borrow_mut()
-            .map_err(|_| UiError::HandlerBusy)?
-            .glyph_draws(
-                &layout,
-                Point::new(left, top),
-                Affine::new([
-                    scale,
-                    0.0,
-                    0.0,
-                    scale,
-                    window_origin.x() * scale,
-                    window_origin.y() * scale,
-                ]),
-            )
-            .map_err(|error| UiError::Text(error.to_string()))?;
+        let mut glyphs = self.draw_glyphs(
+            &layout,
+            Point::new(left, top),
+            window_origin,
+            text_scale,
+            display_scale,
+        )?;
+        let has_bitmap_glyphs = glyphs
+            .iter()
+            .any(|draw| matches!(draw, GlyphDraw::Image(_)));
+        let device_grid = (transform == TextTransformKey::DeviceGrid)
+            .then_some((Point::new(phase_x, phase_y), scale));
         // A reserved view shares the paragraph baseline and keeps its layout position.
         let centerable = layout.line_count() == 1 && layout.inline_boxes().is_empty();
-        let offset =
-            align_single_line_ink(&layout, &mut glyphs, top, ink_target, centerable, scale);
-        let paint_top = top + offset;
-        let (primitives, selection_index) = paint_paragraph(
+        let offset = align_single_line_ink(
             &layout,
-            glyphs,
-            Point::new(left, paint_top),
-            Point::new(phase_x, phase_y),
-            scale,
+            &mut glyphs,
+            top,
+            ink_target,
+            centerable,
+            device_grid.map(|(_, s)| s),
         );
+        let paint_top = top + offset;
+        let (primitives, selection_index) =
+            paint_paragraph(&layout, glyphs, Point::new(left, paint_top), device_grid);
         let raster = RasterCache {
             width,
             left,
@@ -263,6 +271,8 @@ impl TextNode {
             scale,
             phase_x,
             phase_y,
+            transform,
+            has_bitmap_glyphs,
             paint_top,
             primitives,
             selection_index,
@@ -273,7 +283,39 @@ impl TextNode {
             .raster
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)? = Some(raster);
-        Ok(primitives)
+        Ok((primitives, has_bitmap_glyphs))
+    }
+
+    fn draw_glyphs(
+        &self,
+        layout: &TextLayout,
+        origin: Point,
+        window_origin: Point,
+        text_scale: TextScale,
+        display_scale: f64,
+    ) -> Result<Vec<GlyphDraw>, UiError> {
+        let mut system = self
+            .system
+            .try_borrow_mut()
+            .map_err(|_| UiError::HandlerBusy)?;
+        if text_scale.linear == IDENTITY_LINEAR {
+            let scale = text_scale.scale;
+            system.glyph_draws(
+                layout,
+                origin,
+                Affine::new([
+                    scale,
+                    0.0,
+                    0.0,
+                    scale,
+                    window_origin.x() * scale,
+                    window_origin.y() * scale,
+                ]),
+            )
+        } else {
+            system.vector_glyph_draws(layout, origin, display_scale)
+        }
+        .map_err(|error| UiError::Text(error.to_string()))
     }
 }
 
@@ -281,11 +323,9 @@ fn paint_paragraph(
     layout: &TextLayout,
     glyphs: Vec<GlyphDraw>,
     origin: Point,
-    phase: Point,
-    scale: f64,
+    device_grid: Option<(Point, f64)>,
 ) -> (Vec<Primitive>, usize) {
     let (left, paint_top) = (origin.x(), origin.y());
-    let (phase_x, phase_y) = (phase.x(), phase.y());
     let glyphs = glyphs.into_iter().map(|draw| match draw {
         GlyphDraw::Image(glyph) => Primitive::Image(glyph.rect, glyph.image),
         GlyphDraw::Vector(glyph) => Primitive::Glyph(glyph),
@@ -296,13 +336,18 @@ fn paint_paragraph(
     let mut primitives = Vec::new();
     for span in layout.span_boxes() {
         let [x0, y0, x1, y1] = span.rect.edges();
-        let snap = |edge: f64, phase: f64| ((edge * scale + phase).round() - phase) / scale;
-        let rect = Rect::new(
-            left + snap(x0, phase_x),
-            paint_top + snap(y0, phase_y),
-            left + snap(x1, phase_x),
-            paint_top + snap(y1, phase_y),
-        );
+        let rect = if let Some((phase, scale)) = device_grid {
+            let (phase_x, phase_y) = (phase.x(), phase.y());
+            let snap = |edge: f64, p: f64| ((edge * scale + p).round() - p) / scale;
+            Rect::new(
+                left + snap(x0, phase_x),
+                paint_top + snap(y0, phase_y),
+                left + snap(x1, phase_x),
+                paint_top + snap(y1, phase_y),
+            )
+        } else {
+            Rect::new(left + x0, paint_top + y0, left + x1, paint_top + y1)
+        };
         super::paint::paint_span_box(&mut primitives, rect, span);
     }
     // Selection tints opaque span backgrounds while preserving the glyphs and decorations.

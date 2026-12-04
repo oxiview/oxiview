@@ -88,7 +88,7 @@ impl CameraControls {
             .child(command("−", "zoom-out"))
             .child(
                 ui::label("", TypeRole::TabularSm, "extra-text")
-                    .bind_text(move || Ok(format!("{:.0}%", v.get()?.zoom() * 100.))),
+                    .bind_text(move || Ok(v.get()?.format_percent())),
             )
             .child(command("+", "zoom-in"))
             .child(command("Fit", "fit"))

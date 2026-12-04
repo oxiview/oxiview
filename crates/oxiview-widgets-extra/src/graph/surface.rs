@@ -66,8 +66,16 @@ impl Surface {
                 bounds(rects.into_iter()),
                 size,
                 20.,
-                0.2..=4.,
+                Viewport2D::MIN_ZOOM..=4.,
             ));
+        }
+    }
+    fn zoom_by(self, factor: f64) {
+        if let (Ok(v), Ok(s)) = (self.camera.get(), self.size.get()) {
+            let center = Point::new(s.width() * 0.5, s.height() * 0.5);
+            let _ = self
+                .camera
+                .set(v.zoom_around(center, factor, Viewport2D::UNBOUNDED_LIMITS));
         }
     }
     pub(super) fn canvas(self, cards: View, label: String) -> InteractiveCanvas {
@@ -119,11 +127,13 @@ impl Surface {
             .style_patch(ui::layout_patch(s))
             .semantics(NodeSemantics::new(SemanticRole::Toolbar, "Graph tools"))
             .children(controls)
-            .child(ui::button("Fit", move || self.fit()))
+            .child(ui::button("−", move || self.zoom_by(0.8)))
             .child(
                 ui::label("", TypeRole::TabularSm, "extra-text")
-                    .bind_text(move || Ok(format!("{:.0}%", self.camera.get()?.zoom() * 100.))),
+                    .bind_text(move || Ok(self.camera.get()?.format_percent())),
             )
+            .child(ui::button("+", move || self.zoom_by(1.25)))
+            .child(ui::button("Fit", move || self.fit()))
     }
     fn minimap(self) -> View {
         let size = Size::new(144., 96.);

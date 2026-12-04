@@ -249,6 +249,23 @@ fn extensions(r: &mut Replay) -> Result<()> {
     r.click("Append Burst")?;
     require_text(r, "100120 samples")?;
     open(r, 4)?;
+    for _ in 0..12 {
+        r.click("+")?;
+    }
+    let zoomed = r.paint()?;
+    if zoomed.scene.encode(zoomed.root)?.nodes.iter().any(|n| {
+        matches!(
+            n,
+            oxiview::window::EncodedNode::Draw {
+                primitive: oxiview::window::Primitive::Image(..),
+                transform,
+                ..
+            } if transform.coefficients()[0].abs() > 4.0
+        )
+    }) {
+        return Err("Zoomed DAG emitted upscaled bitmap glyph images".into());
+    }
+    r.click("Fit")?;
     r.click("Top to bottom")?;
     r.click("Simulate Failure")?;
     require_text(r, "ERR")?;

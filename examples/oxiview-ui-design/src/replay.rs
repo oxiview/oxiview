@@ -514,6 +514,15 @@ pub fn render(directory: &Path) -> Result<()> {
         let scene = r.scene(page, 0)?;
         write_png(&directory.join(name), &scene)?;
     }
+    r.scene(Page::Extension(4), 0)?;
+    for _ in 0..11 {
+        r.click("+")?;
+    }
+    let zoomed_dag = r.paint()?;
+    write_png(
+        &directory.join("15b-2d-dag-zoom-600-light.png"),
+        &zoomed_dag,
+    )?;
     // Render Chinese locale previews using system CJK fonts when available on host.
     if cfg!(target_os = "macos") {
         let mut zh = Replay::with_fonts(false)?;

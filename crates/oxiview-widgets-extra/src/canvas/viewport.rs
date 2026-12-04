@@ -16,7 +16,14 @@ impl Default for Viewport2D {
     }
 }
 impl Viewport2D {
-    /// Creates a camera with finite pan and scale in 0.05 through 16.
+    /// Smallest supported finite zoom factor (`0.01%`, viewport points per world point).
+    pub const MIN_ZOOM: f64 = 1e-4;
+    /// Largest supported finite zoom factor (`1,000,000%`, viewport points per world point).
+    pub const MAX_ZOOM: f64 = 1e4;
+    /// Default unrestricted interactive zoom range (`MIN_ZOOM..=MAX_ZOOM`).
+    pub const UNBOUNDED_LIMITS: RangeInclusive<f64> = Self::MIN_ZOOM..=Self::MAX_ZOOM;
+
+    /// Creates a camera with finite pan and scale in [`Self::MIN_ZOOM`] through [`Self::MAX_ZOOM`].
     pub fn new(pan: Point, zoom: f64) -> Self {
         Self {
             pan: if pan.x().is_finite() && pan.y().is_finite() {
@@ -25,7 +32,7 @@ impl Viewport2D {
                 Point::default()
             },
             zoom: if zoom.is_finite() {
-                zoom.clamp(0.05, 16.)
+                zoom.clamp(Self::MIN_ZOOM, Self::MAX_ZOOM)
             } else {
                 1.
             },
@@ -38,6 +45,17 @@ impl Viewport2D {
     /// Viewport points per world point.
     pub fn zoom(&self) -> f64 {
         self.zoom
+    }
+    /// Formats the zoom factor as a human-readable percentage across all octaves.
+    pub fn format_percent(self) -> String {
+        let pct = self.zoom * 100.;
+        if pct >= 10. {
+            format!("{pct:.0}%")
+        } else if pct >= 1. {
+            format!("{pct:.1}%")
+        } else {
+            format!("{pct:.2}%")
+        }
     }
     /// World-to-viewport affine.
     pub fn to_affine(self) -> Affine {
@@ -78,7 +96,7 @@ impl Viewport2D {
         {
             return self;
         }
-        let zoom = limited((self.zoom * factor).min(16.), limits);
+        let zoom = limited((self.zoom * factor).min(Self::MAX_ZOOM), limits);
         let p = self.view_to_world(anchor_view);
         Self::new(
             Point::new(
@@ -121,9 +139,12 @@ impl Viewport2D {
 fn limited(value: f64, limits: RangeInclusive<f64>) -> f64 {
     let (lo, hi) = limits.into_inner();
     let (lo, hi) = if lo.is_finite() && hi.is_finite() && lo <= hi {
-        (lo.clamp(0.05, 16.), hi.clamp(0.05, 16.))
+        (
+            lo.clamp(Viewport2D::MIN_ZOOM, Viewport2D::MAX_ZOOM),
+            hi.clamp(Viewport2D::MIN_ZOOM, Viewport2D::MAX_ZOOM),
+        )
     } else {
-        (0.05, 16.)
+        (Viewport2D::MIN_ZOOM, Viewport2D::MAX_ZOOM)
     };
     if value.is_finite() {
         value.clamp(lo, hi)
