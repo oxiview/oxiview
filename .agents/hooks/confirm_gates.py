@@ -12,7 +12,7 @@ windows. This hook turns that prose rule into a deterministic prompt:
 - Codex CLI: exit 2 with a reason. After the owner confirms in chat, prefix the
   command with ``OXIVIEW_CONFIRMED=1``.
 
-Window-free commands (numbered ``bench --m2``..``--m9`` scopes without
+Window-free commands (numbered ``bench --m2``..``--m10`` scopes without
 ``--record``, ordinary ``verify``, ``--headless`` / ``--render`` example runs)
 pass through untouched. The example list is read from ``examples/`` at run time
 so new demo applications are gated without editing this file.
@@ -34,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BYPASS = "OXIVIEW_CONFIRMED"
 SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n]")
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-WINDOW_FREE_BENCH = re.compile(r"^--m[2-9]$")
+WINDOW_FREE_BENCH = re.compile(r"^--m([2-9]|10)$")
 WINDOW_FREE_APP_ARGS = {"--headless", "--help", "-h", "--render", "--version"}
 
 
@@ -180,6 +180,8 @@ def respond(harness: str, payload: dict) -> int:
 SELF_TEST_CASES = {
     "cargo xtask verify": False,
     "cargo xtask verify --full": True,
+    "cargo xtask bench --m10": False,
+    "cargo xtask bench --m10 --record": True,
     "cargo xtask --json bench --m4": False,
     "cargo xtask bench --m4 --record": True,
     "cargo xtask bench": True,

@@ -22,8 +22,9 @@ use super::{
 };
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
+use oxiview_platform::FramePolicy;
 use oxiview_scene::{Brush, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
-use oxiview_window::{FrameKind, PaintedScene};
+use oxiview_window::{FrameKind, FrameTiming, PaintedScene, WindowFrameContext};
 use std::collections::HashMap;
 
 struct PaintItem {
@@ -64,6 +65,7 @@ struct PaintFrame {
 struct CompositeGroup {
     placement: Placement,
     blur_layer: Option<SceneNodeId>,
+    draw_scope: SceneNodeId,
     ring: Option<Box<Placement>>,
     draws: DrawHandles,
     origin: Point,
@@ -117,12 +119,6 @@ pub(super) struct PaintCache {
     groups: SparseColumn<CompositeGroup>,
     changes: HashMap<NodeId, DrawChanges>,
     composites: Vec<NodeId>,
-}
-
-impl CompositeGroup {
-    fn draw_scope(&self) -> SceneNodeId {
-        self.blur_layer.unwrap_or(self.placement.node)
-    }
 }
 
 impl Placement {
@@ -309,30 +305,48 @@ impl UiTree {
         viewport: Size,
         scale: f64,
     ) -> Result<PaintedScene, UiError> {
-        let frame = self.visual.frame_clock.paint_frame();
-        if let Some((_, timing)) = &frame {
-            self.advance_style_transitions(timing.predicted_presentation_timestamp)?;
-            if timing.kind == FrameKind::Vsync {
-                self.refresh_layer_frames(
-                    oxiview_window::WindowFrameContext::current_frame_policy(),
-                    *timing,
-                )?;
-            }
+        let Some((window, timing)) = self.visual.frame_clock.paint_frame() else {
+            return self.paint_dirty_standalone(viewport, scale);
+        };
+        let scene = self.paint_frame(
+            viewport,
+            scale,
+            timing,
+            WindowFrameContext::current_frame_policy(),
+        )?;
+        self.register_painted_tree(&window);
+        Ok(scene)
+    }
+
+    /// Paints a display-timed frame for a window or an offscreen caller on the tree's thread.
+    /// The viewport is in logical points and scale is physical pixels per point.
+    /// Vsync refreshes content selected by the sampled policy at the monotonic prediction.
+    ///
+    /// # Errors
+    /// Returns an error for invalid dimensions or scale, or a failed layout or paint update.
+    pub fn paint_frame(
+        &mut self,
+        viewport: Size,
+        scale: f64,
+        timing: FrameTiming,
+        policy: FramePolicy,
+    ) -> Result<PaintedScene, UiError> {
+        if !(scale > 0.0 && scale < f64::INFINITY) {
+            return Err(UiError::InvalidViewport);
+        }
+        self.advance_style_transitions(timing.predicted_presentation_timestamp)?;
+        if timing.kind == FrameKind::Vsync {
+            self.refresh_layer_frames(policy, timing)?;
         }
         if !self.layout_is_current(viewport) {
             self.layout(viewport)?;
         }
-        if let Some((_, timing)) = &frame
-            && timing.kind == FrameKind::Vsync
+        if timing.kind == FrameKind::Vsync
             && self.scroll_sample_due(timing.predicted_presentation_timestamp)
         {
             self.advance_scroll(timing.predicted_presentation_timestamp)?;
         }
-        let scene = self.paint_scene(scale)?;
-        if let Some((window, _)) = frame {
-            self.register_painted_tree(&window);
-        }
-        Ok(scene)
+        self.paint_scene(scale)
     }
 
     fn paint_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {

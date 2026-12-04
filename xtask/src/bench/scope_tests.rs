@@ -57,6 +57,9 @@ const DIVAN_M8: &str = "m8 fastest │ slowest │ median │ mean │ samples �
 const DIVAN_M9: &str = "m9 fastest │ slowest │ median │ mean │ samples │ iters
 ├─ file_panel_round_trip_pair 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 6400
 ╰─ menu_activation_to_endpoint 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 12800";
+const DIVAN_M10: &str = "m10 fastest │ slowest │ median │ mean │ samples │ iters
+├─ continuous_layer_core_frame 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 3200
+╰─ continuous_layer_gpu_frame 1 µs │ 3 µs │ 2 µs │ 2 µs │ 30 │ 30";
 
 fn fixture_machine() -> Machine {
     Machine {
@@ -363,6 +366,18 @@ fn later_scope_args(scope: Scope) -> &'static [&'static str] {
             "m9::file_panel_round_trip_pair",
             "m9::menu_activation_to_endpoint",
         ],
+        Scope::M10 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-app",
+            "--bench",
+            "m10",
+            "--",
+            "--exact",
+            "m10::continuous_layer_core_frame",
+            "m10::continuous_layer_gpu_frame",
+        ],
         _ => unreachable!("only later scopes use this fixture"),
     }
 }
@@ -488,6 +503,7 @@ fn each_milestone_records_only_its_metrics_and_preserves_earlier_baselines() {
         (Scope::M7, "m7", M7_METRICS, DIVAN_M7),
         (Scope::M8, "m8", M8_METRICS, DIVAN_M8),
         (Scope::M9, "m9", M9_METRICS, DIVAN_M9),
+        (Scope::M10, "m10", M10_METRICS, DIVAN_M10),
     ] {
         let baseline = || -> Value {
             serde_json::from_slice(&fs::read(fixture.path()).expect("machine baseline"))

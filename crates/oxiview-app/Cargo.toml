@@ -29,8 +29,14 @@ notify.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+divan.workspace = true
 oxiview-text.workspace = true
 oxiview-testing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 oxiview-platform-macos.workspace = true
+
+[[bench]]
+name = "m10"
+path = "../../benches/m10.rs"
+harness = false

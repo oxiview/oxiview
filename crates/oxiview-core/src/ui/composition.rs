@@ -129,7 +129,8 @@ impl UiTree {
 
     pub(super) fn is_composited(&self, node: &Node) -> bool {
         let composite = self.composite(node);
-        composite.opacity < 1.0
+        self.visual.layers.roots.contains(node.id.slot)
+            || composite.opacity < 1.0
             || node.style.blur > 0.0
             || node.style.blend_mode != BlendMode::Normal
             || composite.transform != Affine::IDENTITY

@@ -1716,6 +1716,7 @@ dependencies = [
 name = "oxiview-app"
 version = "0.0.0"
 dependencies = [
+ "divan",
  "notify",
  "oxiview-base",
  "oxiview-core",

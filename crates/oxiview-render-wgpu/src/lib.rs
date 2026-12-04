@@ -17,6 +17,7 @@ mod glyph;
 mod gpu;
 #[cfg(target_os = "macos")]
 mod metal_output;
+mod offscreen;
 mod process;
 mod requirements;
 mod surface;
@@ -24,6 +25,7 @@ mod texture;
 mod vector;
 
 pub use gpu::{GpuContext, GpuListenerGuard};
+pub use offscreen::OffscreenTarget;
 pub use process::prepare_gpu;
 pub use requirements::{DeviceGeneration, GpuError, GpuRequirements};
 pub use surface::{FrameOutcome, WindowSurface};

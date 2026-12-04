@@ -43,7 +43,7 @@ impl PaintCache {
                 if changes.box_shadow
                     && let Some(painting) = &node.painting
                 {
-                    let scope = group.draw_scope();
+                    let scope = group.draw_scope;
                     let previous = group.draws.shadow_layers;
                     let had_inset = usize::from(group.draws.inset_shadow.is_some());
                     let layers = painting.update_outer_shadow(
@@ -193,7 +193,7 @@ impl PaintCache {
         id: NodeId,
     ) -> Result<(SceneNodeId, Vec<SceneNodeId>), UiError> {
         let group = self.groups.get(id.slot).ok_or(UiError::StaleNode)?;
-        let scope = group.draw_scope();
+        let scope = group.draw_scope;
         let mut order: Vec<_> = self
             .scene
             .children(Some(scope))?
@@ -248,7 +248,7 @@ impl CompositeGroup {
         if (node.style.backdrop_blur > 0.0 || self.draws.backdrop.is_some())
             && let Some(painting) = &node.painting
         {
-            let scope = self.draw_scope();
+            let scope = self.draw_scope;
             let had_backdrop = usize::from(self.draws.backdrop.is_some());
             let backdrop = painting.backdrop(node.style.backdrop_blur, tree.backdrop_surface());
             self.draws.update_backdrop(scene, scope, backdrop)?;

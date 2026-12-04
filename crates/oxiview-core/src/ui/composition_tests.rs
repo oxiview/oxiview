@@ -14,6 +14,8 @@ use oxiview_style::{
 };
 use std::time::Duration;
 
+#[path = "composition_tests/boundaries.rs"]
+mod boundaries;
 #[path = "composition_tests/origin.rs"]
 mod origin;
 #[path = "composition_tests/repeating.rs"]

@@ -22,7 +22,8 @@ use vello_gpu::{Image, RenderOptions, RenderTarget, RenderTargetConfig, kurbo, p
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
-    scene.has_blurs()
+    scene.has_repaint_boundaries()
+        || scene.has_blurs()
         || scene.has_blend_modes()
         || scene.nodes.iter().any(|node| match node {
             EncodedNode::Draw {

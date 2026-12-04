@@ -78,6 +78,19 @@ impl Gpu {
         })
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    Submit,
+    Wait,
+    Readback,
+}
+
+impl Completion {
+    fn for_readback(read: bool) -> Self {
+        if read { Self::Readback } else { Self::Submit }
+    }
+}
+
 enum Output<'a> {
     Offscreen,
     Surface(&'a wgpu::Texture),
@@ -100,8 +113,18 @@ impl Gpu {
             scene,
             size,
             target.map_or(Output::Offscreen, Output::Surface),
-            read,
+            Completion::for_readback(read),
         )
+    }
+
+    pub(crate) fn render_and_wait(
+        &mut self,
+        scene: &EncodedScene,
+        size: PixelSize,
+        target: &wgpu::Texture,
+    ) -> Result<(), Error> {
+        self.render_to(scene, size, Output::Surface(target), Completion::Wait)
+            .map(|_| ())
     }
 
     #[cfg(target_os = "macos")]
@@ -112,8 +135,13 @@ impl Gpu {
         target: &mut crate::metal_output::Target,
         checks: &crate::metal_output::FrameChecks<'_>,
     ) -> Result<(), Error> {
-        self.render_to(scene, size, Output::Metal { target, checks }, false)
-            .map(|_| ())
+        self.render_to(
+            scene,
+            size,
+            Output::Metal { target, checks },
+            Completion::Submit,
+        )
+        .map(|_| ())
     }
 
     fn render_to(
@@ -121,7 +149,7 @@ impl Gpu {
         scene: &EncodedScene,
         size: PixelSize,
         mut output: Output<'_>,
-        read: bool,
+        completion: Completion,
     ) -> Result<Option<RgbaImage>, Error> {
         let _span = tracing::debug_span!("render.submit", width = size.width, height = size.height)
             .entered();
@@ -133,7 +161,7 @@ impl Gpu {
             // Large opacity stacks can exceed the SDF storage-buffer budget
             // even when the render target itself is supported.
             let result =
-                self.render_commands(&Commands::new(scene, size)?, size, &mut output, read);
+                self.render_commands(&Commands::new(scene, size)?, size, &mut output, completion);
             if !matches!(result, Err(Error::InvalidSize(_))) {
                 return result;
             }
@@ -213,7 +241,7 @@ impl Gpu {
                 &self.queue,
                 encoder,
                 output,
-                read,
+                completion,
                 target.is_some(),
             )
         })?
@@ -230,7 +258,7 @@ impl Gpu {
             commands,
             size,
             &mut target.map_or(Output::Offscreen, Output::Surface),
-            read,
+            Completion::for_readback(read),
         )
     }
 
@@ -239,7 +267,7 @@ impl Gpu {
         commands: &Commands,
         size: PixelSize,
         output: &mut Output<'_>,
-        read: bool,
+        completion: Completion,
     ) -> Result<Option<RgbaImage>, Error> {
         let limits = self.device.limits();
         let stack_size = commands.opacity_stack_bytes(size)?;
@@ -254,7 +282,7 @@ impl Gpu {
             return Err(Error::InvalidSize(size));
         }
         scoped(&self.device, &self.lost, || {
-            self.submit(&data, stack_size, size, output, read)
+            self.submit(&data, stack_size, size, output, completion)
         })?
     }
     fn submit(
@@ -263,7 +291,7 @@ impl Gpu {
         stack_size: u64,
         size: PixelSize,
         output: &mut Output<'_>,
-        read: bool,
+        completion: Completion,
     ) -> Result<Option<RgbaImage>, Error> {
         let commands = self
             .device
@@ -351,7 +379,7 @@ impl Gpu {
             &self.queue,
             encoder,
             target.unwrap_or(&texture),
-            read,
+            completion,
             true,
         )
     }
@@ -361,11 +389,14 @@ impl Gpu {
         queue: &wgpu::Queue,
         mut encoder: wgpu::CommandEncoder,
         output: &wgpu::Texture,
-        read: bool,
+        completion: Completion,
         premultiplied: bool,
     ) -> Result<Option<RgbaImage>, Error> {
-        if !read {
-            queue.submit([encoder.finish()]);
+        if completion != Completion::Readback {
+            let submission = queue.submit([encoder.finish()]);
+            if completion == Completion::Wait {
+                wait_for_submission(device, submission)?;
+            }
             return Ok(None);
         }
         let size = PixelSize {
@@ -399,12 +430,7 @@ impl Gpu {
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result);
             });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(std::time::Duration::from_secs(30)),
-            })
-            .map_err(|e| Error::DeviceLost(e.to_string()))?;
+        wait_for_submission(device, submission)?;
         receiver
             .recv_timeout(std::time::Duration::from_secs(30))
             .map_err(|e| Error::DeviceLost(e.to_string()))?
@@ -439,7 +465,20 @@ impl Gpu {
     }
 }
 
-fn extent(size: PixelSize) -> wgpu::Extent3d {
+fn wait_for_submission(
+    device: &wgpu::Device,
+    submission: wgpu::SubmissionIndex,
+) -> Result<(), Error> {
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .map_err(|e| Error::DeviceLost(e.to_string()))
+        .map(|_| ())
+}
+
+pub(crate) fn extent(size: PixelSize) -> wgpu::Extent3d {
     wgpu::Extent3d {
         width: size.width,
         height: size.height,

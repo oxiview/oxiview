@@ -15,6 +15,46 @@ fn group() -> NodeKind {
 }
 
 #[test]
+fn referenced_boundary_preserves_each_placement_and_its_enclosing_filter_clips() -> Result<(), Error>
+{
+    let mut scene = Scene::new();
+    let shape = Clip::RoundedRect(Rect::new(0.0, 0.0, 40.0, 28.0), CornerRadii::uniform(4.0));
+    let root = scene.insert(None, 0, NodeKind::Clip(shape.clone()))?;
+    let filter = scene.insert(Some(root), 0, NodeKind::LayerBlur(2.0))?;
+    let id = LayerId::allocate();
+    let layer = scene.insert(None, 1, NodeKind::Layer(id))?;
+    for (index, x) in [3.0, 9.0].into_iter().enumerate() {
+        scene.insert(
+            Some(filter),
+            index,
+            NodeKind::Reference(layer, Affine::new([1.0, 0.0, 0.0, 1.0, x, 4.0])),
+        )?;
+    }
+    let frame = scene.encode(root)?;
+    assert!(frame.has_repaint_boundaries());
+    assert_eq!(frame.repaint_boundaries().len(), 2);
+    for (index, x) in [3.0, 9.0].into_iter().enumerate() {
+        let opening = 1 + index * 2;
+        let boundary = frame.repaint_boundary_at(opening).unwrap();
+        assert_eq!(boundary.id, id);
+        assert_eq!(
+            boundary.transform.transform_point(Point::default()),
+            Point::new(x, 4.0)
+        );
+        assert_eq!(boundary.closing, opening + 1);
+        assert_eq!(
+            boundary.clips,
+            [ResolvedClip {
+                shape: shape.clone(),
+                transform: Affine::IDENTITY
+            }]
+        );
+        assert_eq!(frame.repaint_boundary_at(boundary.closing), None);
+    }
+    Ok(())
+}
+
+#[test]
 fn stroke_style_builders_preserve_independent_geometry_settings() {
     assert_eq!(
         StrokeStyle::default(),

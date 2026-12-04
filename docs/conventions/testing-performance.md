@@ -178,6 +178,17 @@ Full `cargo xtask bench` discovers the same target and includes both metrics
 in its report for archived campaigns. `--m9 --record` updates only the two M9
 baseline entries and requires human confirmation.
 
+## M10 compositing and repaint-boundary benchmarks
+
+`cargo xtask bench --m10` renders a window-free 1280 × 800 logical-point workspace at 2× scale. The sidebar, header and 48 rich-text metric rows use static repaint boundaries and bundled Noto Sans. One continuous viewport updates 32 rounded rectangles per vsync. [Benchmark source](../../benches/m10.rs)
+
+| Metric | Samples × frames per sample | Timed work |
+| --- | --- | --- |
+| `m10/continuous_layer_core_frame` | 100 × 32 | Advance the frame clock and update the retained Scene. Fixture checks require one content paint and scene update with stable layout, scene-build and painted-node counts. |
+| `m10/continuous_layer_gpu_frame` | 30 × 1 | Advance core, encode the full Scene, rasterize 2560 × 1600 pixels, blit to a persistent output texture and wait for GPU completion. Pixel readback runs during warm-up only. |
+
+The median of three Divan medians for each workload appears in `target/xtask/bench-m10-results.json`. The full-window GPU measurement supplies the reference for the Step 5 layer-cache budget.
+
 ## Recording and updating
 
 ### Publishing measurements in the READMEs

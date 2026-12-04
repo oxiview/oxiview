@@ -147,16 +147,20 @@ impl UiTree {
             scope.context,
             composite_kind(composite, origin, node.style.blend_mode),
         )?;
+        let layer = match self.visual.layers.roots.get(id.slot) {
+            Some(&layer) => append(&mut frame.scene, placement.node, NodeKind::Layer(layer))?,
+            None => placement.node,
+        };
         let blur_layer = if node.style.blur > 0.0 {
             Some(append(
                 &mut frame.scene,
-                placement.node,
+                layer,
                 NodeKind::LayerBlur(node.style.blur),
             )?)
         } else {
             None
         };
-        let group = blur_layer.unwrap_or(placement.node);
+        let group = blur_layer.unwrap_or(layer);
         let draws = self.mount_draws(frame, group, node, rect, text_scale)?;
         if !self.interaction.editors.is_empty()
             && let Some(editor) = self.interaction.editors.get(id.slot)
@@ -188,6 +192,7 @@ impl UiTree {
             CompositeGroup {
                 placement,
                 blur_layer,
+                draw_scope: group,
                 ring: None,
                 draws,
                 origin,

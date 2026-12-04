@@ -9,7 +9,7 @@ type FramePaint = Box<dyn FnMut(FrameTiming) -> Vec<Primitive>>;
 
 #[derive(Default)]
 pub(super) struct Layers {
-    roots: SparseColumn<LayerId>,
+    pub(super) roots: SparseColumn<LayerId>,
     callbacks: Vec<(NodeId, FramePaint)>,
 }
 
@@ -26,10 +26,17 @@ impl Layers {
 }
 
 impl View {
+    /// Isolates this subtree with a fresh identity when building the view.
+    pub fn repaint_boundary(self) -> Self {
+        self.layer(LayerId::allocate())
+    }
+
     /// Marks this node as a compositing layer root when mounted on the window thread.
     pub fn layer(self, layer: LayerId) -> Self {
         self.on_setup(move |tree, id| {
-            tree.visual.layers.roots.insert(id.slot, layer);
+            if tree.visual.layers.roots.insert(id.slot, layer) != Some(layer) {
+                tree.invalidate_paint_geometry();
+            }
             Ok(())
         })
     }

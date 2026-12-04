@@ -18,7 +18,9 @@ mod stroke;
 mod trim;
 pub use blur::GaussianKernel;
 pub use brush::{Brush, ColorStop};
-pub use encoding::{EncodedNode, EncodedNodes, EncodedOperation, EncodedScene, ResolvedClip};
+pub use encoding::{
+    EncodedLayerBoundary, EncodedNode, EncodedNodes, EncodedOperation, EncodedScene, ResolvedClip,
+};
 pub use stroke::{StrokeCap, StrokeDash, StrokeJoin, StrokeStyle};
 
 /// Stable identity within the scene that allocated it.
@@ -83,6 +85,8 @@ pub enum NodeKind {
     Clip(Clip),
     /// Composite the entire group once with this opacity.
     Opacity(f64),
+    /// Isolate the subtree on transparent black and composite its result source-over.
+    Layer(LayerId),
     /// Blur the isolated subtree in premultiplied linear light before compositing it.
     /// The standard deviation is in local logical points. Zero passes through.
     LayerBlur(f64),

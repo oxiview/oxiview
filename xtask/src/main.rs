@@ -101,6 +101,9 @@ enum Task {
         /// Run the two M9 desktop integration workloads without opening a native window.
         #[arg(long, conflicts_with_all = ["m2", "m3", "m4", "m5", "m6", "m7", "m7_native", "m7_hitches"])]
         m9: bool,
+        /// Measure continuous-layer core and GPU frames without a native window.
+        #[arg(long, conflicts_with_all = ["m2", "m3", "m4", "m5", "m6", "m7", "m7_native", "m7_hitches", "m8", "m9"])]
+        m10: bool,
         /// Record the selected scope in the repository baseline. Run only after human confirmation.
         #[arg(long)]
         record: bool,
@@ -219,6 +222,7 @@ fn run(task: Task, root: &Path, report: &mut Report) {
         m7_hitches,
         m8,
         m9,
+        m10,
         record,
     } = task
     {
@@ -246,6 +250,8 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             bench::Scope::M8
         } else if m9 {
             bench::Scope::M9
+        } else if m10 {
+            bench::Scope::M10
         } else {
             bench::Scope::Full
         };
@@ -460,6 +466,7 @@ mod tests {
             Some("--m7-native"),
             Some("--m8"),
             Some("--m9"),
+            Some("--m10"),
         ] {
             for flags in [
                 [scope, None],
@@ -472,7 +479,7 @@ mod tests {
                 let cli = Cli::try_parse_from(args).expect("valid bench flags");
                 assert!(matches!(
                     cli.command,
-                    Task::Bench { m2, m3, m4, m5, m6, m7, m7_native, m7_hitches, m8, m9, record }
+                    Task::Bench { m2, m3, m4, m5, m6, m7, m7_native, m7_hitches, m8, m9, m10, record }
                         if m2 == (scope == Some("--m2"))
                            && m3 == (scope == Some("--m3"))
                            && m4 == (scope == Some("--m4"))
@@ -483,6 +490,7 @@ mod tests {
                            && !m7_hitches
                            && m8 == (scope == Some("--m8"))
                            && m9 == (scope == Some("--m9"))
+                           && m10 == (scope == Some("--m10"))
                            && record == flags.contains(&Some("--record"))
                 ));
             }
@@ -521,6 +529,7 @@ mod tests {
                 ErrorKind::ArgumentConflict,
             ),
             (&["--m8", "--m8"][..], ErrorKind::ArgumentConflict),
+            (&["--m10", "--m10"][..], ErrorKind::ArgumentConflict),
             (&["--m9", "--m9"][..], ErrorKind::ArgumentConflict),
             (&["--m2=true"][..], ErrorKind::TooManyValues),
             (&["layout"][..], ErrorKind::UnknownArgument),
@@ -531,7 +540,7 @@ mod tests {
                 .expect("invalid bench flags");
             assert_eq!(error.kind(), kind);
         }
-        for other in [
+        let scopes = [
             "--m2",
             "--m3",
             "--m4",
@@ -540,29 +549,15 @@ mod tests {
             "--m7",
             "--m7-native",
             "--m7-hitches",
-        ] {
-            for [first, second] in [["--m9", other], [other, "--m9"]] {
+            "--m8",
+            "--m9",
+            "--m10",
+        ];
+        for first in scopes {
+            for second in scopes {
                 let error = Cli::try_parse_from(["xtask", "bench", first, second])
                     .err()
                     .expect("conflicting benchmark scopes");
-                assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
-            }
-        }
-        for other in [
-            "--m2",
-            "--m3",
-            "--m4",
-            "--m5",
-            "--m6",
-            "--m7",
-            "--m7-native",
-            "--m7-hitches",
-            "--m9",
-        ] {
-            for [first, second] in [["--m8", other], [other, "--m8"]] {
-                let error = Cli::try_parse_from(["xtask", "bench", first, second])
-                    .err()
-                    .expect("conflicting M8 benchmark scopes");
                 assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
             }
         }

@@ -1,6 +1,6 @@
 //! Encodes retained scenes into painter-order commands without mutating the source tree.
 
-use crate::{BlendMode, Brush, Clip, Error, NodeId, NodeKind, Primitive, Scene};
+use crate::{BlendMode, Brush, Clip, Error, LayerId, NodeId, NodeKind, Primitive, Scene};
 use oxiview_base::Affine;
 
 /// A clip with its complete local-to-scene transform.
@@ -85,7 +85,23 @@ pub struct EncodedNodes {
     blends: Vec<(usize, BlendMode)>,
     // Filtered layers also appear as unit-opacity groups to structural readers.
     blurs: Vec<(usize, LayerBlur)>,
+    boundaries: Vec<EncodedLayerBoundary>,
     has_backdrop_blur: bool,
+}
+
+/// One placement of a repaint boundary in the encoded painter-order stream.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EncodedLayerBoundary {
+    /// Retained identity, shared by references to the same layer.
+    pub id: LayerId,
+    /// Boundary-local to scene transform.
+    pub transform: Affine,
+    /// All enclosing clips, including clips applied when an ancestor filter composites.
+    pub clips: Vec<ResolvedClip>,
+    /// Index of the opening operation.
+    pub opening: usize,
+    /// Index of its matching end operation, inclusive.
+    pub closing: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +115,20 @@ impl EncodedNodes {
     /// Borrows the draw and opacity structure in paint order.
     pub fn as_slice(&self) -> &[EncodedNode] {
         &self.items
+    }
+
+    fn begin_boundary(&mut self, id: LayerId, transform: Affine, clips: &[ResolvedClip]) -> usize {
+        let index = self.boundaries.len();
+        let opening = self.items.len();
+        self.boundaries.push(EncodedLayerBoundary {
+            id,
+            transform,
+            clips: clips.to_vec(),
+            opening,
+            closing: opening,
+        });
+        self.begin_layer(1.0, BlendMode::Normal);
+        index
     }
 
     fn begin_layer(&mut self, opacity: f64, blend_mode: BlendMode) {
@@ -136,6 +166,25 @@ impl<'a> IntoIterator for &'a EncodedNodes {
 }
 
 impl EncodedScene {
+    /// Repaint boundaries in opening order, including each reference placement.
+    pub fn repaint_boundaries(&self) -> &[EncodedLayerBoundary] {
+        &self.nodes.boundaries
+    }
+
+    /// Looks up the boundary that begins at a painter-order operation index.
+    pub fn repaint_boundary_at(&self, opening: usize) -> Option<&EncodedLayerBoundary> {
+        let boundaries = self.repaint_boundaries();
+        let index = boundaries
+            .binary_search_by_key(&opening, |boundary| boundary.opening)
+            .ok()?;
+        boundaries.get(index)
+    }
+
+    /// Whether rendering requires repaint-boundary isolation.
+    pub fn has_repaint_boundaries(&self) -> bool {
+        !self.nodes.boundaries.is_empty()
+    }
+
     /// Whether this stream requires sampling an isolated layer or backdrop for blur.
     pub fn has_blurs(&self) -> bool {
         self.nodes.has_backdrop_blur || !self.nodes.blurs.is_empty()
@@ -193,6 +242,7 @@ enum Work {
     PopClip,
     EndOpacity,
     EndBlur(usize),
+    EndBoundary(usize),
 }
 
 fn resolve_primitive(primitive: &Primitive) -> Primitive {
@@ -260,6 +310,13 @@ impl Scene {
                     output.nodes.items.push(EncodedNode::EndOpacity);
                     continue;
                 }
+                Work::EndBoundary(index) => {
+                    if let Some(boundary) = output.nodes.boundaries.get_mut(index) {
+                        boundary.closing = output.nodes.items.len();
+                    }
+                    output.nodes.items.push(EncodedNode::EndOpacity);
+                    continue;
+                }
                 Work::EndBlur(previous) => {
                     output.nodes.items.push(EncodedNode::EndOpacity);
                     clip_start = previous;
@@ -292,6 +349,10 @@ impl Scene {
                 NodeKind::Opacity(opacity) => {
                     output.nodes.begin_layer(*opacity, BlendMode::Normal);
                     stack.push(Work::EndOpacity);
+                }
+                NodeKind::Layer(id) => {
+                    let index = output.nodes.begin_boundary(*id, transform, &clips);
+                    stack.push(Work::EndBoundary(index));
                 }
                 NodeKind::LayerBlur(0.0) => {}
                 NodeKind::LayerBlur(sigma) => {

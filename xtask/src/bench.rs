@@ -454,6 +454,10 @@ const M9_METRICS: &[&str] = &[
     "m9/file_panel_round_trip_pair",
     "m9/menu_activation_to_endpoint",
 ];
+const M10_METRICS: &[&str] = &[
+    "m10/continuous_layer_core_frame",
+    "m10/continuous_layer_gpu_frame",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -467,6 +471,7 @@ pub(crate) enum Scope {
     M7Native,
     M8,
     M9,
+    M10,
 }
 
 impl Scope {
@@ -482,6 +487,7 @@ impl Scope {
             Self::M7Native => "bench-m7-native",
             Self::M8 => "bench-m8",
             Self::M9 => "bench-m9",
+            Self::M10 => "bench-m10",
         }
     }
 
@@ -497,6 +503,7 @@ impl Scope {
             "bench-m7-native" => Some(Self::M7Native),
             "bench-m8" => Some(Self::M8),
             "bench-m9" => Some(Self::M9),
+            "bench-m10" => Some(Self::M10),
             _ => None,
         }
     }
@@ -566,6 +573,12 @@ impl Scope {
                 "bench-m9-2.log",
                 "bench-m9-3.log",
             ],
+            Self::M10 => &[
+                "bench-m10-results.json",
+                "bench-m10-1.log",
+                "bench-m10-2.log",
+                "bench-m10-3.log",
+            ],
         }
     }
 
@@ -585,6 +598,7 @@ impl Scope {
             Self::M7Native => Some(("M7 native", &[scroll::METRIC, scroll::FPS_METRIC])),
             Self::M8 => Some(("M8", M8_METRICS)),
             Self::M9 => Some(("M9", M9_METRICS)),
+            Self::M10 => Some(("M10", M10_METRICS)),
         }
     }
 
@@ -653,6 +667,7 @@ impl Scope {
                 "--bench",
                 "m9",
             ],
+            Self::M10 => &["bench", "--locked", "-p", "oxiview-app", "--bench", "m10"],
         })
     }
 
@@ -676,6 +691,7 @@ impl Scope {
             Self::M7Native => "cargo xtask bench --m7-native --record",
             Self::M8 => "cargo xtask bench --m8 --record",
             Self::M9 => "cargo xtask bench --m9 --record",
+            Self::M10 => "cargo xtask bench --m10 --record",
         }
     }
 }
@@ -871,6 +887,7 @@ impl BenchCheck {
             Scope::M7Native => log.push_str("Scope: M7 native 100,000-row list scroll\n"),
             Scope::M8 => log.push_str("Scope: M8 motion, timelines and compositing (3 metrics)\n"),
             Scope::M9 => log.push_str("Scope: M9 menu activation and file panels (2 metrics)\n"),
+            Scope::M10 => log.push_str("Scope: M10 continuous-layer frames (2 metrics)\n"),
         }
     }
 

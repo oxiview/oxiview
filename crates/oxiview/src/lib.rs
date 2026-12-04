@@ -163,9 +163,10 @@ pub mod desktop {
 pub mod window {
     pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
     pub use oxiview_scene::{
-        BezierPath, BlendMode, Brush, Clip, ColorStop, EncodedNode, EncodedNodes, EncodedOperation,
-        EncodedScene, FillRule, GaussianKernel, NodeId as SceneNodeId, NodeKind, PathCommand,
-        PixelSize, Primitive, RgbaImage, Scene, StrokeCap, StrokeJoin, StrokeStyle,
+        BezierPath, BlendMode, Brush, Clip, ColorStop, EncodedLayerBoundary, EncodedNode,
+        EncodedNodes, EncodedOperation, EncodedScene, FillRule, GaussianKernel,
+        NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive, RgbaImage, Scene,
+        StrokeCap, StrokeJoin, StrokeStyle,
     };
     pub use oxiview_window::*;
 }
