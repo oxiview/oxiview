@@ -101,6 +101,8 @@ pub struct FrameSubmission {
 }
 /// Scene and its selected root, in physical window pixels.
 pub struct PaintedScene {
+    /// System views in logical window coordinates at this frame.
+    pub native_views: oxiview_platform::NativeChildViews,
     /// Independently presented content beneath the entire UI.
     pub underlay: Option<PaintedUnderlay>,
     /// Retained scene instructions.

@@ -458,6 +458,12 @@ impl WindowEndpoint for Endpoint {
         }
         Ok(Some(self.underlay_handle.clone()))
     }
+    fn set_native_child_views(
+        &mut self,
+        views: &oxiview_platform::NativeChildViews,
+    ) -> Result<(), Error> {
+        self.shared.geometry.stage_views(views)
+    }
     fn set_underlay_rect(&mut self, rect: Option<oxiview_base::Rect>) -> Result<(), Error> {
         if !self.underlay_handle.is_valid() {
             return Err(Error::WindowDestroyed);

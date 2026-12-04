@@ -96,9 +96,10 @@ pub(super) fn resize_with_mode(w: &Native, live: bool) {
     CATransaction::setDisableActions(true);
     let fullscreen =
         w.window.styleMask().contains(NSWindowStyleMask::FullScreen) || w.transitioning.get();
-    let synchronize = live || (!fullscreen && w.chrome.underlay.active());
+    let has_native_geometry = w.chrome.underlay.active() || w.chrome.children.active();
+    let synchronize = live || (!fullscreen && has_native_geometry);
     use super::underlay::ResizeMode;
-    let mode = if synchronize && w.chrome.underlay.active() {
+    let mode = if synchronize && has_native_geometry {
         ResizeMode::Transaction
     } else if fullscreen {
         ResizeMode::FullscreenTransition

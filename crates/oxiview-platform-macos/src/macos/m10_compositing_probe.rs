@@ -1,6 +1,7 @@
-//! Exercises an on-demand UI and independent Metal producer through the native window port.
+//! Exercises independent Metal presentation, AVKit child geometry, responder handoff and playback.
 
 mod drawing;
+mod video;
 
 use super::{MacOsPlatform, Native, failure, find, presentation_probe::Feedback};
 use drawing::{Canvas, produce};
@@ -28,7 +29,7 @@ pub fn diagnostic_m10_compositing_probe() -> Result<(), Error> {
         .with_metal_drawables()
         .run(|context| {
             let window = context.create_window(WindowAttributes {
-                title: "M10 Underlay".into(),
+                title: "M10 Compositing".into(),
                 logical_size: Size::new(360.0, 220.0),
                 resize_timeout: Duration::from_secs(2),
             })?;
@@ -111,10 +112,11 @@ fn exercise(
             "on-demand UI submitted during independent presentation",
         ));
     }
+    let video = video::exercise(&mut *endpoint, &canvas, &dispatch)?;
     endpoint.set_underlay_rect(Some(MOVED))?;
     endpoint.request_frame()?;
     present_opportunity(&mut *endpoint, &canvas)?;
-    resize_probe(&mut *endpoint, &canvas, dispatch)?;
+    resize_probe(&mut *endpoint, &canvas, dispatch, video)?;
     endpoint.request_close()
 }
 
@@ -150,7 +152,12 @@ fn resize_probe(
     endpoint: &mut dyn WindowEndpoint,
     canvas: &Canvas,
     dispatch: EventLoopDispatcher,
+    video: video::Video,
 ) -> Result<(), Error> {
+    // Each resize handshake samples the placement selected before the AppKit callback.
+    let live = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let live_callback = live.clone();
+    let check = video.clone();
     let id = endpoint.id();
     let wake = endpoint.waker();
     let (done, report) = mpsc::channel();
@@ -159,9 +166,12 @@ fn resize_probe(
             check_geometry(&w, MOVED)?;
             w.window.setContentSize(NSSize::new(410.0, 255.0));
             check_geometry(&w, RESIZED)?;
+            check.check(&w, video::Sample::Resized)?;
             // Drive the same transaction branch used during an AppKit interactive drag.
+            live_callback.store(true, std::sync::atomic::Ordering::Release);
             super::resize::resize_with_mode(&w, true);
             check_geometry(&w, RESIZED)?;
+            check.check(&w, video::Sample::LiveResize)?;
             w.chrome.apply(
                 &w,
                 oxiview_platform::WindowChrome {
@@ -178,6 +188,12 @@ fn resize_probe(
     loop {
         match endpoint.wait_event()? {
             WindowEvent::Resized { token, .. } => {
+                let sample = if live.load(std::sync::atomic::Ordering::Acquire) {
+                    video::Sample::LiveResize
+                } else {
+                    video::Sample::Resized
+                };
+                video.stage(endpoint, sample, false)?;
                 endpoint.set_underlay_rect(Some(RESIZED))?;
                 if !canvas.present(None)? {
                     return Err(failure("resize frame missed"));

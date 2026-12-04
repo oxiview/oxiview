@@ -186,6 +186,9 @@ impl UiTree {
             WindowEvent::Key { .. } => {
                 work.result.key_handled = self.route_key(event, key_consumed)?;
             }
+            WindowEvent::NativeViewFocusChanged { id, focused } => {
+                self.native_responder_changed(*id, *focused)?;
+            }
             WindowEvent::PreferencesChanged { preferences } => {
                 self.set_system_preferences(*preferences)?;
             }

@@ -24,6 +24,7 @@ fn scene() -> PaintedScene {
     PaintedScene {
         scene,
         root,
+        native_views: Default::default(),
         underlay: None,
     }
 }

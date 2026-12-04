@@ -6,6 +6,12 @@
 //! window turns, and deterministic headless testing without exposing concrete
 //! platform or GPU rendering adapters.
 
+/// Local video playback through the macOS system player.
+#[cfg(target_os = "macos")]
+pub mod media {
+    pub use oxiview_app::media::*;
+}
+
 /// Shared GPU device access and its pinned wgpu API.
 #[cfg(feature = "gpu")]
 pub mod gpu {
@@ -24,7 +30,8 @@ pub use oxiview_app::{
     run_view as run, run_view_with_options, run_view_with_options as run_with_options, ui_error,
 };
 pub use oxiview_base::{
-    Affine, Color, CornerRadii, PixelSize, Point, PointerCursor, Rect, RgbaImage, Size,
+    Affine, Color, CornerRadii, NativeViewHandle, NativeViewId, NativeViewKeepAlive,
+    NativeViewKind, NativeViewLease, PixelSize, Point, PointerCursor, Rect, RgbaImage, Size,
     UnderlayContent,
 };
 pub use oxiview_core::{
@@ -178,8 +185,8 @@ pub mod window {
 /// Deterministic headless event loop and CPU scene rasterization for tests.
 pub mod headless {
     pub use oxiview_app::{
-        HeadlessControl, HeadlessOutput, HeadlessPlatform, Output, PixelSize, RgbaImage,
-        render_headless_scene, run_headless, run_headless_multi_window,
+        HeadlessControl, HeadlessOutput, HeadlessPlatform, NativeChildViewState, Output, PixelSize,
+        RgbaImage, render_headless_scene, run_headless, run_headless_multi_window,
         run_headless_multi_window_with_options, run_headless_with_options,
     };
 }

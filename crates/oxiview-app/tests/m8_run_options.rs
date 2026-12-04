@@ -120,6 +120,7 @@ impl Application for Probe {
         Ok(PaintedScene {
             scene,
             root,
+            native_views: Default::default(),
             underlay: None,
         })
     }

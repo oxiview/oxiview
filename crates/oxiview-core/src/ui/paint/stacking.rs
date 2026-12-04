@@ -209,7 +209,11 @@ impl UiTree {
         items.sort_by_key(|item| (item.phase, item.z, item.ordinal));
         Ok(items)
     }
-    fn flatten_context(&self, root: NodeId, order: &mut Vec<NodeId>) -> Result<(), UiError> {
+    pub(in crate::ui) fn flatten_context(
+        &self,
+        root: NodeId,
+        order: &mut Vec<NodeId>,
+    ) -> Result<(), UiError> {
         order.push(root);
         for item in self.items(root)? {
             if item.context {

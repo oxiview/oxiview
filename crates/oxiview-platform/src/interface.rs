@@ -70,6 +70,8 @@ pub struct Capabilities {
     pub native_surface: bool,
     /// Independent native presentation beneath the UI canvas.
     pub underlay_surface: bool,
+    /// Supports attaching real system views above the canvas.
+    pub native_child_views: bool,
     /// Preference fields the backend can observe or inject. A snapshot carries
     /// the values currently available for its particular window.
     pub system_preferences: Vec<SystemPreference>,
@@ -179,6 +181,13 @@ pub enum ScrollPhase {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowEvent {
+    /// Native responder entered or left a specific child view.
+    NativeViewFocusChanged {
+        /// Child view whose responder changed.
+        id: oxiview_base::NativeViewId,
+        /// Whether responder focus entered this view.
+        focused: bool,
+    },
     /// Pointer motion in logical content coordinates.
     PointerMoved {
         /// Position in logical units.
@@ -520,6 +529,10 @@ pub trait WindowEndpoint: Send {
     /// Gets an owning surface handle on the window thread. Headless returns
     /// None. After destruction returns `Error::WindowDestroyed`.
     fn native_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error>;
+    /// Stages child placements and responder focus alongside the next UI frame.
+    fn set_native_child_views(&mut self, _views: &crate::NativeChildViews) -> Result<(), Error> {
+        Ok(())
+    }
     /// Returns the exclusive-lease-capable underlay handle, or None on a headless backend.
     /// Returns WindowDestroyed after teardown.
     fn underlay_surface_handle(&mut self) -> Result<Option<NativeSurfaceHandle>, Error> {

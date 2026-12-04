@@ -8,6 +8,8 @@ mod editor;
 mod frame_policy;
 mod interface;
 mod keyboard;
+mod native_views;
+pub use native_views::{NativeChildViewPlacement, NativeChildViews};
 
 pub use desktop::*;
 pub use dispatch::{EventLoopDispatcher, EventLoopQueue};

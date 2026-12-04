@@ -3,6 +3,8 @@
 //! operations through queues tied to the lifetime of each AppKit run.
 
 mod app_loop;
+mod child_responder;
+mod child_views;
 mod chrome;
 mod content_view;
 mod control;
@@ -85,6 +87,7 @@ fn capabilities() -> Capabilities {
             FramePolicyKind::ContinuousLayer,
         ],
         native_surface: true,
+        native_child_views: true,
         underlay_surface: true,
         system_preferences: vec![Appearance, AccentColor, IncreasedContrast, ReducedMotion],
         desktop: DesktopCapabilities::all(),

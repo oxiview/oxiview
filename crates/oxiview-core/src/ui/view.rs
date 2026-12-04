@@ -28,6 +28,7 @@ pub(super) type Setup = Box<dyn FnOnce(&mut UiTree, NodeId, Owner) -> Result<(),
 #[must_use]
 pub struct View {
     factory: Option<Factory>,
+    pub(super) native_view: Option<oxiview_base::NativeViewHandle>,
     style: Option<Style>,
     theme: Option<Box<ViewStyles>>,
     children: Vec<View>,
@@ -47,6 +48,7 @@ pub struct View {
 pub fn node() -> View {
     View {
         factory: None,
+        native_view: None,
         style: None,
         theme: None,
         children: Vec::new(),
@@ -230,6 +232,7 @@ impl View {
         if outer.semantics.is_some() {
             inner.semantics = outer.semantics.take();
         }
+        inner.native_view = outer.native_view.or(inner.native_view);
         inner.interaction_group = outer.interaction_group.or(inner.interaction_group);
         if outer.overlay.is_some() {
             inner.overlay = outer.overlay.take();
@@ -354,6 +357,9 @@ impl UiTree {
             .take()
             .map(|system| self.visual.mounting_text_system.replace(system));
         let result = in_owner(owner, || {
+            if let Some(handle) = view.native_view {
+                self.mount_native_view(root, handle)?;
+            }
             if let Some(marked) = view.interaction_group {
                 self.change_interaction_group(root, marked)?;
             }

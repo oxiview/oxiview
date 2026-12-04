@@ -48,6 +48,7 @@ fn empty_scene() -> PaintedScene {
     PaintedScene {
         scene,
         root,
+        native_views: Default::default(),
         underlay: None,
     }
 }
@@ -822,3 +823,6 @@ fn headless_underlay_publication_repaints_without_republishing_geometry()
     run.finish()?;
     Ok(())
 }
+
+#[path = "multi_window/native_views.rs"]
+mod native_views;

@@ -1,4 +1,4 @@
-//! Guard the sole non-adapter unsafe declaration and the transferable handle.
+//! Guard the two non-adapter unsafe declarations and the transferable handle.
 
 use oxiview_base::{
     NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeRenderEvent, NativeRenderObserver,
@@ -70,7 +70,7 @@ fn check_source(
 }
 
 #[test]
-fn base_has_only_the_surface_constructor_declaration() -> std::io::Result<()> {
+fn base_has_only_the_two_native_constructor_declarations() -> std::io::Result<()> {
     let mut declarations = 0;
     let mut allowances = 0;
     check_source(
@@ -78,8 +78,8 @@ fn base_has_only_the_surface_constructor_declaration() -> std::io::Result<()> {
         &mut declarations,
         &mut allowances,
     )?;
-    assert_eq!(declarations, 1);
-    assert_eq!(allowances, 1);
+    assert_eq!(declarations, 2);
+    assert_eq!(allowances, 2);
     Ok(())
 }
 
@@ -115,7 +115,7 @@ fn surface_handle(value: usize) -> Result<NativeSurfaceHandle, String> {
     Ok(unsafe { NativeSurfaceHandle::from_macos_metal_layer(address, Arc::new(Owner)) })
 }
 
-fn fingerprint(handle: &NativeSurfaceHandle) -> u64 {
+fn fingerprint(handle: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     handle.hash(&mut hasher);
     hasher.finish()
@@ -343,4 +343,30 @@ impl NativeFrameLease for SilentLease {
     fn submit(self: Box<Self>, present: &mut dyn FnMut(&dyn Any) -> bool) -> bool {
         present(&self.token)
     }
+}
+
+#[test]
+fn native_views_share_identity_and_exclude_concurrent_attachments() -> Result<(), String> {
+    use oxiview_base::{NativeViewHandle, NativeViewKind, NativeViewLease};
+    fn transferable<T: Send + Sync>() {}
+    transferable::<NativeViewHandle>();
+    transferable::<NativeViewLease>();
+    let handle = NativeViewHandle::placeholder();
+    let next = NativeViewHandle::placeholder();
+    let copy = handle.clone();
+    assert!(handle.id() < next.id());
+    assert_ne!(handle, next);
+    assert_eq!(handle, copy);
+    assert_eq!(fingerprint(&handle), fingerprint(&copy));
+    assert_eq!(handle.kind(), NativeViewKind::Placeholder);
+    assert_eq!(handle.address(), None);
+    let lease = copy.try_acquire().ok_or("missing lease")?;
+    assert!(handle.try_acquire().is_none());
+    drop(lease);
+    let lease = handle.try_acquire().ok_or("lease remained occupied")?;
+    copy.invalidate();
+    assert!(!lease.handle().is_valid());
+    drop(lease);
+    assert!(handle.try_acquire().is_none());
+    Ok(())
 }

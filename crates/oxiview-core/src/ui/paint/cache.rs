@@ -17,6 +17,7 @@ impl PaintCache {
         PaintedScene {
             scene: self.scene.clone(),
             root: self.root,
+            native_views: Default::default(),
             underlay: None,
         }
     }

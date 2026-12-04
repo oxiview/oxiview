@@ -279,7 +279,8 @@ impl UiTree {
             self.prepare_external_textures(scale, None, FramePolicy::OnDemand)?;
             return self.paint_scene(scale);
         }
-        if self.visual.underlay.is_none()
+        if self.visual.native_views.is_empty()
+            && self.visual.underlay.is_none()
             && self.layout_is_current(viewport)
             && let Some(cache) = self.current_paint_cache()
             && cache.scale == scale
@@ -361,6 +362,7 @@ impl UiTree {
     fn paint_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {
         let underlay = self.sample_underlay(scale)?;
         let mut scene = self.paint_retained_scene(scale)?;
+        scene.native_views = self.sample_native_views()?;
         scene.underlay = underlay;
         Ok(scene)
     }
@@ -534,6 +536,7 @@ impl UiTree {
         Ok(PaintedScene {
             scene,
             root,
+            native_views: Default::default(),
             underlay: None,
         })
     }

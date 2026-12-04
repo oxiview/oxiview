@@ -104,7 +104,11 @@ impl Driver {
         self.shared.changed.notify_all();
         Ok(())
     }
-    fn inject(&self, id: WindowId, make: impl FnOnce(Duration) -> WindowEvent) -> Result<()> {
+    pub(super) fn inject(
+        &self,
+        id: WindowId,
+        make: impl FnOnce(Duration) -> WindowEvent,
+    ) -> Result<()> {
         let mut state = self.shared.lock()?;
         let now = state.clock.now();
         let w = window(&mut state, id)?;

@@ -10,6 +10,10 @@ mod layer;
 mod path;
 mod services;
 mod surface;
+mod view_handle;
+pub use view_handle::{
+    NativeViewHandle, NativeViewId, NativeViewKeepAlive, NativeViewKind, NativeViewLease,
+};
 mod underlay;
 pub use underlay::UnderlayContent;
 mod svg_path;

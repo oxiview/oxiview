@@ -34,6 +34,7 @@ oxiview-text.workspace = true
 oxiview-testing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+oxiview-media-macos.workspace = true
 oxiview-platform-macos.workspace = true
 
 [[bench]]

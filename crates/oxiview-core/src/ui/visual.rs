@@ -13,6 +13,7 @@ pub(super) struct VisualState {
     pub(super) node_styles: sparse::SparseColumn<theme::NodeStyles>,
     pub(super) style_motion: motion::StyleMotion,
     pub(super) composites: sparse::SparseColumn<composition::Overrides>,
+    pub(super) native_views: super::native_views::Mounts,
     pub(super) underlay: Option<super::underlay::Mount>,
     pub(super) external: super::external_texture::ExternalSources,
     pub(super) layers: super::layers::Layers,

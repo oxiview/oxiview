@@ -548,6 +548,11 @@ impl UiTree {
         }
         self.interaction.state.keyboard_visible = visible;
         self.interaction.state.focused = next;
+        if old != next
+            && (self.visual.native_views.contains(old) || self.visual.native_views.contains(next))
+        {
+            self.set_paint_dirty(true);
+        }
         let mut canceled = None;
         if old != next {
             if let Some(id) = old {

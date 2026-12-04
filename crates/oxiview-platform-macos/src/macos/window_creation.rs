@@ -22,8 +22,8 @@ use objc2::{
     AnyThread, DefinedClass, MainThreadOnly, msg_send, rc::Retained, runtime::ProtocolObject, sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSScreen, NSTrackingArea, NSTrackingAreaOptions,
-    NSViewLayerContentsRedrawPolicy, NSWindow, NSWindowStyleMask,
+    NSApplication, NSScreen, NSTrackingArea, NSTrackingAreaOptions,
+    NSViewLayerContentsRedrawPolicy, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 use objc2_quartz_core::{CADisplayLink, CAMetalLayer, CATransaction};
@@ -118,7 +118,7 @@ pub(super) fn create(
     rect: NSRect,
     id: WindowId,
 ) -> Result<CreatedWindow, Error> {
-    let window = allocate_window(context, rect)?;
+    let window = allocate_window(context, rect, id)?;
     let view = content_view(context.mtm, rect);
     let feedback = Arc::new(presentation_probe::Feedback::default());
     #[cfg(feature = "presentation-diagnostics")]
@@ -210,21 +210,12 @@ pub(super) fn create(
     })
 }
 
-fn allocate_window(context: &Context, rect: NSRect) -> Result<Retained<NSWindow>, Error> {
-    // SAFETY: Main-thread allocation, validated finite rect, correct initializer;
-    // close-time release is disabled because Retained owns the window.
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(context.mtm),
-            rect,
-            NSWindowStyleMask::Titled
-                | NSWindowStyleMask::Closable
-                | NSWindowStyleMask::Resizable
-                | NSWindowStyleMask::Miniaturizable,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
+fn allocate_window(
+    context: &Context,
+    rect: NSRect,
+    id: WindowId,
+) -> Result<Retained<NSWindow>, Error> {
+    let window = super::child_responder::window(context.mtm, id, rect);
     // SAFETY: Retained owns the window; no NSWindowController manages it.
     unsafe {
         window.setReleasedWhenClosed(false);

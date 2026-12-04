@@ -149,6 +149,7 @@ impl Native {
             .store(false, Ordering::Release);
         self.handle.invalidate();
         self.chrome.underlay.handle.invalidate();
+        self.chrome.children.detach();
         self.shared.geometry.cancel();
         self.stop_metal_link();
         self.link.setPaused(true);
@@ -180,6 +181,7 @@ impl Native {
         self.window.setDelegate(None);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
+        self.chrome.children.detach();
         self.window.close();
         self.window.setContentView(None);
         self.chrome.underlay.detach();

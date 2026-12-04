@@ -18,6 +18,7 @@ mod layers;
 mod layout;
 mod mailbox;
 mod motion;
+mod native_views;
 mod overlay;
 mod paint;
 mod pointer;
@@ -99,6 +100,9 @@ pub struct NodeId {
 /// Rejected UI operations; no platform or layout-engine types escape this boundary.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum UiError {
+    /// A native view is invalid or already leased by a mount.
+    #[error("native view unavailable: {0:?}")]
+    NativeViewUnavailable(oxiview_base::NativeViewId),
     /// A live node already owns this window's underlay.
     #[error("window already has an underlay")]
     DuplicateUnderlay,
@@ -312,6 +316,7 @@ impl UiTree {
                 composites: sparse::SparseColumn::new(),
                 layers: layers::Layers::default(),
                 external: Default::default(),
+                native_views: Default::default(),
                 underlay: None,
                 paint_cache: None,
                 paint_dirty: true,

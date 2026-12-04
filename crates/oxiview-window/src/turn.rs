@@ -46,6 +46,7 @@ pub(super) struct WindowLoop {
     scheduler: Scheduler,
     size: PhysicalSize,
     scale: f64,
+    has_native_views: bool,
     underlay: crate::underlay::WindowUnderlay,
     pending_resize: Option<ResizeToken>,
     waiting_frame: Option<FrameTiming>,
@@ -75,6 +76,7 @@ impl WindowLoop {
             scheduler,
             size,
             scale: 1.0,
+            has_native_views: false,
             underlay: Default::default(),
             pending_resize: None,
             waiting_frame: None,
@@ -265,6 +267,10 @@ impl WindowLoop {
         self.pending_resize = Some(resize.token);
         let painted = self.scheduler.resize(self.size);
         if !painted {
+            if self.has_native_views {
+                turn.endpoint.set_native_child_views(&Default::default())?;
+                self.has_native_views = false;
+            }
             self.underlay.sync(turn.endpoint, None)?;
         }
         // Zero size suspends without requiring a drawable.
@@ -311,6 +317,10 @@ impl WindowLoop {
         produce_frame(
             |scene| {
                 self.underlay.sync(turn.endpoint, scene.underlay.as_ref())?;
+                if self.has_native_views || !scene.native_views.placements.is_empty() {
+                    turn.endpoint.set_native_child_views(&scene.native_views)?;
+                    self.has_native_views = !scene.native_views.placements.is_empty();
+                }
                 let outcome = turn.presenter.present(scene)?;
                 if outcome == PresentationOutcome::Presented
                     && let Some(underlay) = &scene.underlay

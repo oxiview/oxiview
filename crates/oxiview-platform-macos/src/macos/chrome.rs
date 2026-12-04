@@ -21,7 +21,8 @@ const FILL: NSAutoresizingMaskOptions =
     NSAutoresizingMaskOptions::ViewWidthSizable.union(NSAutoresizingMaskOptions::ViewHeightSizable);
 
 pub(super) struct Chrome {
-    root: Retained<NSView>,
+    pub(super) root: Retained<NSView>,
+    pub(super) children: super::child_views::Hosts,
     pub(super) underlay: super::underlay::Host,
     sidebar: RefCell<Option<Retained<NSVisualEffectView>>>,
     background: Retained<NSColor>,
@@ -43,6 +44,7 @@ impl Chrome {
         window.setContentView(Some(&root));
         Self {
             root,
+            children: Default::default(),
             underlay,
             sidebar: RefCell::new(None),
             background: window.backgroundColor(),

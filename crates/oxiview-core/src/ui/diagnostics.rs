@@ -2,10 +2,12 @@
 
 use oxiview_layout::LayoutStats;
 
-/// Cumulative UI preparation and pointer dispatch work for one tree.
+/// UI preparation and pointer dispatch diagnostics for one tree. Work counters are cumulative.
 /// Reading a snapshot performs no layout, painting, timing, or scheduling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiDiagnostics {
+    /// Number of visible child-view and overlay intersections in the most recent paint.
+    pub native_view_overlay_overlaps: usize,
     /// Successful layout computations whose staged geometry was committed.
     pub layout_passes: u64,
     /// Nodes inspected while synchronizing inputs in successful layout passes.

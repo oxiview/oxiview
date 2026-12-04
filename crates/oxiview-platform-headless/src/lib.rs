@@ -5,6 +5,8 @@
 
 mod desktop;
 mod driver;
+mod native_views;
+pub use native_views::NativeChildViewState;
 mod endpoint;
 
 pub use driver::{KeyAction, KeyTransition, ScrollDelta};
@@ -115,6 +117,7 @@ struct Window {
     resize_waiters: usize,
     text_input: Option<TextInputSnapshot>,
     pointer_cursor: PointerCursor,
+    native_views: Vec<NativeChildViewState>,
     underlay_rect: Option<oxiview_base::Rect>,
     pointer_cursor_commands: u64,
     clipboard_requests: Vec<ClipboardRequest>,
@@ -217,6 +220,7 @@ fn capabilities() -> Capabilities {
             FramePolicyKind::ContinuousLayer,
         ],
         native_surface: false,
+        native_child_views: false,
         underlay_surface: false,
         system_preferences: vec![
             Appearance,
@@ -235,6 +239,7 @@ fn destroy(w: &mut Window) {
         w.continuous_vsync = None;
         w.wake = false;
         w.events.clear();
+        w.native_views.clear();
         w.text_input = None;
         w.pointer_cursor = PointerCursor::default();
         w.clipboard_requests.clear();
@@ -465,6 +470,7 @@ impl EventLoopContext for Context {
             resize_waiters: 0,
             text_input: None,
             pointer_cursor: PointerCursor::default(),
+            native_views: Vec::new(),
             underlay_rect: None,
             pointer_cursor_commands: 0,
             clipboard_requests: Vec::new(),

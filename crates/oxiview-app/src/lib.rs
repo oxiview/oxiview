@@ -12,6 +12,12 @@ use oxiview_app::gpu;
 "
 )]
 
+/// Local video playback through the macOS system player.
+#[cfg(target_os = "macos")]
+pub mod media {
+    pub use oxiview_media_macos::*;
+}
+
 /// Shared GPU access for application and window threads.
 #[cfg(feature = "gpu")]
 pub mod gpu;
@@ -38,10 +44,10 @@ pub use oxiview_core::{
 };
 use oxiview_core::{UiTree, View};
 use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttributes, WindowId};
-/// Deterministic controller for a headless event loop.
-pub use oxiview_platform_headless::Driver as HeadlessControl;
 /// Headless platform backend paired with [`HeadlessControl`].
 pub use oxiview_platform_headless::HeadlessPlatform;
+/// Deterministic controller for a headless event loop.
+pub use oxiview_platform_headless::{Driver as HeadlessControl, NativeChildViewState};
 use oxiview_render_cpu::CpuRenderer;
 pub use oxiview_scene::{PixelSize, RgbaImage};
 use oxiview_window::{Application, PaintedScene, PresentationOutcome, Presenter};

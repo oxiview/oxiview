@@ -205,6 +205,20 @@ impl WindowEndpoint for Endpoint {
     ) -> std::result::Result<Option<NativeSurfaceHandle>, Error> {
         self.native_surface_handle()
     }
+    fn set_native_child_views(
+        &mut self,
+        views: &NativeChildViews,
+    ) -> std::result::Result<(), Error> {
+        let mut state = self.shared.lock()?;
+        let w = window(&mut state, self.id)?;
+        live(w)?;
+        w.native_views = views
+            .placements
+            .iter()
+            .map(|p| super::NativeChildViewState::from_placement(p, views.focused))
+            .collect();
+        Ok(())
+    }
     fn set_underlay_rect(
         &mut self,
         rect: Option<oxiview_base::Rect>,

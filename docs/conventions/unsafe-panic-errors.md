@@ -4,6 +4,7 @@
 
 The workspace defaults to `unsafe_code = "deny"`. Under [ADR-0021](../adr/0021-crate-layout-strategic-ddd.md) and the [dependency rules](../../xtask/layers.toml), only the following platform and rendering adapters may use unsafe for necessary system calls or resource handoffs:
 
+- `oxiview-media-macos`
 - `oxiview-platform-macos`
 - `oxiview-platform-headless`
 - `oxiview-render-cpu`
@@ -11,9 +12,9 @@ The workspace defaults to `unsafe_code = "deny"`. Under [ADR-0021](../adr/0021-c
 
 This is an allowance, not a requirement to create crates or use unsafe. Prefer safe Rust in the headless platform backend and CPU implementation. Windows / Linux adapters are not yet registered; name them and update the rules and these conventions at their milestones, without creating shells early. All other crates, including ports and the composition root, retain the workspace deny setting, subject only to the declaration exception below.
 
-Use **crate-level `#![expect(unsafe_code, reason = "...")]`** to opt in explicitly: add it only when necessary at the top of an eligible adapter's `src/lib.rs`, documenting the boundary requiring unsafe. Keep `[lints] workspace = true` in Cargo.toml rather than replacing the full Cargo lint configuration. The constructor declaration below is the sole item-level exception outside the eligible adapters.
+Use **crate-level `#![expect(unsafe_code, reason = "...")]`** to opt in explicitly: add it only when necessary at the top of an eligible adapter's `src/lib.rs`, documenting the boundary requiring unsafe. Keep `[lints] workspace = true` in Cargo.toml rather than replacing the full Cargo lint configuration. The two constructor declarations below are the only item-level exceptions outside the eligible adapters.
 
-[ADR-0048](../adr/0048-reclaimable-native-surface-handles.md) permits exactly the unsafe `NativeSurfaceHandle::from_macos_metal_layer` constructor declaration in `oxiview-base`. Use an item-level `#[expect(unsafe_code, reason = "...")]` on that function. The producing adapter's owner must retain the native object and any delegate needed for safe rendering. The adapter must preserve pointer validity through in-flight use and uphold synchronization and thread affinity through final release. The source-boundary integration test enforces the absence of unsafe blocks and unsafe impls in `oxiview-base`.
+[ADR-0048](../adr/0048-reclaimable-native-surface-handles.md) permits the `NativeSurfaceHandle::from_macos_metal_layer` declaration. [ADR-0072](../adr/0072-native-view-handle-constructor.md) permits `NativeViewHandle::from_macos_ns_view` and requires main-thread view access and release. Each constructor in `oxiview-base` uses its own item-level `#[expect(unsafe_code, reason = "...")]`. The producing adapter's owner must retain the native object and any delegate needed for safe rendering. The adapter must preserve pointer validity through in-flight use and uphold synchronization and thread affinity through final release. The source-boundary integration test enforces the absence of unsafe blocks and unsafe impls in `oxiview-base`.
 
 Each unsafe block must have an adjacent English `// SAFETY:` comment explaining why this call satisfies the relevant invariants: pointer validity, length and alignment, initialization, aliasing and lifetimes, resource ownership, and thread affinity, including the source of each guarantee. Unsafe function documentation must include `# Safety` describing caller obligations. Unsafe operations inside its body still belong in explicit unsafe blocks with SAFETY comments. Safe APIs must not silently transfer these obligations to callers.
 

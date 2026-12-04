@@ -492,3 +492,7 @@ handle remains the only unsafe constructor in the shared foundation.
 The opt-in `oxiview::gpu` module exposes the workspace pin `wgpu =30.0.2`,
 coupled with `vello_gpu =0.4.0`. Changing this pin breaks the public GPU API
 under [ADR-0070](../adr/0070-public-wgpu-through-the-gpu-feature.md).
+
+## M10 native video playback
+
+The macOS media adapter and native diagnostics use `objc2-av-kit`, `objc2-av-foundation`, and `objc2-core-media` (each pinned to `=0.3.2`, Zlib OR Apache-2.0 OR MIT). The maintained objc2 project provides typed bindings for the system player view, playback and media time. Using these bindings avoids maintaining handwritten Objective-C message signatures. The bindings link the macOS system frameworks. They reuse the existing Objective-C and Blocks runtimes. Cargo.lock also records the Core Audio, Core Audio Types and Core Video bindings. The fixture is already encoded, so building and testing require no encoder. Default features are disabled. Public APIs expose owned framework handles, paths and standard durations.

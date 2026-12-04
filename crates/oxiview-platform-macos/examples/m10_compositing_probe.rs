@@ -1,4 +1,4 @@
-//! Unattended native underlay geometry and independent presentation probe.
+//! Unattended native underlay, system-view compositing and playback probe.
 
 use std::process::ExitCode;
 
@@ -10,7 +10,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
-        println!("Use --run for the native underlay probe (10-second process limit).");
+        println!("Use --run for the native underlay and player probe (30-second process limit).");
         return ExitCode::SUCCESS;
     }
     if args != ["--run"] {
@@ -19,7 +19,9 @@ fn main() -> ExitCode {
     }
     match run() {
         Ok(()) => {
-            println!("Underlay cadence, idle UI, move and resize checks passed.");
+            println!(
+                "Underlay cadence, idle UI, player clipping, live resize, Tab handoff, and HEVC playback passed."
+            );
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -36,7 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let watchdog = thread::Builder::new()
         .name("m10-compositing-watchdog".into())
         .spawn(move || {
-            if stop.recv_timeout(Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            if stop.recv_timeout(Duration::from_secs(30)) == Err(mpsc::RecvTimeoutError::Timeout) {
                 std::process::exit(1);
             }
         })?;

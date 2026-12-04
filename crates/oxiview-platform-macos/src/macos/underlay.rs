@@ -86,6 +86,8 @@ struct Submission {
 
 #[derive(Default)]
 struct Pending {
+    views: Arc<oxiview_platform::NativeChildViews>,
+    committed_views: Arc<oxiview_platform::NativeChildViews>,
     committed: Option<Rect>,
     rect: Option<Rect>,
     submission: Option<Submission>,
@@ -112,15 +114,68 @@ impl Geometry {
     fn needs_transaction(&self) -> bool {
         match self.resize_mode.load(Ordering::Acquire) {
             mode if mode == ResizeMode::Transaction as u8 => true,
-            mode if mode == ResizeMode::FullscreenTransition as u8 => false,
+            // Underlay-only fullscreen transitions keep asynchronous presentation.
+            // Attaching or moving an AppKit view still needs the matching UI drawable.
+            mode if mode == ResizeMode::FullscreenTransition as u8 => {
+                self.changed.load(Ordering::Acquire)
+                    && self
+                        .pending
+                        .lock()
+                        .is_ok_and(|p| p.views != p.committed_views)
+            }
             _ => self.changed.load(Ordering::Acquire),
         }
     }
 
-    fn take_rect(&self, pending: &mut Pending) -> Option<Rect> {
+    fn take_geometry(
+        &self,
+        pending: &mut Pending,
+    ) -> (Option<Rect>, Arc<oxiview_platform::NativeChildViews>) {
+        pending.committed_views = pending.views.clone();
         pending.committed = pending.rect;
         self.changed.store(false, Ordering::Release);
-        pending.committed
+        (pending.committed, pending.views.clone())
+    }
+
+    // A click changes AppKit focus before the window thread accepts or rejects the handoff.
+    pub(super) fn observe_responder(&self, focused: Option<oxiview_base::NativeViewId>) {
+        if let Ok(mut pending) = self.pending.lock() {
+            Arc::make_mut(&mut pending.committed_views).focused = focused;
+        }
+    }
+
+    pub(super) fn stage_views(
+        &self,
+        views: &oxiview_platform::NativeChildViews,
+    ) -> Result<(), Error> {
+        let mut pending = self
+            .pending
+            .lock()
+            .map_err(|_| failure("native geometry poisoned"))?;
+        if pending.closed {
+            return Err(Error::WindowDestroyed);
+        }
+        if views.placements.iter().any(|p| {
+            [p.frame, p.clip].iter().any(|r| {
+                !r.edges().into_iter().all(f64::is_finite)
+                    || !r.size().width().is_finite()
+                    || !r.size().height().is_finite()
+            })
+        }) {
+            return Err(failure("invalid native child rectangle"));
+        }
+        if *pending.views != *views {
+            pending.views = Arc::new(views.clone());
+        }
+        self.update_changed(&pending);
+        Ok(())
+    }
+
+    fn update_changed(&self, pending: &Pending) {
+        self.changed.store(
+            pending.rect != pending.committed || pending.views != pending.committed_views,
+            Ordering::Release,
+        );
     }
 
     pub(super) fn stage(&self, rect: Option<Rect>) -> Result<(), Error> {
@@ -139,8 +194,7 @@ impl Geometry {
             return Err(failure("invalid underlay rectangle"));
         }
         pending.rect = rect.filter(|r| r.size().width() > 0.0 && r.size().height() > 0.0);
-        self.changed
-            .store(pending.rect != pending.committed, Ordering::Release);
+        self.update_changed(&pending);
         Ok(())
     }
 
@@ -162,6 +216,8 @@ impl Geometry {
     pub(super) fn cancel(&self) {
         if let Ok(mut pending) = self.pending.lock() {
             pending.closed = true;
+            pending.views = Default::default();
+            pending.committed_views = Default::default();
             pending.submission.take();
         }
     }
@@ -205,10 +261,11 @@ impl Native {
             && let Ok(mut pending) = geometry.pending.lock()
             && !pending.closed
         {
-            let rect = geometry.take_rect(&mut pending);
+            let (rect, views) = geometry.take_geometry(&mut pending);
             drop(pending);
             self.chrome.underlay.rect.set(rect);
             self.refresh_underlay();
+            self.chrome.children.apply(self, &views);
         }
         geometry.begin_resize(ResizeMode::Ordinary);
     }
@@ -221,7 +278,7 @@ impl Native {
         let Some(submission) = pending.submission.take() else {
             return;
         };
-        let rect = geometry.take_rect(&mut pending);
+        let (rect, views) = geometry.take_geometry(&mut pending);
         drop(pending);
         let previous = self.layer.presentsWithTransaction();
         CATransaction::begin();
@@ -229,6 +286,7 @@ impl Native {
         self.layer.setPresentsWithTransaction(true);
         self.chrome.underlay.rect.set(rect);
         self.refresh_underlay();
+        self.chrome.children.apply(self, &views);
         submission.drawable.0.present();
         CATransaction::commit();
         self.layer.setPresentsWithTransaction(previous);

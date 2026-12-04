@@ -31,6 +31,7 @@ impl WindowEndpoint for Endpoint {
         Capabilities {
             frame_policies: vec![oxiview_platform::FramePolicyKind::OnDemand],
             native_surface: false,
+            native_child_views: false,
             underlay_surface: false,
             system_preferences: vec![],
             desktop: Default::default(),
@@ -123,6 +124,7 @@ impl Application for App {
         Ok(PaintedScene {
             scene,
             root,
+            native_views: Default::default(),
             underlay: None,
         })
     }

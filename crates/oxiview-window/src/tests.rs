@@ -109,6 +109,7 @@ impl Application for LatencyApp {
         Ok(PaintedScene {
             scene,
             root,
+            native_views: Default::default(),
             underlay: None,
         })
     }

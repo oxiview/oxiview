@@ -527,6 +527,7 @@ impl UiTree {
     }
 
     pub(super) fn purge_node_columns(&mut self, slot: usize) {
+        self.visual.native_views.remove(slot);
         self.arena.measures.remove(slot);
         self.arena.semantics.remove(slot);
         self.arena.texts.remove(slot);
