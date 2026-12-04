@@ -239,8 +239,19 @@ _Avoid_: compositing layer, repaint boundary
 A painting unit that can update independently and then compose with other layers. External textures also enter as layers.
 _Avoid_: Layer (without qualification), surface
 
+**External texture**:
+A GPU texture that an application renders on the shared device and places in the Scene, with a CPU fallback image for software rendering.
+_Avoid_: texture layer, video layer
+
+**Underlay surface**:
+A window's single application-presented native surface below all self-drawn content, with the transparent UI surface composed above it.
+_Avoid_: background layer, native child view
+
 **Native surface handle**:
 A cloneable owning reference to a native presentation object passed from a platform adapter to a rendering adapter.
+
+**Native view handle**:
+A cloneable owning reference to an application-supplied native view that a platform adapter embeds as a native child view.
 
 **Native child view**:
 A native system view embedded in a framework window, always above self-drawn content.

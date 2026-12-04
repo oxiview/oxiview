@@ -19,7 +19,7 @@ Once the public `oxiview` facade publishes its first official `1.0.0` release, i
 
 Under [roadmap principle 2](../roadmap.md), abstractions with only one implementation are unstable. Consider stabilization only after a second implementation and tests demonstrate the boundary; future replaceability of an internal implementation is not verification. The `0.0.0` placeholder on crates.io is neither the framework's first official release nor a stable API commitment.
 
-Encapsulate third-party types in anti-corruption layers. The shared wgpu device in [ADR-0013](../adr/0013-external-content-compositing.md) and re-export option in [ADR-0022](../adr/0022-foundation-libraries.md) conflict with strict public API encapsulation; make an explicit decision before implementing those capabilities.
+Encapsulate third-party types in anti-corruption layers. The single exception is the pinned `wgpu` crate, which applications reach only through the opt-in `gpu` facade feature so they can share the framework's GPU device ([ADR-0070](../adr/0070-public-wgpu-through-the-gpu-feature.md), [ADR-0013](../adr/0013-external-content-compositing.md)).
 
 ## Deprecation and official release preparation
 

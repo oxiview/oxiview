@@ -4,6 +4,8 @@ status: accepted
 
 # Reclaim native surface resources after the last owner releases them
 
+Amended by [ADR-0072](0072-native-view-handle-constructor.md): `oxiview-base` may also declare the unsafe `NativeViewHandle` constructor for native child views.
+
 M1 exported a copyable Metal layer address. A copy could outlive its window, so the macOS adapter retained the layer and its hosting delegate for the lifetime of the process. M9 lets an application open and close many windows in one run. Their native resources must become reclaimable. This decision supersedes [ADR-0025](0025-owned-native-surface-handle.md).
 
 ## Decision

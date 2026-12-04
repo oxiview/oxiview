@@ -73,3 +73,6 @@ Language: **English**
 | [0067](0067-floating-overlay-controls-and-focus-restoration.md) | Share floating menu behavior and restore focus to the invoker | 5 Components and API / 8 Layout / 10 IME and input / 13 Accessibility |
 | [0068](0068-extension-widgets-and-interactive-2d-canvas.md) | Extension widgets and the hybrid interactive 2D canvas | 5 Components and API / 7 Styling and themes / 8 Layout / 11 Rendering |
 | [0069](0069-distribution-after-native-ports.md) | Distribute macOS, Windows and Linux together after the native ports | 2 Platform abstraction / 16 Native integration |
+| [0070](0070-public-wgpu-through-the-gpu-feature.md) | Expose wgpu publicly only through the opt-in `gpu` facade feature | 11 Rendering / 12 Compositing and external content / Engineering |
+| [0071](0071-repaint-boundaries-and-underlay-surfaces.md) | Composite through repaint boundaries and one underlay surface per window | 3 Frame scheduling / 6 Retained tree / invalidation / 11 Rendering / 12 Compositing and external content |
+| [0072](0072-native-view-handle-constructor.md) | Native view handle constructor in oxiview-base for native child views (amends 0048) | 2 Platform abstraction / 12 Compositing and external content |
