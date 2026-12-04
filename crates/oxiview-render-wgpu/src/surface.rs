@@ -304,9 +304,7 @@ impl WindowSurface {
         let Some(mut target) = Target::new(drawable, &gpu.device, self.size, config.format)? else {
             return Ok(MetalFrameOutcome::Skipped);
         };
-        let encoded = scene
-            .encode(root)
-            .map_err(|e| Error::SceneEncoding(e.to_string()))?;
+        let encoded = gpu.encode_scene(scene, root)?;
         if let Some(observe) = checks.observer {
             observe(MetalRenderEvent::SceneEncoded);
         }

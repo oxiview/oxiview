@@ -4,7 +4,9 @@ use crate::{DeviceGeneration, GpuContext, GpuError, GpuTexture, PixelSize, proce
 use oxiview_base::{ExternalTextureId, TextureEncoding};
 use oxiview_scene::ExternalTexture;
 use std::{
+    cell::RefCell,
     collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
     sync::{Arc, Mutex, Weak},
 };
 
@@ -13,6 +15,12 @@ pub(crate) struct Sample {
     pub(crate) texture: GpuTexture,
     pub(crate) view: wgpu::TextureView,
     pub(crate) encoding: TextureEncoding,
+    revision: Arc<AtomicU64>,
+}
+
+pub(super) fn next_revision() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Sample {
@@ -43,6 +51,7 @@ impl Sample {
         })?;
         let view = texture.sampling_view(ctx, encoding)?;
         Ok(Self {
+            revision: Arc::new(AtomicU64::new(next_revision())),
             texture,
             view,
             encoding,
@@ -109,11 +118,22 @@ pub(crate) enum FrameSource {
     Stream(Weak<Mutex<crate::triple_buffer::Stream>>),
 }
 
+pub(crate) struct Publication {
+    pub(crate) revision: u64,
+    pub(crate) sample: Option<Sample>,
+}
+
 impl FrameSource {
-    fn promote(&self) -> Option<Sample> {
+    fn promote(&self) -> Option<Publication> {
         match self {
-            Self::Callback(sample) => Some(sample.upgrade()?.as_ref().clone()),
-            Self::Stream(stream) => stream.upgrade()?.lock().ok()?.promote(),
+            Self::Callback(sample) => {
+                let sample = sample.upgrade()?;
+                Some(Publication {
+                    revision: sample.revision.load(Ordering::Acquire),
+                    sample: Some(sample.as_ref().clone()),
+                })
+            }
+            Self::Stream(stream) => Some(stream.upgrade()?.lock().ok()?.promote()),
         }
     }
 
@@ -128,6 +148,7 @@ impl FrameSource {
 pub(crate) struct Registry {
     generation: DeviceGeneration,
     entries: HashMap<ExternalTextureId, FrameSource>,
+    frame: RefCell<HashMap<ExternalTextureId, Option<Publication>>>,
 }
 
 impl Registry {
@@ -135,11 +156,36 @@ impl Registry {
         Self {
             generation,
             entries: HashMap::new(),
+            frame: RefCell::default(),
         }
     }
+    pub(crate) fn begin_frame(&mut self) {
+        self.frame.get_mut().clear();
+    }
+
+    // Promotion and the version it describes are captured together for every pass.
+    fn resolve<T>(
+        &self,
+        id: ExternalTextureId,
+        read: impl FnOnce(&Publication) -> Option<T>,
+    ) -> Option<T> {
+        let mut frame = self.frame.borrow_mut();
+        let publication = frame.entry(id).or_insert_with(|| {
+            let mut publication = self.entries.get(&id)?.promote()?;
+            publication.sample = publication
+                .sample
+                .filter(|sample| sample.texture.generation() == self.generation);
+            Some(publication)
+        });
+        publication.as_ref().and_then(read)
+    }
+
+    pub(crate) fn revision(&self, id: ExternalTextureId) -> Option<u64> {
+        self.resolve(id, |frame| Some(frame.revision))
+    }
+
     pub(crate) fn promote(&self, id: ExternalTextureId) -> Option<Sample> {
-        let sample = self.entries.get(&id)?.promote()?;
-        (sample.texture.generation() == self.generation).then_some(sample)
+        self.resolve(id, |frame| frame.sample.clone())
     }
 }
 
@@ -193,7 +239,9 @@ impl FrameTextureTarget {
             && sample.texture.size() == size
         {
             ctx.validate_texture(&sample.texture)?;
-            return draw(&sample.texture);
+            let result = draw(&sample.texture);
+            sample.revision.store(next_revision(), Ordering::Release);
+            return result;
         }
         let sample = Arc::new(Sample::allocate(ctx, size, self.external.encoding)?);
         draw(&sample.texture)?;

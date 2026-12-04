@@ -107,15 +107,13 @@ impl WindowSurface {
             return Ok(FrameOutcome::Suspended);
         }
         let mut prepared = self.take_preparation()?;
-        let encoded = scene
-            .encode(root)
-            .map_err(|e| Error::SceneEncoding(e.to_string()))?;
         let mut process =
             crate::process::active(&self.context.process, None).map_err(Error::initialization)?;
         let crate::Process { instance, gpu, .. } = &mut *process;
         let gpu = gpu
             .as_mut()
             .ok_or_else(|| Error::DeviceLost("device unavailable".into()))?;
+        let encoded = gpu.encode_scene(scene, root)?;
         if !self
             .configuration
             .as_ref()

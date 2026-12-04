@@ -12,8 +12,15 @@ type Slots<T> = [Option<Arc<T>>; WIDTH];
 
 #[derive(Clone, Debug)]
 enum Page {
-    Leaves(Slots<Node>),
+    Leaves([Option<Entry>; WIDTH]),
     Branches(Slots<Page>),
+}
+
+/// Revision-only updates copy the page while keeping the exact same retained content allocation.
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+    pub(super) node: Arc<Node>,
+    pub(super) subtree_revision: u64,
 }
 
 /// Copy-on-write pages keep snapshots cheap even when a scene is edited while
@@ -35,6 +42,10 @@ impl Default for Arena {
 
 impl Arena {
     pub(super) fn get(&self, id: NodeId) -> Option<&Node> {
+        self.entry(id).map(|entry| entry.node.as_ref())
+    }
+
+    pub(super) fn entry(&self, id: NodeId) -> Option<&Entry> {
         if id.0 >> self.shift > MASK {
             return None;
         }
@@ -43,7 +54,7 @@ impl Arena {
         loop {
             let index = ((id.0 >> shift) & MASK) as usize;
             match page {
-                Page::Leaves(nodes) => return nodes.get(index)?.as_deref(),
+                Page::Leaves(nodes) => return nodes.get(index)?.as_ref(),
                 Page::Branches(branches) => {
                     page = branches.get(index)?.as_deref()?;
                     shift -= BITS;
@@ -53,38 +64,50 @@ impl Arena {
     }
 
     pub(super) fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        Some(Arc::make_mut(&mut self.entry_mut(id)?.node))
+    }
+
+    pub(super) fn entry_mut(&mut self, id: NodeId) -> Option<&mut Entry> {
         self.get(id)?;
-        let slot = self.slot_mut(id);
-        slot.as_mut().map(Arc::make_mut)
+        self.slot_mut(id).as_mut()
     }
 
     // A shared node can retain its edges without copying its old draw payload.
-    pub(super) fn replace_kind(&mut self, id: NodeId, kind: NodeKind) -> Result<bool, Error> {
+    #[inline]
+    pub(super) fn replace_kind(
+        &mut self,
+        id: NodeId,
+        kind: NodeKind,
+        revision: u64,
+    ) -> Result<Option<NodeId>, Error> {
         if id.0 >> self.shift > MASK {
             return Err(Error::MissingNode(id));
         }
         let slot = self.slot_mut(id).as_mut().ok_or(Error::MissingNode(id))?;
-        let was_reference = matches!(slot.kind, NodeKind::Reference(..));
-        if let Some(node) = Arc::get_mut(slot) {
+        slot.subtree_revision = revision;
+        if let Some(node) = Arc::get_mut(&mut slot.node) {
             node.kind = kind;
         } else {
-            *slot = Arc::new(Node {
+            slot.node = Arc::new(Node {
                 kind,
-                parent: slot.parent,
-                children: slot.children.clone(),
+                parent: slot.node.parent,
+                children: slot.node.children.clone(),
             });
         }
-        Ok(was_reference)
+        Ok(slot.node.parent)
     }
 
-    pub(super) fn insert(&mut self, id: NodeId, node: Node) {
+    pub(super) fn insert(&mut self, id: NodeId, node: Node, revision: u64) {
         while id.0 >> self.shift > MASK {
             let mut branches = Slots::default();
             branches[0] = Some(Arc::clone(&self.root));
             self.root = Arc::new(Page::Branches(branches));
             self.shift += BITS;
         }
-        *self.slot_mut(id) = Some(Arc::new(node));
+        *self.slot_mut(id) = Some(Entry {
+            node: Arc::new(node),
+            subtree_revision: revision,
+        });
     }
 
     pub(super) fn remove(&mut self, id: NodeId) {
@@ -110,7 +133,7 @@ impl Arena {
         }
     }
 
-    fn slot_mut(&mut self, id: NodeId) -> &mut Option<Arc<Node>> {
+    fn slot_mut(&mut self, id: NodeId) -> &mut Option<Entry> {
         let mut page = &mut self.root;
         let mut shift = self.shift;
         loop {

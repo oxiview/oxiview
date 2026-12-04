@@ -55,9 +55,6 @@ impl OffscreenTarget {
     /// Returns an error for invalid scene content, GPU failure or a 30-second timeout.
     /// Recreate this target if the shared device generation changes.
     pub fn render_and_wait(&mut self, scene: &Scene, root: NodeId) -> Result<(), Error> {
-        let encoded = scene
-            .encode(root)
-            .map_err(|e| Error::SceneEncoding(e.to_string()))?;
         let mut process =
             process::active(&self.context.process, None).map_err(Error::initialization)?;
         if process.generation != Some(self.generation) {
@@ -69,6 +66,7 @@ impl OffscreenTarget {
             .gpu
             .as_mut()
             .ok_or_else(|| Error::DeviceLost("missing device".into()))?;
+        let encoded = gpu.encode_scene(scene, root)?;
         let result = gpu.render_and_wait(&encoded, self.size, &self.texture);
         if matches!(result, Err(Error::DeviceLost(_))) {
             process.lose_device();

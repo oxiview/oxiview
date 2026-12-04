@@ -94,6 +94,10 @@ pub struct EncodedNodes {
 pub struct EncodedLayerBoundary {
     /// Retained identity, shared by references to the same layer.
     pub id: LayerId,
+    /// Version of all content inside this placement, including referenced definitions.
+    pub subtree_revision: u64,
+    /// Number of enclosing clips already owned by an enclosing filter.
+    pub filter_clip_count: usize,
     /// Boundary-local to scene transform.
     pub transform: Affine,
     /// All enclosing clips, including clips applied when an ancestor filter composites.
@@ -117,11 +121,41 @@ impl EncodedNodes {
         &self.items
     }
 
-    fn begin_boundary(&mut self, id: LayerId, transform: Affine, clips: &[ResolvedClip]) -> usize {
+    fn draw(&mut self, primitive: &Primitive, transform: Affine, clips: &[ResolvedClip]) {
+        self.has_backdrop_blur |= matches!(primitive, Primitive::BackdropBlur { .. });
+        self.items.push(EncodedNode::Draw {
+            primitive: resolve_primitive(primitive),
+            transform,
+            clips: clips.to_vec(),
+        });
+    }
+
+    fn begin_blur(&mut self, sigma: f64, transform: Affine, clips: &[ResolvedClip]) {
+        self.blurs.push((
+            self.items.len(),
+            LayerBlur {
+                sigma,
+                transform,
+                clips: clips.to_vec(),
+            },
+        ));
+        self.begin_layer(1.0, BlendMode::Normal);
+    }
+
+    fn begin_boundary(
+        &mut self,
+        id: LayerId,
+        subtree_revision: u64,
+        transform: Affine,
+        clips: &[ResolvedClip],
+        filter_clip_count: usize,
+    ) -> usize {
         let index = self.boundaries.len();
         let opening = self.items.len();
         self.boundaries.push(EncodedLayerBoundary {
             id,
+            subtree_revision,
+            filter_clip_count,
             transform,
             clips: clips.to_vec(),
             opening,
@@ -292,6 +326,19 @@ impl Scene {
     /// # Errors
     /// Returns an error for an absent root or subtree node.
     pub fn encode(&self, root: NodeId) -> Result<EncodedScene, Error> {
+        self.encode_with_boundary_filter(root, |_| false)
+    }
+
+    /// Encodes a placement without visiting its descendants when the filter returns true.
+    /// A skipped boundary retains its opening, closing, placement and revision metadata.
+    ///
+    /// # Errors
+    /// Returns an error for an absent root or subtree node.
+    pub fn encode_with_boundary_filter(
+        &self,
+        root: NodeId,
+        mut skip: impl FnMut(&EncodedLayerBoundary) -> bool,
+    ) -> Result<EncodedScene, Error> {
         let _span = tracing::debug_span!("scene.encode").entered();
         let mut output = EncodedScene::default();
         let mut transform = Affine::IDENTITY;
@@ -326,17 +373,14 @@ impl Scene {
                     continue;
                 }
             };
-            let node = self.node(id)?;
+            let entry = self.nodes.entry(id).ok_or(Error::MissingNode(id))?;
+            let node = &entry.node;
             match &node.kind {
                 NodeKind::Draw(Primitive::BackdropBlur { sigma: 0.0, .. }) => {}
                 NodeKind::Draw(primitive) => {
-                    output.nodes.has_backdrop_blur |=
-                        matches!(primitive, Primitive::BackdropBlur { .. });
-                    output.nodes.items.push(EncodedNode::Draw {
-                        primitive: resolve_primitive(primitive),
-                        transform,
-                        clips: clips[clip_start..].to_vec(),
-                    });
+                    output
+                        .nodes
+                        .draw(primitive, transform, &clips[clip_start..]);
                 }
                 NodeKind::Transform(local) | NodeKind::Reference(_, local) => {
                     stack.push(Work::RestoreTransform(transform));
@@ -354,18 +398,23 @@ impl Scene {
                     stack.push(Work::EndOpacity);
                 }
                 NodeKind::Layer(id) => {
-                    let index = output.nodes.begin_boundary(*id, transform, &clips);
+                    let index = output.nodes.begin_boundary(
+                        *id,
+                        self.edits.resolve(entry.subtree_revision),
+                        transform,
+                        &clips,
+                        clip_start,
+                    );
                     stack.push(Work::EndBoundary(index));
+                    if skip(&output.nodes.boundaries[index]) {
+                        continue;
+                    }
                 }
                 NodeKind::LayerBlur(0.0) => {}
                 NodeKind::LayerBlur(sigma) => {
-                    let layer = LayerBlur {
-                        sigma: *sigma,
-                        transform,
-                        clips: clips[clip_start..].to_vec(),
-                    };
-                    output.nodes.blurs.push((output.nodes.items.len(), layer));
-                    output.nodes.begin_layer(1.0, BlendMode::Normal);
+                    output
+                        .nodes
+                        .begin_blur(*sigma, transform, &clips[clip_start..]);
                     stack.push(Work::EndBlur(clip_start));
                     clip_start = clips.len();
                 }

@@ -13,11 +13,16 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
+mod scratch;
+use scratch::Scratch;
+
 pub(crate) struct Gpu {
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) external: crate::external::Registry,
+    pub(crate) layer_cache: vector::LayerCache,
+    scratch: Scratch,
     pipeline: wgpu::ComputePipeline,
     blitter: copy::Blitter,
     #[cfg(target_os = "macos")]
@@ -72,6 +77,8 @@ impl Gpu {
             device,
             queue,
             external: crate::external::Registry::new(generation),
+            layer_cache: Default::default(),
+            scratch: Default::default(),
             pipeline,
             blitter,
             #[cfg(target_os = "macos")]
@@ -105,6 +112,27 @@ enum Output<'a> {
 }
 
 impl Gpu {
+    pub(crate) fn encode_scene(
+        &mut self,
+        scene: &oxiview_scene::Scene,
+        root: oxiview_scene::NodeId,
+    ) -> Result<EncodedScene, Error> {
+        self.external.begin_frame();
+        let encode = |effects| {
+            scene
+                .encode_with_boundary_filter(root, |boundary| {
+                    self.layer_cache.can_skip(boundary, &self.external, effects)
+                })
+                .map_err(|error| Error::SceneEncoding(error.to_string()))
+        };
+        let effects = self.layer_cache.effects;
+        let encoded = encode(effects)?;
+        if encoded.has_repaint_boundaries() && encoded.has_blurs() != effects {
+            return encode(encoded.has_blurs());
+        }
+        Ok(encoded)
+    }
+
     pub(crate) fn render_scene(
         &mut self,
         scene: &EncodedScene,
@@ -172,25 +200,17 @@ impl Gpu {
 
         let vector = &mut self.vector;
         scoped(&self.device, &self.lost, || {
-            let linear = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("oxiview Vello linear color"),
-                size: extent(size),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: vector::FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
+            let linear = self.scratch.linear(&self.device, size);
             let mut encoder = self.device.create_command_encoder(&Default::default());
             let backend =
                 vector.get_or_insert_with(|| vector::Backend::new(&self.device, &self.queue));
             let view = linear.create_view(&Default::default());
             backend.encode(
-                &self.device,
-                &self.queue,
+                vector::DeviceQueue {
+                    device: &self.device,
+                    queue: &self.queue,
+                },
+                &mut self.layer_cache,
                 &mut encoder,
                 scene,
                 vector::Target {
@@ -210,7 +230,7 @@ impl Gpu {
                         &self.queue,
                         crate::metal_output::SceneSubmission {
                             encoder,
-                            source: &linear,
+                            source: linear,
                             alpha: copy::Alpha::Premultiplied,
                         },
                         checks,
@@ -218,23 +238,9 @@ impl Gpu {
                     return Ok(None);
                 }
             };
-            let offscreen;
             let output = match target {
                 Some(target) => target,
-                None => {
-                    offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("oxiview straight sRGB readback"),
-                        size: extent(size),
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::COPY_SRC,
-                        view_formats: &[],
-                    });
-                    &offscreen
-                }
+                None => self.scratch.readback(&self.device, size),
             };
             let alpha = if target.is_some() {
                 copy::Alpha::Premultiplied

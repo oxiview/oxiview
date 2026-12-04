@@ -75,6 +75,35 @@ impl GlyphPainter {
         ))
     }
 
+    pub(crate) fn ink_bounds(
+        &self,
+        glyph: &Glyph,
+        transform: kurbo::Affine,
+    ) -> Result<Option<kurbo::Rect>, Error> {
+        use kurbo::Shape;
+        if glyph.kind == oxiview_base::GlyphKind::Outline {
+            let (path, placement) = self.outline(glyph, transform)?;
+            return Ok(Some((placement * path).bounding_box()));
+        }
+        let face = face(glyph)?;
+        let color = face
+            .color_glyphs()
+            .get(GlyphId::from(glyph.glyph_id))
+            .ok_or_else(|| invalid("COLR glyph is missing"))?;
+        let placement = placement(glyph, transform)?;
+        // A COLR graph without a declared clip box can paint beyond its base outline.
+        Ok(color
+            .bounding_box(LocationRef::new(&coordinates(glyph)), Size::new(glyph.size))
+            .map(|r| {
+                placement.transform_rect_bbox(kurbo::Rect::new(
+                    f64::from(r.x_min),
+                    -f64::from(r.y_max),
+                    f64::from(r.x_max),
+                    -f64::from(r.y_min),
+                ))
+            }))
+    }
+
     pub(crate) fn color(
         &mut self,
         scene: &mut vello_gpu::Scene,

@@ -123,6 +123,10 @@ struct BoundTexture {
 }
 
 impl Frame {
+    pub(crate) fn bind_view(&mut self, view: wgpu::TextureView) -> TextureId {
+        bind(&mut self.bindings, &mut self.next_id, view)
+    }
+
     /// Resolve once across all painter-order batches. Promoting twice could
     /// recycle a still-referenced front slot before this submission is queued.
     pub(crate) fn external(

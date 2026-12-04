@@ -1,5 +1,6 @@
 //! Splits painter-order vector batches at operations that need neighboring pixels.
 
+use super::layer_cache::{Item, Tiles};
 use super::{Backend, Paint, Target, affine, invalid, source_key};
 use crate::{
     Error, PixelSize,
@@ -15,34 +16,64 @@ use vello_gpu::{RenderOptions, RenderTarget, kurbo};
 impl Backend {
     pub(super) fn encode_effects(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: super::DeviceQueue<'_>,
         encoder: &mut wgpu::CommandEncoder,
         input: &EncodedScene,
         target: Target<'_>,
+        tiles: &Tiles,
     ) -> Result<(), Error> {
         let frame = self
             .atlas
             .frame(input.nodes.iter().filter_map(source_key).collect());
         let mut pass = EffectFrame {
             backend: self,
-            device,
-            queue,
+            device: gpu.device,
+            queue: gpu.queue,
             encoder,
             frame,
             external: target.external,
             size: target.size,
         };
-        pass.run(input, target.view.texture().clone())
+        // Batches load their backdrop, so discard the previous frame on a reused canvas.
+        drop(pass.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        }));
+        pass.run(input, target.view.texture().clone(), tiles)
     }
 }
 
 impl EffectFrame<'_> {
-    fn run(&mut self, input: &EncodedScene, mut canvas: wgpu::Texture) -> Result<(), Error> {
+    fn run(
+        &mut self,
+        input: &EncodedScene,
+        mut canvas: wgpu::Texture,
+        tiles: &Tiles,
+    ) -> Result<(), Error> {
         let mut stack = Vec::new();
         let mut active_clips: &[ResolvedClip] = &[];
         let mut pending = false;
-        for op in input.operations() {
+        for item in tiles.items(input, 0) {
+            let op = match item {
+                Item::Operation(op) => op,
+                Item::Cached(tile, boundary) => {
+                    let clips = &boundary.clips[boundary.filter_clip_count..];
+                    let mut paint = self.paint();
+                    paint.set_clips(active_clips, &[])?;
+                    active_clips = &[];
+                    paint.tile(tile, clips)?;
+                    pending = true;
+                    continue;
+                }
+            };
             if let EncodedOperation::Draw {
                 primitive,
                 transform,
@@ -141,6 +172,7 @@ struct EffectFrame<'a> {
 impl EffectFrame<'_> {
     fn paint(&mut self) -> Paint<'_> {
         Paint {
+            shift: kurbo::Affine::IDENTITY,
             scene: &mut self.backend.scene,
             atlas: &mut self.backend.atlas,
             glyphs: &mut self.backend.glyphs,
@@ -305,7 +337,7 @@ impl EffectFrame<'_> {
     }
 }
 
-fn geometry(clip: &Clip) -> (Rect, CornerRadii) {
+pub(super) fn geometry(clip: &Clip) -> (Rect, CornerRadii) {
     match *clip {
         Clip::Rect(rect) => (rect, CornerRadii::default()),
         Clip::RoundedRect(rect, radii) => (rect, radii),

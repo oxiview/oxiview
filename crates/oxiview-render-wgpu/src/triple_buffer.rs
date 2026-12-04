@@ -46,6 +46,7 @@ pub(crate) struct Stream {
     front: Sample,
     publication: Publication,
     sequence: u64,
+    revision: u64,
     fallback: Option<RgbaImage>,
     listeners: Arc<[Weak<Notify>]>,
 }
@@ -67,6 +68,7 @@ impl TextureTripleBuffer {
             front,
             publication: Publication::Empty,
             sequence: 0,
+            revision: crate::external::next_revision(),
             fallback: None,
             listeners: Arc::default(),
         }));
@@ -143,6 +145,7 @@ impl TextureProducer {
             std::mem::swap(&mut self.back, &mut stream.ready);
             stream.publication = Publication::Ready;
             stream.sequence = stream.sequence.wrapping_add(1);
+            stream.revision = crate::external::next_revision();
             if fallback.is_some() {
                 stream.fallback = fallback;
             }
@@ -174,6 +177,7 @@ impl TextureProducer {
         stream.ready = ready;
         stream.front = front;
         stream.publication = Publication::Empty;
+        stream.revision = crate::external::next_revision();
         self.back = back;
         Ok(())
     }
@@ -209,16 +213,20 @@ impl TextureConsumer {
 }
 
 impl Stream {
-    pub(crate) fn promote(&mut self) -> Option<Sample> {
-        match self.publication {
-            Publication::Empty => return None,
+    pub(crate) fn promote(&mut self) -> crate::external::Publication {
+        let sample = match self.publication {
+            Publication::Empty => None,
             Publication::Ready => {
                 std::mem::swap(&mut self.front, &mut self.ready);
                 self.publication = Publication::Front;
+                Some(self.front.clone())
             }
-            Publication::Front => {}
+            Publication::Front => Some(self.front.clone()),
+        };
+        crate::external::Publication {
+            revision: self.revision,
+            sample,
         }
-        Some(self.front.clone())
     }
 }
 

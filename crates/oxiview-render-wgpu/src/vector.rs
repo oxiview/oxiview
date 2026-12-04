@@ -1,6 +1,11 @@
 //! Encodes vector fallback draws in painter order for the shared GPU device.
 
 mod effects;
+mod layer_cache;
+mod raster_cache;
+pub(crate) use layer_cache::LayerCache;
+pub use layer_cache::LayerCacheStats;
+use layer_cache::{Item, Tile};
 
 use crate::{
     Error, PixelSize,
@@ -47,10 +52,17 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
         })
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Target<'a> {
     pub(crate) view: &'a wgpu::TextureView,
     pub(crate) external: &'a crate::external::Registry,
     pub(crate) size: PixelSize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeviceQueue<'a> {
+    pub(crate) device: &'a wgpu::Device,
+    pub(crate) queue: &'a wgpu::Queue,
 }
 
 pub(crate) struct Backend {
@@ -85,12 +97,13 @@ impl Backend {
 
     pub(crate) fn encode(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: DeviceQueue<'_>,
+        cache: &mut LayerCache,
         encoder: &mut wgpu::CommandEncoder,
         input: &EncodedScene,
         target: Target<'_>,
     ) -> Result<(), Error> {
+        let DeviceQueue { device, queue } = gpu;
         let Target {
             view,
             size,
@@ -98,11 +111,12 @@ impl Backend {
         } = target;
         let width = u16::try_from(size.width).map_err(|_| Error::InvalidSize(size))?;
         let height = u16::try_from(size.height).map_err(|_| Error::InvalidSize(size))?;
+        let tiles = self.prepare_tiles(gpu, cache, input, external)?;
         self.scene.reset_and_resize(width, height);
         self.glyphs.maintain();
 
         if input.has_blurs() {
-            return self.encode_effects(device, queue, encoder, input, target);
+            return self.encode_effects(gpu, encoder, input, target, &tiles);
         }
 
         let mut nodes = input.nodes.as_slice();
@@ -132,47 +146,19 @@ impl Backend {
             external,
             device,
             queue,
+            shift: kurbo::Affine::IDENTITY,
         };
         let mut active_clips: &[ResolvedClip] = &[];
         let first_index = input.nodes.len() - nodes.len();
-        for node in input.operations().skip(first_index) {
-            match node {
-                EncodedOperation::BeginLayer {
-                    opacity,
-                    blend_mode,
-                } => {
+        for item in tiles.items(input, first_index) {
+            match item {
+                Item::Cached(tile, boundary) => {
+                    let clips = &boundary.clips[boundary.filter_clip_count..];
                     paint.set_clips(active_clips, &[])?;
                     active_clips = &[];
-                    paint.scene.push_layer(
-                        None,
-                        Some(blend(blend_mode)),
-                        Some(opacity as f32),
-                        None,
-                        None,
-                    );
+                    paint.tile(tile, clips)?;
                 }
-                EncodedOperation::BeginLayerBlur { .. } => {
-                    return Err(invalid("missing blur pass"));
-                }
-                EncodedOperation::EndLayer => {
-                    paint.set_clips(active_clips, &[])?;
-                    active_clips = &[];
-                    paint.scene.pop_layer();
-                }
-                EncodedOperation::Draw {
-                    primitive,
-                    transform,
-                    clips,
-                } => {
-                    let transform = affine(transform.coefficients())?;
-                    if transform.determinant() == 0.0 {
-                        continue;
-                    }
-                    paint.set_clips(active_clips, clips)?;
-                    active_clips = clips;
-                    paint.scene.set_transform(transform);
-                    paint.draw(primitive, transform, clips.is_empty())?;
-                }
+                Item::Operation(op) => paint.operation(op, &mut active_clips, 0)?,
             }
         }
         paint.set_clips(active_clips, &[])?;
@@ -245,268 +231,8 @@ fn source_key(node: &EncodedNode) -> Option<crate::atlas::Key> {
     Some(source.key())
 }
 
-struct Paint<'a> {
-    scene: &'a mut vello_gpu::Scene,
-    atlas: &'a mut Atlas,
-    glyphs: &'a mut GlyphPainter,
-    frame: &'a mut Frame,
-    external: &'a crate::external::Registry,
-    device: &'a wgpu::Device,
-    queue: &'a wgpu::Queue,
-}
-
-impl Paint<'_> {
-    fn set_clips(&mut self, previous: &[ResolvedClip], next: &[ResolvedClip]) -> Result<(), Error> {
-        // Clip paths mask individual draws. Retain the common prefix across
-        // adjacent draws to reuse their rasterized intersections.
-        let shared = previous
-            .iter()
-            .zip(next)
-            .take_while(|(a, b)| a == b)
-            .count();
-        for _ in shared..previous.len() {
-            self.scene.pop_clip();
-        }
-        for clip in next.iter().skip(shared) {
-            self.scene
-                .set_transform(affine(clip.transform.coefficients())?);
-            let (rect, radii) = match clip.shape {
-                Clip::Rect(rect) => (rect, CornerRadii::default()),
-                Clip::RoundedRect(rect, radii) => (rect, radii),
-            };
-            if radii == CornerRadii::default() {
-                let [x0, y0, x1, y1] = rect.edges();
-                checked([x0, y0, x1, y1])?;
-                self.scene
-                    .push_clip_rect(&kurbo::Rect::new(x0, y0, x1, y1).abs());
-            } else {
-                self.scene.push_clip_path(&rounded(rect, radii)?);
-            }
-        }
-        Ok(())
-    }
-
-    fn draw(
-        &mut self,
-        primitive: &Primitive,
-        transform: kurbo::Affine,
-        unclipped: bool,
-    ) -> Result<(), Error> {
-        self.scene.reset_paint_transform();
-        match primitive {
-            Primitive::Fill(rect, radii, brush) => {
-                if unclipped && *radii == CornerRadii::default() && pixel_aligned(*rect, transform)
-                {
-                    let [x0, y0, x1, y1] = rect.edges();
-                    checked([x0, y0, x1, y1])?;
-                    if self.brush(brush)? {
-                        self.scene
-                            .fill_rect(&kurbo::Rect::new(x0, y0, x1, y1).abs());
-                    }
-                } else {
-                    let path = rounded(*rect, *radii)?;
-                    if self.brush(brush)? {
-                        self.scene.fill_path(&path);
-                    }
-                }
-            }
-            Primitive::FillPath(path, rule, brush) => {
-                let path = bezier(path.commands(), transform)?;
-                if self.brush(brush)? {
-                    self.scene.set_fill_rule(match rule {
-                        FillRule::NonZero => peniko::Fill::NonZero,
-                        FillRule::EvenOdd => peniko::Fill::EvenOdd,
-                    });
-                    self.scene.fill_path(&path);
-                    self.scene.set_fill_rule(peniko::Fill::NonZero);
-                }
-            }
-            Primitive::Stroke(rect, radii, width, brush) if *width > 0.0 => {
-                checked([*width])?;
-                let path = rounded(*rect, *radii)?;
-                if self.brush(brush)? {
-                    self.scene.set_stroke(kurbo::Stroke::new(*width));
-                    self.scene.stroke_path(&path);
-                }
-            }
-            Primitive::StrokePath(path, style, brush) if style.width > 0.0 => {
-                let commands = style
-                    .trimmed_commands(path)
-                    .map_err(|error| Error::SceneEncoding(error.to_string()))?;
-                if commands.is_empty() {
-                    return Ok(());
-                }
-                checked([style.width])?;
-                let path = bezier(&commands, transform)?;
-                let stroke = stroke(*style, &path)?;
-                if self.brush(brush)? {
-                    self.scene.set_stroke(stroke);
-                    self.scene.stroke_path(&path);
-                }
-            }
-            Primitive::Stroke(..) | Primitive::StrokePath(..) => {}
-            Primitive::Image(rect, image) => self.image(*rect, image)?,
-            Primitive::ExternalTexture(rect, external) => {
-                if let Some((id, size)) = self.frame.external(self.external, external) {
-                    self.scene.set_paint(Image {
-                        image: vello_gpu::ImageSource::external_texture(
-                            id,
-                            vello_gpu::TextureRegion::Full,
-                            true,
-                        ),
-                        sampler: peniko::ImageSampler::default()
-                            .with_quality(peniko::ImageQuality::Medium),
-                    });
-                    self.image_rect(*rect, size)?;
-                } else {
-                    self.image(*rect, external.fallback_image())?;
-                }
-            }
-            Primitive::BackdropBlur { .. } => return Err(invalid("missing backdrop pass")),
-            Primitive::Glyph(glyph) => match glyph.kind {
-                GlyphKind::Outline => {
-                    self.texture(Source::Solid(valid_color(glyph.color)?))?;
-                    let (path, placement) = self.glyphs.outline(glyph, transform)?;
-                    self.scene.set_transform(placement);
-                    self.scene.fill_path(&path);
-                }
-                GlyphKind::Color => self.glyphs.color(self.scene, glyph, transform)?,
-            },
-        }
-        Ok(())
-    }
-
-    fn image(&mut self, rect: Rect, image: &crate::RgbaImage) -> Result<(), Error> {
-        self.texture(Source::Image(image))?;
-        self.image_rect(
-            rect,
-            PixelSize {
-                width: image.width(),
-                height: image.height(),
-            },
-        )
-    }
-
-    fn image_rect(&mut self, rect: Rect, size: PixelSize) -> Result<(), Error> {
-        let [x0, y0, x1, y1] = rect.edges();
-        checked([x0, y0, x1, y1])?;
-        self.scene.set_paint_transform(kurbo::Affine::new([
-            (x1 - x0) / f64::from(size.width),
-            0.0,
-            0.0,
-            (y1 - y0) / f64::from(size.height),
-            x0,
-            y0,
-        ]));
-        self.scene
-            .fill_rect(&kurbo::Rect::new(x0, y0, x1, y1).abs());
-        Ok(())
-    }
-
-    fn brush(&mut self, brush: &Brush) -> Result<bool, Error> {
-        match brush {
-            Brush::Solid(color) => {
-                let rgba = valid_color(*color)?;
-                if rgba[3] == 0.0 {
-                    return Ok(false);
-                }
-                if rgba[3] == 1.0
-                    && rgba[..3]
-                        .iter()
-                        .all(|&channel| channel == 0.0 || channel == 1.0)
-                {
-                    // Both Vello's packed solid and our half-float atlas represent
-                    // these colors exactly. The solid skips a texture sample.
-                    self.scene
-                        .set_paint(peniko::color::AlphaColor::<peniko::color::Srgb>::new(rgba));
-                } else {
-                    self.texture(Source::Solid(rgba))?;
-                }
-            }
-            Brush::LinearGradient(start, end, stops) => {
-                checked([start.x(), start.y(), end.x(), end.y()])?;
-                self.gradient(
-                    peniko::Gradient::new_linear((start.x(), start.y()), (end.x(), end.y())),
-                    stops,
-                )?;
-            }
-            Brush::RadialGradient {
-                start_center,
-                start_radius,
-                end_center,
-                end_radius,
-                stops,
-            } => {
-                checked([
-                    start_center.x(),
-                    start_center.y(),
-                    *start_radius,
-                    end_center.x(),
-                    end_center.y(),
-                    *end_radius,
-                ])?;
-                self.gradient(
-                    peniko::Gradient::new_two_point_radial(
-                        (start_center.x(), start_center.y()),
-                        *start_radius as f32,
-                        (end_center.x(), end_center.y()),
-                        *end_radius as f32,
-                    ),
-                    stops,
-                )?;
-            }
-            Brush::SweepGradient {
-                center,
-                start_angle,
-                end_angle,
-                stops,
-            } => {
-                let span = end_angle - start_angle;
-                checked([center.x(), center.y(), span])?;
-                // Rotate Vello's +x seam to the requested start direction.
-                self.scene.set_paint_transform(
-                    kurbo::Affine::translate((center.x(), center.y()))
-                        * kurbo::Affine::rotate(*start_angle),
-                );
-                self.gradient(
-                    peniko::Gradient::new_sweep((0.0, 0.0), 0.0, span as f32),
-                    stops,
-                )?;
-            }
-        }
-        Ok(true)
-    }
-
-    fn gradient(
-        &mut self,
-        mut gradient: peniko::Gradient,
-        stops: &[ColorStop],
-    ) -> Result<(), Error> {
-        for stop in stops {
-            gradient.stops.push(peniko::ColorStop::from((
-                stop.position as f32,
-                peniko::color::AlphaColor::<peniko::color::Srgb>::new(valid_color(stop.color)?),
-            )));
-        }
-        self.scene.set_paint(gradient);
-        Ok(())
-    }
-
-    fn texture(&mut self, source: Source<'_>) -> Result<(), Error> {
-        let quality = match source {
-            Source::Solid(_) => peniko::ImageQuality::Low,
-            Source::Image(_) => peniko::ImageQuality::Medium,
-        };
-        let source = self
-            .atlas
-            .image(self.device, self.queue, self.frame, source)?;
-        self.scene.set_paint(Image {
-            image: source,
-            sampler: peniko::ImageSampler::default().with_quality(quality),
-        });
-        Ok(())
-    }
-}
+mod paint;
+use paint::Paint;
 
 fn blend(mode: BlendMode) -> peniko::BlendMode {
     match mode {

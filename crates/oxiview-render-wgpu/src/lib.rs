@@ -36,6 +36,7 @@ pub use process::prepare_gpu;
 pub use requirements::{DeviceGeneration, GpuError, GpuRequirements};
 pub use surface::{FrameOutcome, WindowSurface};
 pub use texture::GpuTexture;
+pub use vector::LayerCacheStats;
 
 use device::Process;
 use oxiview_scene::{NodeId, Scene};
@@ -124,14 +125,12 @@ impl RenderContext {
         if size.width == 0 || size.height == 0 {
             return Err(Error::InvalidSize(size));
         }
-        let encoded = scene
-            .encode(root)
-            .map_err(|e| Error::SceneEncoding(e.to_string()))?;
         let mut process = process::active(&self.process, None).map_err(Error::initialization)?;
         let gpu = process
             .gpu
             .as_mut()
             .ok_or_else(|| Error::DeviceLost("missing device".into()))?;
+        let encoded = gpu.encode_scene(scene, root)?;
         let result = gpu
             .render_scene(&encoded, size, None, true)
             .and_then(|image| image.ok_or_else(|| Error::DeviceLost("missing readback".into())));
@@ -139,6 +138,39 @@ impl RenderContext {
             process.lose_device();
         }
         result
+    }
+
+    /// Enables or disables reuse on the shared renderer. Existing entries survive a diagnostic comparison.
+    ///
+    /// # Errors
+    /// Returns an error if the shared device is unavailable.
+    pub fn set_layer_cache_enabled(&self, enabled: bool) -> Result<(), Error> {
+        self.with_cache(|cache| cache.enabled = enabled)
+    }
+
+    /// Sets the shared cache budget in texture bytes and immediately releases excess entries.
+    ///
+    /// # Errors
+    /// Returns an error if the shared device is unavailable.
+    pub fn set_layer_cache_budget(&self, max_bytes: usize) -> Result<(), Error> {
+        self.with_cache(|cache| cache.set_budget(max_bytes))
+    }
+
+    /// Returns placement counts and texture residency for this device generation.
+    ///
+    /// # Errors
+    /// Returns an error if the shared device is unavailable.
+    pub fn layer_cache_stats(&self) -> Result<LayerCacheStats, Error> {
+        self.with_cache(|cache| cache.stats)
+    }
+
+    fn with_cache<T>(&self, run: impl FnOnce(&mut vector::LayerCache) -> T) -> Result<T, Error> {
+        let mut process = process::active(&self.process, None).map_err(Error::initialization)?;
+        let gpu = process
+            .gpu
+            .as_mut()
+            .ok_or_else(|| Error::DeviceLost("missing device".into()))?;
+        Ok(run(&mut gpu.layer_cache))
     }
 
     /// Destroys the shared device to exercise the real loss/recreation path.

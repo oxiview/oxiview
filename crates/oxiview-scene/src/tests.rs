@@ -672,3 +672,39 @@ fn retained_composite_replacement_and_child_order_preserve_the_snapshot() -> Res
     assert_eq!(snapshot.children(Some(root))?, &[a, b]);
     Ok(())
 }
+
+#[test]
+fn boundary_filter_tracks_reference_edits_and_diverging_snapshots() -> Result<(), Error> {
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Layer(LayerId::allocate()))?;
+    let target = scene.insert(None, 1, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(Some(root), 0, NodeKind::Reference(target, Affine::IDENTITY))?;
+    let a = scene.insert(Some(target), 0, NodeKind::Opacity(0.5))?;
+    let b = scene.insert(Some(target), 1, NodeKind::Opacity(0.75))?;
+    let revision = |scene: &Scene| -> Result<u64, Error> {
+        let skipped = scene.encode_with_boundary_filter(root, |_| true)?;
+        assert_eq!(skipped.nodes.len(), 2);
+        Ok(skipped.repaint_boundaries()[0].subtree_revision)
+    };
+    let snapshot = scene.clone();
+    let mut last = revision(&snapshot)?;
+    for action in 0..5 {
+        match action {
+            0 => scene.replace(a, NodeKind::Opacity(0.25))?,
+            1 => scene.reorder_children(Some(target), vec![b, a])?,
+            2 => scene.reparent(a, Some(root), 1)?,
+            3 => scene.remove(b)?,
+            _ => {
+                scene.insert(Some(target), 0, NodeKind::Opacity(1.))?;
+            }
+        }
+        let updated = revision(&scene)?;
+        assert!(updated > last);
+        last = updated;
+    }
+    let mut branch = snapshot.clone();
+    branch.replace(a, NodeKind::Opacity(0.1))?;
+    assert_ne!(revision(&branch)?, revision(&scene)?);
+    assert_ne!(revision(&branch)?, revision(&snapshot)?);
+    Ok(())
+}

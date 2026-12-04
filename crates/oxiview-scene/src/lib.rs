@@ -17,6 +17,7 @@ mod blur;
 mod brush;
 mod encoding;
 mod external_texture;
+mod revision;
 pub use external_texture::ExternalTexture;
 mod stroke;
 mod trim;
@@ -272,7 +273,9 @@ pub struct Scene {
     nodes: arena::Arena,
     roots: Children,
     next_id: u64,
-    references: usize,
+    edits: revision::SiblingEdits,
+    clock: revision::Clock,
+    referrers: Option<Arc<BTreeMap<NodeId, BTreeSet<NodeId>>>>,
 }
 
 impl Scene {
@@ -331,9 +334,11 @@ impl Scene {
         if let (Some(parent), NodeKind::Reference(target, _)) = (parent, &kind) {
             self.validate_edge(parent, *target)?;
         }
+        self.finish_siblings()?;
         let id = NodeId(self.next_id);
         self.attach(parent, index, id)?;
-        self.references += usize::from(matches!(kind, NodeKind::Reference(..)));
+        self.link_reference(id, &kind);
+        let revision = self.clock.next();
         self.nodes.insert(
             id,
             Node {
@@ -341,7 +346,9 @@ impl Scene {
                 parent,
                 children: Children::Empty,
             },
+            revision,
         );
+        self.touch(parent, revision)?;
         self.next_id = next;
         Ok(id)
     }
@@ -351,6 +358,7 @@ impl Scene {
     /// # Errors
     /// Returns an error if the node is absent, the new content is invalid, or a new reference
     /// would create a cycle.
+    #[inline]
     pub fn replace(&mut self, id: NodeId, kind: NodeKind) -> Result<(), Error> {
         if let Err(error) = self.validate_kind(&kind) {
             self.node(id)?;
@@ -360,9 +368,18 @@ impl Scene {
             self.node(id)?;
             self.validate_edge(id, *target)?;
         }
-        let is_reference = matches!(kind, NodeKind::Reference(..));
-        let was_reference = self.nodes.replace_kind(id, kind)?;
-        self.references = self.references - usize::from(was_reference) + usize::from(is_reference);
+        if self.referrers.is_some() {
+            self.unlink_reference(id)?;
+        }
+        self.link_reference(id, &kind);
+        let revision = self.clock.next();
+        let parent = self.nodes.replace_kind(id, kind, revision)?;
+        if self.referrers.is_none() {
+            self.touch_siblings(parent, revision)?;
+        } else {
+            self.finish_siblings()?;
+            self.touch_dependents(id, parent, revision)?;
+        }
         Ok(())
     }
 
@@ -389,9 +406,13 @@ impl Scene {
         }
         // Both nodes and the post-detach index are validated before mutation.
         // Removing the old edge cannot introduce a cycle or invalidate a node.
+        self.finish_siblings()?;
         self.detach(id)?;
         self.attach(parent, index, id)?;
         self.node_mut(id)?.parent = parent;
+        let revision = self.clock.next();
+        self.touch(old_parent, revision)?;
+        self.touch(parent, revision)?;
         Ok(())
     }
 
@@ -420,7 +441,10 @@ impl Scene {
             return Err(Error::InvalidChildOrder);
         }
         // With zero or one child, any valid order equals the current order.
+        self.finish_siblings()?;
         *self.children_mut(parent)? = Children::Many(Arc::new(order));
+        let revision = self.clock.next();
+        self.touch(parent, revision)?;
         Ok(())
     }
 
@@ -437,23 +461,22 @@ impl Scene {
             removed.insert(current);
             stack.extend(self.node(current)?.children());
         }
-        if self.references != 0 {
-            let mut survivors = self.roots().to_vec();
-            while let Some(current) = survivors.pop() {
-                if !removed.contains(&current) {
-                    let node = self.node(current)?;
-                    if let NodeKind::Reference(target, _) = node.kind
-                        && removed.contains(&target)
-                    {
-                        return Err(Error::SubtreeReferenced(target));
-                    }
-                    survivors.extend(node.children().iter().copied());
+        if let Some(referrers) = &self.referrers {
+            for target in &removed {
+                if referrers
+                    .get(target)
+                    .is_some_and(|refs| refs.iter().any(|id| !removed.contains(id)))
+                {
+                    return Err(Error::SubtreeReferenced(*target));
                 }
             }
         }
+        self.finish_siblings()?;
+        let revision = self.clock.next();
+        self.touch(self.node(id)?.parent, revision)?;
         self.detach(id)?;
         for id in removed {
-            self.references -= usize::from(matches!(self.node(id)?.kind, NodeKind::Reference(..)));
+            self.unlink_reference(id)?;
             self.nodes.remove(id);
         }
         Ok(())
@@ -550,7 +573,7 @@ impl Scene {
     fn validate_edge(&self, source: NodeId, target: NodeId) -> Result<(), Error> {
         // The existing graph is acyclic. An added edge can only create a cycle
         // if its target already reaches its source through children/references.
-        if self.references == 0 {
+        if self.referrers.is_none() {
             let mut ancestor = Some(source);
             while let Some(id) = ancestor {
                 if id == target {

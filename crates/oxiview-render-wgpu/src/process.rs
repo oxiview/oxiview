@@ -139,7 +139,10 @@ impl Process {
         let adapter = self.adapter()?;
         candidate.validate(&adapter)?;
         let next = DeviceGeneration::next(self.generation)?;
-        let gpu = Gpu::new(adapter, &candidate, next)?;
+        let mut gpu = Gpu::new(adapter, &candidate, next)?;
+        if let Some(previous) = &self.gpu {
+            gpu.layer_cache.inherit_settings(&previous.layer_cache);
+        }
         self.gpu = Some(gpu);
         self.requirements = candidate;
         self.pending = None;
