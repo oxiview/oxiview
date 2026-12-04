@@ -13,7 +13,7 @@ use syn::{
 use super::{
     super::Finding,
     attrs::{self, public, test_only},
-    paths::{Resolver, Target, forbidden_signature, imports},
+    paths::{Resolver, Target, forbidden_signature, imports, signature_root},
 };
 
 pub(super) fn check(
@@ -261,10 +261,22 @@ impl Api<'_> {
     }
 
     fn external(&mut self, target: Target, line: usize) {
-        if let Target::External(parts) = target
-            && parts
-                .first()
-                .is_some_and(|root| forbidden_signature(root, self.package))
+        let modules = self.resolver.modules;
+        let gpu_module = modules.in_gpu_module(self.resolver.module);
+        let parts = match target {
+            Target::External(parts) => parts,
+            // Re-exporting the entire module (including a glob) also exposes wgpu.
+            Target::Module(id)
+                if matches!(self.package, "oxiview" | "oxiview-app")
+                    && modules.in_gpu_module(id)
+                    && !gpu_module =>
+            {
+                vec!["wgpu".into()]
+            }
+            _ => return,
+        };
+        if signature_root(&parts)
+            .is_some_and(|root| forbidden_signature(root, self.package, gpu_module))
         {
             self.findings.push(Finding::new(
                 self.path,

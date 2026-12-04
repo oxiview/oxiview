@@ -486,3 +486,9 @@ The composition root forwards a scoped Rust `Any` borrow and invokes the
 consuming platform submission guard. Each adapter keeps its native types
 private. The two adapters share no crate dependency, and the existing surface
 handle remains the only unsafe constructor in the shared foundation.
+
+## Public GPU access (M10)
+
+The opt-in `oxiview::gpu` module exposes the workspace pin `wgpu =30.0.2`,
+coupled with `vello_gpu =0.4.0`. Changing this pin breaks the public GPU API
+under [ADR-0070](../adr/0070-public-wgpu-through-the-gpu-feature.md).

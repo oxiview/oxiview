@@ -185,8 +185,12 @@ packages = ["glifo"]
 allow = ["oxiview-render-wgpu"]
 
 [[external]]
-packages = ["vello", "vello_gpu", "wgpu"]
+packages = ["vello", "vello_gpu"]
 allow = ["oxiview-render-wgpu", "oxiview-app"]
+
+[[external]]
+packages = ["wgpu"]
+allow = ["oxiview-render-wgpu", "oxiview-app", "oxiview"]
 
 [[external]]
 packages = ["fearless_simd", "vello_cpu"]

@@ -1,5 +1,6 @@
 //! Owns GPU device initialization, recovery, and rendering resources behind the process lock.
 
+pub(crate) use crate::process::Process;
 use crate::{Error, PixelSize, RgbaImage, copy, encoding::Commands, straight, vector};
 use oxiview_scene::EncodedScene;
 use std::{
@@ -12,10 +13,6 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
-pub(crate) struct Process {
-    pub(crate) instance: wgpu::Instance,
-    pub(crate) gpu: Option<Gpu>,
-}
 pub(crate) struct Gpu {
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
@@ -27,34 +24,18 @@ pub(crate) struct Gpu {
     pub(crate) vector: Option<vector::Backend>,
     pub(crate) lost: Arc<AtomicBool>,
 }
-impl Process {
-    pub(crate) fn new() -> Self {
-        Self {
-            instance: wgpu::Instance::new(wgpu::InstanceDescriptor {
-                backends: wgpu::Backends::METAL | wgpu::Backends::VULKAN | wgpu::Backends::DX12,
-                ..wgpu::InstanceDescriptor::new_without_display_handle()
-            }),
-            gpu: None,
-        }
-    }
-    pub(crate) fn ensure_device(&mut self) -> Result<(), Error> {
-        if self
-            .gpu
-            .as_ref()
-            .is_some_and(|gpu| !gpu.lost.load(Ordering::Acquire))
-        {
-            return Ok(());
-        }
-        // Drop all resources from the previous generation before requesting another
-        // adapter/device. A generation's callback cannot invalidate its successor.
-        self.gpu = None;
-        let adapter = block_on(
-            self.instance
-                .request_adapter(&wgpu::RequestAdapterOptions::default()),
-        )
-        .map_err(|e| Error::NoAdapter(e.to_string()))?;
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .map_err(|e| Error::DeviceRequest(e.to_string()))?;
+impl Gpu {
+    pub(crate) fn new(
+        adapter: wgpu::Adapter,
+        requirements: &crate::GpuRequirements,
+    ) -> Result<Self, crate::GpuError> {
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features: requirements.required_features,
+            required_limits: requirements.required_limits.clone(),
+            ..Default::default()
+        };
+        let (device, queue) = block_on(adapter.request_device(&descriptor))
+            .map_err(|error| crate::GpuError::DeviceRequest(error.to_string()))?;
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device.set_device_lost_callback(move |_, _| {
@@ -82,9 +63,9 @@ impl Process {
             block_on(validation.pop()),
         ];
         if let Some(error) = errors.into_iter().flatten().next() {
-            return Err(Error::DeviceRequest(error.to_string()));
+            return Err(crate::GpuError::DeviceRequest(error.to_string()));
         }
-        self.gpu = Some(Gpu {
+        Ok(Self {
             adapter,
             device,
             queue,
@@ -94,34 +75,7 @@ impl Process {
             metal_blitter: Default::default(),
             vector: None,
             lost,
-        });
-        Ok(())
-    }
-    pub(crate) fn lose_device(&mut self) {
-        if let Some(gpu) = &self.gpu {
-            gpu.device.destroy();
-            // Mark synchronously as callbacks may be delivered only by a later poll.
-            gpu.lost.store(true, Ordering::Release);
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn render(
-        &mut self,
-        commands: &Commands,
-        size: PixelSize,
-    ) -> Result<RgbaImage, Error> {
-        self.ensure_device()?;
-        let gpu = self
-            .gpu
-            .as_ref()
-            .ok_or_else(|| Error::DeviceLost("device unavailable".into()))?;
-        let result = gpu
-            .render(commands, size, None, true)
-            .and_then(|image| image.ok_or_else(|| Error::DeviceLost("missing readback".into())));
-        if matches!(result, Err(Error::DeviceLost(_))) {
-            self.lose_device();
-        }
-        result
+        })
     }
 }
 enum Output<'a> {

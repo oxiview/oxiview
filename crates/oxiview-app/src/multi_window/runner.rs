@@ -34,9 +34,10 @@ pub(super) fn run(
         &[(WindowId, HeadlessOutput)],
     ) -> Result<(), oxiview_platform::Error>,
 ) -> Result<(), Error> {
+    options.prepare_gpu(matches!(backend, Backend::Native))?;
     let runner = Arc::new(Runner {
         backend,
-        options,
+        options: options.into(),
         workers: Mutex::new(Workers::default()),
         cancelled_open: Arc::new(AtomicBool::new(false)),
     });
@@ -68,7 +69,7 @@ type Worker = JoinHandle<Result<(), oxiview_window::Error>>;
 
 pub(super) struct Runner {
     backend: Backend,
-    options: AppRunOptions,
+    options: oxiview_window::WindowRunOptions,
     workers: Mutex<Workers>,
     cancelled_open: Arc<AtomicBool>,
 }
@@ -217,7 +218,7 @@ impl PresenterConfig {
 
 struct Job {
     id: WindowId,
-    options: AppRunOptions,
+    options: oxiview_window::WindowRunOptions,
     dispatcher: EventLoopDispatcher,
     runner: Weak<Runner>,
     cancelled_open: Arc<AtomicBool>,
@@ -261,7 +262,7 @@ impl Job {
         if let Some((_, notify)) = shared {
             self.endpoint.set_event_notifier(notify.clone())?;
         }
-        WindowTask::new_with_options(self.endpoint, self.options.into(), |endpoint| {
+        WindowTask::new_with_options(self.endpoint, self.options, |endpoint| {
             let presenter = self.presenter.start(endpoint)?;
             let application = (self.factory)(AppContext {
                 id: self.id,

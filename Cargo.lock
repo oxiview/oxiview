@@ -1709,6 +1709,7 @@ dependencies = [
  "oxiview-widgets",
  "oxiview-widgets-extra",
  "oxiview-window",
+ "wgpu",
 ]
 
 [[package]]
@@ -1730,6 +1731,7 @@ dependencies = [
  "oxiview-window",
  "thiserror 2.0.21",
  "tracing",
+ "wgpu",
 ]
 
 [[package]]

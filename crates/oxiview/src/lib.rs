@@ -6,6 +6,15 @@
 //! window turns, and deterministic headless testing without exposing concrete
 //! platform or GPU rendering adapters.
 
+/// Shared GPU device access and its pinned wgpu API.
+#[cfg(feature = "gpu")]
+pub mod gpu {
+    pub use oxiview_app::gpu::{
+        DeviceGeneration, GpuContext, GpuError, GpuListenerGuard, GpuRequirements, GpuTexture,
+    };
+    pub use wgpu;
+}
+
 pub use oxiview_app::{
     AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
     WindowOpen, WindowOpenError, run_app, run_app_with_options, run_hosted,

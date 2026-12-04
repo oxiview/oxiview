@@ -9,7 +9,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+gpu = ["dep:wgpu"]
+
 [dependencies]
+wgpu = { workspace = true, optional = true }
 tracing.workspace = true
 oxiview-core.workspace = true
 oxiview-window.workspace = true

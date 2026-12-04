@@ -79,6 +79,19 @@ impl<'a> Modules<'a> {
         builder.result
     }
 
+    pub(super) fn in_gpu_module(&self, mut id: usize) -> bool {
+        while let Some(parent) = self.nodes[id].parent {
+            if parent == self.nodes[id].root {
+                return self.nodes[parent]
+                    .children
+                    .get("gpu")
+                    .is_some_and(|children| children.contains(&id));
+            }
+            id = parent;
+        }
+        false
+    }
+
     fn follow_reexports(&mut self) {
         let mut visited = HashSet::new();
         let mut next: Vec<_> = self

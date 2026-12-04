@@ -2,7 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use syn::{Item, ItemUse, Path, UseTree, ext::IdentExt};
+use syn::{
+    Item, ItemUse, Path, UseTree,
+    ext::IdentExt,
+    visit::{self, Visit},
+};
 
 use super::{attrs, modules::Modules};
 
@@ -91,6 +95,20 @@ struct Binding {
 enum BindingTarget {
     Import(SourcePath),
     Local(bool),
+    Alias {
+        public: bool,
+        paths: Vec<SourcePath>,
+    },
+}
+
+#[derive(Default)]
+struct AliasPaths(Vec<SourcePath>);
+
+impl Visit<'_> for AliasPaths {
+    fn visit_path(&mut self, path: &Path) {
+        self.0.push(SourcePath::from_syn(path));
+        visit::visit_path(self, path);
+    }
 }
 
 impl Bindings {
@@ -125,7 +143,19 @@ impl Bindings {
             Item::Struct(item) => (&item.ident, attrs::public(&item.vis)),
             Item::Enum(item) => (&item.ident, attrs::public(&item.vis)),
             Item::Union(item) => (&item.ident, attrs::public(&item.vis)),
-            Item::Type(item) => (&item.ident, attrs::public(&item.vis)),
+            Item::Type(item) => {
+                let mut paths = AliasPaths::default();
+                paths.visit_type(&item.ty);
+                self.insert(
+                    item.ident.unraw().to_string(),
+                    BindingTarget::Alias {
+                        public: attrs::public(&item.vis),
+                        paths: paths.0,
+                    },
+                    test_only,
+                );
+                return;
+            }
             Item::Trait(item) => (&item.ident, false),
             Item::Fn(item) => (&item.sig.ident, false),
             Item::Const(item) => (&item.ident, false),
@@ -252,6 +282,17 @@ impl Resolver<'_> {
                 let target = match &binding.target {
                     BindingTarget::Import(path) => resolver.resolve(path, true, active),
                     BindingTarget::Local(public) => Target::Local(*public),
+                    BindingTarget::Alias { public, paths } => {
+                        // A type alias can carry a raw device (including inside generics)
+                        // across the opt-in namespace under a different spelling.
+                        if self.modules.in_gpu_module(module) {
+                            paths.iter().map(|path| resolver.resolve(path, false, active))
+                                .find(|target| matches!(target, Target::External(parts) if signature_root(parts) == Some("wgpu")))
+                                .unwrap_or(Target::Local(*public))
+                        } else {
+                            Target::Local(*public)
+                        }
+                    }
                 };
                 active.remove(&(binding as *const Binding));
                 return Some(target);
@@ -269,7 +310,11 @@ impl Resolver<'_> {
             }
             let target = match resolver.resolve(path, true, active) {
                 Target::Module(id) => self.member(id, name, active),
-                Target::External(mut parts) if std_glob_member(&parts, name) => {
+                Target::External(mut parts)
+                    if std_glob_member(&parts, name)
+                        || self.modules.in_gpu_module(module)
+                            && signature_root(&parts) == Some("wgpu") =>
+                {
                     parts.push(name.into());
                     Some(Target::External(parts))
                 }
@@ -333,9 +378,26 @@ pub(super) fn forbidden_domain(parts: &[String]) -> bool {
     })
 }
 
-pub(super) fn forbidden_signature(root: &str, package: &str) -> bool {
+pub(super) fn signature_root(parts: &[String]) -> Option<&str> {
+    match parts {
+        [package, module, tail @ ..]
+            if package == "oxiview_app"
+                && module == "gpu"
+                && tail.first().is_none_or(|item| item == "wgpu") =>
+        {
+            Some("wgpu")
+        }
+        [root, ..] => Some(root),
+        [] => None,
+    }
+}
+
+pub(super) fn forbidden_signature(root: &str, package: &str, gpu_module: bool) -> bool {
     match root {
-        "wgpu" => !matches!(package, "oxiview-render-wgpu" | "oxiview-app"),
+        "wgpu" => {
+            !(package == "oxiview-render-wgpu"
+                || gpu_module && matches!(package, "oxiview" | "oxiview-app"))
+        }
         "kurbo" | "peniko" | "taffy" | "parley" | "fontique" | "swash" | "skrifa" | "harfrust"
         | "icu_segmenter" | "glifo" | "guillotiere" | "half" | "vello" | "vello_gpu"
         | "vello_cpu" | "vello_common" | "fearless_simd" | "objc2" | "objc2_foundation"

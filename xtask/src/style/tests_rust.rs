@@ -154,7 +154,7 @@ impl Owned { fn hidden(_: BezPath) {} }
     fixture.rust("src/inner.rs", inner);
     fixture.write(
         "crates/oxiview-app/src/lib.rs",
-        "//! Wgpu bridge.\npub use wgpu::Device;",
+        "//! Wgpu bridge.\npub mod gpu { pub use wgpu::Device; }",
     );
     fixture.write(
         "crates/oxiview-render-wgpu/src/lib.rs",
@@ -409,4 +409,26 @@ fn empty() {
         "use std::thread::{self, sleep}; fn raw() { thread::sleep(a);\n sleep(b); }",
     );
     fixture.fail(&[("no-test-sleep", 6)]);
+}
+
+#[test]
+fn facade_wgpu_exports_require_top_level_gpu_module() {
+    let fixture = Fixture::new();
+    let lib = "crates/oxiview/src/lib.rs";
+    fixture.write(lib, "//! Facade.\npub mod gpu;\n");
+    fixture.write(
+        "crates/oxiview/src/gpu.rs",
+        "//! Device access.\npub use wgpu; pub mod nested; pub type Alias = Option<wgpu::Device>;",
+    );
+    fixture.write(
+        "crates/oxiview/src/gpu/nested.rs",
+        "//! Textures.\npub use wgpu::Texture;",
+    );
+    fixture.pass();
+    fixture.write(lib, "//! Facade.\npub mod gpu; pub use wgpu::Device; pub mod window { pub mod gpu { pub use wgpu::Queue; } } pub use gpu::*; pub use gpu::Alias as Leaked;");
+    fixture.write(
+        "crates/oxiview-app/src/lib.rs",
+        "//! Application.\npub use wgpu::Device;",
+    );
+    fixture.fail(&[("acl-public-signature", 5)]);
 }

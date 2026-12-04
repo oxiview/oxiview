@@ -244,6 +244,15 @@ impl Drop for OpenRequest {
 }
 
 impl AppContext {
+    /// Acquires the shared GPU device on any application thread.
+    ///
+    /// # Errors
+    /// Returns the adapter, requirement, or device initialization failure.
+    #[cfg(feature = "gpu")]
+    pub fn gpu_context(&self) -> Result<crate::gpu::GpuContext, crate::gpu::GpuError> {
+        crate::gpu::GpuContext::acquire()
+    }
+
     /// Returns the identity of the window receiving this context.
     pub fn window_id(&self) -> WindowId {
         self.id

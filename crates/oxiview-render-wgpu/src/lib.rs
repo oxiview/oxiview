@@ -12,16 +12,26 @@ mod atlas;
 mod blur;
 mod copy;
 mod device;
+mod encoding;
 mod glyph;
+mod gpu;
 #[cfg(target_os = "macos")]
 mod metal_output;
+mod process;
+mod requirements;
 mod surface;
+mod texture;
 mod vector;
-pub use surface::{FrameOutcome, WindowSurface};
-mod encoding;
 
+pub use gpu::{GpuContext, GpuListenerGuard};
+pub use process::prepare_gpu;
+pub use requirements::{DeviceGeneration, GpuError, GpuRequirements};
+pub use surface::{FrameOutcome, WindowSurface};
+pub use texture::GpuTexture;
+
+use device::Process;
 use oxiview_scene::{NodeId, Scene};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 pub use oxiview_scene::{PixelSize, RgbaImage};
 
@@ -51,7 +61,15 @@ pub enum Error {
     DeviceLost(String),
 }
 
-static PROCESS: OnceLock<Arc<Mutex<device::Process>>> = OnceLock::new();
+impl Error {
+    fn initialization(error: GpuError) -> Self {
+        match error {
+            GpuError::NoAdapter(reason) => Self::NoAdapter(reason),
+            GpuError::DeviceLost => Self::DeviceLost(error.to_string()),
+            other => Self::DeviceRequest(other.to_string()),
+        }
+    }
+}
 
 /// A cheap-to-clone handle to the process-wide instance, adapter, and device.
 ///
@@ -61,7 +79,7 @@ static PROCESS: OnceLock<Arc<Mutex<device::Process>>> = OnceLock::new();
 /// an adapter and device on first use. All operations are synchronous.
 #[derive(Clone)]
 pub struct RenderContext {
-    process: Arc<Mutex<device::Process>>,
+    process: Arc<Mutex<Process>>,
 }
 impl RenderContext {
     /// Acquires the shared device, returning `NoAdapter` on machines without one.
@@ -70,12 +88,8 @@ impl RenderContext {
     /// Returns an error when no compatible adapter or device can be acquired or the shared
     /// device state is unavailable.
     pub fn new() -> Result<Self, Error> {
-        let process =
-            Arc::clone(PROCESS.get_or_init(|| Arc::new(Mutex::new(device::Process::new()))));
-        process
-            .lock()
-            .map_err(|e| Error::DeviceLost(e.to_string()))?
-            .ensure_device()?;
+        let process = process::shared().clone();
+        drop(process::active(&process, None).map_err(Error::initialization)?);
         Ok(Self { process })
     }
 
@@ -105,11 +119,7 @@ impl RenderContext {
         let encoded = scene
             .encode(root)
             .map_err(|e| Error::SceneEncoding(e.to_string()))?;
-        let mut process = self
-            .process
-            .lock()
-            .map_err(|e| Error::DeviceLost(e.to_string()))?;
-        process.ensure_device()?;
+        let mut process = process::active(&self.process, None).map_err(Error::initialization)?;
         let gpu = process
             .gpu
             .as_mut()

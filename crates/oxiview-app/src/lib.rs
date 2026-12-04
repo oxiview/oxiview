@@ -1,6 +1,26 @@
 //! Unstable composition root for headless CPU and native macOS GPU windows.
 //! Application and presenter state are initialized on each window thread.
 
+#![cfg_attr(
+    not(feature = "gpu"),
+    doc = "
+The GPU module requires the `gpu` feature.
+
+```compile_fail,E0432
+use oxiview_app::gpu;
+```
+"
+)]
+
+/// Shared GPU access for application and window threads.
+#[cfg(feature = "gpu")]
+pub mod gpu {
+    pub use oxiview_render_wgpu::{
+        DeviceGeneration, GpuContext, GpuError, GpuListenerGuard, GpuRequirements, GpuTexture,
+    };
+    pub use wgpu;
+}
+
 mod file_watch;
 mod host;
 mod multi_window;
@@ -34,16 +54,59 @@ use std::{
 };
 
 /// Options inherited by all windows and newly constructed UI trees in an application run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use]
 pub struct AppRunOptions {
     /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
     pub state_transitions_enabled: bool,
+    gpu_requirements: Option<oxiview_render_wgpu::GpuRequirements>,
+}
+
+impl AppRunOptions {
+    /// Starts with automatic interaction-state transitions enabled and default GPU capabilities.
+    pub const fn new() -> Self {
+        Self {
+            state_transitions_enabled: true,
+            gpu_requirements: None,
+        }
+    }
+
+    /// Enables or disables automatic interaction-state transitions for new UI trees.
+    pub const fn with_state_transitions(mut self, enabled: bool) -> Self {
+        self.state_transitions_enabled = enabled;
+        self
+    }
+
+    /// Requests device capabilities before starting the event loop.
+    #[cfg(feature = "gpu")]
+    pub fn with_gpu_requirements(mut self, requirements: gpu::GpuRequirements) -> Self {
+        self.gpu_requirements = Some(requirements);
+        self
+    }
+
+    /// Returns the device capabilities declared for this run, if any.
+    #[cfg(feature = "gpu")]
+    pub fn gpu_requirements(&self) -> Option<&gpu::GpuRequirements> {
+        self.gpu_requirements.as_ref()
+    }
+
+    fn prepare_gpu(&self, native: bool) -> Result<(), Error> {
+        #[cfg(feature = "gpu")]
+        {
+            oxiview_render_wgpu::prepare_gpu(self.gpu_requirements.as_ref(), native)
+                .map_err(Error::Gpu)
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            oxiview_render_wgpu::prepare_gpu(self.gpu_requirements.as_ref(), native)
+                .map_err(|error| Error::Operation(error.to_string()))
+        }
+    }
 }
 
 impl Default for AppRunOptions {
     fn default() -> Self {
-        oxiview_window::WindowRunOptions::default().into()
+        Self::new()
     }
 }
 
@@ -51,6 +114,7 @@ impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
     fn from(options: oxiview_window::WindowRunOptions) -> Self {
         Self {
             state_transitions_enabled: options.state_transitions_enabled,
+            gpu_requirements: None,
         }
     }
 }
@@ -66,6 +130,10 @@ impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
 /// Composition failures.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// GPU requirements or device initialization failed before window creation.
+    #[cfg(feature = "gpu")]
+    #[error(transparent)]
+    Gpu(#[from] gpu::GpuError),
     /// Platform startup or shutdown failed.
     #[error("platform failed: {0}")]
     Platform(#[from] oxiview_platform::Error),
@@ -224,6 +292,7 @@ pub fn run_headless_with_options<A: Application>(
         HeadlessOutput,
     ) -> Result<(), oxiview_platform::Error>,
 ) -> Result<(), Error> {
+    options.prepare_gpu(false)?;
     let mut worker = None;
     let result = platform.run(|context| {
         let window = tracing::debug_span!("app.window_open", shared = false)
@@ -447,6 +516,7 @@ fn run_macos_window<A: Application>(
     sync_windowed: bool,
     application: impl FnOnce() -> Result<A, oxiview_window::Error> + Send + 'static,
 ) -> Result<(), Error> {
+    options.prepare_gpu(true)?;
     let mut worker = None;
     let result = platform.run(|context| {
         let window = tracing::debug_span!("app.window_open", shared = false)

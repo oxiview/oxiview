@@ -22,9 +22,7 @@ use std::{
 
 const INTERVAL: Duration = Duration::from_millis(10);
 const WAIT: Duration = Duration::from_secs(5);
-const OPT_OUT: AppRunOptions = AppRunOptions {
-    state_transitions_enabled: false,
-};
+const OPT_OUT: AppRunOptions = AppRunOptions::new().with_state_transitions(false);
 
 fn attributes() -> WindowAttributes {
     WindowAttributes {
