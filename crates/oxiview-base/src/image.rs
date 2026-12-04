@@ -56,3 +56,42 @@ impl RgbaImage {
         &self.pixels
     }
 }
+
+/// Transfer function for premultiplied GPU texels. Alpha is always linear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextureEncoding {
+    /// RGB stores the sRGB encoding of premultiplied linear light.
+    #[default]
+    Srgb,
+    /// RGB stores premultiplied linear light directly.
+    Linear,
+}
+
+impl RgbaImage {
+    /// Shared opaque checkerboard used when external content has no fallback.
+    pub fn external_texture_placeholder() -> &'static Self {
+        static IMAGE: std::sync::OnceLock<RgbaImage> = std::sync::OnceLock::new();
+        IMAGE.get_or_init(|| {
+            let mut pixels = Vec::with_capacity(32 * 32 * 4);
+            for y in 0..32 {
+                for x in 0..32 {
+                    let shade = if x == 0 || y == 0 || x == 31 || y == 31 {
+                        96
+                    } else if (x / 4 + y / 4) % 2 == 0 {
+                        156
+                    } else {
+                        196
+                    };
+                    pixels.extend_from_slice(&[shade, shade, shade, 255]);
+                }
+            }
+            Self {
+                size: PixelSize {
+                    width: 32,
+                    height: 32,
+                },
+                pixels: pixels.into(),
+            }
+        })
+    }
+}

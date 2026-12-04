@@ -10,7 +10,9 @@
 #[cfg(feature = "gpu")]
 pub mod gpu {
     pub use oxiview_app::gpu::{
-        DeviceGeneration, GpuContext, GpuError, GpuListenerGuard, GpuRequirements, GpuTexture,
+        DeviceGeneration, FrameTexture, GpuContext, GpuError, GpuListenerGuard, GpuRequirements,
+        GpuTexture, TextureConsumer, TextureProducer, TextureSubscription, TextureTripleBuffer,
+        mount_texture_consumer,
     };
     pub use wgpu;
 }
@@ -35,6 +37,7 @@ pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId, WindowAttribut
 pub use oxiview_reactive::{
     Memo, Owner, ReactiveError, Scope, Signal, batch, effect, memo, signal, spawn_local,
 };
+pub use oxiview_scene::{ExternalTexture, ExternalTextureId, TextureEncoding};
 pub use oxiview_style::{
     BackgroundGradient, BlendMode, GradientStop, LinearGradient, TransformOrigin,
 };
@@ -164,9 +167,9 @@ pub mod window {
     pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
     pub use oxiview_scene::{
         BezierPath, BlendMode, Brush, Clip, ColorStop, EncodedLayerBoundary, EncodedNode,
-        EncodedNodes, EncodedOperation, EncodedScene, FillRule, GaussianKernel,
-        NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive, RgbaImage, Scene,
-        StrokeCap, StrokeJoin, StrokeStyle,
+        EncodedNodes, EncodedOperation, EncodedScene, ExternalTexture, ExternalTextureId, FillRule,
+        GaussianKernel, NodeId as SceneNodeId, NodeKind, PathCommand, PixelSize, Primitive,
+        RgbaImage, Scene, StrokeCap, StrokeJoin, StrokeStyle, TextureEncoding,
     };
     pub use oxiview_window::*;
 }

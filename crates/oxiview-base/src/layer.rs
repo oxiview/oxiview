@@ -6,61 +6,71 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// A nonzero compositing layer identity, independent of window-thread ownership.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LayerId(NonZeroU64);
+macro_rules! identity {
+    ($name:ident, $description:literal) => {
+        #[doc = $description]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(NonZeroU64);
 
-impl LayerId {
-    /// Uses a caller-assigned identity.
-    pub const fn new(raw: NonZeroU64) -> Self {
-        Self(raw)
-    }
+        impl $name {
+            /// Uses a caller-assigned identity.
+            pub const fn new(raw: NonZeroU64) -> Self {
+                Self(raw)
+            }
 
-    /// Uses a caller-assigned identity when its value is nonzero.
-    pub const fn from_raw(raw: u64) -> Option<Self> {
-        match NonZeroU64::new(raw) {
-            Some(raw) => Some(Self(raw)),
-            None => None,
+            /// Uses a caller-assigned identity when its value is nonzero.
+            pub const fn from_raw(raw: u64) -> Option<Self> {
+                match NonZeroU64::new(raw) {
+                    Some(raw) => Some(Self(raw)),
+                    None => None,
+                }
+            }
+
+            /// Allocates a process-unique identity on any thread, returning `None` if all nonzero
+            /// `u64` values have been issued.
+            pub fn try_allocate() -> Option<Self> {
+                static NEXT: AtomicU64 = AtomicU64::new(1);
+                Self::allocate_from(&NEXT)
+            }
+
+            /// Allocates a process-unique identity on any thread.
+            /// If all nonzero `u64` values have been issued, further callers park permanently.
+            /// This infallible API can never return a previously allocated identity.
+            pub fn allocate() -> Self {
+                match Self::try_allocate() {
+                    Some(id) => id,
+                    None => loop {
+                        std::thread::park();
+                    },
+                }
+            }
+
+            fn allocate_from(next: &AtomicU64) -> Option<Self> {
+                let raw = next.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    NonZeroU64::new(n).map(|_| n.checked_add(1).unwrap_or(0))
+                });
+                raw.ok().and_then(Self::from_raw)
+            }
+
+            /// Returns the underlying nonzero identity.
+            pub const fn as_u64(self) -> u64 {
+                self.0.get()
+            }
         }
-    }
 
-    /// Allocates a process-unique identity on any thread, returning `None` if all nonzero
-    /// `u64` values have been issued.
-    pub fn try_allocate() -> Option<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self::allocate_from(&NEXT)
-    }
-
-    /// Allocates a process-unique identity on any thread.
-    /// If all nonzero `u64` values have been issued, further callers park permanently.
-    /// This infallible API can never return a previously allocated identity.
-    pub fn allocate() -> Self {
-        match Self::try_allocate() {
-            Some(id) => id,
-            None => loop {
-                std::thread::park();
-            },
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
         }
-    }
-
-    fn allocate_from(next: &AtomicU64) -> Option<Self> {
-        let raw = next.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            NonZeroU64::new(n).map(|_| n.checked_add(1).unwrap_or(0))
-        });
-        raw.ok().and_then(Self::from_raw)
-    }
-
-    /// Returns the underlying nonzero identity.
-    pub const fn as_u64(self) -> u64 {
-        self.0.get()
-    }
+    };
 }
 
-impl fmt::Display for LayerId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
+identity!(LayerId, "A process-wide compositing layer identity.");
+identity!(
+    ExternalTextureId,
+    "A process-wide external texture identity."
+);
 
 #[cfg(test)]
 mod tests {

@@ -13,6 +13,12 @@ mod blur;
 mod copy;
 mod device;
 mod encoding;
+mod external;
+mod triple_buffer;
+pub use external::FrameTextureTarget;
+pub use triple_buffer::{
+    TextureConsumer, TextureProducer, TextureSubscription, TextureTripleBuffer,
+};
 mod glyph;
 mod gpu;
 #[cfg(target_os = "macos")]

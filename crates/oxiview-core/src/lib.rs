@@ -12,14 +12,15 @@ pub use oxiview_text::{
 };
 pub use ui::{
     Action, ActionEvent, ActionSource, AnchorPlacement, AnchoredPlacement, CheckedState,
-    DismissReason, Editable, EditorInputError, EditorWindowState, FocusEvent, FocusEventKind,
-    FocusPolicy, ImageFit, ImageView, InlineView, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord,
-    Keymap, KeymapError, NodeId, NodeMeasure, NodeSemantics, NumericSemantics, OverlayLayer,
-    OverlayOptions, OverlayPlacement, PointPlacement, PointerEventKind, PreferenceSignals,
-    ReducedMotionPolicy, ScrollAxes, ScrollState, SemanticRole, ShortcutKey, UiBatchReport,
-    UiCommandOutcome, UiCommandSender, UiCommands, UiDiagnostics, UiDispatchResult, UiError,
-    UiPointerEvent, UiTree, View, ViewportAlign, ViewportPlacement, component, editable_text,
-    for_each, image, image_mask, keyed_for, node, rich_text, rich_text_inlines, show, text,
+    DismissReason, Editable, EditorInputError, EditorWindowState, ExternalTextureSource,
+    FocusEvent, FocusEventKind, FocusPolicy, ImageFit, ImageView, InlineView, KEY_SEQUENCE_TIMEOUT,
+    KeyBinding, KeyChord, Keymap, KeymapError, NodeId, NodeMeasure, NodeSemantics,
+    NumericSemantics, OverlayLayer, OverlayOptions, OverlayPlacement, PointPlacement,
+    PointerEventKind, PreferenceSignals, ReducedMotionPolicy, ScrollAxes, ScrollState,
+    SemanticRole, ShortcutKey, UiBatchReport, UiCommandOutcome, UiCommandSender, UiCommands,
+    UiDiagnostics, UiDispatchResult, UiError, UiPointerEvent, UiTree, View, ViewportAlign,
+    ViewportPlacement, component, editable_text, for_each, image, image_mask, keyed_for, node,
+    rich_text, rich_text_inlines, show, text,
 };
 
 /// Builds a Linear Precision paragraph style with logical-pixel size and tracking

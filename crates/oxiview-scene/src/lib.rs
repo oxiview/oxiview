@@ -8,12 +8,16 @@ use std::{
     sync::Arc,
 };
 
-pub use oxiview_base::{BezierPath, LayerId, PathCommand, PixelSize, RgbaImage};
+pub use oxiview_base::{
+    BezierPath, ExternalTextureId, LayerId, PathCommand, PixelSize, RgbaImage, TextureEncoding,
+};
 
 mod arena;
 mod blur;
 mod brush;
 mod encoding;
+mod external_texture;
+pub use external_texture::ExternalTexture;
 mod stroke;
 mod trim;
 pub use blur::GaussianKernel;
@@ -70,6 +74,8 @@ pub enum Primitive {
     /// Straight-sRGB image sampled into a logical destination rectangle.
     /// Image storage is shared by clones; adapters filter premultiplied pixels.
     Image(Rect, RgbaImage),
+    /// External content mapped into a destination in local logical points.
+    ExternalTexture(Rect, ExternalTexture),
     /// Vector outline or OpenType COLR glyph at a local logical baseline.
     Glyph(Glyph),
 }
@@ -518,16 +524,9 @@ impl Scene {
                         StrokeStyle::new(*width).validate()?;
                         brush
                     }
-                    Primitive::Image(rect, image) => {
-                        if image.width() == 0
-                            || image.height() == 0
-                            || !rect.edges().iter().all(|value| value.is_finite())
-                            || rect.size().width() <= 0.0
-                            || rect.size().height() <= 0.0
-                        {
-                            return Err(Error::InvalidImage);
-                        }
-                        return Ok(());
+                    Primitive::Image(rect, image) => return validate_image(*rect, Some(image)),
+                    Primitive::ExternalTexture(rect, external) => {
+                        return validate_image(*rect, external.fallback.as_ref());
                     }
                     Primitive::Glyph(glyph) => {
                         if glyph.font.bytes().is_empty()
@@ -611,6 +610,17 @@ impl PartialEq for Scene {
     fn eq(&self, other: &Self) -> bool {
         self.canonical() == other.canonical()
     }
+}
+
+fn validate_image(rect: Rect, image: Option<&RgbaImage>) -> Result<(), Error> {
+    if image.is_some_and(|image| image.width() == 0 || image.height() == 0)
+        || !rect.edges().iter().all(|value| value.is_finite())
+        || rect.size().width() <= 0.0
+        || rect.size().height() <= 0.0
+    {
+        return Err(Error::InvalidImage);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ pub(crate) struct Gpu {
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
+    pub(crate) external: crate::external::Registry,
     pipeline: wgpu::ComputePipeline,
     blitter: copy::Blitter,
     #[cfg(target_os = "macos")]
@@ -28,6 +29,7 @@ impl Gpu {
     pub(crate) fn new(
         adapter: wgpu::Adapter,
         requirements: &crate::GpuRequirements,
+        generation: crate::DeviceGeneration,
     ) -> Result<Self, crate::GpuError> {
         let descriptor = wgpu::DeviceDescriptor {
             required_features: requirements.required_features,
@@ -69,6 +71,7 @@ impl Gpu {
             adapter,
             device,
             queue,
+            external: crate::external::Registry::new(generation),
             pipeline,
             blitter,
             #[cfg(target_os = "macos")]
@@ -190,7 +193,11 @@ impl Gpu {
                 &self.queue,
                 &mut encoder,
                 scene,
-                vector::Target { view: &view, size },
+                vector::Target {
+                    view: &view,
+                    size,
+                    external: &self.external,
+                },
             )?;
 
             let target = match output {

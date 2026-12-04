@@ -292,6 +292,7 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
         if let Some(at) = self.host.next_deadline() {
             scheduler.request_at(at);
         }
+        self.tree.poll_external_textures(waker);
         scheduler.set_ui_frame_demand(self.tree.frame_demand());
         Ok(())
     }

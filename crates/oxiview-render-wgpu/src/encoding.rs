@@ -107,6 +107,7 @@ impl Commands {
             Primitive::Stroke(rect, radii, width, brush) => (*rect, *radii, Some(*width), brush),
             Primitive::BackdropBlur { .. }
             | Primitive::Image(..)
+            | Primitive::ExternalTexture(..)
             | Primitive::Glyph(_)
             | Primitive::FillPath(..)
             | Primitive::StrokePath(..) => {

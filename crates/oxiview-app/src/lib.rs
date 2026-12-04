@@ -14,12 +14,7 @@ use oxiview_app::gpu;
 
 /// Shared GPU access for application and window threads.
 #[cfg(feature = "gpu")]
-pub mod gpu {
-    pub use oxiview_render_wgpu::{
-        DeviceGeneration, GpuContext, GpuError, GpuListenerGuard, GpuRequirements, GpuTexture,
-    };
-    pub use wgpu;
-}
+pub mod gpu;
 
 mod file_watch;
 mod host;

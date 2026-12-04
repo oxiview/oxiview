@@ -139,7 +139,7 @@ impl Process {
         let adapter = self.adapter()?;
         candidate.validate(&adapter)?;
         let next = DeviceGeneration::next(self.generation)?;
-        let gpu = Gpu::new(adapter, &candidate)?;
+        let gpu = Gpu::new(adapter, &candidate, next)?;
         self.gpu = Some(gpu);
         self.requirements = candidate;
         self.pending = None;

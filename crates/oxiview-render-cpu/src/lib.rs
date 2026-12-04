@@ -314,44 +314,55 @@ impl ScenePaints {
                 context.set_stroke(kurbo::Stroke::new(*width));
                 context.stroke_path(&path(*rect, *radii));
             }
-            Primitive::Image(rect, image) => {
-                let key = (
-                    image.pixels().as_ptr().addr(),
-                    image.width(),
-                    image.height(),
-                );
-                let paint = match self.image_paints.entry(key) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => {
-                        let size = PixelSize {
-                            width: image.width(),
-                            height: image.height(),
-                        };
-                        let (width, height) = dimensions(size)?;
-                        let paint = images
-                            .insert_srgb(width, height, image.pixels())
-                            .ok_or(Error::InvalidSize(size))?;
-                        entry.insert(paint)
-                    }
-                };
-                context.set_paint(paint.clone());
-                let [left, top, right, bottom] = rect.edges();
-                context.set_paint_transform(kurbo::Affine::new([
-                    (right - left) / f64::from(image.width()),
-                    0.0,
-                    0.0,
-                    (bottom - top) / f64::from(image.height()),
-                    left,
-                    top,
-                ]));
-                context.fill_path(&path(*rect, CornerRadii::default()));
-                context.reset_paint_transform();
+            Primitive::Image(rect, image) => self.paint_image(context, images, *rect, image)?,
+            Primitive::ExternalTexture(rect, external) => {
+                self.paint_image(context, images, *rect, external.fallback_image())?;
             }
         }
         for _ in clips {
             context.pop_clip();
         }
         context.set_transform(previous);
+        Ok(())
+    }
+    fn paint_image<'a>(
+        &mut self,
+        context: &mut RenderContext,
+        images: &mut LinearImages<'a>,
+        rect: Rect,
+        image: &'a RgbaImage,
+    ) -> Result<(), Error> {
+        let key = (
+            image.pixels().as_ptr().addr(),
+            image.width(),
+            image.height(),
+        );
+        let paint = match self.image_paints.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let size = PixelSize {
+                    width: image.width(),
+                    height: image.height(),
+                };
+                let (width, height) = dimensions(size)?;
+                let paint = images
+                    .insert_srgb(width, height, image.pixels())
+                    .ok_or(Error::InvalidSize(size))?;
+                entry.insert(paint)
+            }
+        };
+        context.set_paint(paint.clone());
+        let [left, top, right, bottom] = rect.edges();
+        context.set_paint_transform(kurbo::Affine::new([
+            (right - left) / f64::from(image.width()),
+            0.0,
+            0.0,
+            (bottom - top) / f64::from(image.height()),
+            left,
+            top,
+        ]));
+        context.fill_path(&path(rect, CornerRadii::default()));
+        context.reset_paint_transform();
         Ok(())
     }
 }

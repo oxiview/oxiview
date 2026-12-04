@@ -6,6 +6,8 @@ mod commands;
 mod composition;
 mod diagnostics;
 mod editable;
+mod external_texture;
+pub use external_texture::ExternalTextureSource;
 mod focus;
 mod frame_clock;
 mod image;
@@ -143,6 +145,9 @@ pub enum UiError {
     /// The owned layout port rejected preparation.
     #[error("layout failed: {0}")]
     Layout(String),
+    /// An external producer failed during the frame turn.
+    #[error("external texture preparation failed: {0}")]
+    ExternalTexture(String),
     /// The owned scene port rejected painting content.
     #[error("scene preparation failed: {0}")]
     Scene(#[from] oxiview_scene::Error),
@@ -302,6 +307,7 @@ impl UiTree {
                 style_motion: motion::StyleMotion::new(options.state_transitions_enabled),
                 composites: sparse::SparseColumn::new(),
                 layers: layers::Layers::default(),
+                external: Default::default(),
                 paint_cache: None,
                 paint_dirty: true,
                 frame_clock: frame_clock::FrameClock::default(),

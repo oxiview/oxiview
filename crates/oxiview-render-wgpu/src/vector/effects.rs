@@ -30,6 +30,7 @@ impl Backend {
             queue,
             encoder,
             frame,
+            external: target.external,
             size: target.size,
         };
         pass.run(input, target.view.texture().clone())
@@ -133,6 +134,7 @@ struct EffectFrame<'a> {
     queue: &'a wgpu::Queue,
     encoder: &'a mut wgpu::CommandEncoder,
     frame: Frame,
+    external: &'a crate::external::Registry,
     size: PixelSize,
 }
 
@@ -143,6 +145,7 @@ impl EffectFrame<'_> {
             atlas: &mut self.backend.atlas,
             glyphs: &mut self.backend.glyphs,
             frame: &mut self.frame,
+            external: self.external,
             device: self.device,
             queue: self.queue,
         }

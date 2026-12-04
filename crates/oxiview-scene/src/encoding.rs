@@ -252,7 +252,10 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
         | Primitive::Stroke(_, _, _, brush)
         | Primitive::StrokePath(_, _, brush)
         | Primitive::FillPath(_, _, brush) => brush,
-        Primitive::Glyph(_) | Primitive::Image(..) | Primitive::BackdropBlur { .. } => {
+        Primitive::Glyph(_)
+        | Primitive::Image(..)
+        | Primitive::ExternalTexture(..)
+        | Primitive::BackdropBlur { .. } => {
             return resolved;
         }
     };

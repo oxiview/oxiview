@@ -111,7 +111,47 @@ pub(crate) struct Atlas {
 pub(crate) struct Frame {
     pub(crate) bindings: TextureBindings,
     overflow: HashMap<Key, TextureId>,
+    external: HashMap<oxiview_base::ExternalTextureId, Option<BoundTexture>>,
+    next_id: u64,
     required: HashSet<Key>,
+}
+
+struct BoundTexture {
+    id: TextureId,
+    size: PixelSize,
+    encoding: oxiview_base::TextureEncoding,
+}
+
+impl Frame {
+    /// Resolve once across all painter-order batches. Promoting twice could
+    /// recycle a still-referenced front slot before this submission is queued.
+    pub(crate) fn external(
+        &mut self,
+        registry: &crate::external::Registry,
+        external: &oxiview_scene::ExternalTexture,
+    ) -> Option<(TextureId, PixelSize)> {
+        let binding = self
+            .external
+            .entry(external.id)
+            .or_insert_with(|| {
+                let sample = registry.promote(external.id)?;
+                let id = bind(&mut self.bindings, &mut self.next_id, sample.view);
+                Some(BoundTexture {
+                    id,
+                    size: sample.texture.size(),
+                    encoding: sample.encoding,
+                })
+            })
+            .as_ref()?;
+        (binding.encoding == external.encoding).then_some((binding.id, binding.size))
+    }
+}
+
+fn bind(bindings: &mut TextureBindings, next_id: &mut u64, view: wgpu::TextureView) -> TextureId {
+    let id = TextureId(*next_id);
+    *next_id += 1;
+    bindings.insert(id, view);
+    id
 }
 
 impl Atlas {
@@ -137,6 +177,8 @@ impl Atlas {
         Frame {
             bindings,
             overflow: HashMap::new(),
+            next_id: 1,
+            external: HashMap::new(),
             required,
         }
     }
@@ -230,10 +272,11 @@ impl Atlas {
         }
         let texture = texture(device, size.width, size.height, "oxiview standalone image");
         upload(queue, &texture, 0, 0, size, &source.pixels());
-        let id = TextureId(frame.overflow.len() as u64 + 1);
-        frame
-            .bindings
-            .insert(id, texture.create_view(&Default::default()));
+        let id = bind(
+            &mut frame.bindings,
+            &mut frame.next_id,
+            texture.create_view(&Default::default()),
+        );
         frame.overflow.insert(key, id);
         self.counters.overflow_uploads += 1;
         Ok(ImageSource::external_texture(id, TextureRegion::Full, true))

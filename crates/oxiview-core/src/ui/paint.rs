@@ -272,6 +272,11 @@ impl UiTree {
         if self.visual.frame_clock.has_active_paint_frame() {
             return self.paint_in_window_frame(viewport, scale);
         }
+        if !self.visual.external.is_empty() {
+            self.layout(viewport)?;
+            self.prepare_external_textures(scale, None, FramePolicy::OnDemand)?;
+            return self.paint_scene(scale);
+        }
         if self.layout_is_current(viewport)
             && let Some(cache) = self.current_paint_cache()
             && cache.scale == scale
@@ -341,6 +346,7 @@ impl UiTree {
         if !self.layout_is_current(viewport) {
             self.layout(viewport)?;
         }
+        self.prepare_external_textures(scale, Some(timing), policy)?;
         if timing.kind == FrameKind::Vsync
             && self.scroll_sample_due(timing.predicted_presentation_timestamp)
         {

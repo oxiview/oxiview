@@ -701,6 +701,9 @@ fn map_primitive(
             Primitive::Stroke(rect(*value), radii(*corners), width * scale, brush(color))
         }
         Primitive::Image(value, image) => Primitive::Image(rect(*value), image.clone()),
+        Primitive::ExternalTexture(value, texture) => {
+            Primitive::ExternalTexture(rect(*value), texture.clone())
+        }
         Primitive::FillPath(path, rule, color) => {
             Primitive::FillPath(map_path(path)?, *rule, brush(color))
         }

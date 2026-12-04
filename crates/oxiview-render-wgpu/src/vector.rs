@@ -13,10 +13,7 @@ use oxiview_scene::{
     BlendMode, Brush, Clip, ColorStop, EncodedNode, EncodedOperation, EncodedScene, FillRule,
     PathCommand, Primitive, ResolvedClip, StrokeCap, StrokeDash, StrokeJoin, StrokeStyle,
 };
-use std::{
-    collections::HashSet,
-    f64::consts::{FRAC_PI_2, PI},
-};
+use std::f64::consts::{FRAC_PI_2, PI};
 use vello_gpu::{Image, RenderOptions, RenderTarget, RenderTargetConfig, kurbo, peniko};
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -35,6 +32,7 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
                     Primitive::Fill(_, _, brush) | Primitive::Stroke(_, _, _, brush) => brush,
                     Primitive::BackdropBlur { .. }
                     | Primitive::Image(..)
+                    | Primitive::ExternalTexture(..)
                     | Primitive::Glyph(_)
                     | Primitive::FillPath(..)
                     | Primitive::StrokePath(..) => return true,
@@ -51,6 +49,7 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
 
 pub(crate) struct Target<'a> {
     pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) external: &'a crate::external::Registry,
     pub(crate) size: PixelSize,
 }
 
@@ -92,7 +91,11 @@ impl Backend {
         input: &EncodedScene,
         target: Target<'_>,
     ) -> Result<(), Error> {
-        let Target { view, size } = target;
+        let Target {
+            view,
+            size,
+            external,
+        } = target;
         let width = u16::try_from(size.width).map_err(|_| Error::InvalidSize(size))?;
         let height = u16::try_from(size.height).map_err(|_| Error::InvalidSize(size))?;
         self.scene.reset_and_resize(width, height);
@@ -118,13 +121,15 @@ impl Backend {
         }
         // Pin every atlas item referenced by the frame, including draws which have
         // not been translated yet. Texture writes precede submission of all draws.
-        let required = nodes.iter().filter_map(source_key).collect::<HashSet<_>>();
-        let mut frame = self.atlas.frame(required);
+        let mut frame = self
+            .atlas
+            .frame(nodes.iter().filter_map(source_key).collect());
         let mut paint = Paint {
             scene: &mut self.scene,
             atlas: &mut self.atlas,
             glyphs: &mut self.glyphs,
             frame: &mut frame,
+            external,
             device,
             queue,
         };
@@ -227,6 +232,7 @@ fn source_key(node: &EncodedNode) -> Option<crate::atlas::Key> {
     };
     let source = match primitive {
         Primitive::Image(_, image) => Source::Image(image),
+        Primitive::ExternalTexture(_, external) => Source::Image(external.fallback_image()),
         Primitive::Fill(_, _, Brush::Solid(color))
         | Primitive::FillPath(_, _, Brush::Solid(color))
         | Primitive::StrokePath(_, _, Brush::Solid(color))
@@ -244,6 +250,7 @@ struct Paint<'a> {
     atlas: &'a mut Atlas,
     glyphs: &'a mut GlyphPainter,
     frame: &'a mut Frame,
+    external: &'a crate::external::Registry,
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
 }
@@ -338,21 +345,21 @@ impl Paint<'_> {
                 }
             }
             Primitive::Stroke(..) | Primitive::StrokePath(..) => {}
-            Primitive::Image(rect, image) => {
-                let [x0, y0, x1, y1] = rect.edges();
-                checked([x0, y0, x1, y1])?;
-                if x0 != x1 && y0 != y1 {
-                    self.texture(Source::Image(image))?;
-                    self.scene.set_paint_transform(kurbo::Affine::new([
-                        (x1 - x0) / f64::from(image.width()),
-                        0.0,
-                        0.0,
-                        (y1 - y0) / f64::from(image.height()),
-                        x0,
-                        y0,
-                    ]));
-                    self.scene
-                        .fill_rect(&kurbo::Rect::new(x0, y0, x1, y1).abs());
+            Primitive::Image(rect, image) => self.image(*rect, image)?,
+            Primitive::ExternalTexture(rect, external) => {
+                if let Some((id, size)) = self.frame.external(self.external, external) {
+                    self.scene.set_paint(Image {
+                        image: vello_gpu::ImageSource::external_texture(
+                            id,
+                            vello_gpu::TextureRegion::Full,
+                            true,
+                        ),
+                        sampler: peniko::ImageSampler::default()
+                            .with_quality(peniko::ImageQuality::Medium),
+                    });
+                    self.image_rect(*rect, size)?;
+                } else {
+                    self.image(*rect, external.fallback_image())?;
                 }
             }
             Primitive::BackdropBlur { .. } => return Err(invalid("missing backdrop pass")),
@@ -366,6 +373,33 @@ impl Paint<'_> {
                 GlyphKind::Color => self.glyphs.color(self.scene, glyph, transform)?,
             },
         }
+        Ok(())
+    }
+
+    fn image(&mut self, rect: Rect, image: &crate::RgbaImage) -> Result<(), Error> {
+        self.texture(Source::Image(image))?;
+        self.image_rect(
+            rect,
+            PixelSize {
+                width: image.width(),
+                height: image.height(),
+            },
+        )
+    }
+
+    fn image_rect(&mut self, rect: Rect, size: PixelSize) -> Result<(), Error> {
+        let [x0, y0, x1, y1] = rect.edges();
+        checked([x0, y0, x1, y1])?;
+        self.scene.set_paint_transform(kurbo::Affine::new([
+            (x1 - x0) / f64::from(size.width),
+            0.0,
+            0.0,
+            (y1 - y0) / f64::from(size.height),
+            x0,
+            y0,
+        ]));
+        self.scene
+            .fill_rect(&kurbo::Rect::new(x0, y0, x1, y1).abs());
         Ok(())
     }
 
