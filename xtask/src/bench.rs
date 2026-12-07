@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path, process::Command, time::SystemTime};
 
 pub(crate) mod apple;
+mod fullscreen;
 mod native;
 mod record;
 #[cfg(test)]
@@ -297,6 +298,7 @@ fn pending() -> BTreeMap<String, Metric> {
     [
         ("input_to_submit_ms", "ms", 0.0),
         ("input_to_pixel_ms", "ms", 0.0),
+        (fullscreen::METRIC, "ms", 0.0),
         ("idle_cpu_percent", "%", 0.0),
         (scroll::METRIC, "frames", 0.0),
     ]
@@ -308,8 +310,12 @@ fn pending() -> BTreeMap<String, Metric> {
                 value: None,
                 unit: unit.into(),
                 direction: Direction::Lower,
-                regression_percent: default_threshold(),
-                target: Some(target),
+                regression_percent: if name == fullscreen::METRIC {
+                    15.0
+                } else {
+                    default_threshold()
+                },
+                target: (name != fullscreen::METRIC).then_some(target),
                 refresh_interval_ms: None,
             },
         )
@@ -339,6 +345,14 @@ fn validate(baseline: &Baseline) -> Result<()> {
             {
                 return Err(format!("Invalid hard-target metadata: {name}"));
             }
+            if name == fullscreen::METRIC
+                && (metric.regression_percent != 15.0
+                    || (metric.value.is_some() && metric.refresh_interval_ms.is_none()))
+            {
+                return Err(format!(
+                    "Invalid recorded fullscreen latency metadata: {name}"
+                ));
+            }
             if name == scroll::METRIC
                 && (metric.target != reserved.target
                     || metric.value.is_some_and(|value| {
@@ -359,10 +373,10 @@ fn validate(baseline: &Baseline) -> Result<()> {
             ));
         }
     }
-    if reserved_metrics
-        .keys()
-        .any(|key| key != "input_to_submit_ms" && !baseline.metrics.contains_key(key))
-    {
+    if reserved_metrics.keys().any(|key| {
+        !matches!(key.as_str(), "input_to_submit_ms" | fullscreen::METRIC)
+            && !baseline.metrics.contains_key(key)
+    }) {
         return Err("Baseline is missing reserved hard-target metrics".into());
     }
     Ok(())
@@ -472,6 +486,7 @@ pub(crate) enum Scope {
     M8,
     M9,
     M10,
+    M10Fullscreen,
 }
 
 impl Scope {
@@ -488,6 +503,7 @@ impl Scope {
             Self::M8 => "bench-m8",
             Self::M9 => "bench-m9",
             Self::M10 => "bench-m10",
+            Self::M10Fullscreen => "bench-m10-fullscreen",
         }
     }
 
@@ -504,6 +520,7 @@ impl Scope {
             "bench-m8" => Some(Self::M8),
             "bench-m9" => Some(Self::M9),
             "bench-m10" => Some(Self::M10),
+            "bench-m10-fullscreen" => Some(Self::M10Fullscreen),
             _ => None,
         }
     }
@@ -523,6 +540,8 @@ impl Scope {
                 "bench-latency-3.log",
                 "bench-idle.json",
                 "bench-idle.log",
+                "bench-fullscreen.json",
+                "bench-fullscreen-stderr.log",
             ],
             Self::M2 => &[
                 "bench-m2-results.json",
@@ -561,6 +580,11 @@ impl Scope {
                 "bench-m7-3.log",
             ],
             Self::M7Native => &["bench-m7-native-results.json"],
+            Self::M10Fullscreen => &[
+                "bench-m10-fullscreen-results.json",
+                "bench-m10-fullscreen.json",
+                "bench-m10-fullscreen-stderr.log",
+            ],
             Self::M8 => &[
                 "bench-m8-results.json",
                 "bench-m8-1.log",
@@ -599,6 +623,7 @@ impl Scope {
             Self::M8 => Some(("M8", M8_METRICS)),
             Self::M9 => Some(("M9", M9_METRICS)),
             Self::M10 => Some(("M10", M10_METRICS)),
+            Self::M10Fullscreen => Some(("M10 fullscreen", &[fullscreen::METRIC])),
         }
     }
 
@@ -657,7 +682,7 @@ impl Scope {
                 "--bench",
                 "m7",
             ],
-            Self::M7Native => return None,
+            Self::M7Native | Self::M10Fullscreen => return None,
             Self::M8 => &["bench", "--locked", "-p", "oxiview-core", "--bench", "m8"],
             Self::M9 => &[
                 "bench",
@@ -692,6 +717,7 @@ impl Scope {
             Self::M8 => "cargo xtask bench --m8 --record",
             Self::M9 => "cargo xtask bench --m9 --record",
             Self::M10 => "cargo xtask bench --m10 --record",
+            Self::M10Fullscreen => "cargo xtask bench --m10-fullscreen --record",
         }
     }
 }
@@ -701,11 +727,12 @@ pub(crate) struct BenchCheck {
     pub record: bool,
 }
 
-struct BenchProbes<ProbeMachine, RunDivan, MeasureNative, MeasureScroll> {
+struct BenchProbes<ProbeMachine, RunDivan, MeasureNative, MeasureScroll, MeasureFullscreen> {
     machine: ProbeMachine,
     divan: RunDivan,
     native: MeasureNative,
     scroll: MeasureScroll,
+    fullscreen: MeasureFullscreen,
 }
 
 struct MachineBaseline {
@@ -790,6 +817,7 @@ impl BenchCheck {
             impl FnMut(&mut Command) -> std::io::Result<std::process::Output>,
             impl FnOnce(&Path) -> Result<BTreeMap<String, native::Measurement>>,
             impl FnOnce(&Path, &str) -> Result<scroll::Capture>,
+            impl FnOnce(&Path, &str) -> Result<native::Measurement>,
         >,
     ) -> Result<Status> {
         let artifacts = root.join("target/xtask");
@@ -799,6 +827,10 @@ impl BenchCheck {
         let previous = baseline.previous.as_ref();
         let mut metrics = match self.scope {
             Scope::Full => pending(),
+            Scope::M10Fullscreen => pending()
+                .into_iter()
+                .filter(|(name, _)| name == fullscreen::METRIC)
+                .collect(),
             Scope::M7Native => pending()
                 .into_iter()
                 .filter(|(name, _)| name == scroll::METRIC)
@@ -808,7 +840,13 @@ impl BenchCheck {
         if let Some(status) = self.measure_divan(root, previous, &mut metrics, log, probes.divan)? {
             return Ok(status);
         }
-        let mut native = self.measure_native(root, &mut metrics, probes.native, probes.scroll);
+        let mut native = self.measure_native(
+            root,
+            &mut metrics,
+            probes.native,
+            probes.scroll,
+            probes.fullscreen,
+        );
         native.compare(&mut metrics, previous, self.record)?;
         let mut comparison = self.compare_metrics(&metrics, previous, &native, log);
         self.check_missing(&metrics, previous, &mut comparison, log);
@@ -888,6 +926,9 @@ impl BenchCheck {
             Scope::M8 => log.push_str("Scope: M8 motion, timelines and compositing (3 metrics)\n"),
             Scope::M9 => log.push_str("Scope: M9 menu activation and file panels (2 metrics)\n"),
             Scope::M10 => log.push_str("Scope: M10 continuous-layer frames (2 metrics)\n"),
+            Scope::M10Fullscreen => {
+                log.push_str("Scope: M10 fullscreen and windowed continuous latency\n");
+            }
         }
     }
 
@@ -980,6 +1021,7 @@ impl BenchCheck {
         metrics: &mut BTreeMap<String, Metric>,
         measure_native: impl FnOnce(&Path) -> Result<BTreeMap<String, native::Measurement>>,
         measure_scroll: impl FnOnce(&Path, &str) -> Result<scroll::Capture>,
+        measure_fullscreen: impl FnOnce(&Path, &str) -> Result<native::Measurement>,
     ) -> NativeMetrics {
         let mut native = BTreeMap::new();
         let mut environment_errors = BTreeMap::new();
@@ -999,6 +1041,21 @@ impl BenchCheck {
                     for &name in LEGACY_NATIVE_METRICS {
                         environment_errors.insert(name, error.clone());
                     }
+                }
+            }
+        }
+        let fullscreen_stem = match self.scope {
+            Scope::Full => Some("bench-fullscreen"),
+            Scope::M10Fullscreen => Some("bench-m10-fullscreen"),
+            _ => None,
+        };
+        if let Some(stem) = fullscreen_stem {
+            match measure_fullscreen(root, stem) {
+                Ok(measured) => {
+                    native.insert(fullscreen::METRIC, measured);
+                }
+                Err(error) => {
+                    environment_errors.insert(fullscreen::METRIC, error);
                 }
             }
         }
@@ -1196,13 +1253,14 @@ impl NativeMetrics {
             metric.target = measurement.target;
             metric.refresh_interval_ms = measurement.refresh_interval_ms;
             let old = previous.and_then(|b| b.metrics.get(name));
-            metric.regression_percent = if name == "input_to_pixel_ms" {
+            metric.regression_percent = if matches!(name, "input_to_pixel_ms" | fullscreen::METRIC)
+            {
                 15.0
             } else {
                 old.map_or(default_threshold(), |m| m.regression_percent)
             };
             if !record
-                && (name == "input_to_pixel_ms"
+                && (matches!(name, "input_to_pixel_ms" | fullscreen::METRIC)
                     || (name == scroll::METRIC && measurement.hard_pass == Some(true)))
                 && let Some(old) = old
                 && (name == "input_to_pixel_ms" || old.value.is_some())
@@ -1233,6 +1291,7 @@ impl Check for BenchCheck {
                 divan: Command::output,
                 native: native::measure,
                 scroll: scroll::measure,
+                fullscreen: fullscreen::measure,
             },
         ) {
             Ok(status) => (status, log),
@@ -1413,7 +1472,7 @@ mod tests {
         assert_eq!(id, machine_id(&m));
         m.memory_bytes += 1;
         assert_ne!(id, machine_id(&m));
-        assert_eq!(pending().len(), 4);
+        assert_eq!(pending().len(), 5);
         assert!(pending().values().all(|m| m.value.is_none()));
     }
 }

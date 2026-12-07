@@ -104,6 +104,9 @@ enum Task {
         /// Measure continuous-layer core and GPU frames without a native window.
         #[arg(long, conflicts_with_all = ["m2", "m3", "m4", "m5", "m6", "m7", "m7_native", "m7_hitches", "m8", "m9"])]
         m10: bool,
+        /// Measure input-to-pixel latency in a native window and fullscreen on the same display.
+        #[arg(long, conflicts_with_all = ["m2", "m3", "m4", "m5", "m6", "m7", "m7_native", "m7_hitches", "m8", "m9", "m10"])]
+        m10_fullscreen: bool,
         /// Record the selected scope in the repository baseline. Run only after human confirmation.
         #[arg(long)]
         record: bool,
@@ -223,6 +226,7 @@ fn run(task: Task, root: &Path, report: &mut Report) {
         m8,
         m9,
         m10,
+        m10_fullscreen,
         record,
     } = task
     {
@@ -252,6 +256,8 @@ fn run(task: Task, root: &Path, report: &mut Report) {
             bench::Scope::M9
         } else if m10 {
             bench::Scope::M10
+        } else if m10_fullscreen {
+            bench::Scope::M10Fullscreen
         } else {
             bench::Scope::Full
         };
@@ -467,6 +473,7 @@ mod tests {
             Some("--m8"),
             Some("--m9"),
             Some("--m10"),
+            Some("--m10-fullscreen"),
         ] {
             for flags in [
                 [scope, None],
@@ -479,7 +486,7 @@ mod tests {
                 let cli = Cli::try_parse_from(args).expect("valid bench flags");
                 assert!(matches!(
                     cli.command,
-                    Task::Bench { m2, m3, m4, m5, m6, m7, m7_native, m7_hitches, m8, m9, m10, record }
+                    Task::Bench { m2, m3, m4, m5, m6, m7, m7_native, m7_hitches, m8, m9, m10, m10_fullscreen, record }
                         if m2 == (scope == Some("--m2"))
                            && m3 == (scope == Some("--m3"))
                            && m4 == (scope == Some("--m4"))
@@ -491,6 +498,7 @@ mod tests {
                            && m8 == (scope == Some("--m8"))
                            && m9 == (scope == Some("--m9"))
                            && m10 == (scope == Some("--m10"))
+                           && m10_fullscreen == (scope == Some("--m10-fullscreen"))
                            && record == flags.contains(&Some("--record"))
                 ));
             }
@@ -552,6 +560,7 @@ mod tests {
             "--m8",
             "--m9",
             "--m10",
+            "--m10-fullscreen",
         ];
         for first in scopes {
             for second in scopes {

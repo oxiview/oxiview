@@ -43,3 +43,30 @@ fn on_demand_preserves_explicit_request_before_and_after_delivery() {
     assert_eq!(queue.events.len(), 1);
     assert!(!queue.wants_frames());
 }
+
+#[test]
+fn visibility_service_wakes_continuous_policies_on_exposure_and_occlusion() {
+    let mut queue = Queue::new();
+    assert!(!queue.needs_visibility_service(true, true));
+    assert!(!queue.needs_visibility_service(true, false));
+
+    queue.frame = true;
+    assert!(queue.needs_visibility_service(true, true));
+    assert!(!queue.needs_visibility_service(false, true));
+    assert!(!queue.needs_visibility_service(true, false));
+    queue.frame = false;
+
+    for policy in [
+        FramePolicy::ContinuousWindow,
+        FramePolicy::ContinuousLayer(LayerId::allocate()),
+    ] {
+        queue.set_policy(policy).unwrap();
+        assert!(queue.needs_visibility_service(true, true));
+        assert!(queue.needs_visibility_service(true, false));
+        assert!(!queue.needs_visibility_service(false, true));
+    }
+
+    queue.request_close();
+    assert!(!queue.needs_visibility_service(true, true));
+    assert!(!queue.needs_visibility_service(true, false));
+}

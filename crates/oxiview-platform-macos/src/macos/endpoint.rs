@@ -95,6 +95,13 @@ impl Queue {
         self.frame || self.policy.is_continuous()
     }
 
+    pub(super) fn needs_visibility_service(&self, visible: bool, exposed: bool) -> bool {
+        self.is_live()
+            && !self.close_requested()
+            && ((visible && exposed && self.wants_frames())
+                || (!exposed && self.policy.is_continuous()))
+    }
+
     pub(super) fn can_queue_frame(&self) -> bool {
         self.is_live()
             && !self.close_requested()

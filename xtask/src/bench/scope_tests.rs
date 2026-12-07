@@ -102,6 +102,7 @@ impl Fixture {
         let mut machine = fixture_machine();
         machine.os = "Prior OS, with a comma and }".into();
         let mut metrics = pending();
+        metrics.remove(fullscreen::METRIC); // Historical machine baseline.
         metrics.get_mut("idle_cpu_percent").expect("idle").value = Some(0.025);
         metrics.get_mut("input_to_submit_ms").expect("submit").value = Some(4.0);
         let pixel = metrics.get_mut("input_to_pixel_ms").expect("pixel");
@@ -149,6 +150,17 @@ impl Fixture {
         rounds: [&str; 3],
         raw: Option<(&Value, i32)>,
     ) -> (Result<Status>, String) {
+        self.run_with_captures(scope, record, rounds, raw, None)
+    }
+
+    fn run_with_captures(
+        &self,
+        scope: Scope,
+        record: bool,
+        rounds: [&str; 3],
+        scroll_raw: Option<(&Value, i32)>,
+        fullscreen_raw: Option<(&Value, i32)>,
+    ) -> (Result<Status>, String) {
         let check = BenchCheck { scope, record };
         let mut log = String::new();
         let mut rounds = rounds.into_iter();
@@ -159,7 +171,7 @@ impl Fixture {
                 machine: || Ok(fixture_machine()),
                 divan: |command: &mut Command| {
                     assert!(
-                        scope != Scope::M7Native,
+                        !matches!(scope, Scope::M7Native | Scope::M10Fullscreen),
                         "native-only scope must never run Divan"
                     );
                     let expected = fixture_bench_args(scope);
@@ -204,6 +216,19 @@ impl Fixture {
                     })
                     .collect())
                 },
+                fullscreen: |_: &Path, stem: &str| {
+                    let expected = match scope {
+                        Scope::Full => "bench-fullscreen",
+                        Scope::M10Fullscreen => "bench-m10-fullscreen",
+                        _ => unreachable!(
+                            "window-free and scroll scopes must not call the fullscreen probe"
+                        ),
+                    };
+                    assert_eq!(stem, expected);
+                    let default = fullscreen::tests::report(20.0, 10.0);
+                    let (value, code) = fullscreen_raw.unwrap_or((&default, 0));
+                    fullscreen::parse(&value.to_string(), Some(code))
+                },
                 scroll: |_: &Path, stem: &str| {
                     assert!(scope == Scope::Full || scope == Scope::M7Native);
                     assert_eq!(
@@ -214,7 +239,7 @@ impl Fixture {
                             "bench-m7-native-scroll"
                         }
                     );
-                    let (text, exit) = raw.map_or_else(
+                    let (text, exit) = scroll_raw.map_or_else(
                         || (scroll::tests::fixture_120(None).to_string(), 0),
                         |(report, exit)| (report.to_string(), exit),
                     );
@@ -877,4 +902,69 @@ fn recording_rejects_a_baseline_changed_during_measurement() {
         fs::read_to_string(fixture.path()).expect("preserved concurrent baseline"),
         newer
     );
+}
+
+#[test]
+fn fullscreen_scope_records_only_its_metric_and_compares_on_the_same_display() {
+    let fixture = Fixture::new();
+    let original = fixture.seed_baseline();
+    let scope = Scope::M10Fullscreen;
+    let run = |record, raw: &Value, code| {
+        fixture
+            .run_with_captures(scope, record, [""; 3], None, Some((raw, code)))
+            .0
+    };
+    let metric = || result_for(&fixture.report(scope), fullscreen::METRIC).clone();
+    let raw = fullscreen::tests::report(20.0, 10.0);
+    assert_eq!(run(false, &raw, 0), Ok(Status::Fail));
+    assert_eq!(metric()["status"], "missing_baseline");
+    assert_eq!(run(true, &raw, 0), Ok(Status::Pass));
+    let merged = fs::read_to_string(fixture.path()).unwrap();
+    // The merge appends one field to the metrics object. All prior bytes survive.
+    let (before, after) = original.rsplit_once("\n  }").unwrap();
+    assert!(merged.starts_with(&format!("{before},\n    \"{}\":", fullscreen::METRIC)));
+    assert!(merged.ends_with(&format!("\n  }}{after}")));
+    let baseline: Baseline = serde_json::from_str(&merged).unwrap();
+    let saved = &baseline.metrics[fullscreen::METRIC];
+    assert_eq!(saved.value, Some(20.0));
+    assert_eq!(saved.regression_percent, 15.0);
+    assert_eq!(saved.refresh_interval_ms, Some(10.0));
+    assert_eq!(saved.direction, Direction::Lower);
+    assert_eq!(saved.unit, "ms");
+
+    for (p95, expected) in [
+        (22.0, Status::Pass),
+        (23.0, Status::Pass),
+        (23.001, Status::Fail),
+    ] {
+        let raw = fullscreen::tests::report(p95, 10.0);
+        assert_eq!(run(false, &raw, 0), Ok(expected));
+        assert_eq!(metric()["details"], raw);
+    }
+    for stage in ["fullscreen", "windowed"] {
+        let mut missed = raw.clone();
+        missed[stage]["paint_submit_p95_ms"] = 10.01.into();
+        missed[stage]["pass"] = false.into();
+        missed["pass"] = false.into();
+        for record in [false, true] {
+            assert_eq!(run(record, &missed, 1), Ok(Status::Fail));
+            assert_eq!(metric()["status"], "hard_fail");
+            assert_eq!(metric()["details"], missed);
+        }
+    }
+    let mismatch = fullscreen::tests::report(20.0, 11.0);
+    let error = run(false, &mismatch, 0).expect_err("display mismatch");
+    assert!(error.contains("refresh interval differs"));
+    assert_eq!(metric()["status"], "environment_error");
+    let mut report = crate::report::Report::default();
+    report
+        .checks
+        .push(crate::report::CheckResult::error(scope.check_name(), error));
+    assert_eq!(report.exit_code(), 2);
+    assert_eq!(fs::read_to_string(fixture.path()).unwrap(), merged);
+
+    let null = merged.replace("\"value\": 20.0,", "\"value\": null,");
+    fs::write(fixture.path(), null).unwrap();
+    assert_eq!(run(false, &raw, 0), Ok(Status::Fail));
+    assert_eq!(metric()["status"], "missing_baseline");
 }

@@ -171,13 +171,12 @@ impl Delegate {
                 && !w.window.isMiniaturized()
                 && !NSApplication::sharedApplication(self.mtm()).isHidden();
             // Metal also services visibility loss to retire its handoff. The
-            // ordinary display link needs a wake on exposure only with work queued.
+            // ordinary display link wakes on exposure when frame demand or a
+            // continuous policy is active, and pauses on occlusion while continuous.
             if w.shared.metal.is_some()
-                || (visible
-                    && exposed
-                    && w.shared
-                        .lock()
-                        .is_ok_and(|q| q.is_live() && !q.close_requested() && q.frame))
+                || w.shared
+                    .lock()
+                    .is_ok_and(|q| q.needs_visibility_service(visible, exposed))
             {
                 w.shared.signal();
             }

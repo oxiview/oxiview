@@ -189,6 +189,16 @@ baseline entries and requires human confirmation.
 
 The median of three Divan medians for each workload appears in `target/xtask/bench-m10-results.json`. The full-window GPU measurement supplies the reference for the Step 5 layer-cache budget.
 
+### M10 fullscreen latency
+
+After the owner confirms desktop readiness, `cargo xtask bench --m10-fullscreen` runs one release session on the primary macOS display. The full benchmark suite also runs this measurement. Allow about 10–30 seconds on a 60–120 Hz display after building. Leave the pointer and keyboard idle. The lab paints a moving sweep and a pointer reticle on every display-timed frame under `FramePolicy::ContinuousWindow`.
+
+After the first submission, the worker waits one second, drains startup observations and posts a warm-up pointer event to establish the windowed refresh interval. Each stage posts 120 synthetic AppKit pointer events in six sweeps over 20 evenly spaced phases. Each post uses the most recently observed display slot as its clock reference. The worker matches the exact capture timestamp and pointer position to the consuming frame, then waits for that drawable’s positive Metal `presentedTime` before posting again. Missing feedback or a discarded sample is an environment error. The fullscreen stage starts after the fullscreen Space transition settles and a continuous fullscreen frame without input confirms scanout. The worker restores the window before exit.
+
+The report contains nearest-rank pixel, capture-to-submit and paint-to-submit p50, p95 and maximum in milliseconds for both stages, pixel p95 in refresh intervals, and the fullscreen minus windowed pixel p95 in milliseconds. Because continuous rendering dispatches frames on display vsync slots, capture-to-submit includes up to one slot wait before the next frame begins ([ADR-0036](../adr/0036-fifo-drawable-readiness.md)); both paint-to-submit p95 values must be at most one refresh interval, including when recording. The windowed interval is the common reference and fullscreen must match within 0.1%. The raw report is in `target/xtask/bench-m10-fullscreen.json`. The scope results and xtask report retain both distributions.
+
+The machine metric `fullscreen_input_to_pixel_ms` stores fullscreen pixel p95 and the display interval. A missing measurement in the baseline fails comparison (exit 1). After owner confirmation, `cargo xtask bench --m10-fullscreen --record` records just this metric. Subsequent comparisons allow up to 1.15 times the recorded p95, inclusively. A display interval differing by more than 0.1% produces an environment error (exit 2). [Latency gate decision](../adr/0026-m1-native-latency-gates.md)
+
 ## Recording and updating
 
 ### Publishing measurements in the READMEs
@@ -258,6 +268,7 @@ input_to_submit_ms stores capture-to-submission p95, with a hard target of one m
 | --- | --- | --- | --- |
 | `input_to_submit_ms` | p95 ≤ one refresh interval | measured (M1) | capture to endpoint-clock timestamp immediately after presenter returns Presented |
 | `input_to_pixel_ms` | p95 ≤ human-recorded optimized baseline × 1.15 | measured (M1) | 120 sequential synthetic AppKit pointer moves; capture to actual `MTLDrawable.presentedTime`; stored value is p95 milliseconds |
+| `fullscreen_input_to_pixel_ms` | Fullscreen pixel p95 ≤ recorded p95 × 1.15 and both paint-to-submit p95 values ≤ one refresh interval | measured (M10) | 120 phase-swept pointer events per stage under continuous rendering, matched to Metal presentation callbacks |
 | `idle_cpu_percent` | zero presented frames, zero display-link frame events, and process CPU ≤ 0.1% | measured (M1) | thirty-second idle interval after one-second settling; `getrusage(RUSAGE_SELF)` user + system CPU divided by elapsed wall time × 100 |
 | `list_100k_scroll_dropped_frames` | 0 frames | M7 post-delivery follow-up | Actual Metal refresh-slot coverage while scrolling the 100,000-row log viewer |
 | `list_100k_scroll_presented_fps` | 120 frames/s | M7 post-delivery follow-up | Distinct advancing scenes on the reference display's observed opportunities |
@@ -300,8 +311,7 @@ above use the M1 pointer and idle workloads.
 
 The native surface owner retains the hosting layer's weak delegate, which returns nil for window. This bypasses wgpu-hal 30.0.2's metal/surface.rs hosting_window/acquire_texture occlusion check (gfx-rs/wgpu#8309), which misclassifies visibly rendering fullscreen windows on the tested macOS 27.2 process. The renderer restores the layer's drawable timeout after wgpu configuration. On an occluded layer, a nil drawable becomes wgpu Timeout, then FrameOutcome::Skipped, and core retries the pending frame. [Surface ownership](../adr/0048-reclaimable-native-surface-handles.md)
 
-Fullscreen input-to-pixel latency baselines remain deferred to M10. The example's
-`--fullscreen-check` now exercises sustained input in windowed, fullscreen and
+The window example's `--fullscreen-check` exercises sustained input in windowed, fullscreen and
 restored-window stages. Each stage calibrates its refresh interval, warms up for
 one second, then measures two seconds while posting input at twice refresh rate.
 Both submissions and actual nonzero `presentedTime` feedback must reach at least

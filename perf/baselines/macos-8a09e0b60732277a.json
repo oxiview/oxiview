@@ -299,6 +299,14 @@
       "direction": "lower",
       "regression_percent": 10.0,
       "target": null
+    },
+    "fullscreen_input_to_pixel_ms": {
+      "value": 40.580584,
+      "unit": "ms",
+      "direction": "lower",
+      "regression_percent": 15.0,
+      "target": null,
+      "refresh_interval_ms": 8.333333
     }
   }
 }

@@ -78,6 +78,8 @@ def xtask_gate(args: list[str]) -> str | None:
     if subcommand == "bench":
         if "--record" in args:
             return "`bench --record` rewrites performance baselines and requires prior human confirmation"
+        if "--m10-fullscreen" in args:
+            return "native M10 fullscreen latency measurement opens a window on the owner's desktop"
         if "--m7-native" in args or "--m7-hitches" in args:
             return "native M7 scroll measurement opens a window on the owner's desktop"
         if not any(WINDOW_FREE_BENCH.match(arg) for arg in args):
@@ -180,6 +182,10 @@ def respond(harness: str, payload: dict) -> int:
 SELF_TEST_CASES = {
     "cargo xtask verify": False,
     "cargo xtask verify --full": True,
+    "cargo xtask bench --m10-fullscreen": True,
+    "cargo xtask bench --m10-fullscreen --record": True,
+    "cargo run --release -p compositing-lab -- --fullscreen-latency --json": True,
+    "cargo run --release -p compositing-lab -- --help": False,
     "cargo xtask bench --m10": False,
     "cargo xtask bench --m10 --record": True,
     "cargo xtask --json bench --m4": False,
