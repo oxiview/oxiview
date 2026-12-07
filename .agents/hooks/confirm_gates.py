@@ -184,6 +184,8 @@ SELF_TEST_CASES = {
     "cargo xtask verify --full": True,
     "cargo xtask bench --m10-fullscreen": True,
     "cargo xtask bench --m10-fullscreen --record": True,
+    "cargo run --release -p compositing-lab -- --headless": False,
+    "cargo run --release -p compositing-lab -- --native-smoke": True,
     "cargo run --release -p compositing-lab -- --fullscreen-latency --json": True,
     "cargo run --release -p compositing-lab -- --help": False,
     "cargo xtask bench --m10": False,

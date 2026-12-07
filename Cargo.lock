@@ -340,11 +340,16 @@ name = "compositing-lab"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "oxiview",
  "oxiview-app",
  "oxiview-base",
+ "oxiview-core",
  "oxiview-platform",
+ "oxiview-platform-headless",
  "oxiview-platform-macos",
+ "oxiview-render-wgpu",
  "oxiview-scene",
+ "oxiview-testing",
  "oxiview-window",
  "serde",
  "serde_json",

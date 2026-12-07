@@ -1,0 +1,31 @@
+version = 1
+palette = "linear"
+
+[tokens.colors]
+glass = "#F7F8FAD6"
+[dark.colors]
+glass = "#191C22D9"
+
+[rules.lab-shell]
+background = "@base"
+border_color = "@border_subtle"
+
+[rules.lab-page]
+background = "@canvas"
+
+[rules.lab-glass]
+background = "@glass"
+border_color = "@border_strong"
+
+[rules.lab-title]
+text_color = "@text_primary"
+
+[rules.lab-detail]
+text_color = "@text_secondary"
+
+[rules.lab-status]
+background = "@accent_container"
+
+[rules.lab-media]
+background = "@container"
+

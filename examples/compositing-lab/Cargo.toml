@@ -11,6 +11,9 @@ workspace = true
 
 [dependencies]
 clap.workspace = true
+oxiview = { workspace = true, features = ["gpu"] }
+oxiview-core.workspace = true
+oxiview-platform-headless.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 oxiview-app.workspace = true
@@ -23,4 +26,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+oxiview-render-wgpu.workspace = true
+oxiview-testing.workspace = true
 serde.workspace = true
