@@ -76,3 +76,4 @@ Language: **English**
 | [0070](0070-public-wgpu-through-the-gpu-feature.md) | Expose wgpu publicly only through the opt-in `gpu` facade feature | 11 Rendering / 12 Compositing and external content / Engineering |
 | [0071](0071-repaint-boundaries-and-underlay-surfaces.md) | Composite through repaint boundaries and one underlay surface per window | 3 Frame scheduling / 6 Retained tree / invalidation / 11 Rendering / 12 Compositing and external content |
 | [0072](0072-native-view-handle-constructor.md) | Native view handle constructor in oxiview-base for native child views (amends 0048) | 2 Platform abstraction / 12 Compositing and external content |
+| [0073](0073-tagged-registry-release-snapshots.md) | Tag off-main release commits as `release/<version>` before publishing crates.io snapshots | Engineering / 16 Native integration |
