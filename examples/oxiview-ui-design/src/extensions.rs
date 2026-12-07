@@ -108,19 +108,7 @@ fn choice<T: Clone + PartialEq + 'static, const N: usize>(
     .w(width))
 }
 fn code(s: &Studio, l: Locale, source: &'static str) -> View {
-    let studio = s.clone();
-    let theme = s.appearance;
-    panel()
-        .child(wall(8.).child(badge("Rust / Cargo")).child(button(
-            l.tr("Copy Code", "复制代码"),
-            move || {
-                studio.copy(source, l.tr("Code copied", "代码已复制"));
-            },
-        )))
-        .child(changing(
-            move || theme.get(),
-            move |mode| Ok(highlight::code_block(source, "Code", mode == 1)),
-        ))
+    highlight::example(s, l, "Rust / Cargo", source)
 }
 
 fn routing(curve: Signal<oxiview::extra::EdgeCurve>, l: Locale) -> Ui {

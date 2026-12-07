@@ -166,7 +166,7 @@ impl Lab {
             }
             Mode::Game => {
                 self.score = 0;
-                let game = Game::start(&self.context, tree.reduced_motion())?;
+                let game = Game::start(Some(&self.context), tree.reduced_motion())?;
                 Page::Game(pages::game_page(tree, &self.context, &self.actions)?, game)
             }
             Mode::Video => {
@@ -302,7 +302,7 @@ impl Lab {
                         _ => return Ok(()),
                     }
                     self.score += 10;
-                    g.update(&self.context)?;
+                    g.update()?;
                 }
                 Some(Page::Video(_, v)) => {
                     match action {
@@ -331,7 +331,7 @@ impl Lab {
             .set_checked(tree, ToggleKind::Switch, tree.reduced_motion())?;
         if let Some(Page::Game(_, game)) = &mut self.page {
             game.flight.reduced = tree.reduced_motion();
-            game.update(&self.context)?;
+            game.update()?;
         }
         Ok(())
     }

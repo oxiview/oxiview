@@ -33,7 +33,7 @@ rows close work that belongs to an existing plan.
 | M7 | [Basic widgets and scrolling](plans/m7-widgets-and-scrolling.md) ✅ | Oxiview Logs passed native review, release replay and the three collection benchmarks. Stable 120 FPS and Apple hitch time ≤ 1.2 ms/s remain open as the [native scrolling follow-up](plans/m7-widgets-and-scrolling.md#native-scrolling-follow-up), scheduled before M14. | 0001, 0009, 0044–0047 |
 | M8 | [Interruptible animation](plans/m8-interruptible-animation.md) ✅ | Springs, easing, gesture handoff, timelines and retained transform and opacity updates. Motion Lab passed native motion and idle checks, deterministic replay and three benchmarks. The owner accepted the mid-flight snapshot. | 0004, 0008, 0015, 0050 |
 | M9 | [Multiple windows and desktop services](plans/m9-multiple-windows-and-desktop-services.md) ✅ | Per-window menus and file panels, a shared clipboard, drag and drop, title bars and materials. The workbench passed native and headless runs on dedicated and shared window threads and both service benchmarks. The owner accepted the extended-sidebar snapshot. | 0003, 0017, 0048, 0049 |
-| M10 | [Compositing and external content](plans/m10-compositing-and-external-content.md) | Compositing layers; continuous rendering at window/layer level; 3D textures; native child views | 0004, 0013, 0070, 0071, 0072 |
+| M10 | [Compositing and external content](plans/m10-compositing-and-external-content.md) ✅ | Shared `oxiview::gpu` device access, continuous window and layer policies, isolated repaint boundaries with a GPU layer cache, external textures and triple buffering, an independent Metal underlay surface, synchronized `NSView` child views and `oxiview-media-macos`. Compositing Lab and the bilingual `oxiview-ui-design` 3D & External showcase passed native and headless verification; five snapshots and three performance baselines were accepted. | 0004, 0013, 0070, 0071, 0072 |
 | M11 | Developer tools | Inspector; signal dependency graph; code hot patching; event recording/replay | 0016 |
 | M12 | Accessibility | AccessKit and macOS adapter | 0014 |
 | — | [Design system completion](plans/native-design-system-and-component-libraries.md) | Finish the Linear Precision guide and the remaining `oxiview-widgets` and `oxiview-widgets-extra` waves in the [component inventory](plans/design-system-component-inventory.md). Acceptance includes macOS screen-reader checks through the M12 adapter. | 0051, 0057, 0067, 0068 |
@@ -50,5 +50,7 @@ support editing and navigating these files.
 The [continuous animation demo](../examples/animation-fps/README.md) measures
 the native presenter by requesting each successive frame through the on-demand
 scheduler. [Motion Lab](../examples/motion-lab/README.md) exercises the M8
-animation API. Continuous window and layer frame policies are scheduled for M10.
+animation API, and [Compositing Lab](../examples/compositing-lab/README.md)
+exercises M10 continuous layer policies, external 3D textures, independent
+underlay surfaces, and native video child views.
 [Native frame pacing](adr/0036-fifo-drawable-readiness.md)

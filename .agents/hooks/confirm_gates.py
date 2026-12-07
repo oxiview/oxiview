@@ -186,6 +186,8 @@ SELF_TEST_CASES = {
     "cargo xtask bench --m10-fullscreen --record": True,
     "cargo run --release -p compositing-lab -- --headless": False,
     "cargo run --release -p compositing-lab -- --native-smoke": True,
+    "cargo run --release -p oxiview-ui-design -- --headless": False,
+    "cargo run --release -p oxiview-ui-design -- --native-smoke": True,
     "cargo run --release -p compositing-lab -- --fullscreen-latency --json": True,
     "cargo run --release -p compositing-lab -- --help": False,
     "cargo xtask bench --m10": False,

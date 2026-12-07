@@ -1,5 +1,5 @@
 //! End-to-end pointer, keyboard, spinner, bilingual and glyph coverage against the showcase.
-use oxiview_ui_design::{Result, audit_chinese_pages, audit_pages};
+use oxiview_ui_design::{Result, audit_pages};
 
 #[test]
 fn portal_input_replay_reaches_expected_destinations() -> Result<()> {
@@ -19,7 +19,7 @@ fn every_route_in_both_appearances_has_complete_glyphs() -> Result<()> {
         audited.insert(format!("{page} / {appearance:?}"));
         Ok(())
     })?;
-    assert_eq!(audited.len(), 86);
+    assert_eq!(audited.len(), 94);
     Ok(())
 }
 
@@ -27,12 +27,12 @@ fn every_route_in_both_appearances_has_complete_glyphs() -> Result<()> {
 #[test]
 fn chinese_locale_routes_render_complete_cjk_glyphs_and_fit_containers() -> Result<()> {
     let mut visited = 0usize;
-    audit_chinese_pages(|page, frame| {
+    oxiview_ui_design::audit_chinese_pages(|page, frame| {
         oxiview_testing::assert_no_missing_glyphs(&frame.scene, frame.root)
             .map_err(|e| format!("zh {page}: {e}"))?;
         visited += 1;
         Ok(())
     })?;
-    assert_eq!(visited, 23);
+    assert_eq!(visited, 31);
     Ok(())
 }

@@ -5,6 +5,22 @@ palette = "linear"
 glass_shadow = "#00000019"
 glass_highlight = "#FFFFFF55"
 
+survey_glass = "#F7F8FADA"
+player_matte = "#141F35"
+reticle = "#F7F8FA"
+
+[dark.colors]
+survey_glass = "#191C22DF"
+
+[rules.survey-glass]
+background = "@survey_glass"
+border_color = "@border_strong"
+border_radii = 8
+[rules.reticle]
+text_color = "@reticle"
+[rules.player-matte]
+background = "@player_matte"
+
 [rules.header]
 background = "@elevated"
 border_color = "@border_subtle"

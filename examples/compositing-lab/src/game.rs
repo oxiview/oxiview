@@ -4,7 +4,7 @@ use crate::{
     Result,
     minerals::{self, Camera},
 };
-use oxiview::{AppContext, PixelSize};
+use oxiview::{AppContext, PixelSize, Size, UnderlayContent};
 #[cfg(target_os = "macos")]
 use std::{
     sync::{
@@ -34,12 +34,13 @@ impl Flight {
 
 pub(crate) struct Game {
     pub flight: Flight,
+    pub content: UnderlayContent,
     #[cfg(target_os = "macos")]
     producer: Option<Producer>,
 }
 
 impl Game {
-    pub(crate) fn start(context: &AppContext, reduced: bool) -> Result<Self> {
+    pub(crate) fn start(context: Option<&AppContext>, reduced: bool) -> Result<Self> {
         let flight = Flight {
             speed: 1,
             overhead: false,
@@ -47,25 +48,40 @@ impl Game {
         };
         #[cfg(target_os = "macos")]
         let producer = context
-            .underlay_surface()?
+            .map(AppContext::underlay_surface)
+            .transpose()?
+            .flatten()
             .map(|surface| Producer::start(surface, flight))
             .transpose()?;
         let game = Self {
             flight,
+            content: context
+                .map(AppContext::underlay_content)
+                .unwrap_or_default(),
             #[cfg(target_os = "macos")]
             producer,
         };
-        game.update(context)?;
+        game.update()?;
         Ok(game)
     }
 
-    pub(crate) fn update(&self, context: &AppContext) -> Result<()> {
-        let size = context.underlay_content().physical_size();
-        let aspect = if size.height > 0 {
-            size.width as f32 / size.height as f32
+    pub(crate) fn update(&self) -> Result<()> {
+        let size = self.content.physical_size();
+        let logical = if size.height > 0 {
+            Size::new(f64::from(size.width), f64::from(size.height))
         } else {
-            crate::app::SIZE.width() as f32 / crate::app::SIZE.height() as f32
+            crate::app::SIZE
         };
+        self.publish_preview(logical)?;
+        #[cfg(target_os = "macos")]
+        if let Some(producer) = &self.producer {
+            producer.changes.send(self.flight)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish_preview(&self, size: Size) -> Result<()> {
+        let aspect = size.width() / size.height().max(1.);
         let still = minerals::fallback(
             self.flight.camera(0.),
             PixelSize {
@@ -73,11 +89,7 @@ impl Game {
                 height: 540,
             },
         )?;
-        context.underlay_content().publish_fallback(Some(still));
-        #[cfg(target_os = "macos")]
-        if let Some(producer) = &self.producer {
-            producer.changes.send(self.flight)?;
-        }
+        self.content.publish_fallback(Some(still));
         Ok(())
     }
 

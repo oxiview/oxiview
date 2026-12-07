@@ -2054,6 +2054,9 @@ name = "oxiview-ui-design"
 version = "0.0.0"
 dependencies = [
  "oxiview",
+ "oxiview-app",
+ "oxiview-core",
+ "oxiview-platform-macos",
  "oxiview-testing",
  "png",
 ]

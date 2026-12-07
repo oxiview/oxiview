@@ -49,6 +49,28 @@ impl SyntaxPalette {
     }
 }
 
+pub(crate) fn example(
+    s: &crate::app::Studio,
+    l: crate::i18n::Locale,
+    language: &str,
+    source: &'static str,
+) -> View {
+    use crate::ui::{badge, button, changing, panel, wall};
+    let studio = s.clone();
+    let theme = s.appearance;
+    panel()
+        .child(wall(8.).child(badge(language)).child(button(
+            l.tr("Copy Code", "复制代码"),
+            move || {
+                studio.copy(source, l.tr("Code copied", "代码已复制"));
+            },
+        )))
+        .child(changing(
+            move || theme.get(),
+            move |mode| Ok(code_block(source, "Code", mode == 1)),
+        ))
+}
+
 /// Renders a selectable, container-bounded syntax-highlighted Rust or `.oxi` code block.
 pub(crate) fn code_block(source: &str, accessible_label: &str, dark: bool) -> View {
     let base = font(TypeRole::CodeMd);

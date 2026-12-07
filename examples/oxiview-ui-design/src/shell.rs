@@ -24,18 +24,25 @@ pub(crate) fn view(s: Studio) -> Ui {
     let document = changing(
         move || Ok((page.get()?, locale.get()?)),
         move |(route, l)| {
+            content.external.borrow_mut().leave().map_err(err)?;
             let body = match route {
+                Page::Compositing(p) => crate::compositing::page(&content, p, l),
                 Page::Design(i) => design::page(&content, i, l),
                 Page::Overview => components::overview(&content, l),
                 Page::Detail(k) => components::detail(&content, k, l),
                 Page::Extension(i) => crate::extensions::page(&content, i, l),
                 Page::Pattern(i) => patterns::page(&content, i, l),
             }?;
-            ScrollArea::default().vertical("Page content", body.pad(28., 32.))
+            if route == Page::Compositing(Showcase::Game) {
+                return survey_document(body);
+            }
+            Ok(ScrollArea::default()
+                .vertical("Page content", body.pad(28., 32.))?
+                .grow()
+                .theme_type("base"))
         },
     )
-    .grow()
-    .theme_type("base");
+    .grow();
     let split = SplitPane::horizontal(ratio, nav, document)
         .min_first(204.)
         .min_second(660.)
@@ -57,6 +64,24 @@ pub(crate) fn view(s: Studio) -> Ui {
         .child(ToastHost::new(s.toasts).view()))
 }
 
+fn survey_document(body: View) -> Ui {
+    use oxiview::style::{Position, linear::LinearMetrics};
+    // The gutter is part of the opaque document chrome, outside the underlay's layout box.
+    let gutter = node().theme_type("base").style_patch(patch(LayoutPatch {
+        position: Some(Position::Absolute),
+        inset: Some(Edges {
+            left: Length::Auto,
+            ..Edges::all(px(0.))
+        }),
+        width: Some(px(LinearMetrics::SPACE_3 + LinearMetrics::SPACE_1)),
+        ..Default::default()
+    }));
+    Ok(col(0.)
+        .grow()
+        .child(gutter)
+        .child(ScrollArea::default().vertical("Page content", body)?.grow()))
+}
+
 fn header(s: &Studio, l: Locale) -> Ui {
     let tabs = Tabs::new(
         s.portal,
@@ -64,6 +89,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
             TabItem::new(Portal::Design, l.portal_title(Portal::Design)),
             TabItem::new(Portal::Components, l.portal_title(Portal::Components)),
             TabItem::new(Portal::Extensions, l.portal_title(Portal::Extensions)),
+            TabItem::new(Portal::Compositing, l.portal_title(Portal::Compositing)),
             TabItem::new(Portal::Patterns, l.portal_title(Portal::Patterns)),
         ],
     )
@@ -105,8 +131,8 @@ fn header(s: &Studio, l: Locale) -> Ui {
             let _ = open.set(true);
         },
     );
-    Ok(row(10.)
-        .pad(0., 20.)
+    Ok(row(6.)
+        .pad(0., 12.)
         .h(52.)
         .theme_type("header")
         .style_patch(patch(LayoutPatch {
@@ -119,7 +145,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
         .child(art::prism(s.appearance)?)
         .child(centered_label("Linear Precision", TypeRole::HeadlineMd))
         .child(node().grow())
-        .child(tabs.w(356.))
+        .child(tabs.w(408.))
         .child(node().grow())
         .child(jump)
         .child(lang)
@@ -237,6 +263,12 @@ fn sidebar(s: &Studio, portal: Portal, l: Locale) -> Ui {
             ] {
                 content = content.child(group(title, range.map(Page::Extension).collect()));
             }
+        }
+        Portal::Compositing => {
+            content = content.child(group(
+                l.tr("3D & External Content", "3D 与外部内容"),
+                Showcase::ALL.map(Page::Compositing).to_vec(),
+            ));
         }
         Portal::Patterns => {
             content = content.child(group(

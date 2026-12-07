@@ -7,6 +7,7 @@ Standalone native reference application for the [Linear Precision](../../docs/co
 - **Design**: Introduction, **Get Started** (`Cargo.toml`, pure-Rust starter, `.oxi` build setup, headless CLI), Design Principles, Color & Contrast (27 semantic tokens), Typography & RichText, Elevation/Blur/Motion, and the 26-icon vector catalog.
 - **Components**: Searchable 24-component overview plus interactive detail sandboxes with syntax-highlighted **Rust** and **`.oxi`** code examples, a **Full example** toggle (concise snippet vs. import-complete module), and clipboard copy. New playgrounds cover radio groups and mixed checkboxes, multiline notes, numeric steppers and the workspace tree.
 - **2D Lab**: Eight interactive pages covering the hybrid 2D canvas, linked 100,000-point time-series charts, categorical/scatter/donut charts and sparklines, automatic Sugiyama pipeline DAGs, a typed node editor with embedded controls, unified/split code diffs, and a 2D profiler flamegraph.
+- **3D & External Content** has four interactive pages. Orbit a depth-rendered mineral field and open its frosted inspector, compare frame policies against static cards, fly the independent game surface beneath a retained HUD, or scroll and control the short HEVC fixture. Each page includes a localized, copyable Rust excerpt.
 - **Patterns**: Form Validation & Recovery, Filterable Data Explorer, and Modal & Context Workflows.
 - **Bilingual UI**: Switch live between **EN** (default) and **中文** from the top-right header bar or `CommandPalette` (`⌘K` / `Ctrl+K`), alongside Light and Dark appearances.
 
@@ -16,9 +17,20 @@ Standalone native reference application for the [Linear Precision](../../docs/co
 # Launch the interactive native desktop window (ask owner confirmation before opening on shared desktop)
 cargo run -p oxiview-ui-design
 
-# Run deterministic window-free input, spinner, full-code and navigation replay
+# Exercise live Metal 3D, underlay, AVKit playback and zero-frame page exits on macOS (~5-8s)
+cargo run --release -p oxiview-ui-design -- --native-smoke
+
+# Replay input, frame policies, transport, and page-exit idle checks without a window
 cargo run -p oxiview-ui-design -- --headless
 
 # Export representative 1280×840 review PNGs without opening a native window
 cargo run -p oxiview-ui-design -- --render ~/.tmp/ui-review
 ```
+
+## External content
+
+The viewport uses the shared GPU device. The policy page counts frame turns, UI submissions and layout passes from page entry. Its half-second samples follow the active display clock. OnDemand stops updating the counters once input settles, and Reduce Motion suspends automatic rotation.
+
+On macOS the game producer presents beneath the HUD on its own Metal surface. The video panel embeds the system player with application-owned playback controls. Leaving the page joins the producer or pauses the player and cancels its sampling deadline.
+
+Window-free runs depth-render the same mesh in software, composite the underlay beneath the HUD, and display the HEVC fixture’s first frame inside a focusable, scroll-clipped placeholder. The PNG exports numbered 19–22 cover these four pages. On macOS the corresponding `zh-` files use the system CJK fonts.

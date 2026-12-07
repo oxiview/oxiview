@@ -1,9 +1,10 @@
 //! Deterministic managed-window input, scene auditing and offscreen PNG export.
+mod compositing;
 mod workflows;
 use crate::{
     Result,
     app::{Host, SIZE},
-    catalog::{Kind, Page},
+    catalog::{Kind, Page, Showcase},
     i18n::Locale,
 };
 use oxiview::desktop::{
@@ -22,7 +23,7 @@ use std::{
 };
 
 const STEP: Duration = Duration::from_millis(16);
-const EXPORTS: [(&str, Page, usize); 17] = [
+const EXPORTS: [(&str, Page, usize); 21] = [
     ("01-design-intro-light.png", Page::Design(0), 0),
     ("01-design-intro-dark.png", Page::Design(0), 1),
     ("01b-design-get-started-light.png", Page::Design(1), 0),
@@ -48,6 +49,26 @@ const EXPORTS: [(&str, Page, usize); 17] = [
     ("16-2d-node-editor-dark.png", Page::Extension(5), 1),
     ("17-2d-diff-split-light.png", Page::Extension(6), 0),
     ("18-2d-flamegraph-dark.png", Page::Extension(7), 1),
+    (
+        "19-3d-viewport-light.png",
+        Page::Compositing(Showcase::Viewport),
+        0,
+    ),
+    (
+        "20-frame-policies-dark.png",
+        Page::Compositing(Showcase::Policies),
+        1,
+    ),
+    (
+        "21-game-hud-light.png",
+        Page::Compositing(Showcase::Game),
+        0,
+    ),
+    (
+        "22-native-video-dark.png",
+        Page::Compositing(Showcase::Video),
+        1,
+    ),
 ];
 
 struct QuietWake;
@@ -71,7 +92,7 @@ impl Replay {
 
     fn with_fonts(deterministic: bool) -> Result<Self> {
         let mut tree = UiTree::new()?;
-        let host = Host::mount(&mut tree, deterministic)?;
+        let host = Host::mount(None, &mut tree, deterministic)?;
         let mut r = Self {
             window: ManagedWindow::new(tree, SIZE, host),
             scheduler: Scheduler::default(),
@@ -90,6 +111,7 @@ impl Replay {
     }
 
     fn frame(&mut self) -> Result<()> {
+        self.scheduler.frame();
         self.send(WindowEvent::Frame {
             predicted_presentation_timestamp: self.time + STEP,
             refresh_interval: STEP,
@@ -100,18 +122,27 @@ impl Replay {
 
     fn paint(&mut self) -> Result<PaintedScene> {
         self.frame()?;
-        Ok(self.window.paint(
-            FrameTiming {
-                predicted_presentation_timestamp: self.time,
-                refresh_interval: STEP,
-                kind: FrameKind::Vsync,
-            },
+        let timing = FrameTiming {
+            predicted_presentation_timestamp: self.time,
+            refresh_interval: STEP,
+            kind: FrameKind::Vsync,
+        };
+        let scene = self.window.paint(
+            timing,
             PhysicalSize {
                 width: 1280,
                 height: 840,
             },
             1.,
-        )?)
+        )?;
+        self.scheduler.produced(timing, self.time);
+        self.window
+            .frame_submitted(oxiview::window::FrameSubmission {
+                timing,
+                submission_timestamp: self.time,
+                latency: None,
+            });
+        Ok(scene)
     }
 
     fn scene(&mut self, p: Page, mode: usize) -> Result<PaintedScene> {
@@ -119,6 +150,9 @@ impl Replay {
         self.window.host().studio.appearance.set(mode)?;
         self.frame()
             .map_err(|e| format!("Mount {p:?} in appearance {mode}: {e}"))?;
+        if p == Page::Compositing(Showcase::Policies) {
+            self.paint()?;
+        }
         self.time += Duration::from_secs(1);
         self.paint()
     }
@@ -370,14 +404,24 @@ pub fn audit_chinese_pages(
         Page::Extension(7),
         Page::Pattern(0),
         Page::Pattern(1),
-    ] {
-        let scene = r.scene(p, 0)?;
-        inspect(p.name(), &scene)?;
-        let document = page_scroll_area(&r)?;
-        assert_contained(r.window.tree(), document, p.name())?;
-        r.window.tree_mut().layout(oxiview::Size::new(980., 720.))?;
-        assert_contained(r.window.tree(), document, p.name())?;
-        r.window.tree_mut().layout(SIZE)?;
+    ]
+    .into_iter()
+    .chain(Showcase::ALL.map(Page::Compositing))
+    {
+        let appearances = if matches!(p, Page::Compositing(_)) {
+            2
+        } else {
+            1
+        };
+        for mode in 0..appearances {
+            let scene = r.scene(p, mode)?;
+            inspect(p.name(), &scene)?;
+            let document = page_scroll_area(&r)?;
+            assert_page_contained(&r, document, p)?;
+            r.window.tree_mut().layout(oxiview::Size::new(980., 720.))?;
+            assert_page_contained(&r, document, p)?;
+            r.window.tree_mut().layout(SIZE)?;
+        }
     }
     Ok(())
 }
@@ -398,6 +442,25 @@ fn page_scroll_area(r: &Replay) -> Result<NodeId> {
 
 fn assert_page_contained(r: &Replay, document: NodeId, p: Page) -> Result<()> {
     let tree = r.window.tree();
+    if matches!(p, Page::Compositing(_)) {
+        let header = r
+            .nodes(|name| name == "Portals")?
+            .into_iter()
+            .next()
+            .ok_or("Missing portal tabs")?;
+        let bar = tree.parent(header)?.ok_or("Missing portal header")?;
+        assert_children_contained(tree, tree.root(), bar, "Window header")?;
+        assert_children_contained(tree, header, header, "Portal tabs")?;
+        for portal in [
+            crate::catalog::Portal::Design,
+            crate::catalog::Portal::Components,
+            crate::catalog::Portal::Extensions,
+            crate::catalog::Portal::Compositing,
+            crate::catalog::Portal::Patterns,
+        ] {
+            r.target_center(r.window.host().studio.locale.get()?.portal_title(portal))?;
+        }
+    }
     if p == Page::Extension(3) {
         let id = r
             .nodes(|name| name == "Donut chart")?
@@ -527,6 +590,14 @@ pub fn render(directory: &Path) -> Result<()> {
     if cfg!(target_os = "macos") {
         let mut zh = Replay::with_fonts(false)?;
         zh.window.host().studio.locale.set(Locale::Zh)?;
+        for (name, page, mode) in EXPORTS {
+            if matches!(page, Page::Compositing(_)) {
+                write_png(
+                    &directory.join(format!("zh-{name}")),
+                    &zh.scene(page, mode)?,
+                )?;
+            }
+        }
         let zh_get_started = zh.scene(Page::Design(1), 0)?;
         write_png(
             &directory.join("10-zh-get-started-light.png"),

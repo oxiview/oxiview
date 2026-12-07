@@ -4,6 +4,7 @@ pub(crate) enum Portal {
     Design,
     Components,
     Extensions,
+    Compositing,
     Patterns,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +13,26 @@ pub(crate) enum Page {
     Overview,
     Detail(Kind),
     Extension(usize),
+    Compositing(Showcase),
     Pattern(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Showcase {
+    Viewport,
+    Policies,
+    Game,
+    Video,
+}
+impl Showcase {
+    pub(crate) const ALL: [Self; 4] = [Self::Viewport, Self::Policies, Self::Game, Self::Video];
+    pub(crate) const fn title(self, l: crate::i18n::Locale) -> &'static str {
+        match self {
+            Self::Viewport => l.tr("Windowed 3D Viewport", "窗口化 3D 视口"),
+            Self::Policies => l.tr("Continuous Frame Policies", "连续帧调度策略"),
+            Self::Game => l.tr("Full-Window Game Mode & HUD", "全窗口游戏层与 HUD"),
+            Self::Video => l.tr("Native Video Panel", "原生视频视图面板"),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -385,6 +405,7 @@ impl Page {
         match self {
             Self::Design(_) => Portal::Design,
             Self::Overview | Self::Detail(_) => Portal::Components,
+            Self::Compositing(_) => Portal::Compositing,
             Self::Extension(_) => Portal::Extensions,
             Self::Pattern(_) => Portal::Patterns,
         }
@@ -394,6 +415,7 @@ impl Page {
             Self::Design(i) => DESIGN[i],
             Self::Overview => "Component Overview",
             Self::Detail(k) => k.entry().name,
+            Self::Compositing(p) => p.title(crate::i18n::Locale::En),
             Self::Extension(i) => EXTENSIONS[i],
             Self::Pattern(i) => PATTERNS[i],
         }
@@ -404,6 +426,7 @@ impl Page {
             .chain([Self::Overview])
             .chain(ENTRIES.iter().map(|e| Self::Detail(e.kind)))
             .chain((0..EXTENSIONS.len()).map(Self::Extension))
+            .chain(Showcase::ALL.map(Self::Compositing))
             .chain((0..PATTERNS.len()).map(Self::Pattern))
     }
 }
@@ -413,6 +436,7 @@ impl Portal {
             Self::Design => Page::Design(0),
             Self::Components => Page::Overview,
             Self::Extensions => Page::Extension(0),
+            Self::Compositing => Page::Compositing(Showcase::Viewport),
             Self::Patterns => Page::Pattern(0),
         }
     }

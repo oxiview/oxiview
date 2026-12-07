@@ -12,7 +12,7 @@ use oxiview::style::{AppearanceMode, Theme};
 use oxiview::text::TextSystem;
 use oxiview::window::Error;
 use oxiview::{
-    HostTurn, Scope, Signal, Size, ToastQueue, ToastSpec, ToastTone, UiTree, WindowHost,
+    AppContext, HostTurn, Scope, Signal, Size, ToastQueue, ToastSpec, ToastTone, UiTree, WindowHost,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -26,6 +26,8 @@ pub(crate) struct Studio {
     pub page: Signal<Page>,
     pub locale: Signal<Locale>,
     pub cjk_capable: bool,
+    pub external: Rc<RefCell<crate::compositing::Scenes>>,
+    pub reduced_motion: Rc<std::cell::Cell<bool>>,
     pub appearance_mode: Signal<AppearanceMode>,
     pub modifiers: Signal<oxiview::desktop::KeyModifiers>,
     pub focused_row: Signal<String>,
@@ -45,13 +47,15 @@ pub(crate) struct Studio {
     clipboard: Rc<RefCell<Vec<(String, String)>>>,
 }
 impl Studio {
-    fn new(cjk_capable: bool) -> Result<Self, oxiview::ReactiveError> {
+    fn new(cjk_capable: bool, context: Option<AppContext>) -> Result<Self, oxiview::ReactiveError> {
         use oxiview::signal;
         Ok(Self {
             portal: signal(Portal::Design)?,
             page: signal(Page::Design(0))?,
             locale: signal(Locale::En)?,
             cjk_capable,
+            external: Rc::new(RefCell::new(crate::compositing::Scenes::new(context))),
+            reduced_motion: Rc::default(),
             appearance_mode: signal(AppearanceMode::Light)?,
             modifiers: signal(Default::default())?,
             focused_row: signal(String::new())?,
@@ -111,10 +115,15 @@ pub(crate) struct Host {
     next_tick: Option<Duration>,
     finish: Option<Duration>,
     next_id: u64,
-    receipts: HashMap<RequestId, String>,
+    receipts: HashMap<RequestId, (Page, String)>,
+    previous_page: Page,
 }
 impl Host {
-    pub(crate) fn mount(tree: &mut UiTree, deterministic: bool) -> Result<Self, Error> {
+    pub(crate) fn mount(
+        context: Option<AppContext>,
+        tree: &mut UiTree,
+        deterministic: bool,
+    ) -> Result<Self, Error> {
         if deterministic {
             let mut system = TextSystem::without_system_fonts();
             system
@@ -147,7 +156,7 @@ impl Host {
         let scope = Scope::new().map_err(failure)?;
         let studio = scope
             .owner()
-            .run(|| Studio::new(!deterministic))
+            .run(|| Studio::new(!deterministic, context))
             .map_err(failure)?;
         let model = studio.clone();
         tree.mount(tree.root(), oxiview::component(move || shell::view(model)))?;
@@ -158,6 +167,7 @@ impl Host {
             finish: None,
             next_id: 1 << 62,
             receipts: HashMap::new(),
+            previous_page: Page::Design(0),
         })
     }
     fn sync(&mut self, tree: &mut UiTree, now: Duration) -> Result<(), Error> {
@@ -169,6 +179,15 @@ impl Host {
             page = portal.home();
             s.page.set(page).map_err(failure)?;
         }
+        if self.previous_page != page && matches!(self.previous_page, Page::Compositing(_)) {
+            tree.set_frame_policy(oxiview::FramePolicy::OnDemand);
+            self.receipts
+                .retain(|_, (origin, _)| *origin != self.previous_page);
+            for (id, _) in s.notices.borrow_mut().drain(..) {
+                s.toasts.dismiss(id).map_err(failure)?;
+            }
+        }
+        self.previous_page = page;
         let mode = if s.appearance.get().map_err(failure)? == 1 {
             AppearanceMode::Dark
         } else {
@@ -191,6 +210,7 @@ impl Host {
         if tree.reduced_motion_policy() != policy {
             tree.set_reduced_motion_policy(policy)?;
         }
+        s.reduced_motion.set(tree.reduced_motion());
         self.next_tick = if matches!(page, Page::Design(4) | Page::Extension(0)) {
             s.tick.set_if_changed(now.as_secs()).map_err(failure)?;
             Some(Duration::from_secs(now.as_secs() + 1))
@@ -220,6 +240,7 @@ impl WindowHost for Host {
         tree: &mut UiTree,
         turn: &mut HostTurn<'_>,
     ) -> Result<(), Error> {
+        let old_deadline = self.next_deadline();
         check_dispatch(turn.dispatch)?;
         if let WindowEvent::Key { modifiers, .. } = event {
             self.studio
@@ -240,7 +261,9 @@ impl WindowHost for Host {
                 .map_err(failure)?;
         }
         if let WindowEvent::Clipboard { id, result } = event
-            && let Some(receipt) = self.receipts.remove(id)
+            && let Some((origin, receipt)) = self.receipts.remove(id)
+            && (!matches!(origin, Page::Compositing(_))
+                || origin == self.studio.page.get().map_err(failure)?)
         {
             let l = self.studio.locale.get().unwrap_or_default();
             let message = match result {
@@ -262,7 +285,40 @@ impl WindowHost for Host {
         }
         self.sync(tree, turn.now)?;
         // Host-owned deadlines and navigation may change bindings after retained input dispatch.
-        check_dispatch(&tree.flush_updates(turn.viewport, |_, _, _| {})?)
+        check_dispatch(&tree.flush_updates(turn.viewport, |_, _, _| {})?)?;
+        let transport = self
+            .studio
+            .external
+            .borrow_mut()
+            .sync(tree, turn.now, matches!(event, WindowEvent::Frame { .. }))
+            .map_err(failure)?;
+        self.next_tick = self.next_tick.or(transport);
+        turn.scheduler.set_frame_policy(tree.frame_policy());
+        if old_deadline != self.next_deadline() {
+            turn.scheduler.cancel_timed_request();
+        }
+        Ok(())
+    }
+    fn before_paint(
+        &mut self,
+        tree: &mut UiTree,
+        viewport: Size,
+        _: bool,
+        timing: oxiview::window::FrameTiming,
+    ) -> Result<(), Error> {
+        self.studio
+            .external
+            .borrow_mut()
+            .prepare(tree, viewport, timing.predicted_presentation_timestamp)
+            .map_err(failure)
+    }
+    fn frame_submitted(&mut self, _: &UiTree, _: oxiview::window::FrameSubmission) {
+        self.studio.external.borrow_mut().submitted();
+    }
+    fn destroyed(&mut self, tree: &mut UiTree) {
+        tree.set_frame_policy(oxiview::FramePolicy::OnDemand);
+        let _ = self.studio.external.borrow_mut().leave();
+        self.next_tick = None;
     }
     fn next_deadline(&self) -> Option<Duration> {
         self.next_tick
@@ -280,7 +336,8 @@ impl WindowHost for Host {
         for (text, receipt) in self.studio.clipboard.borrow_mut().drain(..) {
             let id = RequestId(self.next_id);
             self.next_id += 1;
-            self.receipts.insert(id, receipt);
+            self.receipts
+                .insert(id, (self.studio.page.get().map_err(failure)?, receipt));
             commands.push(PlatformCommand::Clipboard(ClipboardRequest::Write {
                 id,
                 text,

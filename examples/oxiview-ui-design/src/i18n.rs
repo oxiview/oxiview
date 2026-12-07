@@ -33,6 +33,8 @@ impl Locale {
             (Self::Zh, Portal::Components) => "组件",
             (Self::En, Portal::Extensions) => "2D Lab",
             (Self::Zh, Portal::Extensions) => "2D 专题",
+            (Self::En, Portal::Compositing) => "3D & External",
+            (Self::Zh, Portal::Compositing) => "3D 与外部",
             (Self::En, Portal::Patterns) => "Patterns",
             (Self::Zh, Portal::Patterns) => "范式",
         }
@@ -73,6 +75,7 @@ impl Locale {
                 "双模式代码对比 (DiffView)",
                 "2D 火焰图与追踪瀑布流",
             ][i],
+            (Self::Zh, Page::Compositing(p)) => p.title(self),
             (Self::Zh, Page::Pattern(i)) => PATTERN_ZH[i],
         }
     }

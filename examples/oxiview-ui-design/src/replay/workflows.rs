@@ -33,7 +33,8 @@ pub(super) fn exercise(r: &mut Replay) -> Result<()> {
     form(r)?;
     archive(r)?;
     collection(r)?;
-    extensions(r)
+    extensions(r)?;
+    super::compositing::exercise()
 }
 
 fn motion_scope_resets_across_pages(r: &mut Replay) -> Result<()> {
@@ -289,7 +290,7 @@ fn extensions(r: &mut Replay) -> Result<()> {
     require_text(r, "Matched 4.64 ms (57.1%)")
 }
 
-fn require_text(r: &Replay, expected: &str) -> Result<()> {
+pub(super) fn require_text(r: &Replay, expected: &str) -> Result<()> {
     let tree = r.window.tree();
     let mut nodes = vec![tree.root()];
     while let Some(id) = nodes.pop() {
