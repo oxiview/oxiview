@@ -4,7 +4,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "Self-drawn native desktop Rust UI framework with GPU/CPU rendering, fine-grained signals, and Linear Precision controls"
+publish = ["crates-io"]
+readme = "README.md"
+keywords = ["gui", "ui", "native", "desktop"]
+categories = ["gui"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true
@@ -36,3 +42,6 @@ oxiview-window.workspace = true
 
 [dev-dependencies]
 oxiview-testing.workspace = true
+
+[package.metadata.docs.rs]
+features = ["extra", "gpu"]

@@ -7,25 +7,6 @@ forbidden = ["xtask"]
 dev-only = ["oxiview-testing"]
 cross-targets = ["x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 
-[[patches]]
-package = "vello_cpu"
-path = "vendor/vello_cpu"
-upstream-version = "0.4.0"
-upstream-archive-sha256 = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
-licenses = ["LICENSE-APACHE", "LICENSE-MIT"]
-checksums = "vendor/vello_cpu/.upstream-checksums.toml"
-modified = [
-    "Cargo.toml",
-    "src/dispatch/mod.rs",
-    "src/dispatch/multi_threaded.rs",
-    "src/dispatch/single_threaded.rs",
-    "src/fine/common/image.rs",
-    "src/fine/mod.rs",
-    "src/lib.rs",
-    "src/linear.rs",
-    "src/render.rs",
-]
-
 [crates.oxiview]
 context = "facade"
 role = "facade"
@@ -199,7 +180,7 @@ packages = ["wgpu"]
 allow = ["oxiview-render-wgpu", "oxiview-app", "oxiview"]
 
 [[external]]
-packages = ["fearless_simd", "vello_cpu"]
+packages = ["fearless_simd", "vello_cpu", "oxiview-vello-cpu"]
 allow = ["oxiview-render-cpu"]
 
 [[external]]

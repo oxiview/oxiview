@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["development-tools", "gui"]
+description = "Language server for precompiled .oxi views, theme tokens, and Rust source navigation"
+publish = ["crates-io"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true

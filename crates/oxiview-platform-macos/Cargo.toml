@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["gui", "os::macos-apis"]
+description = "Native AppKit, Metal display-link, IME, and desktop integration backend for oxiview on macOS"
+publish = ["crates-io"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true
@@ -46,3 +51,6 @@ objc2-quartz-core = { workspace = true, features = ["CAMetalDisplayLink", "objc2
 objc2-av-kit = { workspace = true, optional = true }
 objc2-av-foundation = { workspace = true, optional = true }
 objc2-core-media = { workspace = true, optional = true }
+
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
