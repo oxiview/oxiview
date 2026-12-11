@@ -17,8 +17,8 @@ use objc2_foundation::{
 };
 use oxiview_base::{Point, Rect};
 use oxiview_platform::{
-    KeyCode, KeyModifiers, TextEditingCommand, TextInputEdit, TextInputEvent, TextInputSession,
-    TextInputSnapshot, WindowEvent,
+    EditAction, EditMenuState, KeyCode, KeyModifiers, TextEditingCommand, TextInputEdit,
+    TextInputEvent, TextInputSession, TextInputSnapshot, WindowEvent,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -447,6 +447,11 @@ impl Session {
         if change.invalidate_coordinates {
             self.context.invalidateCharacterCoordinates();
         }
+    }
+
+    pub(super) fn validate_edit_action(&self, action: EditAction) -> bool {
+        let state = self.client.ivars().text.borrow();
+        super::menu::edit_action_enabled(Some(state.snapshot()), EditMenuState::default(), action)
     }
 
     fn discard_mark(&self) {

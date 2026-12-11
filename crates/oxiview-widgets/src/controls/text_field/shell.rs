@@ -3,8 +3,8 @@
 use super::{MIN_WIDTH, TextField, px, typography};
 use oxiview_base::Color;
 use oxiview_core::{
-    NodeId, NodeSemantics, PointerEventKind, SemanticRole, TextStyle, UiError, UiTree, View,
-    editable_text, node,
+    Action, NodeId, NodeSemantics, PointerEventKind, SemanticRole, TextStyle, UiError, UiTree,
+    View, editable_text, node,
 };
 use oxiview_platform::PointerButton;
 use oxiview_style::{
@@ -78,9 +78,14 @@ impl TextField {
     }
 
     fn editor_view(&self, name: &str, style: TextStyle) -> View {
-        editable_text(self.editable.clone(), typography(style, TypeRole::BodyMd))
+        let editable = self.editable.clone();
+        let register_reveal = editable.is_secure();
+        let view = editable_text(editable.clone(), typography(style, TypeRole::BodyMd))
             .editor_placeholder(self.placeholder.clone())
-            .semantics(NodeSemantics::new(SemanticRole::TextBox, name))
+            .semantics(
+                NodeSemantics::new(SemanticRole::TextBox, name)
+                    .with_read_only(editable.is_read_only()),
+            )
             .theme_variant(FIELD, "text-field-editor")
             // Keep the app's text and editor decorations, with all box paint on the shell.
             .style(Style::default())
@@ -101,7 +106,26 @@ impl TextField {
             .on_focus(|event, _, commands| {
                 let editor = event.target;
                 commands.update(editor, move |tree| sync_focus(tree, editor));
-            })
+            });
+        if !register_reveal {
+            return view;
+        }
+        view.on_setup(move |tree, id| {
+            let control = editable;
+            tree.register_action(
+                id,
+                Action::new(
+                    TextField::TOGGLE_REVEAL_ACTION,
+                    "Toggle password visibility",
+                ),
+                move |_, _, commands| {
+                    let next_secure = !control.is_secure();
+                    commands.update(id, move |tree| {
+                        tree.set_editor_secure(id, next_secure).map(|_| ())
+                    });
+                },
+            )
+        })
     }
 }
 

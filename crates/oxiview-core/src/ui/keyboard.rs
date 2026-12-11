@@ -2,6 +2,7 @@
 
 use super::{
     ActionSource, KeyChord, Keymap, NodeId, UiError, UiTree, View,
+    editable::ClipboardRouter,
     interaction::{ArmedActivation, ArmedInput},
 };
 use oxiview_platform::{
@@ -89,9 +90,14 @@ pub(super) struct KeyboardState {
     sequence: Option<PendingSequence>,
     suppressed: Vec<HeldKey>,
     clipboard: Vec<PlatformCommand>,
+    pub(super) clipboard_router: ClipboardRouter,
 }
 
 impl KeyboardState {
+    pub(super) fn push_clipboard_command(&mut self, command: PlatformCommand) {
+        self.clipboard.push(command);
+    }
+
     pub(super) fn clear_sequence(&mut self) {
         self.sequence = None;
     }
@@ -126,10 +132,38 @@ impl View {
 }
 
 impl UiTree {
-    /// Appends queued static-text copies to the window host's platform command batch.
-    /// The selected UTF-8 text is captured at key-down, in dispatch order.
+    /// Appends queued framework clipboard commands (static-text copies and editor
+    /// copy/cut/paste requests) to the window host's platform command batch in dispatch order.
     pub fn drain_text_clipboard_commands(&mut self, commands: &mut Vec<PlatformCommand>) {
         commands.append(&mut self.interaction.state.keyboard.clipboard);
+    }
+
+    pub(super) fn allocate_clipboard_request_id(&self) -> Result<RequestId, UiError> {
+        NEXT_TEXT_COPY_ID
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_sub(1))
+            .map(RequestId)
+            .map_err(|_| UiError::IdentityExhausted)
+    }
+
+    pub(super) fn enqueue_framework_clipboard_write(
+        &mut self,
+        text: String,
+    ) -> Result<RequestId, UiError> {
+        let id = self.allocate_clipboard_request_id()?;
+        self.interaction
+            .state
+            .keyboard
+            .clipboard_router
+            .track_write(id);
+        self.interaction
+            .state
+            .keyboard
+            .clipboard
+            .push(PlatformCommand::Clipboard(ClipboardRequest::Write {
+                id,
+                text,
+            }));
+        Ok(id)
     }
 
     /// Installs a validated Keymap. A Keymap on the root supplies window defaults.
@@ -269,17 +303,7 @@ impl UiTree {
                 let Some(text) = self.selected_text(id)? else {
                     return Ok(false);
                 };
-                let id = NEXT_TEXT_COPY_ID
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_sub(1))
-                    .map_err(|_| UiError::IdentityExhausted)?;
-                self.interaction
-                    .state
-                    .keyboard
-                    .clipboard
-                    .push(PlatformCommand::Clipboard(ClipboardRequest::Write {
-                        id: RequestId(id),
-                        text,
-                    }));
+                self.enqueue_framework_clipboard_write(text)?;
             }
             _ => return Ok(false),
         }

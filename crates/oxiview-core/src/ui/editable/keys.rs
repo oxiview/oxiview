@@ -1,6 +1,9 @@
 //! Editor keyboard shortcuts and caret movement on the owning window thread.
 
-use super::{EditorNode, NodeId, Rect, UiError, UiTree, ui_edit_error};
+use super::{
+    EditorNode, NodeId, Rect, UiError, UiTree, display_caret, display_selection, real_caret,
+    ui_edit_error,
+};
 use crate::{Action, KeyBinding, KeyChord, Keymap};
 use oxiview_platform::{
     KeyCode, KeyModifiers, LogicalKey, ShortcutPlatform, TextEditingCommand as Command,
@@ -9,8 +12,11 @@ use oxiview_text::{Caret, EditCommand, EditMode, Selection};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
-enum EditorAction {
+pub(super) enum EditorAction {
     Command(Command),
+    Copy,
+    Cut,
+    Paste,
     SelectAll,
     Undo,
     Redo,
@@ -26,7 +32,15 @@ enum Motion {
 }
 
 pub(super) fn install(tree: &mut UiTree, id: NodeId, mode: EditMode) -> Result<(), UiError> {
-    let platform = ShortcutPlatform::current();
+    install_for_platform(tree, id, mode, ShortcutPlatform::current())
+}
+
+pub(super) fn install_for_platform(
+    tree: &mut UiTree,
+    id: NodeId,
+    mode: EditMode,
+    platform: ShortcutPlatform,
+) -> Result<(), UiError> {
     let primary = platform.primary_modifier();
     let word = if platform == ShortcutPlatform::MacOs {
         KeyModifiers {
@@ -70,6 +84,7 @@ pub(super) fn install(tree: &mut UiTree, id: NodeId, mode: EditMode) -> Result<(
     register_edges(&mut register, platform, normal, primary)?;
     register_deletion(&mut register, platform, mode, normal, word, primary)?;
     register_history(&mut register, platform, primary)?;
+    register_clipboard(&mut register, platform, primary)?;
     let keymap = Keymap::new(bindings).map_err(|error| UiError::View(error.to_string()))?;
     tree.set_keymap(id, keymap)
 }
@@ -327,6 +342,56 @@ fn register_history(
     register("redo", "Redo text edit", EditorAction::Redo, redo, false)
 }
 
+fn register_clipboard(
+    register: &mut Register<'_>,
+    platform: ShortcutPlatform,
+    primary: KeyModifiers,
+) -> Result<(), UiError> {
+    let character = |letter: &str| LogicalKey::Character(letter.into());
+    let mut copy = vec![(character("c"), primary)];
+    let mut cut = vec![(character("x"), primary)];
+    let mut paste = vec![(character("v"), primary)];
+    if platform != ShortcutPlatform::MacOs {
+        copy.push((LogicalKey::Named(KeyCode::Insert), primary));
+        cut.push((
+            LogicalKey::Named(KeyCode::Delete),
+            shifted(KeyModifiers::default()),
+        ));
+        paste.push((
+            LogicalKey::Named(KeyCode::Insert),
+            shifted(KeyModifiers::default()),
+        ));
+    }
+    register(
+        "copy",
+        "Copy selected text",
+        EditorAction::Copy,
+        copy,
+        false,
+    )?;
+    register("cut", "Cut selected text", EditorAction::Cut, cut, false)?;
+    register(
+        "paste",
+        "Paste clipboard text",
+        EditorAction::Paste,
+        paste,
+        false,
+    )
+}
+
+pub(super) fn is_mutating_command(command: Command) -> bool {
+    matches!(
+        command,
+        Command::DeleteBackward
+            | Command::DeleteForward
+            | Command::DeleteWordBackward
+            | Command::DeleteWordForward
+            | Command::DeleteToLineStart
+            | Command::DeleteToLineEnd
+            | Command::InsertNewline
+    )
+}
+
 fn shifted(modifiers: KeyModifiers) -> KeyModifiers {
     KeyModifiers {
         shift: true,
@@ -335,7 +400,7 @@ fn shifted(modifiers: KeyModifiers) -> KeyModifiers {
 }
 
 impl UiTree {
-    fn run_editor_action(
+    pub(super) fn run_editor_action(
         &mut self,
         id: NodeId,
         action: EditorAction,
@@ -344,21 +409,32 @@ impl UiTree {
         if !self.interaction_available(id)? {
             return Ok(());
         }
+        match action {
+            EditorAction::Copy => return self.editor_copy(id),
+            EditorAction::Cut => return self.editor_cut(id),
+            EditorAction::Paste => return self.editor_paste(id),
+            _ => {}
+        }
         let editor = self.editor(id)?;
+        let read_only = editor.control.is_read_only();
         let (changed, desired) = match action {
             EditorAction::SelectAll => {
                 let mut model = editor.control.model_mut()?;
                 let selection = Selection::new(0, model.source().len());
                 (model.set_selection(selection).map_err(ui_edit_error)?, None)
             }
-            EditorAction::Undo => (
+            EditorAction::Undo if !read_only => (
                 editor.control.model_mut()?.undo().map_err(ui_edit_error)?,
                 None,
             ),
-            EditorAction::Redo => (
+            EditorAction::Redo if !read_only => (
                 editor.control.model_mut()?.redo().map_err(ui_edit_error)?,
                 None,
             ),
+            EditorAction::Undo | EditorAction::Redo => return Ok(()),
+            EditorAction::Command(command) if read_only && is_mutating_command(command) => {
+                return Ok(());
+            }
             EditorAction::Command(command) => {
                 let Some((command, column)) =
                     editor.resolve_command(self.editor_viewport(id)?, command)?
@@ -374,6 +450,7 @@ impl UiTree {
                     column,
                 )
             }
+            EditorAction::Copy | EditorAction::Cut | EditorAction::Paste => return Ok(()),
         };
         editor.desired_x.set(desired);
         if changed {
@@ -416,8 +493,12 @@ impl EditorNode {
             Command::DeleteToLineStart | Command::DeleteToLineEnd => {
                 let active = self.control.model()?.selection().active;
                 let geometry = self.prepare_geometry(viewport)?;
-                let layout = self.committed_layout(&geometry)?;
-                let caret = layout.line_edge(active, command == Command::DeleteToLineEnd);
+                let (layout, masked) = self.committed_geometry(&geometry)?;
+                let active_display = display_caret(masked.as_ref(), active);
+                let caret = real_caret(
+                    masked.as_ref(),
+                    layout.line_edge(active_display, command == Command::DeleteToLineEnd),
+                );
                 return resolved(EditCommand::DeleteTo(caret.offset));
             }
             _ => return Ok(None),
@@ -427,29 +508,34 @@ impl EditorNode {
             let model = self.control.model()?;
             (model.selection(), model.source().len())
         };
-        let active = selection.active;
         let (caret, column) = if let Motion::DocumentEdge(end) = motion {
             (Caret::new(if end { length } else { 0 }), None)
         } else {
             let geometry = self.prepare_geometry(viewport)?;
-            let layout = self.committed_layout(&geometry)?;
-            match motion {
+            let (layout, masked) = self.committed_geometry(&geometry)?;
+            let display_sel = display_selection(masked.as_ref(), selection);
+            let display_active = display_sel.active;
+            let (display_target, column) = match motion {
                 Motion::Horizontal(right) if !extend && !selection.is_empty() => {
-                    (layout.selection_edge(selection, right), None)
+                    (layout.selection_edge(display_sel, right), None)
                 }
-                Motion::Horizontal(right) => (layout.move_visual(active, right), None),
-                Motion::Word(right) => (layout.move_word(active, right), None),
-                Motion::LineEdge(end) => (layout.line_edge(active, end), None),
+                Motion::Horizontal(right) => (layout.move_visual(display_active, right), None),
+                Motion::Word(right) => (layout.move_word(display_active, right), None),
+                Motion::LineEdge(end) => (layout.line_edge(display_active, end), None),
                 Motion::Vertical(down) => {
-                    let x = self
-                        .desired_x
-                        .get()
-                        .or_else(|| layout.caret_rect(active).map(|rect| rect.origin().x()));
-                    let caret = x.map_or(active, |x| layout.move_vertical(active, down, x));
+                    let x = self.desired_x.get().or_else(|| {
+                        layout
+                            .caret_rect(display_active)
+                            .map(|rect| rect.origin().x())
+                    });
+                    let caret = x.map_or(display_active, |x| {
+                        layout.move_vertical(display_active, down, x)
+                    });
                     (caret, x)
                 }
-                Motion::DocumentEdge(_) => (active, None),
-            }
+                Motion::DocumentEdge(_) => (display_active, None),
+            };
+            (real_caret(masked.as_ref(), display_target), column)
         };
         let anchor = if extend { selection.anchor } else { caret };
         Ok(Some((

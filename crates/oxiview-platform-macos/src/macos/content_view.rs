@@ -3,23 +3,24 @@
 //! objc2 supplies a versioned runtime name for the single responder class.
 
 use super::{
-    boundary, drag_source, find, native_time,
+    boundary, drag_source, find, menu, native_time,
     resize::{deliver, resize},
     seconds,
 };
 use objc2::{
-    DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
+    DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject,
+    runtime::ProtocolObject,
 };
 use objc2_app_kit::{
     NSCursor, NSDragOperation, NSDraggingContext, NSDraggingDestination, NSDraggingInfo,
-    NSDraggingSession, NSDraggingSource, NSEvent, NSEventPhase, NSEventType, NSTextInputContext,
-    NSView,
+    NSDraggingSession, NSDraggingSource, NSEvent, NSEventPhase, NSEventType, NSMenuItem,
+    NSMenuItemValidation, NSTextInputContext, NSView,
 };
 use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CADisplayLink;
 use oxiview_base::Point;
 use oxiview_platform::{
-    PointerButton, PointerCursor, ScrollMomentum, ScrollPhase, WindowEvent, WindowId,
+    EditAction, PointerButton, PointerCursor, ScrollMomentum, ScrollPhase, WindowEvent, WindowId,
 };
 use std::{cell::Cell, sync::atomic::Ordering};
 
@@ -38,6 +39,22 @@ define_class!(
     pub(super) struct ContentView;
     // SAFETY: NSObjectProtocol imposes no additional invariants.
     unsafe impl NSObjectProtocol for ContentView {}
+    // SAFETY: AppKit invokes validateMenuItem: on the main thread with a live NSMenuItem.
+    unsafe impl NSMenuItemValidation for ContentView {
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            boundary(|| {
+                let Some(action) = item.action().and_then(menu::edit_action_for_selector) else {
+                    return false;
+                };
+                self.ivars()
+                    .id
+                    .get()
+                    .and_then(find)
+                    .is_some_and(|w| w.validate_edit_action(action))
+            })
+        }
+    }
     // SAFETY: AppKit invokes these destination callbacks on the main thread
     // with a live sender. No drag info escapes the callback.
     unsafe impl NSDraggingDestination for ContentView {
@@ -192,9 +209,42 @@ define_class!(
         fn key_up(&self, event: &NSEvent) { boundary(|| self.key(event, false)); }
         #[unsafe(method(scrollWheel:))]
         fn wheel(&self, event: &NSEvent) { boundary(|| self.scroll(event)); }
+        #[unsafe(method(undo:))]
+        fn undo_action(&self, _: Option<&AnyObject>) {
+            boundary(|| self.dispatch_edit_action(EditAction::Undo));
+        }
+        #[unsafe(method(redo:))]
+        fn redo_action(&self, _: Option<&AnyObject>) {
+            boundary(|| self.dispatch_edit_action(EditAction::Redo));
+        }
+        #[unsafe(method(cut:))]
+        fn cut_action(&self, _: Option<&AnyObject>) {
+            boundary(|| self.dispatch_edit_action(EditAction::Cut));
+        }
+        #[unsafe(method(copy:))]
+        fn copy_action(&self, _: Option<&AnyObject>) {
+            boundary(|| self.dispatch_edit_action(EditAction::Copy));
+        }
+        #[unsafe(method(paste:))]
+        fn paste_action(&self, _: Option<&AnyObject>) {
+            boundary(|| self.dispatch_edit_action(EditAction::Paste));
+        }
+        #[unsafe(method(selectAll:))]
+        fn select_all_action(&self, _: Option<&AnyObject>) {
+            boundary(|| self.dispatch_edit_action(EditAction::SelectAll));
+        }
     }
 );
 impl ContentView {
+    fn dispatch_edit_action(&self, action: EditAction) {
+        if let Some(w) = self.ivars().id.get().and_then(find) {
+            w.route_input(WindowEvent::EditAction {
+                action,
+                timestamp: native_time(),
+            });
+        }
+    }
+
     fn drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
         self.ivars()
             .id

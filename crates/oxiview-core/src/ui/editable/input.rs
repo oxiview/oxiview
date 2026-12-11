@@ -2,13 +2,13 @@
 
 use super::{
     BLINK_INTERVAL, Blink, EditorInputError, EditorNode, EditorWindowState, NEXT_EDITOR_SESSION,
-    caret_for_geometry, clamp_scroll, intersect, nonempty, projection::projected_rect,
-    ui_edit_error,
+    caret_for_geometry, clamp_scroll, intersect, keys::is_mutating_command, nonempty,
+    projection::projected_rect, real_caret, ui_edit_error,
 };
 use crate::ui::{NodeId, PointerEventKind, UiError, UiPointerEvent, UiTree, allocate_tree_owner};
 use oxiview_base::{Point, Rect, Size};
 use oxiview_platform::{TextCommitKind, TextInputEdit, TextInputEvent, TextInputSnapshot};
-use oxiview_text::{EditError, NativeEdit, Selection};
+use oxiview_text::{EditError, MaskedText, NativeEdit, Selection};
 use std::time::Duration;
 
 impl UiTree {
@@ -69,18 +69,30 @@ impl UiTree {
             return Ok(None);
         };
         let presentation = model.presentation();
-        let caret = caret_for_geometry(&geometry, presentation.selection.active)?;
+        let display_selection = geometry.display_selection(presentation.selection);
+        let display_marked = presentation
+            .marked
+            .map(|range| geometry.display_range(range));
+        let display_text = geometry.masked.as_ref().map_or_else(
+            || presentation.text.to_owned(),
+            |mask| mask.text().to_owned(),
+        );
+        let caret = caret_for_geometry(&geometry, display_selection.active)?;
         Ok(Some(EditorWindowState {
             node: id,
             session,
             revision: presentation.revision,
             input_revision: model.input_revision(),
             acknowledged: model.acknowledged(),
-            text: presentation.text.to_owned(),
-            selection: presentation.selection,
-            marked: presentation.marked,
+            text: display_text,
+            selection: display_selection,
+            marked: display_marked,
             caret: projected_rect(projection.transform, caret),
             viewport: projection.visible,
+            read_only: editor.control.is_read_only(),
+            secure: editor.control.is_secure(),
+            can_undo: model.can_undo(),
+            can_redo: model.can_redo(),
             transform: projection.transform,
             layout: geometry.layout,
             origin: geometry.origin,
@@ -118,6 +130,24 @@ impl UiTree {
         let session = event.session.0;
         let revision = event.revision;
         let sequence = event.sequence;
+        let (read_only, secure) = {
+            let editor = self.editor(id)?;
+            (editor.control.is_read_only(), editor.control.is_secure())
+        };
+        if read_only && is_mutating_text_input(&event.edit) {
+            let mut model = self.editor(id)?.control.model_mut()?;
+            model.check_native(session, revision, sequence)?;
+            model.rebase_input()?;
+            return Ok(false);
+        }
+        let map_masked_range = |tree: &Self, range: std::ops::Range<usize>| -> Result<_, UiError> {
+            if !secure {
+                return Ok(range);
+            }
+            let model = tree.editor(id)?.control.model()?;
+            let masked = MaskedText::new(model.presentation().text);
+            Ok(masked.masked_to_real_range(range))
+        };
         let (edit, desired) = match event.edit {
             TextInputEdit::SetMarked {
                 range,
@@ -126,13 +156,13 @@ impl UiTree {
             } => (
                 NativeEdit::Mark {
                     text,
-                    replacement: Some(range),
+                    replacement: Some(map_masked_range(self, range)?),
                     selection,
                 },
                 None,
             ),
             TextInputEdit::Commit { range, text, kind } => {
-                let replacement = Some(range);
+                let replacement = Some(map_masked_range(self, range)?);
                 let edit = match kind {
                     TextCommitKind::Typing => NativeEdit::Typing { text, replacement },
                     TextCommitKind::Composition => NativeEdit::Commit { text, replacement },
@@ -177,10 +207,15 @@ impl UiTree {
         let id = self.active_editor_id().ok_or(EditError::StaleInput)?;
         let changed = {
             let editor = self.editor(id)?;
-            let changed = editor
-                .control
-                .model_mut()?
-                .apply_native(session, revision, sequence, edit, now)?;
+            let secure = editor.control.is_secure();
+            let mut model = editor.control.model_mut()?;
+            let changed = model.apply_native(session, revision, sequence, edit, now)?;
+            if secure && changed {
+                // Masked UTF-8 byte lengths differ from plaintext; publish an authoritative
+                // masked snapshot so main-thread speculation cannot diverge.
+                model.rebase_input()?;
+            }
+            drop(model);
             editor.desired_x.set(desired);
             if changed {
                 editor.note_edit(false)?;
@@ -216,7 +251,7 @@ impl UiTree {
             return Ok((false, None));
         }
         let geometry = editor.prepare_geometry(viewport)?;
-        let caret = caret_for_geometry(&geometry, selection.active)?;
+        let caret = caret_for_geometry(&geometry, geometry.display_caret(selection.active))?;
         if !nonempty(intersect(
             visible,
             projected_rect(projection.transform, caret),
@@ -346,13 +381,13 @@ impl UiTree {
             return Ok(());
         }
         let geometry = editor.prepare_geometry(self.editor_viewport(id)?)?;
-        let layout = editor.committed_layout(&geometry)?;
+        let (layout, masked) = editor.committed_geometry(&geometry)?;
         let origin = self.bounds(id)?.origin();
         let point = Point::new(
             origin.x() + event.local_position.x(),
             origin.y() + event.local_position.y(),
         );
-        let caret = layout.hit_test(geometry.local(point));
+        let caret = real_caret(masked.as_ref(), layout.hit_test(geometry.local(point)));
         let anchor = match event.kind {
             PointerEventKind::Down => {
                 editor.drag_anchor.set(Some(caret));
@@ -388,5 +423,15 @@ impl UiTree {
             Point::new(at.x() + left, at.y() + top),
             Size::new(width, height),
         ))
+    }
+}
+
+fn is_mutating_text_input(edit: &TextInputEdit) -> bool {
+    match edit {
+        TextInputEdit::SetMarked { .. } | TextInputEdit::Commit { .. } | TextInputEdit::Cancel => {
+            true
+        }
+        TextInputEdit::Command(command) => is_mutating_command(*command),
+        _ => false,
     }
 }

@@ -56,6 +56,24 @@ impl TextArea {
         self.limit = limit;
         self
     }
+    /// Configures whether the text area starts in read-only mode.
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.field = self.field.read_only(read_only);
+        self
+    }
+    /// Returns whether the text area is currently read-only.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.field.is_read_only()
+    }
+    /// Updates read-only mode on the mounted editor and reports whether it changed.
+    ///
+    /// # Errors
+    /// Returns a tree error if the mounted editor cannot be updated.
+    pub fn set_read_only(&self, tree: &mut UiTree, read_only: bool) -> Result<bool, UiError> {
+        self.field.set_read_only(tree, read_only)
+    }
     /// Shows the committed character count in the lower right corner.
     #[must_use]
     pub fn show_character_count(mut self, show: bool) -> Self {
@@ -146,6 +164,7 @@ impl TextArea {
             let id = mounted
                 .node()
                 .ok_or_else(|| UiError::View("missing text area editor".into()))?;
+            tree.set_editor_max_chars(id, limit)?;
             let model = mounted.editor();
             let initial = model
                 .try_borrow()
@@ -154,15 +173,11 @@ impl TextArea {
                 .to_owned();
             apply(tree, id, target.get(), &initial, limit, &mounted)?;
             tree.set_editor_commit_handler(id, move |source, _, commands| {
-                let next = limited(source, limit);
-                if next != source {
-                    commands.set_editor_source(id, next);
-                }
                 if let Some(counter) = target.get() {
-                    commands.set_text(counter, count(next, limit));
+                    commands.set_text(counter, count(source, limit));
                 }
                 if let Some(value) = value {
-                    let _ = value.set_if_changed(next.to_owned());
+                    let _ = value.set_if_changed(source.to_owned());
                 }
             })
         });

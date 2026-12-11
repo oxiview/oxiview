@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and release headings match the lightweight `release/<version>` tags described in [Git workflow](docs/conventions/git-workflow.md#registry-releases-and-tags) and [ADR-0073](docs/adr/0073-tagged-registry-release-snapshots.md).
+
+## [Unreleased]
+
+### Added
+
+- Built-in clipboard shortcuts (`editor.copy`, `editor.cut`, `editor.paste`) across all `Editable` editors (`TextField`, `TextArea`, `editable_text`) using `ShortcutPlatform::primary_modifier()` (`Cmd+C/X/V` on macOS, `Ctrl+C/X/V` plus `Ctrl+Insert` / `Shift+Delete` / `Shift+Insert` on Windows and Linux), with stale-reply validation (`session`, `revision`, `selection`, focus) and uniform IME preedit protection.
+- Read-only editor mode (`read_only` / `set_read_only` / `is_read_only`) on `Editable`, `View`, `UiTree`, `TextField`, and `TextArea`, plus `NodeSemantics::read_only`: focusable, selectable, and copyable while blocking edits and degrading `Cut` to `Copy`.
+- Password / secure editor mode (`secure` / `set_secure` / `is_secure`) on `Editable`, `View`, `UiTree`, and `TextField` (including `TextField::TOGGLE_REVEAL_ACTION` and `toggle_reveal`), backed by grapheme-aligned `MaskedText` (`•`), copy/cut blocking, and redaction of `NodeSemantics::value` and `TextInputSnapshot::text`.
+- Standard macOS **Edit** submenu (`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Select All`) on the fallback menu bar with `autoenablesItems` enabled solely on the Edit submenu, First Responder (`target = nil`) routing, `ContentView` `NSMenuItemValidation` (`validateMenuItem:`), and semantic `WindowEvent::EditAction` dispatch.
+- `UiDispatchResult::clipboard_handled` and `ManagedWindow` clipboard consumption boundary so framework-owned clipboard replies are consumed internally while host-originated `RequestId` replies pass through to `WindowHost::event`.
+- `EditAction`, `EditMenuState`, `PlatformCommand::EditMenuState`, and `read_only` / `secure` / `can_undo` / `can_redo` fields on `TextInputSnapshot`.
+
+### Changed
+
+- Moved `max_chars` (Unicode scalar limit) enforcement into `oxiview-text::Editor` (`set_max_chars`) and `UiTree::set_editor_max_chars` so oversized pastes and commits in `TextArea` truncate within a single atomic undo step.
+- Updated `examples/markdown-editor-oxi` keymap extension to replace conflicting default clipboard chords cleanly without triggering `KeymapError::Conflict`.
+
+## [0.0.1-alpha.1] - 2026-12-07
+
+### Added
+
+- Initial pre-release crates.io snapshot of the `oxiview` native desktop UI workspace covering milestones M-1 through M10 (retained UI tree, reactivity, layout, Unicode text and IME editing, focus/Actions/themes, Linear Precision standard and extra widgets, interruptible animation, multiple windows and desktop services, GPU compositing, and external content).

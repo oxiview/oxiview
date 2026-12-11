@@ -6,7 +6,8 @@ use oxiview_core::{
     EditorInputError, UiCommands, UiDispatchResult, UiError, UiPointerEvent, UiTree, View,
 };
 use oxiview_platform::{
-    PhysicalSize, PlatformCommand, SystemPreferences, TextInputSnapshot, WindowEvent, WindowWaker,
+    EditMenuState, PhysicalSize, PlatformCommand, SystemPreferences, TextInputSnapshot,
+    WindowEvent, WindowWaker,
 };
 use oxiview_window::{Application, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
 use std::time::Duration;
@@ -112,6 +113,7 @@ pub struct ManagedWindow<H = ()> {
     scale_factor: f64,
     now: Duration,
     published_input: Option<TextInputSnapshot>,
+    published_edit_menu: EditMenuState,
     caret_deadline: Option<Duration>,
 }
 
@@ -134,6 +136,7 @@ impl<H> ManagedWindow<H> {
             scale_factor: 1.0,
             now: Duration::ZERO,
             published_input: None,
+            published_edit_menu: EditMenuState::default(),
             caret_deadline: None,
         }
     }
@@ -208,7 +211,8 @@ impl<H> ManagedWindow<H> {
             | WindowEvent::Scroll { timestamp, .. }
             | WindowEvent::ActivationChanged { timestamp, .. }
             | WindowEvent::VisibilityChanged { timestamp, .. }
-            | WindowEvent::Key { timestamp, .. } => self.advance_now(*timestamp),
+            | WindowEvent::Key { timestamp, .. }
+            | WindowEvent::EditAction { timestamp, .. } => self.advance_now(*timestamp),
             WindowEvent::TextInput(input) => self.advance_now(input.timestamp),
             _ => {}
         }
@@ -274,7 +278,9 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
         if self.caret_deadline.take().is_some() {
             scheduler.cancel_timed_request();
         }
-        {
+        let forward_to_host =
+            !(matches!(event, WindowEvent::Clipboard { .. }) && dispatch.clipboard_handled);
+        if forward_to_host {
             let mut turn = HostTurn {
                 viewport: self.viewport,
                 now: self.now,
@@ -324,6 +330,11 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
         if input != self.published_input {
             commands.push(PlatformCommand::TextInput(input.clone()));
             self.published_input = input;
+        }
+        let edit_menu = self.tree.edit_menu_state();
+        if edit_menu != self.published_edit_menu {
+            commands.push(PlatformCommand::EditMenuState(edit_menu));
+            self.published_edit_menu = edit_menu;
         }
         Ok(())
     }

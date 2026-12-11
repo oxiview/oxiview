@@ -116,6 +116,7 @@ struct Window {
     event_waiters: usize,
     resize_waiters: usize,
     text_input: Option<TextInputSnapshot>,
+    edit_menu_state: EditMenuState,
     pointer_cursor: PointerCursor,
     native_views: Vec<NativeChildViewState>,
     underlay_rect: Option<oxiview_base::Rect>,
@@ -241,6 +242,7 @@ fn destroy(w: &mut Window) {
         w.events.clear();
         w.native_views.clear();
         w.text_input = None;
+        w.edit_menu_state = EditMenuState::default();
         w.pointer_cursor = PointerCursor::default();
         w.clipboard_requests.clear();
         w.file_panel_requests.clear();
@@ -469,6 +471,7 @@ impl EventLoopContext for Context {
             event_waiters: 0,
             resize_waiters: 0,
             text_input: None,
+            edit_menu_state: EditMenuState::default(),
             pointer_cursor: PointerCursor::default(),
             native_views: Vec::new(),
             underlay_rect: None,

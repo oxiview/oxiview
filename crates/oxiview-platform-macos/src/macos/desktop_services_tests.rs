@@ -118,3 +118,25 @@ fn file_url_conversion_preserves_unicode_and_literal_percent_characters() {
         .expect("well-formed HTTP URL");
     assert_eq!(file_path(&remote), None);
 }
+
+#[test]
+fn plain_text_clipboard_requests_round_trip_on_private_pasteboard() {
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    let write_id = RequestId(u64::MAX);
+    let read_id = RequestId(u64::MAX - 1);
+    let sample = "Copy & paste\n中文 👩‍💻";
+    assert_eq!(
+        clipboard_on(
+            &board,
+            &ClipboardRequest::Write {
+                id: write_id,
+                text: sample.into(),
+            },
+        ),
+        Ok(ClipboardResponse::Written)
+    );
+    assert_eq!(
+        clipboard_on(&board, &ClipboardRequest::Read { id: read_id }),
+        Ok(ClipboardResponse::Read(Some(sample.into())))
+    );
+}

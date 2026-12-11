@@ -860,6 +860,10 @@ fn editor_services_inject_reordered_replies_and_stale_input() {
             marked: None,
             caret: Rect::new(30.0, 2.0, 31.0, 18.0),
             geometry: Vec::new(),
+            read_only: false,
+            secure: false,
+            can_undo: false,
+            can_redo: false,
         };
         let read = ClipboardRequest::Read { id: paste };
         let write = ClipboardRequest::Write {

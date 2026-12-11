@@ -60,6 +60,12 @@ pub(super) fn has_line_break(text: &str) -> bool {
     text.contains(is_line_break)
 }
 
+pub(super) fn truncate_chars(text: &str, max_chars: usize) -> &str {
+    text.char_indices()
+        .nth(max_chars)
+        .map_or(text, |(end, _)| &text[..end])
+}
+
 pub(super) fn normalize(mode: EditMode, text: &str) -> Cow<'_, str> {
     if mode != EditMode::SingleLine || !has_line_break(text) {
         return Cow::Borrowed(text);

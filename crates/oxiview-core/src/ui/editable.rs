@@ -1,5 +1,6 @@
 //! Retained text editing controls and their window-thread input operations.
 
+mod clipboard;
 mod input;
 mod keys;
 mod painting;
@@ -7,6 +8,7 @@ mod placeholder;
 mod projection;
 mod state;
 
+pub(super) use clipboard::ClipboardRouter;
 pub(super) use painting::EditorDraws;
 pub use state::EditorWindowState;
 
@@ -14,15 +16,18 @@ use super::{
     FocusPolicy, NodeId, PointerEventKind, UiCommands, UiError, UiPointerEvent, UiTree, View,
     commands::Command, node,
 };
+use keys::EditorAction;
 use oxiview_base::{Color, Point, Rect, Size};
 use oxiview_layout::{AvailableSpace, Dimensions};
 use oxiview_platform::PointerButton;
 use oxiview_style::linear::LinearPalette;
 use oxiview_text::{
-    Caret, EditError, EditLayout, EditMode, Editor, TextShaping, TextStyle, TextSystem,
+    Caret, EditError, EditLayout, EditMode, Editor, MaskedText, Selection, TextShaping, TextStyle,
+    TextSystem,
 };
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
+    ops::Range,
     rc::Rc,
     sync::atomic::AtomicU64,
     time::Duration,
@@ -40,20 +45,61 @@ pub struct Editable(Rc<EditableInner>);
 struct EditableInner {
     model: Rc<RefCell<Editor>>,
     node: Cell<Option<NodeId>>,
+    read_only: Cell<bool>,
+    secure: Cell<bool>,
 }
 
 impl Editable {
     /// Creates an editable control with a new model.
+    #[must_use]
     pub fn new(source: impl Into<String>, mode: EditMode) -> Self {
         Self::from_editor(Rc::new(RefCell::new(Editor::new(source, mode))))
     }
 
     /// Binds a control to an existing window-thread model.
+    #[must_use]
     pub fn from_editor(editor: Rc<RefCell<Editor>>) -> Self {
         Self(Rc::new(EditableInner {
             model: editor,
             node: Cell::new(None),
+            read_only: Cell::new(false),
+            secure: Cell::new(false),
         }))
+    }
+
+    /// Configures whether the editor starts in read-only mode (focusable, selectable, copyable, non-mutating).
+    #[must_use]
+    pub fn read_only(self, read_only: bool) -> Self {
+        self.0.read_only.set(read_only);
+        self
+    }
+
+    /// Configures whether the editor masks rendered text and blocks clipboard copy/cut and plaintext leaks.
+    #[must_use]
+    pub fn secure(self, secure: bool) -> Self {
+        self.0.secure.set(secure);
+        self
+    }
+
+    /// Configures the optional Unicode scalar limit enforced before committed edits are recorded.
+    #[must_use]
+    pub fn max_chars(self, limit: Option<usize>) -> Self {
+        if let Ok(mut model) = self.0.model.try_borrow_mut() {
+            let _ = model.set_max_chars(limit);
+        }
+        self
+    }
+
+    /// Returns whether this editor currently rejects content mutations.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.0.read_only.get()
+    }
+
+    /// Returns whether this editor currently masks displayed text and blocks copy/cut.
+    #[must_use]
+    pub fn is_secure(&self) -> bool {
+        self.0.secure.get()
     }
 
     /// Shares the model used by the retained view and the native input bridge.
@@ -91,8 +137,10 @@ pub enum EditorInputError {
 
 struct CachedLayout {
     layout: EditLayout,
+    masked: Option<MaskedText>,
     revision: u64,
     width: Option<f64>,
+    secure: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +215,7 @@ impl Drop for EditorNode {
 
 struct PreparedGeometry {
     layout: EditLayout,
+    masked: Option<MaskedText>,
     origin: Point,
     viewport: Rect,
 }
@@ -174,6 +223,18 @@ struct PreparedGeometry {
 impl PreparedGeometry {
     fn local(&self, point: Point) -> Point {
         relative(point, self.origin)
+    }
+
+    fn display_caret(&self, caret: Caret) -> Caret {
+        display_caret(self.masked.as_ref(), caret)
+    }
+
+    fn display_range(&self, range: Range<usize>) -> Range<usize> {
+        display_range(self.masked.as_ref(), range)
+    }
+
+    fn display_selection(&self, selection: Selection) -> Selection {
+        display_selection(self.masked.as_ref(), selection)
     }
 }
 
@@ -223,6 +284,8 @@ pub fn editable_text(control: Editable, style: TextStyle) -> View {
         {
             return Err(UiError::View("editable control is already mounted".into()));
         }
+        let read_only = control.is_read_only();
+        let secure = control.is_secure();
         let (mode, revision, committed_revision, initial_source) = {
             let model = control.model()?;
             (
@@ -267,9 +330,13 @@ pub fn editable_text(control: Editable, style: TextStyle) -> View {
                 sem.role,
                 super::SemanticRole::TextBox | super::SemanticRole::SearchBox
             )
-            && sem.value.is_empty()
         {
-            sem.value = initial_source;
+            sem.read_only = read_only;
+            if secure {
+                sem.value.clear();
+            } else if sem.value.is_empty() {
+                sem.value = initial_source;
+            }
         }
         tree.install_editor_style(id)
     }));
@@ -360,9 +427,14 @@ impl EditorNode {
         Ok(true)
     }
 
-    fn layout_for(&self, model: &Editor, viewport: Rect) -> Result<EditLayout, UiError> {
+    fn layout_for(
+        &self,
+        model: &Editor,
+        viewport: Rect,
+    ) -> Result<(EditLayout, Option<MaskedText>), UiError> {
         let width = (model.mode() == EditMode::MultiLine).then_some(viewport.size().width());
         let presented = model.presentation();
+        let secure = self.control.is_secure();
         let mut cache = self
             .layout
             .try_borrow_mut()
@@ -370,9 +442,12 @@ impl EditorNode {
         if let Some(cached) = cache.as_ref()
             && cached.revision == presented.text_revision
             && cached.width == width
+            && cached.secure == secure
         {
-            return Ok(cached.layout.clone());
+            return Ok((cached.layout.clone(), cached.masked.clone()));
         }
+        let masked = secure.then(|| MaskedText::new(presented.text));
+        let shaped_source = masked.as_ref().map_or(presented.text, MaskedText::text);
         let mut fonts = self
             .system
             .try_borrow_mut()
@@ -380,7 +455,7 @@ impl EditorNode {
         let layout = fonts
             .layout_editable_with_shaping(
                 cache.as_ref().map(|cached| &cached.layout),
-                presented.text,
+                shaped_source,
                 &self.style,
                 TextShaping::default(),
                 width,
@@ -388,34 +463,47 @@ impl EditorNode {
             .map_err(ui_layout_error)?;
         *cache = Some(CachedLayout {
             layout: layout.clone(),
+            masked: masked.clone(),
             revision: presented.text_revision,
             width,
+            secure,
         });
-        Ok(layout)
+        Ok((layout, masked))
     }
 
-    fn committed_layout(&self, geometry: &PreparedGeometry) -> Result<EditLayout, UiError> {
+    fn committed_geometry(
+        &self,
+        geometry: &PreparedGeometry,
+    ) -> Result<(EditLayout, Option<MaskedText>), UiError> {
         let model = self.control.model()?;
         if model.presentation().marked.is_none() {
-            return Ok(geometry.layout.clone());
+            return Ok((geometry.layout.clone(), geometry.masked.clone()));
         }
+        let masked = self
+            .control
+            .is_secure()
+            .then(|| MaskedText::new(model.source()));
+        let source = masked.as_ref().map_or(model.source(), MaskedText::text);
         let width =
             (model.mode() == EditMode::MultiLine).then_some(geometry.viewport.size().width());
-        self.system
+        let layout = self
+            .system
             .try_borrow_mut()
             .map_err(|_| UiError::HandlerBusy)?
-            .update_editable_layout(&geometry.layout, model.source(), &self.style, width)
-            .map_err(ui_layout_error)
+            .update_editable_layout(&geometry.layout, source, &self.style, width)
+            .map_err(ui_layout_error)?;
+        Ok((layout, masked))
     }
 
     fn prepare_geometry(&self, viewport: Rect) -> Result<PreparedGeometry, UiError> {
         let model = self.control.model()?;
-        let layout = self.layout_for(&model, viewport)?;
+        let (layout, masked) = self.layout_for(&model, viewport)?;
         let size = viewport.size();
         let resized = self.viewport.replace(size) != size;
         let mut scroll = self.scroll.get();
+        let active_display = display_caret(masked.as_ref(), model.presentation().selection.active);
         if (self.reveal.replace(false) || (resized && model.session().is_some()))
-            && let Some(caret) = layout.caret_rect(model.presentation().selection.active)
+            && let Some(caret) = layout.caret_rect(active_display)
         {
             scroll = reveal_caret(scroll, size, caret);
         }
@@ -425,10 +513,30 @@ impl EditorNode {
         let origin = Point::new(at.x() - scroll.x(), at.y() - scroll.y());
         Ok(PreparedGeometry {
             layout,
+            masked,
             origin,
             viewport,
         })
     }
+}
+
+fn display_caret(masked: Option<&MaskedText>, caret: Caret) -> Caret {
+    masked.map_or(caret, |mask| mask.real_to_masked_caret(caret))
+}
+
+fn real_caret(masked: Option<&MaskedText>, caret: Caret) -> Caret {
+    masked.map_or(caret, |mask| mask.masked_to_real_caret(caret))
+}
+
+fn display_range(masked: Option<&MaskedText>, range: Range<usize>) -> Range<usize> {
+    match masked {
+        Some(mask) => mask.real_to_masked_range(range),
+        None => range,
+    }
+}
+
+fn display_selection(masked: Option<&MaskedText>, selection: Selection) -> Selection {
+    masked.map_or(selection, |mask| mask.real_to_masked_selection(selection))
 }
 
 fn clamp_scroll(scroll: Point, bounds: Rect, viewport: Size) -> Point {

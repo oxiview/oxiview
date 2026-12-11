@@ -3,12 +3,15 @@
 
 use super::{Native, boundary, find, natives};
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, runtime::Sel, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{
     MainThreadMarker, NSCopying, NSObject, NSObjectProtocol, NSString, ns_string,
 };
-use oxiview_platform::{DesktopEvent, Menu, MenuItem, MenuItemId, WindowEvent, WindowId};
+use oxiview_platform::{
+    DesktopEvent, EditAction, EditMenuState, Menu, MenuItem, MenuItemId, TextInputSnapshot,
+    WindowEvent, WindowId,
+};
 use std::cell::RefCell;
 
 struct Action {
@@ -147,6 +150,7 @@ pub(super) fn install(app: &NSApplication, original: Option<Retained<NSMenu>>) {
     let quit: Retained<QuitTarget> = unsafe { msg_send![super(target), init] };
     let fallback = new_menu(mtm, ns_string!(""));
     add_fallback_items(&fallback, app, &quit);
+    add_edit_menu(&fallback, mtm);
     APPLICATION_MENU.with(|slot| {
         slot.replace(Some(ApplicationMenu {
             original,
@@ -225,6 +229,166 @@ fn add_fallback_items(bar: &NSMenu, app: &NSApplication, target: &QuitTarget) {
     menu.addItem(&quit);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditMenuEntry {
+    Item {
+        title: &'static str,
+        action: EditAction,
+        key: &'static str,
+        shift: bool,
+    },
+    Separator,
+}
+
+pub(super) const EDIT_MENU_AUTOENABLES_ITEMS: bool = true;
+pub(super) const CUSTOM_MENU_AUTOENABLES_ITEMS: bool = false;
+
+pub(super) const EDIT_MENU_SPEC: &[EditMenuEntry] = &[
+    EditMenuEntry::Item {
+        title: "Undo",
+        action: EditAction::Undo,
+        key: "z",
+        shift: false,
+    },
+    EditMenuEntry::Item {
+        title: "Redo",
+        action: EditAction::Redo,
+        key: "z",
+        shift: true,
+    },
+    EditMenuEntry::Separator,
+    EditMenuEntry::Item {
+        title: "Cut",
+        action: EditAction::Cut,
+        key: "x",
+        shift: false,
+    },
+    EditMenuEntry::Item {
+        title: "Copy",
+        action: EditAction::Copy,
+        key: "c",
+        shift: false,
+    },
+    EditMenuEntry::Item {
+        title: "Paste",
+        action: EditAction::Paste,
+        key: "v",
+        shift: false,
+    },
+    EditMenuEntry::Separator,
+    EditMenuEntry::Item {
+        title: "Select All",
+        action: EditAction::SelectAll,
+        key: "a",
+        shift: false,
+    },
+];
+
+pub(super) fn selector_for_edit_action(action: EditAction) -> Option<Sel> {
+    match action {
+        EditAction::Undo => Some(sel!(undo:)),
+        EditAction::Redo => Some(sel!(redo:)),
+        EditAction::Cut => Some(sel!(cut:)),
+        EditAction::Copy => Some(sel!(copy:)),
+        EditAction::Paste => Some(sel!(paste:)),
+        EditAction::SelectAll => Some(sel!(selectAll:)),
+        _ => None,
+    }
+}
+
+pub(super) fn add_edit_menu(bar: &NSMenu, mtm: MainThreadMarker) {
+    let menu = add_submenu(bar, mtm, ns_string!("Edit"));
+    // Enable NSMenuItemValidation solely on the standard Edit submenu so AppKit
+    // queries the active First Responder (ContentView or an embedded NativeChildView).
+    menu.setAutoenablesItems(EDIT_MENU_AUTOENABLES_ITEMS);
+    for &entry in EDIT_MENU_SPEC {
+        match entry {
+            EditMenuEntry::Separator => menu.addItem(&NSMenuItem::separatorItem(mtm)),
+            EditMenuEntry::Item {
+                title,
+                action,
+                key,
+                shift,
+            } => {
+                let Some(selector) = selector_for_edit_action(action) else {
+                    continue;
+                };
+                let modifiers = if shift {
+                    NSEventModifierFlags::Command | NSEventModifierFlags::Shift
+                } else {
+                    NSEventModifierFlags::Command
+                };
+                add_edit_item(
+                    &menu,
+                    mtm,
+                    &NSString::from_str(title),
+                    selector,
+                    &NSString::from_str(key),
+                    modifiers,
+                );
+            }
+        }
+    }
+}
+
+fn add_edit_item(
+    menu: &NSMenu,
+    mtm: MainThreadMarker,
+    title: &NSString,
+    action: Sel,
+    key: &NSString,
+    modifiers: NSEventModifierFlags,
+) {
+    // Keep target as nil so AppKit dispatches through the First Responder chain.
+    let item = new_item(mtm, title, Some(action));
+    item.setKeyEquivalent(key);
+    item.setKeyEquivalentModifierMask(modifiers);
+    menu.addItem(&item);
+}
+
+pub(super) fn edit_action_for_selector(action: Sel) -> Option<EditAction> {
+    if action == sel!(undo:) {
+        Some(EditAction::Undo)
+    } else if action == sel!(redo:) {
+        Some(EditAction::Redo)
+    } else if action == sel!(cut:) {
+        Some(EditAction::Cut)
+    } else if action == sel!(copy:) {
+        Some(EditAction::Copy)
+    } else if action == sel!(paste:) {
+        Some(EditAction::Paste)
+    } else if action == sel!(selectAll:) {
+        Some(EditAction::SelectAll)
+    } else {
+        None
+    }
+}
+
+pub(super) fn edit_action_enabled(
+    snapshot: Option<&TextInputSnapshot>,
+    menu_state: EditMenuState,
+    action: EditAction,
+) -> bool {
+    if let Some(snapshot) = snapshot {
+        let has_selection = !snapshot.selection.is_empty();
+        match action {
+            EditAction::Copy => has_selection && !snapshot.secure,
+            EditAction::Cut => has_selection && !snapshot.secure && !snapshot.read_only,
+            EditAction::Paste => !snapshot.read_only,
+            EditAction::SelectAll => true,
+            EditAction::Undo => !snapshot.read_only && snapshot.can_undo,
+            EditAction::Redo => !snapshot.read_only && snapshot.can_redo,
+            _ => false,
+        }
+    } else {
+        match action {
+            EditAction::Copy => menu_state.can_copy,
+            EditAction::SelectAll => menu_state.can_select_all,
+            _ => false,
+        }
+    }
+}
+
 fn add_submenu(bar: &NSMenu, mtm: MainThreadMarker, title: &NSString) -> Retained<NSMenu> {
     let submenu = new_menu(mtm, title);
     let parent = new_item(mtm, title, None);
@@ -235,7 +399,7 @@ fn add_submenu(bar: &NSMenu, mtm: MainThreadMarker, title: &NSString) -> Retaine
 
 fn new_menu(mtm: MainThreadMarker, title: &NSString) -> Retained<NSMenu> {
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), title);
-    menu.setAutoenablesItems(false);
+    menu.setAutoenablesItems(CUSTOM_MENU_AUTOENABLES_ITEMS);
     menu
 }
 
@@ -244,8 +408,10 @@ fn new_item(
     title: &NSString,
     action: Option<objc2::runtime::Sel>,
 ) -> Retained<NSMenuItem> {
-    // SAFETY: Nil is valid for a submenu item. An action is assigned only with
-    // a retained target implementing the matching one-argument selector.
+    // SAFETY: Nil is valid for a submenu item. When an action is provided, callers
+    // either attach a retained target implementing that exact one-argument selector
+    // or leave target nil so AppKit dispatches standard responder selectors (such as
+    // undo:/redo:/cut:/copy:/paste:/selectAll:) through the First Responder chain.
     unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
@@ -255,3 +421,7 @@ fn new_item(
         )
     }
 }
+
+#[cfg(test)]
+#[path = "menu_tests.rs"]
+mod tests;

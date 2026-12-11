@@ -164,19 +164,10 @@ impl UiTree {
                 self.interrupt_scroll();
             }
             WindowEvent::ActivationChanged { active, timestamp } => {
-                self.update_window_input(Some(*active), None)?;
-                if !active {
-                    self.interaction.pointer.timestamp = *timestamp;
-                    self.interrupt(handler, work)?;
-                }
+                self.route_window_activation(*active, *timestamp, handler, work)?;
             }
             WindowEvent::VisibilityChanged { visible, timestamp } => {
-                self.update_window_input(None, Some(*visible))?;
-                if !visible {
-                    self.interaction.pointer.timestamp = *timestamp;
-                    self.interrupt(handler, work)?;
-                    self.finish_invisible_style_transitions()?;
-                }
+                self.route_window_visibility(*visible, *timestamp, handler, work)?;
             }
             WindowEvent::PointerInterrupted { timestamp } => {
                 self.interaction.pointer.timestamp = *timestamp;
@@ -185,6 +176,12 @@ impl UiTree {
             }
             WindowEvent::Key { .. } => {
                 work.result.key_handled = self.route_key(event, key_consumed)?;
+            }
+            WindowEvent::EditAction { action, timestamp } => {
+                work.result.key_handled = self.handle_edit_action(*action, *timestamp)?;
+            }
+            WindowEvent::Clipboard { id, result } => {
+                work.result.clipboard_handled = self.handle_clipboard_event(*id, result)?;
             }
             WindowEvent::NativeViewFocusChanged { id, focused } => {
                 self.native_responder_changed(*id, *focused)?;
@@ -196,6 +193,37 @@ impl UiTree {
                 self.destroy_input(handler, work)?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn route_window_activation(
+        &mut self,
+        active: bool,
+        timestamp: Duration,
+        handler: &mut Handler<'_>,
+        work: &mut Work,
+    ) -> Result<(), UiError> {
+        self.update_window_input(Some(active), None)?;
+        if !active {
+            self.interaction.pointer.timestamp = timestamp;
+            self.interrupt(handler, work)?;
+        }
+        Ok(())
+    }
+
+    fn route_window_visibility(
+        &mut self,
+        visible: bool,
+        timestamp: Duration,
+        handler: &mut Handler<'_>,
+        work: &mut Work,
+    ) -> Result<(), UiError> {
+        self.update_window_input(None, Some(visible))?;
+        if !visible {
+            self.interaction.pointer.timestamp = timestamp;
+            self.interrupt(handler, work)?;
+            self.finish_invisible_style_transitions()?;
         }
         Ok(())
     }

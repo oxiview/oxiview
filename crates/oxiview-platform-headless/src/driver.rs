@@ -217,6 +217,20 @@ impl Driver {
         live(w)?;
         Ok(w.text_input.clone())
     }
+    /// Reads the latest non-editor edit menu state published by the window thread.
+    pub fn edit_menu_state(&self, id: WindowId) -> Result<EditMenuState> {
+        let mut state = self.shared.lock()?;
+        let w = window(&mut state, id)?;
+        live(w)?;
+        Ok(w.edit_menu_state)
+    }
+    /// Injects a semantic edit action as if triggered by a native Edit menu item.
+    pub fn edit_action(&self, id: WindowId, action: EditAction) -> Result<()> {
+        self.inject(id, |timestamp| WindowEvent::EditAction {
+            action,
+            timestamp,
+        })
+    }
     /// Reads unfinished clipboard requests in arrival order.
     pub fn clipboard_requests(&self, id: WindowId) -> Result<Vec<ClipboardRequest>> {
         let mut state = self.shared.lock()?;

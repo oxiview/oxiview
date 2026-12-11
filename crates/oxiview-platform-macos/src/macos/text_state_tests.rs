@@ -24,6 +24,10 @@ fn snapshot() -> TextInputSnapshot {
                 rect: Rect::new(2.0, 30.0, 28.0, 48.0),
             },
         ],
+        read_only: false,
+        secure: false,
+        can_undo: false,
+        can_redo: false,
     }
 }
 
@@ -176,4 +180,65 @@ fn a_range_spanning_lines_returns_the_first_visual_fragment() {
     assert_eq!(index_at_point(&snapshot, Point::new(15.0, 17.0)), Some(5));
     assert_eq!(index_at_point(&snapshot, Point::new(3.0, 31.0)), Some(9));
     assert_eq!(index_at_point(&snapshot, Point::new(3.0, 80.0)), None);
+}
+
+#[test]
+fn read_only_text_state_rejects_speculative_mutations() {
+    let mut base = snapshot();
+    base.read_only = true;
+    let mut state = TextState::new(base.clone());
+    assert!(state.commit("x".into(), MISSING, Duration::ZERO).is_none());
+    assert!(
+        state
+            .mark("ni".into(), NSRange::new(2, 0), MISSING, Duration::ZERO)
+            .is_none()
+    );
+    assert_eq!(state.snapshot().text, base.text);
+    assert_eq!(state.snapshot().selection, base.selection);
+}
+
+#[test]
+fn secure_text_state_masks_speculative_commits_and_marks() {
+    let mut base = snapshot();
+    base.text = "•••".into();
+    base.selection = 9..9;
+    base.geometry.clear();
+    base.secure = true;
+    let mut state = TextState::new(base);
+    let event = state
+        .commit("ab".into(), MISSING, Duration::ZERO)
+        .expect("commit emits real text to window thread");
+    assert_eq!(
+        event.edit,
+        TextInputEdit::Commit {
+            range: 9..9,
+            text: "ab".into(),
+            kind: TextCommitKind::Typing,
+        }
+    );
+    assert_eq!(state.snapshot().text, "•••••");
+    assert!(!state.snapshot().text.contains("ab"));
+    assert_eq!(state.snapshot().selection, 15..15);
+}
+
+#[test]
+fn secure_text_state_unmark_cancels_instead_of_committing_bullets() {
+    let mut base = snapshot();
+    base.text = "••".into();
+    base.selection = 6..6;
+    base.geometry.clear();
+    base.secure = true;
+    let mut state = TextState::new(base);
+    state
+        .mark("ni".into(), NSRange::new(2, 0), MISSING, Duration::ZERO)
+        .expect("mark emits real text");
+    assert_eq!(state.snapshot().text, "••••");
+    assert_eq!(state.snapshot().marked, Some(6..12));
+
+    let event = state
+        .unmark(Duration::ZERO)
+        .expect("unmark cancels instead of committing bullets");
+    assert_eq!(event.edit, TextInputEdit::Cancel);
+    assert_eq!(state.snapshot().text, "••");
+    assert_eq!(state.snapshot().marked, None);
 }

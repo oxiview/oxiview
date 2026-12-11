@@ -60,6 +60,10 @@ pub struct TextInputGeometry {
 /// backend can apply queued callbacks to this view before the editor receives
 /// them, so synchronous queries read the pending presentation.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "orthogonal focused editor capabilities and undo availability"
+)]
 pub struct TextInputSnapshot {
     /// Current focus lifetime.
     pub session: TextInputSession,
@@ -71,6 +75,7 @@ pub struct TextInputSnapshot {
     /// allowed when earlier sequences belonged to an obsolete revision.
     pub acknowledged: u64,
     /// Surrounding text as displayed, including the marked replacement.
+    /// Masked for secure editors so plaintext never crosses the platform boundary.
     pub text: String,
     /// Ordered UTF-8 byte range of the presented selection.
     pub selection: Range<usize>,
@@ -81,6 +86,14 @@ pub struct TextInputSnapshot {
     /// Optional geometry in logical text order. Split fragments at visual line
     /// boundaries. Smaller fragments and caret entries improve point queries.
     pub geometry: Vec<TextInputGeometry>,
+    /// Whether the focused editor disallows content mutations while allowing selection and copy.
+    pub read_only: bool,
+    /// Whether the focused editor masks its contents and blocks copy and cut.
+    pub secure: bool,
+    /// Whether the focused editor currently has a committed undo step available.
+    pub can_undo: bool,
+    /// Whether the focused editor currently has a committed redo step available.
+    pub can_redo: bool,
 }
 
 impl TextInputSnapshot {
@@ -298,12 +311,41 @@ pub enum FilePanelKind {
     },
 }
 
+/// Semantic edit action routed from a native menu item or responder chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum EditAction {
+    /// Copies the active selection to the system clipboard.
+    Copy,
+    /// Cuts the active selection to the system clipboard.
+    Cut,
+    /// Pastes plain text from the system clipboard into the focused editor.
+    Paste,
+    /// Selects all text in the focused editor or selectable text node.
+    SelectAll,
+    /// Undoes the most recent committed edit step.
+    Undo,
+    /// Reapplies the most recently undone edit step.
+    Redo,
+}
+
+/// Window-level edit menu availability for focused non-editor selectable text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditMenuState {
+    /// Whether a focused non-editor selectable text node has a non-empty selection to copy.
+    pub can_copy: bool,
+    /// Whether a focused non-editor selectable text node can select all text.
+    pub can_select_all: bool,
+}
+
 /// Window-thread work to send to the platform at the end of an application turn.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum PlatformCommand {
     /// Publish the current editor, or end the current focus lifetime.
     TextInput(Option<TextInputSnapshot>),
+    /// Publish non-editor selectable-text availability for native Edit menu validation.
+    EditMenuState(EditMenuState),
     /// Read or write system plain text.
     Clipboard(ClipboardRequest),
     /// Show a single-file panel.

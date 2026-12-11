@@ -2,15 +2,17 @@
 
 mod boundaries;
 mod history;
+mod mask;
 mod native;
 mod types;
 
 pub(super) use boundaries::{grapheme_boundaries, paragraph_ranges, word_ranges, word_segmenter};
+pub use mask::{MASK_CHAR, MaskedText};
 pub use types::{
     Affinity, Caret, EditCommand, EditError, EditMode, EditorPresentation, NativeEdit, Selection,
 };
 
-use boundaries::normalize;
+use boundaries::{normalize, truncate_chars};
 use history::{EditKind, HistoryEntry};
 use native::Preedit;
 use std::{borrow::Cow, cell::OnceCell, ops::Range, time::Duration};
@@ -22,6 +24,7 @@ pub const TYPING_GROUP_INTERVAL: Duration = Duration::from_millis(500);
 pub struct Editor {
     source: String,
     mode: EditMode,
+    max_chars: Option<usize>,
     selection: Selection,
     graphemes: OnceCell<Vec<usize>>,
     preedit: Option<Preedit>,
@@ -48,6 +51,7 @@ impl Editor {
         Self {
             source,
             mode,
+            max_chars: None,
             selection: Selection::default(),
             graphemes: OnceCell::new(),
             preedit: None,
@@ -72,6 +76,55 @@ impl Editor {
     /// Whether this editor accepts hard line breaks.
     pub fn mode(&self) -> EditMode {
         self.mode
+    }
+
+    /// Optional Unicode scalar limit enforced before committed edits are recorded.
+    pub fn max_chars(&self) -> Option<usize> {
+        self.max_chars
+    }
+
+    /// Updates the Unicode scalar limit, truncating existing source in place if needed.
+    ///
+    /// # Errors
+    /// Returns an error if revisions are exhausted while truncating overlong source.
+    pub fn set_max_chars(&mut self, limit: Option<usize>) -> Result<bool, EditError> {
+        self.max_chars = limit;
+        let Some(limit) = limit else {
+            return Ok(false);
+        };
+        let truncated_len = truncate_chars(&self.source, limit).len();
+        if truncated_len == self.source.len() {
+            return Ok(false);
+        }
+        self.change(true, |editor| {
+            let revision = next_revision(editor.committed_revision)?;
+            editor.committed_revision = revision;
+            editor.document_state = revision;
+            editor.source.truncate(truncated_len);
+            editor.graphemes.take();
+            editor.touch_text();
+            editor.discard_preedit();
+            let clamped = |caret: Caret| {
+                Caret::with_affinity(caret.offset.min(truncated_len), caret.affinity)
+            };
+            editor.selection = Selection {
+                anchor: clamped(editor.selection.anchor),
+                active: clamped(editor.selection.active),
+            };
+            editor.undo.clear();
+            editor.redo.clear();
+            editor.group = None;
+            Ok(true)
+        })
+    }
+
+    /// Advances the input revision so native speculative projections rebase to this snapshot.
+    ///
+    /// # Errors
+    /// Returns an error if the input revision is exhausted.
+    pub fn rebase_input(&mut self) -> Result<(), EditError> {
+        self.input_revision = next_revision(self.input_revision)?;
+        Ok(())
     }
 
     /// The selection in committed source, including while preedit is displayed.
@@ -205,12 +258,15 @@ impl Editor {
         let source = source.into();
         let changed = self.change(true, |editor| {
             let source = normalize(editor.mode, &source);
+            let source = editor
+                .max_chars
+                .map_or(source.as_ref(), |limit| truncate_chars(&source, limit));
             let text_changed = source != editor.source;
             if text_changed {
                 let revision = next_revision(editor.committed_revision)?;
                 editor.committed_revision = revision;
                 editor.document_state = revision;
-                editor.source = source.into_owned();
+                editor.source = source.to_owned();
                 editor.graphemes.take();
                 editor.touch_text();
             }
@@ -327,6 +383,28 @@ impl Editor {
         self.apply_replacement(range, &text, kind, now)
     }
 
+    pub(super) fn bounded_insertion<'a>(
+        &self,
+        range: &Range<usize>,
+        text: &'a str,
+    ) -> Result<(&'a str, bool), EditError> {
+        let removed = self
+            .source
+            .get(range.clone())
+            .ok_or(EditError::InvalidRange)?;
+        let Some(limit) = self.max_chars else {
+            return Ok((text, false));
+        };
+        let kept = self
+            .source
+            .chars()
+            .count()
+            .saturating_sub(removed.chars().count());
+        let budget = limit.saturating_sub(kept);
+        let truncated = truncate_chars(text, budget);
+        Ok((truncated, truncated.len() != text.len()))
+    }
+
     fn apply_replacement(
         &mut self,
         range: Range<usize>,
@@ -334,6 +412,7 @@ impl Editor {
         kind: EditKind,
         now: Duration,
     ) -> Result<bool, EditError> {
+        let (text, _) = self.bounded_insertion(&range, text)?;
         if range.is_empty() && text.is_empty() {
             validate_range(&self.source, &range)?;
             let had_mark = self.discard_preedit();

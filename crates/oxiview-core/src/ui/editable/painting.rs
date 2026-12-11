@@ -28,6 +28,7 @@ pub(in crate::ui) struct EditorDraws {
 struct DrawKey {
     text_revision: u64,
     weight: u16,
+    secure: bool,
     origin: Point,
     viewport: Rect,
 }
@@ -96,6 +97,7 @@ impl EditorDraws {
         let key = DrawKey {
             text_revision: presentation.text_revision,
             weight: appearance.weight,
+            secure: editor.control.is_secure(),
             origin: geometry.origin,
             viewport,
         };
@@ -117,16 +119,16 @@ impl EditorDraws {
             (None, true) => Color::from_rgba8(76, 136, 252, 120),
             (None, false) => Color::from_rgba8(132, 140, 156, 86),
         };
-        self.update_selection(
-            scene,
-            &geometry,
-            (key, presentation.selection.range(), selection_color),
-        )?;
-        self.update_underline(scene, &geometry, key, presentation.marked, appearance)?;
+        let display_selection = geometry.display_range(presentation.selection.range());
+        let display_marked = presentation
+            .marked
+            .map(|range| geometry.display_range(range));
+        self.update_selection(scene, &geometry, (key, display_selection, selection_color))?;
+        self.update_underline(scene, &geometry, key, display_marked, appearance)?;
         let caret = if focused && presentation.selection.is_empty() && editor.blink.get().visible {
             geometry
                 .layout
-                .caret_rect(presentation.selection.active)
+                .caret_rect(geometry.display_caret(presentation.selection.active))
                 .map(|rect| (translate_rect(rect, geometry.origin), appearance.color))
         } else {
             None

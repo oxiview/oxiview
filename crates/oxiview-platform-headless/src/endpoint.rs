@@ -247,6 +247,9 @@ impl WindowEndpoint for Endpoint {
                 PlatformCommand::TextInput(snapshot) => {
                     w.text_input = snapshot;
                 }
+                PlatformCommand::EditMenuState(menu_state) => {
+                    w.edit_menu_state = menu_state;
+                }
                 PlatformCommand::Clipboard(request) => {
                     let _clipboard =
                         tracing::debug_span!("platform.clipboard", window_id = self.id.as_u64())

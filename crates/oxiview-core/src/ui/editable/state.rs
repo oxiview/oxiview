@@ -14,6 +14,10 @@ pub(super) type EditorCommitHandler = dyn FnMut(&str, &UiTree, &mut UiCommands);
 
 /// Retained editor geometry and native text state in logical window coordinates.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "orthogonal focused editor capabilities and undo availability"
+)]
 pub struct EditorWindowState {
     /// Focused editor node.
     pub node: NodeId,
@@ -25,7 +29,7 @@ pub struct EditorWindowState {
     pub input_revision: u64,
     /// Highest native event sequence already accepted.
     pub acknowledged: u64,
-    /// The displayed text, including active preedit.
+    /// The displayed text, including active preedit (masked when `secure` is true).
     pub text: String,
     /// Selection and active caret in displayed UTF-8 bytes.
     pub selection: Selection,
@@ -35,6 +39,14 @@ pub struct EditorWindowState {
     pub caret: Rect,
     /// Visible content box in the window.
     pub viewport: Rect,
+    /// Whether the focused editor disallows content mutations while allowing selection and copy.
+    pub read_only: bool,
+    /// Whether the focused editor masks its contents and blocks copy and cut.
+    pub secure: bool,
+    /// Whether the focused editor currently has a committed undo step available.
+    pub can_undo: bool,
+    /// Whether the focused editor currently has a committed redo step available.
+    pub can_redo: bool,
     pub(super) layout: EditLayout,
     pub(super) origin: Point,
     pub(super) transform: Affine,
@@ -114,6 +126,10 @@ impl EditorWindowState {
             marked: self.marked,
             caret: self.caret,
             geometry,
+            read_only: self.read_only,
+            secure: self.secure,
+            can_undo: self.can_undo,
+            can_redo: self.can_redo,
         }
     }
 }
@@ -126,6 +142,30 @@ impl View {
     ) -> Self {
         self.setup.push(Box::new(move |tree, id, _| {
             tree.set_editor_commit_handler(id, handler)
+        }));
+        self
+    }
+
+    /// Configures read-only mode on the mounted editable field.
+    pub fn editor_read_only(mut self, read_only: bool) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_editor_read_only(id, read_only).map(|_| ())
+        }));
+        self
+    }
+
+    /// Configures password masking and copy/cut blocking on the mounted editable field.
+    pub fn editor_secure(mut self, secure: bool) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_editor_secure(id, secure).map(|_| ())
+        }));
+        self
+    }
+
+    /// Configures the Unicode scalar limit on the mounted editable field.
+    pub fn editor_max_chars(mut self, limit: Option<usize>) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_editor_max_chars(id, limit).map(|_| ())
         }));
         self
     }
@@ -289,13 +329,116 @@ impl UiTree {
         Ok(true)
     }
 
-    pub(super) fn sync_editor_semantics_value(&mut self, id: NodeId, source: &str) {
+    /// Updates whether a mounted editor rejects content mutations while allowing selection and copy.
+    ///
+    /// # Errors
+    /// Returns an error if the node is stale, not an editable field, or its model is busy.
+    pub fn set_editor_read_only(&mut self, id: NodeId, read_only: bool) -> Result<bool, UiError> {
+        let changed = {
+            let editor = self.editor(id)?;
+            if editor.control.0.read_only.replace(read_only) == read_only {
+                return Ok(false);
+            }
+            let mut model = editor.control.model_mut()?;
+            if read_only && model.presentation().marked.is_some() {
+                let committed_selection = model.selection();
+                model
+                    .set_selection(committed_selection)
+                    .map_err(ui_edit_error)?;
+            }
+            model.rebase_input().map_err(ui_edit_error)?;
+            true
+        };
         if let Some(sem) = self.arena.semantics.get_mut(id.slot)
             && matches!(sem.role, SemanticRole::TextBox | SemanticRole::SearchBox)
-            && sem.value != source
+        {
+            sem.read_only = read_only;
+        }
+        self.dirty_editor(id);
+        Ok(changed)
+    }
+
+    /// Returns whether a mounted editor currently rejects content mutations.
+    ///
+    /// # Errors
+    /// Returns an error if the node is stale or not an editable field.
+    pub fn is_editor_read_only(&self, id: NodeId) -> Result<bool, UiError> {
+        Ok(self.editor(id)?.control.is_read_only())
+    }
+
+    /// Updates whether a mounted editor masks displayed text and blocks clipboard copy/cut.
+    ///
+    /// # Errors
+    /// Returns an error if the node is stale, not an editable field, or its model is busy.
+    pub fn set_editor_secure(&mut self, id: NodeId, secure: bool) -> Result<bool, UiError> {
+        let source = {
+            let editor = self.editor(id)?;
+            if editor.control.0.secure.replace(secure) == secure {
+                return Ok(false);
+            }
+            *editor
+                .layout
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)? = None;
+            let mut model = editor.control.model_mut()?;
+            model.rebase_input().map_err(ui_edit_error)?;
+            model.source().to_owned()
+        };
+        self.sync_editor_semantics_value(id, &source);
+        self.dirty_editor(id);
+        Ok(true)
+    }
+
+    /// Returns whether a mounted editor currently masks displayed text and blocks copy/cut.
+    ///
+    /// # Errors
+    /// Returns an error if the node is stale or not an editable field.
+    pub fn is_editor_secure(&self, id: NodeId) -> Result<bool, UiError> {
+        Ok(self.editor(id)?.control.is_secure())
+    }
+
+    /// Sets or clears the Unicode scalar limit on a mounted editor, truncating existing source if needed.
+    ///
+    /// # Errors
+    /// Returns an error if the node is stale, not an editable field, or its model is busy.
+    pub fn set_editor_max_chars(
+        &mut self,
+        id: NodeId,
+        limit: Option<usize>,
+    ) -> Result<bool, UiError> {
+        let (changed, final_source) = {
+            let editor = self.editor(id)?;
+            let mut model = editor.control.model_mut()?;
+            let changed = model.set_max_chars(limit).map_err(ui_edit_error)?;
+            let new_rev = model.committed_revision();
+            let final_source = model.source().to_owned();
+            drop(model);
+            editor.committed_revision.set(new_rev);
+            if changed {
+                editor.note_edit(true)?;
+            }
+            (changed, final_source)
+        };
+        if changed {
+            self.dirty_editor(id);
+            self.sync_editor_semantics_value(id, &final_source);
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn sync_editor_semantics_value(&mut self, id: NodeId, source: &str) {
+        let secure = self
+            .interaction
+            .editors
+            .get(id.slot)
+            .is_some_and(|editor| editor.control.is_secure());
+        let published = if secure { "" } else { source };
+        if let Some(sem) = self.arena.semantics.get_mut(id.slot)
+            && matches!(sem.role, SemanticRole::TextBox | SemanticRole::SearchBox)
+            && sem.value != published
         {
             sem.value.clear();
-            sem.value.push_str(source);
+            sem.value.push_str(published);
         }
     }
 }

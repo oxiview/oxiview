@@ -241,6 +241,8 @@ pub struct NodeSemantics {
     pub busy: bool,
     /// Whether the control's current value failed validation.
     pub invalid: bool,
+    /// Whether the control allows focus and text selection without modifying its value.
+    pub read_only: bool,
     /// Structured numeric position and range bounds.
     pub numeric: Option<NumericSemantics>,
     /// Identifiers of supported actions, synchronized from node registrations.
@@ -290,6 +292,12 @@ impl NodeSemantics {
     /// Marks whether the node's value is invalid.
     pub fn with_invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self
+    }
+
+    /// Marks whether the node is read-only.
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 

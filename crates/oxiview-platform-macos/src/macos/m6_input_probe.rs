@@ -173,6 +173,10 @@ fn fixture(stage: u64) -> TextInputSnapshot {
         marked,
         caret,
         geometry,
+        read_only: false,
+        secure: false,
+        can_undo: false,
+        can_redo: false,
     }
 }
 

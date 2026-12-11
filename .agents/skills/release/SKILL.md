@@ -9,9 +9,9 @@ Publish consistent snapshots to `crates.io` while keeping `main` at `version = "
 
 ## 1. Audit and confirm
 
-1. Inspect `crates/*`, root [Cargo.toml](../../../Cargo.toml) (`[patch.crates-io]`), `git tag -l "release/*"`, and `cargo search oxiview --limit 30`.
+1. Inspect `crates/*`, root [Cargo.toml](../../../Cargo.toml) (`[patch.crates-io]`), [CHANGELOG.md](../../../CHANGELOG.md), `git tag -l "release/*"`, and `cargo search oxiview --limit 30`.
 2. Build the publication set: all workspace crates under `crates/*`, plus `oxiview-vello-cpu` from [vendor/vello_cpu](../../../vendor/vello_cpu) whenever the local `vello_cpu` patch is active. Keep `xtask` and `examples/*` at `publish = false`. Check availability on `crates.io` for any new crate names.
-3. Propose a monotonic SemVer pre-release `<version>` strictly greater than `0.0.0` and the latest published version (for example `0.0.1-alpha.2` or `0.1.0-alpha.1`).
+3. Propose a monotonic SemVer pre-release `<version>` strictly greater than `0.0.0` and the latest published version (for example `0.0.1-alpha.2` or `0.1.0-alpha.1`), and promote ready `[Unreleased]` entries in [CHANGELOG.md](../../../CHANGELOG.md) into `## [<version>] - YYYY-MM-DD` on `main` (or before tagging) so the version heading matches `refs/tags/release/<version>`.
 4. Confirm `<version>` and the package list with the owner before modifying manifests or publishing.
 
 ## 2. Prepare manifests off `main`

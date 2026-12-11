@@ -67,6 +67,8 @@ pub struct UiDispatchResult {
     pub events: usize,
     /// Framework input or the caller's recorder consumed this key transition.
     pub key_handled: bool,
+    /// Framework clipboard routing consumed this clipboard reply.
+    pub clipboard_handled: bool,
     /// Completed and canceled command batches, in execution order.
     pub reports: Vec<UiBatchReport>,
 }

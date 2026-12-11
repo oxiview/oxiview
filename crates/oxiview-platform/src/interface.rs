@@ -274,6 +274,13 @@ pub enum WindowEvent {
     },
     /// Native mark, commit, cancel, or editing command for one focused session.
     TextInput(TextInputEvent),
+    /// Semantic edit action invoked from a native menu bar or responder chain.
+    EditAction {
+        /// Requested editing action.
+        action: crate::EditAction,
+        /// Monotonic capture timestamp.
+        timestamp: Duration,
+    },
     /// Reply to a plain-text clipboard request. The caller checks that a queued
     /// paste or cut still belongs to the same field, selection and revision.
     Clipboard {
@@ -550,7 +557,7 @@ pub trait WindowEndpoint: Send {
         for command in commands {
             match command {
                 PlatformCommand::Close => self.request_close()?,
-                PlatformCommand::TextInput(None) => {}
+                PlatformCommand::TextInput(None) | PlatformCommand::EditMenuState(_) => {}
                 _ => {
                     return Err(Error::OperationFailed(
                         "platform editor command is unsupported".into(),

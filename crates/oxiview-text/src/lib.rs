@@ -16,8 +16,8 @@ mod selection;
 
 pub use drawing::{GlyphDraw, TextDecoration, TextDecorationKind};
 pub use edit::{
-    Affinity, Caret, EditCommand, EditError, EditMode, Editor, EditorPresentation, NativeEdit,
-    Selection, TYPING_GROUP_INTERVAL,
+    Affinity, Caret, EditCommand, EditError, EditMode, Editor, EditorPresentation, MASK_CHAR,
+    MaskedText, NativeEdit, Selection, TYPING_GROUP_INTERVAL,
 };
 pub use edit_layout::EditLayout;
 pub use inline::{InlineBoxSpec, PositionedInlineBox, TextSpanBox};

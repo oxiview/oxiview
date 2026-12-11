@@ -208,11 +208,19 @@ fn extend_keymap(
     node: NodeId,
     bindings: impl IntoIterator<Item = KeyBinding>,
 ) -> Result<(), UiError> {
-    let defaults = tree
+    let added: Vec<KeyBinding> = bindings.into_iter().collect();
+    let defaults: Vec<KeyBinding> = tree
         .keymap(node)?
         .into_iter()
-        .flat_map(Keymap::effective_bindings);
-    let keymap = Keymap::new(defaults.cloned().chain(bindings))
+        .flat_map(Keymap::effective_bindings)
+        .filter(|existing| {
+            !added
+                .iter()
+                .any(|binding| binding.sequence == existing.sequence)
+        })
+        .cloned()
+        .collect();
+    let keymap = Keymap::new(defaults.into_iter().chain(added))
         .map_err(|reason| UiError::View(reason.to_string()))?;
     tree.set_keymap(node, keymap)
 }

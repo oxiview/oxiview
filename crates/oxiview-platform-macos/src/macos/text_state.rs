@@ -42,6 +42,16 @@ impl Projection {
 
     fn apply(&mut self, edit: &TextInputEdit) -> Option<()> {
         let snapshot = &mut self.snapshot;
+        if snapshot.read_only
+            && matches!(
+                edit,
+                TextInputEdit::SetMarked { .. }
+                    | TextInputEdit::Commit { .. }
+                    | TextInputEdit::Cancel
+            )
+        {
+            return None;
+        }
         match edit {
             TextInputEdit::SetMarked {
                 range,
@@ -52,8 +62,25 @@ impl Projection {
                     return None;
                 }
                 let snapshot = &mut self.snapshot;
+                let (projected_text, projected_selection) = if snapshot.secure {
+                    let bullet_len = '•'.len_utf8();
+                    let count = text.chars().count();
+                    let sel_start = text
+                        .get(..selection.start)?
+                        .chars()
+                        .count()
+                        .checked_mul(bullet_len)?;
+                    let sel_end = text
+                        .get(..selection.end)?
+                        .chars()
+                        .count()
+                        .checked_mul(bullet_len)?;
+                    ("•".repeat(count), sel_start..sel_end)
+                } else {
+                    (text.clone(), selection.clone())
+                };
                 let mark = snapshot.marked.as_ref().map_or(range.clone(), Clone::clone);
-                let end = (mark.end - range.len()).checked_add(text.len())?;
+                let end = (mark.end - range.len()).checked_add(projected_text.len())?;
                 if snapshot.marked.is_none() {
                     self.before_mark = Some(BeforeMark {
                         replaced: snapshot.text.get(range.clone())?.to_owned(),
@@ -62,9 +89,10 @@ impl Projection {
                     });
                 }
                 let caret = first_rect(snapshot, range.start..range.start).1;
-                snapshot.text.replace_range(range.clone(), text);
+                snapshot.text.replace_range(range.clone(), &projected_text);
                 snapshot.marked = Some(mark.start..end);
-                snapshot.selection = range.start + selection.start..range.start + selection.end;
+                snapshot.selection =
+                    range.start + projected_selection.start..range.start + projected_selection.end;
                 snapshot.caret = caret;
                 snapshot.geometry.clear();
             }
@@ -73,9 +101,14 @@ impl Projection {
                     return None;
                 }
                 let snapshot = &mut self.snapshot;
-                let end = range.start.checked_add(text.len())?;
+                let projected_text = if snapshot.secure {
+                    "•".repeat(text.chars().count())
+                } else {
+                    text.clone()
+                };
+                let end = range.start.checked_add(projected_text.len())?;
                 let caret = first_rect(snapshot, range.start..range.start).1;
-                snapshot.text.replace_range(range.clone(), text);
+                snapshot.text.replace_range(range.clone(), &projected_text);
                 snapshot.marked = None;
                 self.before_mark = None;
                 snapshot.selection = end..end;
@@ -227,6 +260,10 @@ impl TextState {
 
     pub(super) fn unmark(&mut self, timestamp: Duration) -> Option<TextInputEvent> {
         let range = self.snapshot().marked.clone()?;
+        if self.snapshot().secure {
+            // Never commit masked bullets from main-thread state back into a password model.
+            return self.edit(TextInputEdit::Cancel, timestamp);
+        }
         let text = self.snapshot().text.get(range.clone())?.to_owned();
         self.edit(
             TextInputEdit::Commit {

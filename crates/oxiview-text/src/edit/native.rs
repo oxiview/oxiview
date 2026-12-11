@@ -112,6 +112,7 @@ impl Editor {
         // When the field policy alters the incoming bytes, publish a new input
         // revision to supersede the native speculative copy.
         let rebase = self.mode == EditMode::SingleLine && edit.text().is_some_and(has_line_break);
+        let mut policy_truncated = false;
         let changed = self.change(rebase, |editor| match edit {
             NativeEdit::Mark {
                 text,
@@ -119,10 +120,14 @@ impl Editor {
                 selection,
             } => editor.mark(&text, replacement, selection),
             NativeEdit::Commit { text, replacement } => {
-                editor.commit(&text, replacement, false, now)
+                let (changed, truncated) = editor.commit(&text, replacement, false, now)?;
+                policy_truncated = truncated;
+                Ok(changed)
             }
             NativeEdit::Typing { text, replacement } => {
-                editor.commit(&text, replacement, true, now)
+                let (changed, truncated) = editor.commit(&text, replacement, true, now)?;
+                policy_truncated = truncated;
+                Ok(changed)
             }
             NativeEdit::Cancel => {
                 editor.group = None;
@@ -130,9 +135,10 @@ impl Editor {
             }
             NativeEdit::Command(command) => editor.command(command, now),
         })?;
-        // A policy-adjusted no-op still invalidates the speculative native copy.
-        if rebase && !changed {
-            self.input_revision += 1;
+        // A policy-adjusted edit or no-op must invalidate the speculative native copy.
+        let rebased_in_change = rebase && changed;
+        if (rebase || policy_truncated) && !rebased_in_change {
+            self.input_revision = super::next_revision(self.input_revision)?;
         }
         self.acknowledged = sequence;
         Ok(changed)
@@ -186,7 +192,7 @@ impl Editor {
         replacement: Option<Range<usize>>,
         typing: bool,
         now: Duration,
-    ) -> Result<bool, EditError> {
+    ) -> Result<(bool, bool), EditError> {
         let NativeReplacement {
             range,
             target,
@@ -202,7 +208,10 @@ impl Editor {
         } else {
             EditKind::Atomic
         };
-        let caret = range.start + text.len();
+        let untruncated_caret = range
+            .start
+            .checked_add(text.len())
+            .ok_or(EditError::InvalidRange)?;
         let mut combined;
         let text = if affected == range {
             text.as_ref()
@@ -214,7 +223,17 @@ impl Editor {
             );
             &combined
         };
-        self.replace_at(target, text, caret, kind, now)
+        let (bounded, truncated) = self.bounded_insertion(&target, text)?;
+        let caret = if truncated {
+            target
+                .start
+                .checked_add(bounded.len())
+                .ok_or(EditError::InvalidRange)?
+        } else {
+            untruncated_caret
+        };
+        let changed = self.replace_at(target, bounded, caret, kind, now)?;
+        Ok((changed, truncated))
     }
 
     fn native_ranges(

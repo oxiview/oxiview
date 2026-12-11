@@ -47,6 +47,8 @@ An agent without commit permission supplies changes and a suggested commit messa
 
 `main` stays at `version = "0.0.0"` and `publish = false` ([ADR-0021](../adr/0021-crate-layout-strategic-ddd.md), [ADR-0073](../adr/0073-tagged-registry-release-snapshots.md)). Do not merge release-manifest overrides into `main` or keep `release/*` branches.
 
+Maintain user-visible changes in the root [CHANGELOG.md](../../CHANGELOG.md) in English following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/): record ongoing work on `main` under `## [Unreleased]` (`Added` / `Changed` / `Fixed`), and promote those entries into a dated `## [<version>] - YYYY-MM-DD` section matching `refs/tags/release/<version>` before publishing.
+
 1. Prepare the release-manifest snapshot off `main` using a monotonic `< 1.0.0` version above `0.0.0` (such as `0.0.1-alpha.N`) and exact `=<version>` internal dependency pins ([API stability](api-stability.md)).
 2. Pass `cargo xtask verify` and `cargo package --list` across all publishable packages, commit the clean release snapshot, and create the lightweight tag `refs/tags/release/<version>` on that commit **before** running `cargo publish` (deleting any temporary preparation branch so `release/<version>` exists only as a tag). Publishing from the tagged commit ensures every uploaded `.crate` records that tag's commit SHA in `.cargo_vcs_info.json`.
 3. Publish packages in topological order without `--no-verify`, verify a standalone out-of-workspace consumer against `crates.io`, and switch the checkout back to `main`.

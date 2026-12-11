@@ -39,6 +39,9 @@ struct Validation {
 }
 
 impl TextField {
+    /// Semantic Action identifier for toggling password masking on a secure field.
+    pub const TOGGLE_REVEAL_ACTION: &'static str = "text-field.toggle-reveal";
+
     /// Creates a field with its initial committed text.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
@@ -76,6 +79,62 @@ impl TextField {
     pub fn with_trailing(mut self, decoration: impl Fn() -> View + 'static) -> Self {
         self.trailing = Some(Rc::new(decoration));
         self
+    }
+
+    /// Configures whether the field starts in read-only mode (focusable, selectable, copyable, non-mutating).
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.editable = self.editable.read_only(read_only);
+        self
+    }
+
+    /// Configures whether the field masks entered text and blocks clipboard copy/cut.
+    #[must_use]
+    pub fn secure(mut self, secure: bool) -> Self {
+        self.editable = self.editable.secure(secure);
+        self
+    }
+
+    /// Returns whether the field is currently read-only.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.editable.is_read_only()
+    }
+
+    /// Returns whether the field currently masks text in secure mode.
+    #[must_use]
+    pub fn is_secure(&self) -> bool {
+        self.editable.is_secure()
+    }
+
+    /// Updates read-only mode on the mounted editor and reports whether it changed.
+    ///
+    /// # Errors
+    /// Returns a tree error if the mounted editing node cannot be updated.
+    pub fn set_read_only(&self, tree: &mut UiTree, read_only: bool) -> Result<bool, UiError> {
+        let Some(editor) = self.node() else {
+            return Ok(false);
+        };
+        tree.set_editor_read_only(editor, read_only)
+    }
+
+    /// Updates secure masking on the mounted editor and reports whether it changed.
+    ///
+    /// # Errors
+    /// Returns a tree error if the mounted editing node cannot be updated.
+    pub fn set_secure(&self, tree: &mut UiTree, secure: bool) -> Result<bool, UiError> {
+        let Some(editor) = self.node() else {
+            return Ok(false);
+        };
+        tree.set_editor_secure(editor, secure)
+    }
+
+    /// Toggles password masking on the mounted editor without disturbing focus or selection.
+    ///
+    /// # Errors
+    /// Returns a tree error if the mounted editing node cannot be updated.
+    pub fn toggle_reveal(&self, tree: &mut UiTree) -> Result<bool, UiError> {
+        self.set_secure(tree, !self.is_secure())
     }
 
     /// Replaces the hint on the mounted editor. An empty string clears it.
@@ -317,15 +376,19 @@ impl TextField {
         Ok(true)
     }
 
-    /// Publishes committed text as the semantic value.
+    /// Publishes committed text as the semantic value, redacting secure fields.
     ///
     /// # Errors
     /// Returns an error if the editor is borrowed or the mounted semantics cannot be updated.
     pub fn sync_value(&self, tree: &mut UiTree) -> Result<(), UiError> {
         if let Some(id) = self.node() {
-            let model = self.editor();
-            let model = model.try_borrow().map_err(|_| UiError::HandlerBusy)?;
-            let source = model.source().to_owned();
+            let source = if self.editable.is_secure() {
+                String::new()
+            } else {
+                let model = self.editor();
+                let model = model.try_borrow().map_err(|_| UiError::HandlerBusy)?;
+                model.source().to_owned()
+            };
             update_semantics(tree, id, |sem| sem.value = source)?;
         }
         Ok(())

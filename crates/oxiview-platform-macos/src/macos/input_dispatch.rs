@@ -2,13 +2,13 @@
 //! turn can move focus or change the selection. Subsequent native keys wait
 //! in capture order until that turn has published the editor's new snapshot.
 
-use super::{Native, RESIZE_DEPTH, keyboard, native_time, text_input::Session};
+use super::{Native, RESIZE_DEPTH, keyboard, menu, native_time, text_input::Session};
 use objc2::{DefinedClass, Message, rc::Retained};
 use objc2_app_kit::{NSEvent, NSTextInputContext};
 use objc2_foundation::NSArray;
 use oxiview_platform::{
-    DesktopCommand, DesktopEvent, DesktopRequest, DesktopResponse, KeyCode, PlatformCommand,
-    PointerCursor, TextInputSession, TextInputSnapshot, WindowEvent,
+    DesktopCommand, DesktopEvent, DesktopRequest, DesktopResponse, EditAction, EditMenuState,
+    KeyCode, PlatformCommand, PointerCursor, TextInputSession, TextInputSnapshot, WindowEvent,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -36,6 +36,7 @@ pub(super) struct Dispatch {
     session: RefCell<Option<Session>>,
     retired: Cell<Option<TextInputSession>>,
     strokes: RefCell<BTreeMap<u16, Stroke>>,
+    edit_menu_state: Cell<EditMenuState>,
 }
 
 impl Dispatch {
@@ -141,6 +142,17 @@ impl Native {
         }
     }
 
+    pub(super) fn validate_edit_action(&self, action: EditAction) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        if let Some(session) = self.input.session() {
+            session.validate_edit_action(action)
+        } else {
+            menu::edit_action_enabled(None, self.input.edit_menu_state.get(), action)
+        }
+    }
+
     pub(super) fn flush_editor_commands(&self) {
         if self.input.flushing.replace(true) {
             return;
@@ -153,6 +165,9 @@ impl Native {
             for command in flush.commands {
                 match command {
                     PlatformCommand::TextInput(snapshot) => self.publish_text(snapshot),
+                    PlatformCommand::EditMenuState(state) => {
+                        self.input.edit_menu_state.set(state);
+                    }
                     PlatformCommand::Clipboard(request) => {
                         let reply = super::desktop_services::clipboard(self.shared.id, request);
                         self.route_input(reply);
