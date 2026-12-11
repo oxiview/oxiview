@@ -1,19 +1,23 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "examples/*", "xtask"]
+exclude = ["vendor/vello_cpu"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
+repository = "https://github.com/oxiview/oxiview"
+keywords = ["gui", "ui", "native", "desktop"]
+categories = ["gui"]
 publish = false
 
 # Optimize rasterization and glyph shaping dependencies in debug and test builds.
 [profile.dev.package.vello_common]
 opt-level = 2
 
-[profile.dev.package.vello_cpu]
+[profile.dev.package.oxiview-vello-cpu]
 opt-level = 2
 
 [profile.dev.package.fearless_simd]
@@ -29,16 +33,16 @@ opt-level = 2
 opt-level = 2
 
 [workspace.dependencies]
-oxiview = { version = "0.0.0", path = "crates/oxiview" }
-oxiview-widgets = { version = "0.0.0", path = "crates/oxiview-widgets" }
-oxiview-widgets-extra = { version = "0.0.0", path = "crates/oxiview-widgets-extra" }
-oxiview-syntax = { version = "0.0.0", path = "crates/oxiview-syntax" }
+oxiview = { version = "=0.0.1-alpha.2", path = "crates/oxiview" }
+oxiview-widgets = { version = "=0.0.1-alpha.2", path = "crates/oxiview-widgets" }
+oxiview-widgets-extra = { version = "=0.0.1-alpha.2", path = "crates/oxiview-widgets-extra" }
+oxiview-syntax = { version = "=0.0.1-alpha.2", path = "crates/oxiview-syntax" }
 lsp-server = "=0.10.0"
 url = "=2.5.9"
-snake = { version = "0.0.0", path = "examples/snake" }
-oxiview-reactive = { version = "0.0.0", path = "crates/oxiview-reactive" }
-oxiview-macros = { version = "0.0.0", path = "crates/oxiview-macros" }
-oxiview-text = { version = "0.0.0", path = "crates/oxiview-text" }
+snake = { version = "=0.0.1-alpha.2", path = "examples/snake" }
+oxiview-reactive = { version = "=0.0.1-alpha.2", path = "crates/oxiview-reactive" }
+oxiview-macros = { version = "=0.0.1-alpha.2", path = "crates/oxiview-macros" }
+oxiview-text = { version = "=0.0.1-alpha.2", path = "crates/oxiview-text" }
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"
 syn = { version = "=2.0.119", features = ["full", "parsing"] }
@@ -48,21 +52,21 @@ icu_segmenter = { version = "=2.3.0", default-features = false, features = ["com
 swash = { version = "=0.2.10", default-features = false, features = ["std", "scale", "render"] }
 skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "content_size"] }
-oxiview-style = { version = "0.0.0", path = "crates/oxiview-style" }
-oxiview-layout = { version = "0.0.0", path = "crates/oxiview-layout" }
+oxiview-style = { version = "=0.0.1-alpha.2", path = "crates/oxiview-style" }
+oxiview-layout = { version = "=0.0.1-alpha.2", path = "crates/oxiview-layout" }
 block2 = "=0.6.2"
 objc2-metal = { version = "=0.3.2", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
 libc = "=0.2.191"
-oxiview-app = { version = "0.0.0", path = "crates/oxiview-app" }
-oxiview-core = { version = "0.0.0", path = "crates/oxiview-core" }
-oxiview-window = { version = "0.0.0", path = "crates/oxiview-window" }
-oxiview-platform-headless = { version = "0.0.0", path = "crates/oxiview-platform-headless" }
-oxiview-platform = { version = "0.0.0", path = "crates/oxiview-platform" }
-oxiview-platform-macos = { version = "0.0.0", path = "crates/oxiview-platform-macos" }
-oxiview-render-cpu = { version = "0.0.0", path = "crates/oxiview-render-cpu" }
+oxiview-app = { version = "=0.0.1-alpha.2", path = "crates/oxiview-app" }
+oxiview-core = { version = "=0.0.1-alpha.2", path = "crates/oxiview-core" }
+oxiview-window = { version = "=0.0.1-alpha.2", path = "crates/oxiview-window" }
+oxiview-platform-headless = { version = "=0.0.1-alpha.2", path = "crates/oxiview-platform-headless" }
+oxiview-platform = { version = "=0.0.1-alpha.2", path = "crates/oxiview-platform" }
+oxiview-platform-macos = { version = "=0.0.1-alpha.2", path = "crates/oxiview-platform-macos" }
+oxiview-render-cpu = { version = "=0.0.1-alpha.2", path = "crates/oxiview-render-cpu" }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CADisplayLink", "CATransaction", "objc2-core-foundation"] }
-oxiview-render-wgpu = { version = "0.0.0", path = "crates/oxiview-render-wgpu" }
-oxiview-media-macos = { version = "0.0.0", path = "crates/oxiview-media-macos" }
+oxiview-render-wgpu = { version = "=0.0.1-alpha.2", path = "crates/oxiview-render-wgpu" }
+oxiview-media-macos = { version = "=0.0.1-alpha.2", path = "crates/oxiview-media-macos" }
 objc2-av-kit = { version = "=0.3.2", default-features = false, features = ["std", "AVPlayerView", "objc2-app-kit", "objc2-av-foundation", "objc2-core-media"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "AVPlayer", "AVPlayerItem", "AVAsset", "objc2-core-media"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMTime"] }
@@ -74,10 +78,10 @@ vello_gpu = { version = "=0.4.0", default-features = false, features = ["wgpu", 
 glifo = { version = "=0.5.0", default-features = false, features = ["std"] }
 guillotiere = "=0.7.0"
 half = { version = "=2.7.1", default-features = false }
-oxiview-scene = { version = "0.0.0", path = "crates/oxiview-scene" }
+oxiview-scene = { version = "=0.0.1-alpha.2", path = "crates/oxiview-scene" }
 fearless_simd = { version = "=1.2.0", default-features = false }
-vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "f32_pipeline"] }
-oxiview-base = { version = "0.0.0", path = "crates/oxiview-base" }
+vello_cpu = { package = "oxiview-vello-cpu", version = "=0.0.1-alpha.2", path = "vendor/vello_cpu", default-features = false, features = ["std", "f32_pipeline"] }
+oxiview-base = { version = "=0.0.1-alpha.2", path = "crates/oxiview-base" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 kurbo = "=0.13.1"
 peniko = "=0.6.1"
@@ -95,7 +99,7 @@ resvg = { version = "=0.50.0", default-features = false, features = ["text", "sy
 unicode-bidi = "=0.3.18"
 unicode-linebreak = "=0.1.5"
 thiserror = "2.0.21"
-oxiview-testing = { path = "crates/oxiview-testing" }
+oxiview-testing = { version = "=0.0.1-alpha.2", path = "crates/oxiview-testing" }
 clap = { version = "4.6.7", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
@@ -134,7 +138,3 @@ too_many_lines = "deny"
 cognitive_complexity = "deny"
 struct_excessive_bools = "deny"
 
-[patch.crates-io]
-# Published Vello CPU 0.4.0, upstream b7e8f523b45c07a5edb806bb7241ef5afe34a882.
-# The local patch samples Scene images and writes straight sRGB at the float compositor's boundaries.
-vello_cpu = { path = "vendor/vello_cpu" }

@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "animation-fps"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "clap",
  "oxiview-app",
@@ -337,7 +337,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "compositing-lab"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "clap",
  "oxiview",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-workbench"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview",
  "oxiview-app",
@@ -1314,7 +1314,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "log-viewer-oxi"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "markdown-editor-oxi"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "fermaid",
  "image",
@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "motion-lab"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -1790,7 +1790,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-app"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "notify",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-base"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "kurbo",
  "peniko",
@@ -1846,7 +1846,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-core"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "oxiview-base",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-layout"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "oxiview-base",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-lsp"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "lsp-server",
  "oxiview-syntax",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-macros"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-syntax",
  "proc-macro2",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-media-macos"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "block2",
  "objc2",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-platform"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-base",
  "thiserror 2.0.21",
@@ -1919,7 +1919,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-platform-headless"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "oxiview-base",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-platform-macos"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "block2",
  "libc",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-reactive"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1957,21 +1957,21 @@ dependencies = [
 
 [[package]]
 name = "oxiview-render-cpu"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "fearless_simd",
  "oxiview-base",
  "oxiview-scene",
  "oxiview-testing",
+ "oxiview-vello-cpu",
  "skrifa 0.49.0",
  "thiserror 2.0.21",
  "tracing",
- "vello_cpu",
 ]
 
 [[package]]
 name = "oxiview-render-wgpu"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "block2",
  "divan",
@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-scene"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-base",
  "proptest",
@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-style"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-base",
  "thiserror 2.0.21",
@@ -2013,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-syntax"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "proc-macro2",
  "proptest",
@@ -2023,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-testing"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "oxiview-base",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-text"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "fontique",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-ui-design"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview",
  "oxiview-app",
@@ -2062,8 +2062,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiview-vello-cpu"
+version = "0.0.1-alpha.2"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "glifo",
+ "hashbrown 0.17.1",
+ "vello_common",
+]
+
+[[package]]
 name = "oxiview-widgets"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "divan",
  "oxiview-base",
@@ -2080,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-widgets-extra"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-base",
  "oxiview-core",
@@ -2097,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "oxiview-window"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-base",
  "oxiview-platform",
@@ -2826,7 +2838,7 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "snake"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -2851,7 +2863,7 @@ dependencies = [
 
 [[package]]
 name = "snake-m5-oxi"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -2873,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "snake-oxi"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-base",
  "oxiview-core",
@@ -3318,18 +3330,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vello_cpu"
-version = "0.4.0"
-dependencies = [
- "bytemuck",
- "fearless_simd",
- "fearless_simd_macros",
- "glifo",
- "hashbrown 0.17.1",
- "vello_common",
-]
-
-[[package]]
 name = "vello_gpu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3662,7 +3662,7 @@ dependencies = [
 
 [[package]]
 name = "widget-gallery"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview",
  "oxiview-platform-macos",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "window"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "oxiview-app",
  "oxiview-base",
@@ -3835,7 +3835,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.0.1-alpha.2"
 dependencies = [
  "clap",
  "oxiview-base",

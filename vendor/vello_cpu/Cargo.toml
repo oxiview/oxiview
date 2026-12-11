@@ -12,16 +12,17 @@
 [package]
 edition = "2024"
 rust-version = "1.89"
-name = "vello_cpu"
-version = "0.4.0"
-publish = false
+name = "oxiview-vello-cpu"
+version = "0.0.1-alpha.2"
+publish = ["crates-io"]
+exclude = [".upstream-checksums.toml"]
 build = false
 autolib = false
 autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A CPU-based renderer for Vello, optimized for SIMD and multithreaded execution."
+description = "Temporary vendored Vello CPU 0.4.0 patch with linear image sampling and straight-sRGB output for oxiview."
 readme = "README.md"
 keywords = [
     "2d",
@@ -33,7 +34,6 @@ categories = [
 ]
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/linebender/vello"
-resolver = "2"
 
 [package.metadata.docs.rs]
 all-features = true
