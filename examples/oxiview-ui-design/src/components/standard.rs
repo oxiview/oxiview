@@ -1,8 +1,8 @@
 //! Standard input and workspace outline playgrounds.
 use crate::{app::Studio, i18n::Locale, ui::*};
 use oxiview::{
-    IconName, NumberInput, RadioGroup, RadioOption, RadioOrientation, TextArea, Toggle, ToggleKind,
-    TreeNode, TreeView, effect, input::CheckedState,
+    Icon, IconName, IconTone, NumberInput, RadioGroup, RadioOption, RadioOrientation, TextArea,
+    TextField, Toggle, ToggleKind, TreeNode, TreeView, View, effect, input::CheckedState,
 };
 pub(super) fn radio(l: Locale) -> Ui {
     let selected = state(0)?;
@@ -72,26 +72,172 @@ pub(super) fn radio(l: Locale) -> Ui {
                 )),
         ))
 }
+pub(super) fn field(l: Locale) -> Ui {
+    let value = state("linear-studio".to_owned())?;
+    let read_only = state(false)?;
+    let token = state("sk-live-8f42c9".to_owned())?;
+    let revealed = state(false)?;
+
+    let name_field = TextField::new("linear-studio")
+        .with_leading(|| {
+            Icon::new(IconName::File)
+                .size(15.)
+                .tone(IconTone::Muted)
+                .view()
+        })
+        .with_placeholder(l.tr("Name this workspace", "输入工作区名称..."));
+    let name_input = name_field.bound_view("Workspace name", font(TypeRole::BodyMd), value);
+
+    let secret_field = TextField::new("sk-live-8f42c9")
+        .secure(true)
+        .with_placeholder(l.tr("Enter API token...", "输入访问密钥..."));
+    let secret_input = secret_field.bound_view("API token", font(TypeRole::BodyMd), token);
+    let reveal_btn = reveal_toggle_button(revealed, l);
+
+    let ro_handle = name_field;
+    let sec_handle = secret_field;
+    Ok(col(12.)
+        .child(
+            col(6.)
+                .child(
+                    row(12.)
+                        .child(
+                            label(l.tr("Workspace name", "工作区名称"), TypeRole::LabelSm).grow(),
+                        )
+                        .child(super::playground::toggle(
+                            l.tr("Read-only", "只读模式"),
+                            read_only,
+                        )),
+                )
+                .child(name_input),
+        )
+        .child(
+            col(6.)
+                .child(label(
+                    l.tr("API token (secure)", "访问密钥（安全遮罩）"),
+                    TypeRole::LabelSm,
+                ))
+                .child(row(8.).child(secret_input).child(reveal_btn)),
+        )
+        .child(live(move || {
+            let mode = if read_only.get()? {
+                l.tr("Read-only (copyable)", "只读可复制")
+            } else {
+                l.tr("Editable", "可编辑")
+            };
+            let secret_state = if revealed.get()? {
+                l.tr("Revealed", "明文显示")
+            } else {
+                l.tr("Masked (copy blocked)", "已遮罩（禁止复制）")
+            };
+            Ok(match l {
+                Locale::En => format!(
+                    "Committed: {} ({mode})   /   Token: {secret_state}",
+                    value.get()?
+                ),
+                Locale::Zh => {
+                    format!(
+                        "已提交：{}（{mode}）   /   密钥：{secret_state}",
+                        value.get()?
+                    )
+                }
+            })
+        }))
+        .on_binding(move |id, sender| {
+            effect(move || {
+                let ro = read_only.get()?;
+                let show_plain = revealed.get()?;
+                let ro_field = ro_handle.clone();
+                let sec_field = sec_handle.clone();
+                sender
+                    .update(id, move |tree| {
+                        ro_field.set_read_only(tree, ro)?;
+                        if let Some(editor) = sec_field.node()
+                            && sec_field.is_secure() == show_plain
+                        {
+                            tree.invoke_action(editor, TextField::TOGGLE_REVEAL_ACTION)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(|e| oxiview::ReactiveError::User(e.to_string()))
+            })
+            .map(|_| ())
+            .map_err(err)
+        }))
+}
+
+pub(crate) fn reveal_toggle_button(revealed: oxiview::Signal<bool>, l: Locale) -> View {
+    changing(
+        move || revealed.get(),
+        move |is_open| {
+            let text_label = if is_open {
+                l.tr("Hide", "隐藏")
+            } else {
+                l.tr("Reveal", "显示")
+            };
+            let sem_name = if is_open { "Hide" } else { "Reveal" };
+            let face = row(6.)
+                .h(36.)
+                .pad(0., 12.)
+                .border()
+                .theme_type("card")
+                .child(
+                    Icon::new(IconName::Eye)
+                        .size(15.)
+                        .tone(if is_open {
+                            IconTone::Accent
+                        } else {
+                            IconTone::Secondary
+                        })
+                        .view(),
+                )
+                .child(centered_label(text_label, TypeRole::LabelSm));
+            Ok(action(face, sem_name, move || {
+                let _ = revealed.update(|v| *v = !*v);
+            }))
+        },
+    )
+}
+
 pub(super) fn notes(l: Locale) -> Ui {
+    let read_only = state(false)?;
     let invalid = state(false)?;
-    let area = TextArea::new("")
-        .max_chars(Some(240))
+    let initial = l.tr(
+        "Built-in Cmd/Ctrl+C/X/V & macOS Edit menu.\nOversized pastes truncate atomically at 120 chars.",
+        "内置 Cmd/Ctrl+C/X/V 与 macOS 编辑菜单。\n超长粘贴按 120 字符上限原子截断并可单步撤销。",
+    );
+    let value = state(initial.to_owned())?;
+    let area = TextArea::new(initial)
+        .max_chars(Some(120))
         .min_height(96.)
         .show_character_count(true)
         .with_placeholder(l.tr("Write a release note...", "输入发布说明..."));
-    let editor = area.view(l.tr("Release notes", "发布说明"), font(TypeRole::BodyMd));
+    let editor = area.bound_view(
+        l.tr("Release notes", "发布说明"),
+        font(TypeRole::BodyMd),
+        value,
+    );
     Ok(col(8.)
-        .child(super::playground::toggle(
-            l.tr("Show validation error", "显示校验错误"),
-            invalid,
-        ))
+        .child(
+            wall(16.)
+                .child(super::playground::toggle(
+                    l.tr("Read-only", "只读模式"),
+                    read_only,
+                ))
+                .child(super::playground::toggle(
+                    l.tr("Show validation error", "显示校验错误"),
+                    invalid,
+                )),
+        )
         .child(editor)
         .on_binding(move |id, sender| {
             effect(move || {
+                let ro = read_only.get()?;
                 let show = invalid.get()?;
                 let area = area.clone();
                 sender
                     .update(id, move |tree| {
+                        area.set_read_only(tree, ro)?;
                         area.set_error(
                             tree,
                             show.then_some(l.tr("Add a release summary.", "请添加发布摘要。")),

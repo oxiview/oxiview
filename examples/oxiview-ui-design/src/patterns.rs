@@ -2,11 +2,12 @@
 mod explorer;
 use crate::{app::Studio, i18n::Locale, ui::*};
 use oxiview::{
-    Button, ContextMenu, Dialog, DropdownMenu, Icon, IconName, MenuEntry, Select, SelectOption,
-    Signal, Slider, TextField, ToastSpec, Toggle, ToggleKind, View, effect,
+    Button, ContextMenu, Dialog, DropdownMenu, Icon, IconName, IconTone, MenuEntry, Select,
+    SelectOption, Signal, Slider, TextField, ToastSpec, Toggle, ToggleKind, View, effect,
 };
 
 pub(crate) const REGIONS: [&str; 3] = ["Europe", "Americas", "Asia Pacific"];
+const REGION_CODES: [&str; 3] = ["eu", "us", "ap"];
 
 pub(crate) const fn region_names(l: Locale) -> [&'static str; 3] {
     match l {
@@ -88,41 +89,85 @@ fn form_switches(share: Signal<bool>, alerts: Signal<bool>, l: Locale) -> View {
     )
 }
 
-fn form(s: &Studio, l: Locale) -> Ui {
-    let initial = "studio!";
-    let name = state(initial.to_owned())?;
-    let error = state(validate(initial, l))?;
-    let area = state(0usize)?;
-    let share = state(false)?;
-    let alerts = state(true)?;
-    let quota = state(40.)?;
-    let pending = s.submitting;
-    let enabled = state(false)?;
-    let busy = state(false)?;
-    effect(move || {
-        let issue = validate(&name.get()?, l);
-        let loading = pending.get()?.is_some();
-        enabled.set_if_changed(issue.is_none() && !loading)?;
-        error.set_if_changed(issue)?;
-        busy.set_if_changed(loading)?;
-        Ok(())
-    })
-    .map_err(err)?;
-    let field = TextField::new(initial).bound_view_with_validation(
-        "Workspace slug",
-        font(TypeRole::BodyMd),
-        name,
-        error,
-    );
+fn form_credentials(
+    endpoint: Signal<String>,
+    secret: Signal<String>,
+    l: Locale,
+) -> Ui<(View, View)> {
+    let revealed = state(false)?;
+    let endpoint_view = TextField::default()
+        .read_only(true)
+        .with_leading(|| {
+            Icon::new(IconName::ExternalLink)
+                .size(15.)
+                .tone(IconTone::Muted)
+                .view()
+        })
+        .bound_view("Endpoint URL", font(TypeRole::BodyMd), endpoint);
+    let secret_field = TextField::new("whsec-linear-2026")
+        .secure(true)
+        .with_placeholder(l.tr("At least 8 characters...", "至少 8 位签名密钥..."));
+    let secret_view = secret_field.bound_view("Webhook secret", font(TypeRole::BodyMd), secret);
+    let secret_row = row(8.)
+        .child(secret_view)
+        .child(crate::components::reveal_toggle_button(revealed, l))
+        .on_binding(move |id, sender| {
+            let sec_handle = secret_field;
+            effect(move || {
+                let show_plain = revealed.get()?;
+                let sec = sec_handle.clone();
+                sender
+                    .update(id, move |tree| {
+                        if let Some(editor) = sec.node()
+                            && sec.is_secure() == show_plain
+                        {
+                            tree.invoke_action(editor, TextField::TOGGLE_REVEAL_ACTION)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(|e| oxiview::ReactiveError::User(e.to_string()))
+            })
+            .map(|_| ())
+            .map_err(err)
+        });
+    Ok((endpoint_view, secret_row))
+}
+
+fn form_field(title_text: &str, control: View) -> View {
+    col(6.)
+        .child(label(title_text, TypeRole::LabelSm))
+        .child(control)
+}
+
+#[derive(Clone, Copy)]
+struct WorkspaceDraft {
+    name: Signal<String>,
+    area: Signal<usize>,
+    quota: Signal<f64>,
+    share: Signal<bool>,
+    alerts: Signal<bool>,
+}
+
+fn create_workspace_button(
+    draft: WorkspaceDraft,
+    pending: Signal<Option<String>>,
+    busy: Signal<bool>,
+    enabled: Signal<bool>,
+    l: Locale,
+) -> View {
     let button = Button::default();
     let submit = button.primary_view(
         l.tr("Create workspace", "创建工作区"),
         font(TypeRole::LabelLg),
         move || {
-            if let Ok(value) = name.get()
+            if let Ok(value) = draft.name.get()
                 && validate(&value, l).is_none()
-                && let (Ok(region_idx), Ok(storage), Ok(team), Ok(alerts_on)) =
-                    (area.get(), quota.get(), share.get(), alerts.get())
+                && let (Ok(region_idx), Ok(storage), Ok(team), Ok(alerts_on)) = (
+                    draft.area.get(),
+                    draft.quota.get(),
+                    draft.share.get(),
+                    draft.alerts.get(),
+                )
             {
                 let access = if team { "team" } else { "private" };
                 let notices = if alerts_on { "alerts on" } else { "alerts off" };
@@ -135,12 +180,57 @@ fn form(s: &Studio, l: Locale) -> Ui {
             }
         },
     );
-    let submit = button.bind_enabled(button.bind_loading(submit, busy), enabled);
+    button.bind_enabled(button.bind_loading(submit, busy), enabled)
+}
+
+fn form(s: &Studio, l: Locale) -> Ui {
+    let initial = "studio!";
+    let name = state(initial.to_owned())?;
+    let error = state(validate(initial, l))?;
+    let area = state(0usize)?;
+    let endpoint = state("https://eu.oxiview.app/studio!".to_owned())?;
+    let secret = state("whsec-linear-2026".to_owned())?;
+    let share = state(false)?;
+    let alerts = state(true)?;
+    let quota = state(40.)?;
+    let pending = s.submitting;
+    let enabled = state(false)?;
+    let busy = state(false)?;
+    effect(move || {
+        let raw = name.get()?;
+        let issue = validate(&raw, l);
+        let slug = raw.trim();
+        let slug = if slug.is_empty() { "workspace" } else { slug };
+        let host_code = REGION_CODES[area.get()?.min(2)];
+        endpoint.set_if_changed(format!("https://{host_code}.oxiview.app/{slug}"))?;
+        let has_secret = secret.get()?.trim().len() >= 8;
+        let loading = pending.get()?.is_some();
+        enabled.set_if_changed(issue.is_none() && has_secret && !loading)?;
+        error.set_if_changed(issue)?;
+        busy.set_if_changed(loading)?;
+        Ok(())
+    })
+    .map_err(err)?;
+    let field = TextField::new(initial).bound_view_with_validation(
+        "Workspace slug",
+        font(TypeRole::BodyMd),
+        name,
+        error,
+    );
+    let (endpoint_view, secret_row) = form_credentials(endpoint, secret, l)?;
+    let draft = WorkspaceDraft {
+        name,
+        area,
+        quota,
+        share,
+        alerts,
+    };
+    let submit = create_workspace_button(draft, pending, busy, enabled, l);
     let intro = title(
         l.tr("Form Validation & Recovery", "表单校验与恢复"),
         l.tr(
-            "Choose a region and storage quota for a new workspace.",
-            "实时校验工作区标识符，配置区域与存储配额并演示异步提交状态机。",
+            "Validate slugs, copy read-only endpoints, and guard masked secrets before creation.",
+            "实时校验工作区标识符、复制只读分配端点、保护遮罩签名密钥并演示异步提交流程。",
         ),
     );
     let status = live(move || {
@@ -149,18 +239,31 @@ fn form(s: &Studio, l: Locale) -> Ui {
         } else if enabled.get()? {
             l.tr("Ready to create", "校验通过，可提交创建")
         } else {
-            l.tr("Check the workspace slug", "请先修正工作区标识符")
+            l.tr(
+                "Check workspace slug and secret",
+                "请先修正标识符并填写至少 8 位密钥",
+            )
         }
         .into())
     });
     let settings = panel()
         .child(heading(l.tr("Workspace settings", "工作区参数配置")))
-        .child(field)
-        .child(
-            col(6.)
-                .child(label(l.tr("Hosting region", "托管区域"), TypeRole::LabelSm))
-                .child(region(area, l)),
-        )
+        .child(form_field(l.tr("Workspace slug", "工作区标识符"), field))
+        .child(form_field(
+            l.tr("Hosting region", "托管区域"),
+            region(area, l),
+        ))
+        .child(form_field(
+            l.tr("Provisioned endpoint (read-only)", "分配端点（只读可复制）"),
+            endpoint_view,
+        ))
+        .child(form_field(
+            l.tr(
+                "Webhook signing secret (secure)",
+                "Webhook 签名密钥（安全遮罩）",
+            ),
+            secret_row,
+        ))
         .child(form_switches(share, alerts, l))
         .child(live(move || {
             Ok(match l {

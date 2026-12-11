@@ -63,7 +63,7 @@ fn draw(d: &mut Drawing, k: Kind) -> Ui<()> {
             d.fill([143., 51., 12., 2.], 1., p.accent);
             d.fill([148., 46., 2., 12.], 1., p.accent);
         }
-        Kind::Field => field_sample(d),
+        Kind::Field => field_sample(d)?,
         Kind::Toggle => toggle_sample(d)?,
         Kind::Select => select_sample(d)?,
         Kind::Slider => slider_sample(d),
@@ -210,12 +210,24 @@ fn palette_sample(d: &mut Drawing) {
     menu_rows(d, 31., 43., 127.);
 }
 
-fn field_sample(d: &mut Drawing) {
+fn field_sample(d: &mut Drawing) -> Ui<()> {
     let p = d.p;
-    d.fill([18., 32., 154., 37.], 6., p.elevated);
-    d.outline([18., 32., 154., 37.], 6., p.accent);
-    d.fill([32., 49., 52., 4.], 2., p.text_secondary);
-    d.fill([88., 41., 1.5, 20.], 0., p.accent);
+    d.fill([18., 17., 154., 31.], 6., p.elevated);
+    d.outline([18., 17., 154., 31.], 6., p.accent);
+    d.fill([30., 31., 54., 4.], 2., p.text_secondary);
+    d.fill([88., 24., 1.5, 17.], 0., p.accent);
+    d.fill([18., 58., 154., 31.], 6., p.elevated);
+    d.outline([18., 58., 154., 31.], 6., p.border_strong);
+    for i in 0..6 {
+        d.dot(33. + f64::from(i) * 11., 73.5, 2.5, p.text_primary);
+    }
+    d.stroke(
+        "M143 73.5q7-6 14 0q-7 6-14 0z",
+        StrokeStyle::round(1.4),
+        p.accent,
+    )?;
+    d.dot(150., 73.5, 1.8, p.accent);
+    Ok(())
 }
 
 fn toggle_sample(d: &mut Drawing) -> Ui<()> {

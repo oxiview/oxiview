@@ -35,7 +35,7 @@ pub(super) fn demo(s: &Studio, k: Kind, l: Locale) -> Ui {
         Kind::TextArea => super::standard::notes(l),
         Kind::NumberInput => super::standard::dimensions(l),
         Kind::Tree => super::standard::tree(s, l),
-        Kind::Field => field(l),
+        Kind::Field => super::standard::field(l),
         Kind::Toggle => toggles(l),
         Kind::Select => region(l),
         Kind::Slider => slider(l),
@@ -275,23 +275,6 @@ fn choices(k: Kind, l: Locale) -> Ui {
             names[choice.get()?]
         ))
     })))
-}
-
-fn field(l: Locale) -> Ui {
-    let value = state(String::new())?;
-    Ok(col(12.)
-        .child(
-            TextField::default()
-                .with_placeholder(l.tr("Name this workspace", "输入工作区名称..."))
-                .bound_view("Workspace name", font(TypeRole::BodyMd), value),
-        )
-        .child(live(move || {
-            Ok(format!(
-                "{}: {}",
-                l.tr("Committed text", "已提交文本"),
-                value.get()?
-            ))
-        })))
 }
 
 fn toggles(l: Locale) -> Ui {

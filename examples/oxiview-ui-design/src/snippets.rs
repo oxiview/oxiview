@@ -181,21 +181,7 @@ pub fn build_command_palette(on_publish: impl Fn() + 'static) -> Result<View, Ui
 
 const fn full_rust_inputs(kind: Kind) -> &'static str {
     match kind {
-        Kind::Field => {
-            r#"use oxiview::style::linear::{LinearPalette, TypeRole};
-use oxiview::text::linear_text_style;
-use oxiview::{Icon, IconName, IconTone, TextField, UiError, View, keycap, signal};
-
-pub fn build_search_field() -> Result<View, UiError> {
-    let query_signal = signal(String::new()).map_err(|e| UiError::View(e.to_string()))?;
-    let body_style = linear_text_style(TypeRole::BodyMd, LinearPalette::light().text_primary);
-    Ok(TextField::default()
-        .with_leading(|| Icon::new(IconName::Search).size(15.0).tone(IconTone::Muted).view())
-        .with_trailing(|| keycap("⌘F"))
-        .with_placeholder("Search workspace...")
-        .bound_view("Search", body_style, query_signal))
-}"#
-        }
+        Kind::Field => FIELD_RUST,
         Kind::Toggle => {
             r#"use oxiview::style::linear::{LinearPalette, TypeRole};
 use oxiview::style::{LayoutPatch, Length::Points, StylePatch};
@@ -660,30 +646,32 @@ use oxiview::text::linear_text_style;
 use oxiview::{TextField, UiError, View, oxi_module, oxi_theme, signal};
 
 oxi_theme!();
-oxi_module!(form_row);
+oxi_module!(credentials);
 
-pub fn mount_name_field() -> Result<View, UiError> {
-    let query = signal(String::new()).map_err(|e| UiError::View(e.to_string()))?;
+pub fn mount_credentials(reveal_btn: View) -> Result<View, UiError> {
+    let slug = signal(String::from("studio-main")).map_err(|e| UiError::View(e.to_string()))?;
     let body = linear_text_style(TypeRole::BodyMd, LinearPalette::light().text_primary);
-    let input = TextField::default().with_placeholder("studio-main").bound_view("Slug", body, query);
-    Ok(form_row::labeled_field(input))
+    let endpoint = TextField::new("https://eu.oxiview.app/studio-main")
+        .read_only(true)
+        .bound_view("Endpoint", body.clone(), slug);
+    let token = TextField::new("sk-live-8f42c9")
+        .secure(true)
+        .view("API token", body);
+    Ok(credentials::credential_form(endpoint, token, reveal_btn))
 }
 
-// --- src/form_row.oxi ---
+// --- src/credentials.oxi ---
 use oxiview::View;
-use oxiview::style::linear::{LinearPalette, TypeRole};
-use oxiview::style::{LayoutPatch, Length::Points, StylePatch};
-use oxiview::text::{TextStyle, linear_text_style};
+use oxiview::style::{Alignment, LayoutPatch, Length::Points, StylePatch};
 
-pub(crate) view labeled_field(name_input: View) {
-    <Node style_patch={StylePatch::layout(LayoutPatch::column(Points(6.0)))}>
-        <Text text={"Workspace name"} style={field_label_style()}/>
-        {name_input}
+pub(crate) view credential_form(endpoint_input: View, token_input: View, reveal_btn: View) {
+    <Node style_patch={StylePatch::layout(LayoutPatch::column(Points(10.0)))}>
+        {endpoint_input}
+        <Node style_patch={StylePatch::layout(LayoutPatch::row(Points(8.0)).align_items(Alignment::Center))}>
+            {token_input}
+            {reveal_btn}
+        </Node>
     </Node>
-}
-
-fn field_label_style() -> TextStyle {
-    linear_text_style(TypeRole::LabelSm, LinearPalette::light().text_primary)
 }"#
         }
         Kind::Toggle => {
@@ -971,6 +959,53 @@ pub(crate) view window_with_toasts(workspace: View, toast_host: View) {
     }
 }
 
+const FIELD_RUST: &str = r#"use oxiview::style::linear::{LinearPalette, TypeRole};
+use oxiview::style::{Alignment, LayoutPatch, Length::Points, StylePatch};
+use oxiview::text::linear_text_style;
+use oxiview::{Button, Icon, IconName, IconTone, TextField, UiError, View, node, signal};
+
+pub fn build_credential_fields() -> Result<View, UiError> {
+    let endpoint = signal(String::from("https://eu.oxiview.app/studio"))
+        .map_err(|e| UiError::View(e.to_string()))?;
+    let palette = LinearPalette::light();
+    let body = linear_text_style(TypeRole::BodyMd, palette.text_primary);
+    let label = linear_text_style(TypeRole::LabelSm, palette.text_primary);
+
+    let url = TextField::default()
+        .read_only(true)
+        .with_leading(|| Icon::new(IconName::File).size(15.0).tone(IconTone::Muted).view())
+        .bound_view("Endpoint URL", body.clone(), endpoint);
+
+    let secret = TextField::new("sk-live-8f42c9").secure(true);
+    let secret_view = secret.view("API token", body);
+    let toggle_field = secret.clone();
+    let reveal = Button::default().view("Reveal", label, move || {})
+        .on_setup(move |tree, btn_id| {
+            let field = toggle_field.clone();
+            tree.register_action(
+                btn_id,
+                oxiview::input::Action::new("demo.reveal", "Reveal"),
+                move |_, _, commands| {
+                    if let Some(editor_id) = field.node() {
+                        let f = field.clone();
+                        commands.update(editor_id, move |t| f.toggle_reveal(t).map(|_| ()));
+                    }
+                },
+            )
+        })
+        .activate_with("demo.reveal");
+
+    let secret_row = node()
+        .style_patch(StylePatch::layout(
+            LayoutPatch::row(Points(8.0)).align_items(Alignment::Center),
+        ))
+        .children([secret_view, reveal]);
+
+    Ok(node()
+        .style_patch(StylePatch::layout(LayoutPatch::column(Points(10.0))))
+        .children([url, secret_row]))
+}"#;
+
 const RADIO_RUST: &str = r#"use oxiview::{RadioGroup, RadioOption, Signal, UiError, View};
 
 pub fn delivery(mode: Signal<usize>) -> Result<View, UiError> {
@@ -989,11 +1024,14 @@ pub fn outline(selected: Signal<Option<&'static str>>) -> View {
         .default_expanded(["src"]).view(Default::default())
 }"#;
 
-const TEXT_AREA_RUST: &str = r#"use oxiview::{TextArea, Signal, View};
+const TEXT_AREA_RUST: &str = r#"use oxiview::{Signal, TextArea, View};
 
-pub fn notes(value: Signal<String>) -> View {
-    TextArea::new("").with_placeholder("Write a note...")
-        .show_character_count(true).max_chars(Some(240))
+pub fn notes(value: Signal<String>, read_only: bool) -> View {
+    TextArea::new("")
+        .with_placeholder("Write or paste release notes...")
+        .show_character_count(true)
+        .max_chars(Some(120))
+        .read_only(read_only)
         .bound_view("Notes", Default::default(), value)
 }"#;
 
@@ -1048,23 +1086,26 @@ pub(crate) view panel(heading: View, outline: View, selection_status: View) {
 }"#;
 
 const TEXT_AREA_OXI: &str = r#"// src/release_notes.rs
-use oxiview::View;
+use oxiview::{Signal, TextArea, View};
 
 mod release_notes_view {
     oxiview::oxi_module!("src/release_notes_view.oxi");
 }
 
-pub fn mount(heading: View, notes: View, character_count: View) -> View {
-    release_notes_view::panel(heading, notes, character_count)
+pub fn mount(toolbar: View, value: Signal<String>) -> View {
+    let notes = TextArea::new("")
+        .max_chars(Some(120))
+        .show_character_count(true)
+        .bound_view("Release notes", Default::default(), value);
+    release_notes_view::panel(toolbar, notes)
 }
 
 // src/release_notes_view.oxi
 use oxiview::{View, style::{LayoutPatch, Length::Points, StylePatch}};
-pub(crate) view panel(heading: View, notes: View, character_count: View) {
+pub(crate) view panel(toolbar: View, notes: View) {
     <Node theme_type={"card"} style_patch={StylePatch::layout(LayoutPatch::column(Points(8.0)))}>
-        {heading}
+        {toolbar}
         {notes}
-        {character_count}
     </Node>
 }"#;
 

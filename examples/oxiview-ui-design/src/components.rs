@@ -12,6 +12,7 @@ use crate::{
 };
 use oxiview::input::{NodeSemantics, SemanticRole};
 use oxiview::{Icon, IconName, IconTone, Segmented, TextField, Toggle, ToggleKind, node};
+pub(crate) use standard::reveal_toggle_button;
 
 pub(crate) fn overview(s: &Studio, l: Locale) -> Ui {
     let query = s.query;

@@ -391,6 +391,7 @@ pub fn audit_chinese_pages(
         Page::Detail(Kind::Chip),
         Page::Detail(Kind::Image),
         Page::Detail(Kind::Radio),
+        Page::Detail(Kind::Field),
         Page::Detail(Kind::TextArea),
         Page::Detail(Kind::NumberInput),
         Page::Detail(Kind::Tree),
@@ -569,6 +570,8 @@ pub fn render(directory: &Path) -> Result<()> {
     r.window.host().studio.full_code.set(false)?;
     r.window.host().studio.code_syntax.set(0)?;
     for (name, page) in [
+        ("04c-textfield-modes-light.png", Page::Detail(Kind::Field)),
+        ("04d-textarea-notes-light.png", Page::Detail(Kind::TextArea)),
         ("06-typography-inline-centered.png", Page::Design(4)),
         ("07-principles-motion-wide.png", Page::Design(2)),
         ("08-chip-and-keycap-centered.png", Page::Detail(Kind::Chip)),

@@ -10,16 +10,14 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
-oxiview = { version = "0.0.0", features = [
-    "button",
-    "text-field",
-    "segmented",
-    "productivity",
+oxiview = { version = "0.0.1-alpha.2", features = [
+    "extra",
+    "gpu",
 ] }
 
-# Optional: compile-time theme & .oxi markup validation
+# Optional: compile-time theme token registration for .oxi modules
 [build-dependencies]
-oxiview-build = "0.0.0""#;
+oxiview-macros = "0.0.1-alpha.2""#;
 
 const MAIN_RS: &str = r#"use oxiview::style::linear::{LinearPalette, TypeRole};
 use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
@@ -57,12 +55,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }"#;
 
 const OXI_SETUP: &str = r#"// --- build.rs ---
-fn main() {
-    oxiview_build::prepare_oxi_theme!("src/theme.toml");
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    oxiview_macros::prepare_oxi_theme!("src/theme.toml")?;
+    Ok(())
 }
 
 // --- src/card.oxi ---
-use crate::oxi_theme::types::ELEVATED;
+use crate::roles::ELEVATED;
 use oxiview::View;
 use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
 
@@ -78,8 +77,8 @@ fn card_patch() -> StylePatch {
 }
 
 // --- src/main.rs ---
-oxiview::oxi_theme!();
-oxiview::oxi_module!(card);"#;
+oxiview_macros::oxi_theme!("src/theme.toml");
+oxiview::oxi_module!("src/card.oxi");"#;
 
 const CLI_COMMANDS: &str = r#"# Launch your native macOS / Windows / Linux window
 cargo run -p oxiview-ui-design
@@ -133,8 +132,8 @@ pub(super) fn page(s: &Studio, l: Locale) -> Ui {
                 .child(heading(l.tr("Optional: Author Static Topology with .oxi", "可选：使用 .oxi 声明静态布局与主题绑定"))),
         )
         .child(note(l.tr(
-            "Pair stateful Rust control handles with compile-time checked .oxi layout files and typed theme tokens via oxiview-build.",
-            "通过 oxiview-build 在编译期校验 theme.toml 与 .oxi 模板：由 Rust 构造带状态控件句柄，由 .oxi 清晰声明视图层级。",
+            "Pair stateful Rust control handles with compile-time checked .oxi layout files and typed theme tokens via oxiview-macros.",
+            "通过 oxiview-macros 在编译期校验 theme.toml 与 .oxi 模板：由 Rust 构造带状态控件句柄，由 .oxi 清晰声明视图层级。",
         )))
         .child(code_card(s, l, OXI_SETUP, ".oxi setup", dark));
 

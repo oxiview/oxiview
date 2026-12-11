@@ -5,10 +5,10 @@ Standalone native reference application for the [Linear Precision](../../docs/co
 ## Highlights
 
 - **Design**: Introduction, **Get Started** (`Cargo.toml`, pure-Rust starter, `.oxi` build setup, headless CLI), Design Principles, Color & Contrast (27 semantic tokens), Typography & RichText, Elevation/Blur/Motion, and the 26-icon vector catalog.
-- **Components**: Searchable 24-component overview plus interactive detail sandboxes with syntax-highlighted **Rust** and **`.oxi`** code examples, a **Full example** toggle (concise snippet vs. import-complete module), and clipboard copy. New playgrounds cover radio groups and mixed checkboxes, multiline notes, numeric steppers and the workspace tree.
+- **Components**: Searchable 24-component overview plus interactive detail sandboxes with syntax-highlighted **Rust** and **`.oxi`** code examples, a **Full example** toggle (concise snippet vs. import-complete module), and clipboard copy. Playgrounds cover built-in editor clipboard shortcuts (`Cmd/Ctrl+C/X/V`) and macOS **Edit** menu commands, live **read-only** and **secure** (`•` password masking with `Reveal` / `Hide`) modes on `TextField`, multiline `TextArea` notes with read-only mode and single-step undo of `max_chars`-truncated pastes, radio groups and mixed checkboxes, numeric steppers, and the workspace tree.
 - **2D Lab**: Eight interactive pages covering the hybrid 2D canvas, linked 100,000-point time-series charts, categorical/scatter/donut charts and sparklines, automatic Sugiyama pipeline DAGs, a typed node editor with embedded controls, unified/split code diffs, and a 2D profiler flamegraph.
 - **3D & External Content** has four interactive pages. Orbit a depth-rendered mineral field and open its frosted inspector, compare frame policies against static cards, fly the independent game surface beneath a retained HUD, or scroll and control the short HEVC fixture. Each page includes a localized, copyable Rust excerpt.
-- **Patterns**: Form Validation & Recovery, Filterable Data Explorer, and Modal & Context Workflows.
+- **Patterns**: Form Validation & Recovery (combining validated slugs, copyable read-only endpoints, and masked signing secrets), Filterable Data Explorer, and Modal & Context Workflows.
 - **Bilingual UI**: Switch live between **EN** (default) and **中文** from the top-right header bar or `CommandPalette` (`⌘K` / `Ctrl+K`), alongside Light and Dark appearances.
 
 ## Commands

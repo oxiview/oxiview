@@ -114,7 +114,9 @@ impl Locale {
         match (self, k) {
             (Self::En, _) => k.entry().summary,
             (Self::Zh, Kind::Radio) => "联动互斥选项和部分勾选的复选框。",
-            (Self::Zh, Kind::TextArea) => "编辑多行笔记并查看 Unicode 字符计数。",
+            (Self::Zh, Kind::TextArea) => {
+                "编辑或只读检视多行笔记，支持超长粘贴按字符上限原子截断与单步撤销。"
+            }
             (Self::Zh, Kind::NumberInput) => "按步长和小数精度调整尺寸。",
             (Self::Zh, Kind::Tree) => "浏览模块层级，区分焦点与选中项。",
             (Self::Zh, Kind::Button) => "触发即时操作，具备清晰的就绪、加载中与禁用状态。",
@@ -126,7 +128,9 @@ impl Locale {
             (Self::Zh, Kind::Segments) => "通过平滑浮动的选中滑块在互斥视图间切换。",
             (Self::Zh, Kind::Tabs) => "在切换活动面板时保持同级导航目的地稳定。",
             (Self::Zh, Kind::Palette) => "无需离开键盘即可搜索页面跳转或执行全局窗口命令。",
-            (Self::Zh, Kind::Field) => "支持原生选区、输入法预编辑（IME）与即时校验的单行输入。",
+            (Self::Zh, Kind::Field) => {
+                "支持剪贴板快捷键、只读复制、密码遮罩显隐、IME 预编辑与即时校验的单行输入。"
+            }
             (Self::Zh, Kind::Toggle) => "表达即时生效的偏好开关或多项独立的布尔勾选。",
             (Self::Zh, Kind::Select) => "从带图标与键盘导航的有界菜单中选择预设项。",
             (Self::Zh, Kind::Slider) => "通过指针捕获拖拽与离散方向键步进调节数值配额。",
@@ -197,7 +201,7 @@ const ZH_SPECS: [(&str, &str, &str); 24] = [
     ),
     (
         "32–36 pt 高度 / 6 pt 圆角",
-        "Tab 聚焦，支持标准编辑与 IME 组合",
+        "Tab 聚焦，Cmd/Ctrl+C/X/V、Edit 菜单与撤销重做",
         "TextBox 文本框",
     ),
     (
@@ -251,7 +255,11 @@ const ZH_SPECS: [(&str, &str, &str); 24] = [
         "ProgressBar 进度条",
     ),
     ("两种排列方向", "方向键选择", "单选组"),
-    ("96 pt 编辑区", "回车换行", "文本框"),
+    (
+        "96 pt 编辑区 / 实时计数",
+        "回车换行，Cmd/Ctrl+C/X/V 与单步撤销",
+        "文本框",
+    ),
     ("小数步进", "方向键步进", "步进框"),
     ("28 pt 行高", "方向键移动，回车选择", "树形视图"),
 ];

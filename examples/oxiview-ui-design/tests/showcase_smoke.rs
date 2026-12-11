@@ -33,6 +33,6 @@ fn chinese_locale_routes_render_complete_cjk_glyphs_and_fit_containers() -> Resu
         visited += 1;
         Ok(())
     })?;
-    assert_eq!(visited, 31);
+    assert_eq!(visited, 32);
     Ok(())
 }

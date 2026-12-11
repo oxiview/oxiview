@@ -6,7 +6,8 @@ use crate::{
     snippets,
 };
 use oxiview::desktop::{
-    ClipboardRequest, ClipboardResponse, KeyCode, KeyModifiers, PlatformCommand, WindowEvent,
+    ClipboardRequest, ClipboardResponse, EditAction, KeyCode, KeyModifiers, PlatformCommand,
+    WindowEvent,
 };
 use oxiview::window::Application;
 use std::time::Duration;
@@ -30,6 +31,7 @@ pub(super) fn exercise(r: &mut Replay) -> Result<()> {
     }
     motion_scope_resets_across_pages(r)?;
     clipboard_and_spinner(r)?;
+    editors(r)?;
     form(r)?;
     archive(r)?;
     collection(r)?;
@@ -164,6 +166,152 @@ fn copy_selection(r: &mut Replay) -> Result<()> {
     Ok(())
 }
 
+fn editors(r: &mut Replay) -> Result<()> {
+    field_modes(r)?;
+    textarea_max_chars_undo(r)
+}
+
+fn field_modes(r: &mut Replay) -> Result<()> {
+    r.scene(Page::Detail(Kind::Field), 0)?;
+    let token_id = text_box(r, "API token")?;
+    if !r
+        .window
+        .tree()
+        .semantics(token_id)?
+        .is_some_and(|s| s.value.is_empty())
+    {
+        return Err("Secure API token field leaked plaintext in semantics".into());
+    }
+    r.click("API token")?;
+    edit_action(r, EditAction::SelectAll)?;
+    edit_action(r, EditAction::Copy)?;
+    let mut commands = vec![];
+    r.window.flush_platform(&mut commands)?;
+    if commands.iter().any(|c| {
+        matches!(
+            c,
+            PlatformCommand::Clipboard(ClipboardRequest::Write { .. })
+        )
+    }) {
+        return Err("Secure field allowed clipboard Copy while masked".into());
+    }
+    r.click("Reveal")?;
+    if !r
+        .window
+        .tree()
+        .semantics(token_id)?
+        .is_some_and(|s| s.value == "sk-live-8f42c9")
+    {
+        return Err("Reveal action did not expose committed token value".into());
+    }
+    r.click("Hide")?;
+    if !r
+        .window
+        .tree()
+        .semantics(token_id)?
+        .is_some_and(|s| s.value.is_empty())
+    {
+        return Err("Hide action did not restore secure masking".into());
+    }
+
+    r.click("Read-only")?;
+    let name_id = text_box(r, "Workspace name")?;
+    if !r
+        .window
+        .tree()
+        .semantics(name_id)?
+        .is_some_and(|s| s.read_only)
+    {
+        return Err("Read-only toggle did not update TextField semantics".into());
+    }
+    r.click("Workspace name")?;
+    edit_action(r, EditAction::SelectAll)?;
+    edit_action(r, EditAction::Cut)?;
+    commands.clear();
+    r.window.flush_platform(&mut commands)?;
+    let write_id = commands
+        .into_iter()
+        .find_map(|c| match c {
+            PlatformCommand::Clipboard(ClipboardRequest::Write { id, text })
+                if text == "linear-studio" =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .ok_or("Read-only Cut did not degrade to clipboard Copy")?;
+    if !r
+        .window
+        .tree()
+        .semantics(name_id)?
+        .is_some_and(|s| s.value == "linear-studio")
+    {
+        return Err("Read-only Cut mutated the TextField value".into());
+    }
+    r.send(WindowEvent::Clipboard {
+        id: write_id,
+        result: Ok(ClipboardResponse::Written),
+    })?;
+    r.frame()
+}
+
+fn textarea_max_chars_undo(r: &mut Replay) -> Result<()> {
+    r.scene(Page::Detail(Kind::TextArea), 0)?;
+    let notes_id = text_box(r, "Release notes")?;
+    r.click("Release notes")?;
+    edit_action(r, EditAction::SelectAll)?;
+    edit_action(r, EditAction::Paste)?;
+    let mut commands = vec![];
+    r.window.flush_platform(&mut commands)?;
+    let read_id = commands
+        .into_iter()
+        .find_map(|c| match c {
+            PlatformCommand::Clipboard(ClipboardRequest::Read { id }) => Some(id),
+            _ => None,
+        })
+        .ok_or("TextArea Paste did not request clipboard text")?;
+    r.send(WindowEvent::Clipboard {
+        id: read_id,
+        result: Ok(ClipboardResponse::Read(Some("x".repeat(160)))),
+    })?;
+    r.frame()?;
+    require_text(r, "120 / 120")?;
+    edit_action(r, EditAction::Undo)?;
+    if !r
+        .window
+        .tree()
+        .semantics(notes_id)?
+        .is_some_and(|s| s.value.starts_with("Built-in Cmd/Ctrl+C/X/V"))
+    {
+        return Err(
+            "Single Undo after truncated max_chars paste did not restore original note".into(),
+        );
+    }
+    Ok(())
+}
+
+fn edit_action(r: &mut Replay, action: EditAction) -> Result<()> {
+    r.send(WindowEvent::EditAction {
+        action,
+        timestamp: r.time + STEP,
+    })?;
+    r.frame()
+}
+
+fn text_box(r: &Replay, label: &str) -> Result<oxiview::NodeId> {
+    r.nodes(|s| s == label)?
+        .into_iter()
+        .find(|id| {
+            r.window
+                .tree()
+                .semantics(*id)
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.role == oxiview::input::SemanticRole::TextBox)
+        })
+        .ok_or_else(|| format!("Missing TextBox named {label:?}").into())
+}
+
 fn form(r: &mut Replay) -> Result<()> {
     r.scene(Page::Pattern(0), 0)?;
     let id = r.nodes(|s| s == "Create workspace")?[0];
@@ -172,6 +320,15 @@ fn form(r: &mut Replay) -> Result<()> {
     }
     r.click("Workspace slug")?;
     r.input("review-lab")?;
+    let endpoint_id = text_box(r, "Endpoint URL")?;
+    if !r
+        .window
+        .tree()
+        .semantics(endpoint_id)?
+        .is_some_and(|s| s.read_only && s.value == "https://eu.oxiview.app/review-lab")
+    {
+        return Err("Form slug edit did not update the read-only Endpoint URL field".into());
+    }
     r.click("Create workspace")?;
     if !r.window.tree().semantics(id)?.is_some_and(|s| s.busy) {
         return Err("Valid submission did not enter the busy state".into());
