@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-alpha.2] - 2026-12-11
+
 ### Added
 
 - Built-in clipboard shortcuts (`editor.copy`, `editor.cut`, `editor.paste`) across all `Editable` editors (`TextField`, `TextArea`, `editable_text`) using `ShortcutPlatform::primary_modifier()` (`Cmd+C/X/V` on macOS, `Ctrl+C/X/V` plus `Ctrl+Insert` / `Shift+Delete` / `Shift+Insert` on Windows and Linux), with stale-reply validation (`session`, `revision`, `selection`, focus) and uniform IME preedit protection.
