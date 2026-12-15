@@ -2,6 +2,7 @@
 //! publish per-tree frame demand through [`WindowFrameSlot`] and [`WindowFrameContext`].
 //! Successful presentation commits pending frame work and input attribution.
 
+mod profiling;
 mod scheduler;
 mod task;
 mod turn;
@@ -10,10 +11,14 @@ pub use underlay::PaintedUnderlay;
 mod window_options;
 mod window_runtime;
 
+pub use profiling::{FrameProfile, FrameProfileRing, FrameStage, StageTiming};
 pub use scheduler::{FrameDemand, Schedule, Scheduler};
 pub use task::{WindowTask, WindowTurn, run_window, run_window_with_options};
 pub use window_options::WindowRunOptions;
-pub use window_runtime::{WindowFrameContext, WindowFrameLink, WindowFrameSlot};
+pub use window_runtime::{
+    WindowFrameContext, WindowFrameLink, WindowFrameSlot, frame_profiles, frame_profiling_enabled,
+    set_frame_profiling, take_frame_profiles,
+};
 
 #[cfg(test)]
 use turn::window_loop;

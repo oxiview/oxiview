@@ -12,6 +12,7 @@ use crate::ui::{
 };
 use oxiview_base::Size;
 use oxiview_reactive::ReactiveError;
+use oxiview_window::{FrameStage, WindowFrameContext};
 use std::{cell::RefCell, rc::Rc};
 
 impl UiTree {
@@ -96,7 +97,9 @@ impl UiTree {
             return Err(UiError::Closed);
         }
         let mut work = Work::default();
-        self.finish_input(&mut observer, &mut work)?;
+        WindowFrameContext::profile_current_stage(FrameStage::ReactiveFlush, || {
+            self.finish_input(&mut observer, &mut work)
+        })?;
         self.layout_for_input(viewport, &mut observer, &mut work)?;
         if self.spatial.scroll_input.hover_pending {
             self.finish_input(&mut observer, &mut work)?;

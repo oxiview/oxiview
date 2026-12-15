@@ -486,6 +486,10 @@ pub trait WindowEndpoint: Send {
     }
     /// Samples the backend's monotonic clock on the assigned window thread.
     fn now(&self) -> Duration;
+    /// Returns a shared handle to this endpoint's monotonic clock, when available.
+    fn clock(&self) -> Option<Arc<dyn oxiview_base::Clock + Send + Sync>> {
+        None
+    }
     /// Blocks on the assigned window thread until an event arrives, without polling.
     /// After the terminal `Destroyed` event, returns `Error::WindowDestroyed`.
     /// Premature channel disconnection returns `Error::EventChannelClosed`.

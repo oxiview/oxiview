@@ -1,14 +1,23 @@
 //! Owns reactive work and per-tree frame demand on the window thread. Scoped
 //! timing and weak frame links prevent work from leaking between windows.
 
-use crate::{Error, FrameDemand, FrameTiming, Scheduler, scheduler::WindowPolicy};
-use oxiview_base::Point;
-use oxiview_platform::{FramePolicy, PlatformCommand, PointerCursor, WindowEvent, WindowWaker};
+use crate::{
+    Error, FrameDemand, FrameKind, FrameProfile, FrameStage, FrameTiming, Scheduler,
+    profiling::WindowProfiler, scheduler::WindowPolicy,
+};
+use oxiview_base::{Clock, Point};
+use oxiview_platform::{
+    FramePolicy, PlatformCommand, PointerCursor, WindowEvent, WindowId, WindowWaker,
+};
 use oxiview_reactive::{LocalExecutor, Scope};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 const LOCAL_TASK_BUDGET: usize = 256;
@@ -102,6 +111,16 @@ struct WindowFrames {
     trees: RefCell<Vec<Weak<WindowFrameSlot>>>,
     pointer: RefCell<Option<WindowPointer>>,
     sent_cursor: Cell<PointerCursor>,
+    profiling_enabled: Cell<bool>,
+    profiler: RefCell<WindowProfiler>,
+}
+
+impl Drop for WindowFrames {
+    fn drop(&mut self) {
+        if self.profiling_enabled.replace(false) {
+            ACTIVE_PROFILERS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 impl WindowFrames {
@@ -199,6 +218,20 @@ impl WindowFrames {
             .find_map(Weak::upgrade)
             .map_or(PointerCursor::Default, |tree| tree.cursor.get())
     }
+
+    fn set_profiling(&self, capacity: Option<usize>) {
+        let now_enabled = self.profiler.borrow_mut().configure(capacity);
+        let was_enabled = self.profiling_enabled.replace(now_enabled);
+        match (was_enabled, now_enabled) {
+            (false, true) => {
+                ACTIVE_PROFILERS.fetch_add(1, Ordering::Relaxed);
+            }
+            (true, false) => {
+                ACTIVE_PROFILERS.fetch_sub(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
 }
 
 struct FrameScope {
@@ -208,6 +241,7 @@ struct FrameScope {
 }
 
 static ACTIVE_PAINT_SCOPES: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_PROFILERS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static FRAME_SCOPE: RefCell<Option<FrameScope>> = const { RefCell::new(None) };
@@ -258,6 +292,77 @@ fn current_paint_frame_slow() -> Option<(Rc<WindowFrames>, FrameTiming)> {
     })
 }
 
+#[cold]
+#[inline(never)]
+fn profile_current_stage_slow<T>(stage: FrameStage, work: impl FnOnce() -> T) -> T {
+    let window = FRAME_SCOPE.with_borrow(|scope| {
+        let scope = scope.as_ref()?;
+        scope
+            .window
+            .profiling_enabled
+            .get()
+            .then(|| Rc::clone(&scope.window))
+    });
+    let Some(window) = window else {
+        return work();
+    };
+    let start = window.profiler.borrow().clock_now();
+    let result = work();
+    if let Some(start) = start {
+        let mut profiler = window.profiler.borrow_mut();
+        if let Some(end) = profiler.clock_now() {
+            profiler.record_stage(stage, start, end.saturating_sub(start));
+        }
+    }
+    result
+}
+
+/// Enables or disables per-frame stage profiling on the current window thread.
+///
+/// Passing `Some(capacity)` with `capacity > 0` enables profiling with a bounded ring
+/// holding at most `capacity` recent [`FrameProfile`]s. Passing `None` or `Some(0)`
+/// disables profiling and clears buffered profiles. Does nothing outside a window scope.
+pub fn set_frame_profiling(capacity: Option<usize>) {
+    FRAME_SCOPE.with_borrow(|scope| {
+        if let Some(scope) = scope.as_ref() {
+            scope.window.set_profiling(capacity);
+        }
+    });
+}
+
+/// Returns whether per-frame stage profiling is enabled for the current window.
+/// Returns `false` outside a window scope.
+pub fn frame_profiling_enabled() -> bool {
+    if ACTIVE_PROFILERS.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    FRAME_SCOPE.with_borrow(|scope| {
+        scope
+            .as_ref()
+            .is_some_and(|scope| scope.window.profiling_enabled.get())
+    })
+}
+
+/// Copies all buffered [`FrameProfile`]s for the current window in chronological order.
+/// Returns an empty vector outside a window scope or when profiling is disabled.
+pub fn frame_profiles() -> Vec<FrameProfile> {
+    FRAME_SCOPE.with_borrow(|scope| {
+        scope
+            .as_ref()
+            .map_or_else(Vec::new, |scope| scope.window.profiler.borrow().snapshot())
+    })
+}
+
+/// Drains and returns all buffered [`FrameProfile`]s for the current window in chronological
+/// order. Leaves profiling enabled or disabled in its current state.
+pub fn take_frame_profiles() -> Vec<FrameProfile> {
+    FRAME_SCOPE.with_borrow(|scope| {
+        scope
+            .as_ref()
+            .map_or_else(Vec::new, |scope| scope.window.profiler.borrow_mut().drain())
+    })
+}
+
 fn is_current_window(window: &Rc<WindowFrames>) -> bool {
     FRAME_SCOPE.with_borrow(|scope| {
         scope
@@ -294,6 +399,16 @@ impl WindowFrameContext {
     #[inline]
     pub fn has_active_paint() -> bool {
         ACTIVE_PAINT_SCOPES.load(Ordering::Relaxed) != 0
+    }
+
+    /// Measures `work` as `stage` on the active window's endpoint clock when profiling is
+    /// enabled. Costs a single relaxed atomic load when no window has profiling enabled.
+    #[inline]
+    pub fn profile_current_stage<T>(stage: FrameStage, work: impl FnOnce() -> T) -> T {
+        if ACTIVE_PROFILERS.load(Ordering::Relaxed) == 0 {
+            return work();
+        }
+        profile_current_stage_slow(stage, work)
     }
 
     /// Window and timing of the active paint callback.
@@ -400,6 +515,50 @@ impl WindowRuntime {
             executor,
             frames,
         })
+    }
+    pub(crate) fn configure_profiling(
+        &self,
+        clock: Option<Arc<dyn Clock + Send + Sync>>,
+        capacity: Option<usize>,
+    ) {
+        self.frames.profiler.borrow_mut().set_clock(clock);
+        self.frames.set_profiling(capacity);
+    }
+    #[inline]
+    pub(crate) fn is_profiling_enabled(&self) -> bool {
+        self.frames.profiling_enabled.get()
+    }
+    pub(crate) fn record_events(&self, duration: Duration) {
+        self.frames.profiler.borrow_mut().record_events(duration);
+    }
+    pub(crate) fn record_stage(&self, stage: FrameStage, start: Duration, duration: Duration) {
+        self.frames
+            .profiler
+            .borrow_mut()
+            .record_stage(stage, start, duration);
+    }
+    pub(crate) fn begin_frame_profile(&self, frame_start: Duration) {
+        self.frames.profiler.borrow_mut().begin_frame(frame_start);
+    }
+    pub(crate) fn finish_paint_fallback(&self, start: Duration, duration: Duration) {
+        self.frames
+            .profiler
+            .borrow_mut()
+            .finish_paint_fallback(start, duration);
+    }
+    pub(crate) fn abort_frame_profile(&self) {
+        self.frames.profiler.borrow_mut().abort_frame();
+    }
+    pub(crate) fn finish_frame_profile(
+        &self,
+        window_id: WindowId,
+        frame_kind: FrameKind,
+        frame_end: Duration,
+    ) {
+        self.frames
+            .profiler
+            .borrow_mut()
+            .finish_frame(window_id, frame_kind, frame_end);
     }
     pub(crate) fn enter<T>(&self, callback: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
         let _frame_scope = FrameScope {

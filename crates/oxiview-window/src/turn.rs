@@ -2,8 +2,8 @@
 //! successful submissions clear dirty work and acknowledge the pending resize.
 
 use crate::{
-    Application, Error, FrameKind, FrameSubmission, FrameTiming, PresentationOutcome, Presenter,
-    Scheduler, WindowRunOptions, window_runtime,
+    Application, Error, FrameKind, FrameStage, FrameSubmission, FrameTiming, PresentationOutcome,
+    Presenter, Scheduler, WindowRunOptions, window_runtime,
 };
 use oxiview_platform::{
     PhysicalSize, PlatformCommand, ResizeToken, WindowEndpoint, WindowEvent, WindowId, WindowWaker,
@@ -25,6 +25,7 @@ pub(super) fn window_loop(
     presenter: &mut impl Presenter,
 ) -> Result<(), Error> {
     let runtime = window_runtime::WindowRuntime::new(endpoint.waker(), Default::default())?;
+    runtime.configure_profiling(endpoint.clock(), None);
     let waker = endpoint.waker();
     runtime.enter(|| {
         let mut state = WindowLoop::new(endpoint, application, &runtime)?;
@@ -185,10 +186,20 @@ impl WindowLoop {
     }
 
     fn dispatch_event(&mut self, turn: &mut Turn<'_>, event: &WindowEvent) -> Result<(), Error> {
+        let profiling = turn.runtime.is_profiling_enabled();
         turn.runtime.observe_pointer(event);
         if *event == WindowEvent::Wake {
             // Bindings must be ready for application Wake handling and its UI flush.
+            let start = profiling.then(|| turn.endpoint.now());
             turn.runtime.poll_ready()?;
+            if let Some(start) = start {
+                let end = turn.endpoint.now();
+                turn.runtime.record_stage(
+                    FrameStage::ReactiveFlush,
+                    start,
+                    end.saturating_sub(start),
+                );
+            }
             if self.underlay.fallback_changed() {
                 self.scheduler.invalidate();
             }
@@ -199,8 +210,13 @@ impl WindowLoop {
             _ => {}
         }
         if *event != WindowEvent::PresentationReady {
+            let start = profiling.then(|| turn.endpoint.now());
             turn.application
                 .event(event, &mut self.scheduler, turn.waker)?;
+            if let Some(start) = start {
+                let end = turn.endpoint.now();
+                turn.runtime.record_events(end.saturating_sub(start));
+            }
         }
         let demand = turn.runtime.refresh_frame_demand();
         if demand.needs_paint
@@ -314,8 +330,20 @@ impl WindowLoop {
         turn: &mut Turn<'_>,
         timing: FrameTiming,
     ) -> Result<PresentationOutcome, Error> {
-        produce_frame(
+        let profiling = turn.runtime.is_profiling_enabled();
+        let frame_start = profiling.then(|| {
+            let start = turn.endpoint.now();
+            turn.runtime.begin_frame_profile(start);
+            start
+        });
+        let outcome = produce_frame(
             |scene| {
+                let submit_start = frame_start.map(|start| {
+                    let paint_end = turn.endpoint.now();
+                    turn.runtime
+                        .finish_paint_fallback(start, paint_end.saturating_sub(start));
+                    paint_end
+                });
                 self.underlay.sync(turn.endpoint, scene.underlay.as_ref())?;
                 if self.has_native_views || !scene.native_views.placements.is_empty() {
                     turn.endpoint.set_native_child_views(&scene.native_views)?;
@@ -328,10 +356,22 @@ impl WindowLoop {
                     // A skipped UI frame must not advance the native producer to uncommitted geometry.
                     underlay.publish_extent();
                 }
-                Ok((
-                    outcome,
-                    (outcome == PresentationOutcome::Presented).then(|| turn.endpoint.now()),
-                ))
+                let presented_now =
+                    (outcome == PresentationOutcome::Presented).then(|| turn.endpoint.now());
+                if let Some(submit_start) = submit_start {
+                    if let Some(submit_end) = presented_now {
+                        turn.runtime.record_stage(
+                            FrameStage::RenderSubmit,
+                            submit_start,
+                            submit_end.saturating_sub(submit_start),
+                        );
+                        turn.runtime
+                            .finish_frame_profile(self.id, timing.kind, submit_end);
+                    } else {
+                        turn.runtime.abort_frame_profile();
+                    }
+                }
+                Ok((outcome, presented_now))
             },
             turn.application,
             &mut self.scheduler,
@@ -341,7 +381,11 @@ impl WindowLoop {
                 size: self.size,
                 scale: self.scale,
             },
-        )
+        );
+        if outcome.is_err() && frame_start.is_some() {
+            turn.runtime.abort_frame_profile();
+        }
+        outcome
     }
 }
 

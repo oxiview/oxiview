@@ -380,6 +380,14 @@ impl WindowWake for Shared {
         Ok(())
     }
 }
+struct MacOsClock;
+
+impl oxiview_base::Clock for MacOsClock {
+    fn now(&self) -> Duration {
+        native_time()
+    }
+}
+
 impl WindowEndpoint for Endpoint {
     fn id(&self) -> WindowId {
         self.shared.id
@@ -395,6 +403,9 @@ impl WindowEndpoint for Endpoint {
     }
     fn now(&self) -> Duration {
         native_time()
+    }
+    fn clock(&self) -> Option<Arc<dyn oxiview_base::Clock + Send + Sync>> {
+        Some(Arc::new(MacOsClock))
     }
     fn wait_event(&mut self) -> Result<WindowEvent, Error> {
         self.receive(true, None)?.ok_or(Error::EventChannelClosed)

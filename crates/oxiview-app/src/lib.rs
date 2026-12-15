@@ -63,6 +63,8 @@ use std::{
 pub struct AppRunOptions {
     /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
     pub state_transitions_enabled: bool,
+    /// Optional bounded ring capacity for per-frame stage profiling. Off (`None`) by default.
+    pub frame_profiling_capacity: Option<usize>,
     gpu_requirements: Option<oxiview_render_wgpu::GpuRequirements>,
 }
 
@@ -71,6 +73,7 @@ impl AppRunOptions {
     pub const fn new() -> Self {
         Self {
             state_transitions_enabled: true,
+            frame_profiling_capacity: None,
             gpu_requirements: None,
         }
     }
@@ -78,6 +81,12 @@ impl AppRunOptions {
     /// Enables or disables automatic interaction-state transitions for new UI trees.
     pub const fn with_state_transitions(mut self, enabled: bool) -> Self {
         self.state_transitions_enabled = enabled;
+        self
+    }
+
+    /// Enables or disables initial per-frame stage profiling with a bounded ring capacity.
+    pub const fn with_frame_profiling(mut self, capacity: Option<usize>) -> Self {
+        self.frame_profiling_capacity = capacity;
         self
     }
 
@@ -118,6 +127,7 @@ impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
     fn from(options: oxiview_window::WindowRunOptions) -> Self {
         Self {
             state_transitions_enabled: options.state_transitions_enabled,
+            frame_profiling_capacity: options.frame_profiling_capacity,
             gpu_requirements: None,
         }
     }
@@ -127,6 +137,7 @@ impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
     fn from(options: AppRunOptions) -> Self {
         Self {
             state_transitions_enabled: options.state_transitions_enabled,
+            frame_profiling_capacity: options.frame_profiling_capacity,
             ..Self::default()
         }
     }

@@ -11,6 +11,8 @@ pub struct WindowRunOptions {
     pub state_transitions_enabled: bool,
     /// Initial display policy, applied on the window thread before the first event.
     pub frame_policy: oxiview_platform::FramePolicy,
+    /// Optional bounded ring capacity for per-frame stage profiling. Off (`None`) by default.
+    pub frame_profiling_capacity: Option<usize>,
 }
 
 impl Default for WindowRunOptions {
@@ -18,6 +20,7 @@ impl Default for WindowRunOptions {
         Self {
             state_transitions_enabled: true,
             frame_policy: Default::default(),
+            frame_profiling_capacity: None,
         }
     }
 }
@@ -28,6 +31,12 @@ thread_local! {
 }
 
 impl WindowRunOptions {
+    /// Enables or disables initial per-frame stage profiling with a bounded ring capacity.
+    pub const fn with_frame_profiling(mut self, capacity: Option<usize>) -> Self {
+        self.frame_profiling_capacity = capacity;
+        self
+    }
+
     /// Returns the options active on this thread, or the defaults outside a window scope.
     pub fn active() -> Self {
         ACTIVE_OPTIONS.get().unwrap_or_default()

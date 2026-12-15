@@ -24,7 +24,7 @@ use oxiview_base::{Affine, CornerRadii, Point, Rect, Size};
 use oxiview_layout::LayoutBox;
 use oxiview_platform::FramePolicy;
 use oxiview_scene::{Brush, NodeId as SceneNodeId, NodeKind, Primitive, Scene};
-use oxiview_window::{FrameKind, FrameTiming, PaintedScene, WindowFrameContext};
+use oxiview_window::{FrameKind, FrameStage, FrameTiming, PaintedScene, WindowFrameContext};
 use std::collections::HashMap;
 
 struct PaintItem {
@@ -351,7 +351,9 @@ impl UiTree {
             self.refresh_layer_frames(policy, timing)?;
         }
         if !self.layout_is_current(viewport) {
-            self.layout(viewport)?;
+            WindowFrameContext::profile_current_stage(FrameStage::Layout, || {
+                self.layout(viewport)
+            })?;
         }
         self.prepare_external_textures(scale, Some(timing), policy)?;
         if timing.kind == FrameKind::Vsync
@@ -359,7 +361,9 @@ impl UiTree {
         {
             self.advance_scroll(timing.predicted_presentation_timestamp)?;
         }
-        self.paint_scene(scale)
+        WindowFrameContext::profile_current_stage(FrameStage::ScenePaint, || {
+            self.paint_scene(scale)
+        })
     }
 
     fn paint_scene(&mut self, scale: f64) -> Result<PaintedScene, UiError> {

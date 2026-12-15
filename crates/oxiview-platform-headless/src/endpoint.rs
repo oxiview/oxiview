@@ -94,6 +94,17 @@ impl Drop for Endpoint {
         drop(notifier);
     }
 }
+struct HeadlessClock(Arc<Shared>);
+
+impl Clock for HeadlessClock {
+    fn now(&self) -> Duration {
+        match self.0.state.lock() {
+            Ok(state) => state.clock.now(),
+            Err(poison) => poison.into_inner().clock.now(),
+        }
+    }
+}
+
 impl WindowEndpoint for Endpoint {
     fn id(&self) -> WindowId {
         self.id
@@ -112,6 +123,9 @@ impl WindowEndpoint for Endpoint {
             Ok(state) => state.clock.now(),
             Err(poison) => poison.into_inner().clock.now(),
         }
+    }
+    fn clock(&self) -> Option<Arc<dyn Clock + Send + Sync>> {
+        Some(Arc::new(HeadlessClock(Arc::clone(&self.shared))))
     }
     fn wait_event(&mut self) -> std::result::Result<WindowEvent, Error> {
         self.receive(true, None)?.ok_or(Error::EventChannelClosed)
