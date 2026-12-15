@@ -143,10 +143,15 @@ role = "context"
 pure-domain = true
 allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-window", "oxiview-core", "oxiview-widgets", "oxiview-widgets-extra"]
 
+[crates.oxiview-hotpatch]
+context = "developer-tools"
+role = "adapter"
+allow = ["oxiview-base"]
+
 [crates.oxiview-app]
 context = "application-composition"
 role = "composition-root"
-allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-devtools", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-headless", "oxiview-window", "oxiview-media-macos"]
+allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-devtools", "oxiview-hotpatch", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-headless", "oxiview-window", "oxiview-media-macos"]
 
 [crates.oxiview-macros]
 context = "procedural-macros"
@@ -212,4 +217,8 @@ allow = ["oxiview-render-cpu"]
 [[external]]
 packages = ["notify", "notify-types"]
 allow = ["oxiview-app"]
+
+[[external]]
+packages = ["subsecond", "subsecond-types", "tungstenite"]
+allow = ["oxiview-hotpatch"]
 

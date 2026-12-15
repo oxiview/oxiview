@@ -22,7 +22,15 @@ pub mod media {
 #[cfg(feature = "gpu")]
 pub mod gpu;
 
+/// Opt-in Rust binary hot patching via `subsecond` (`hot-patch` feature).
+#[cfg(feature = "hot-patch")]
+pub mod hot {
+    pub use oxiview_hotpatch::*;
+}
+
 mod file_watch;
+#[cfg(feature = "hot-patch")]
+mod hot_patch;
 mod underlay;
 pub use oxiview_base::UnderlayContent;
 mod host;

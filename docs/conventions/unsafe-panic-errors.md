@@ -2,8 +2,9 @@
 
 ## Unsafe boundaries
 
-The workspace defaults to `unsafe_code = "deny"`. Under [ADR-0021](../adr/0021-crate-layout-strategic-ddd.md) and the [dependency rules](../../xtask/layers.toml), only the following platform and rendering adapters may use unsafe for necessary system calls or resource handoffs:
+The workspace defaults to `unsafe_code = "deny"`. Under [ADR-0021](../adr/0021-crate-layout-strategic-ddd.md), [ADR-0075](../adr/0075-subsecond-hot-patching-adapter.md), and the [dependency rules](../../xtask/layers.toml), only the following platform, rendering, media, and hot-patching adapters may use unsafe for necessary system calls, resource handoffs, or verified jump-table application:
 
+- `oxiview-hotpatch`
 - `oxiview-media-macos`
 - `oxiview-platform-macos`
 - `oxiview-platform-headless`

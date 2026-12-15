@@ -55,6 +55,10 @@ objc2-metal = { version = "=0.3.2", default-features = false, features = ["std",
 libc = "=0.2.191"
 oxiview-app = { version = "0.0.0", path = "crates/oxiview-app" }
 oxiview-devtools = { version = "0.0.0", path = "crates/oxiview-devtools" }
+oxiview-hotpatch = { version = "0.0.0", path = "crates/oxiview-hotpatch" }
+subsecond = "=0.7.10"
+subsecond-types = "=0.7.10"
+tungstenite = { version = "=0.28.0", default-features = false, features = ["handshake"] }
 oxiview-core = { version = "0.0.0", path = "crates/oxiview-core" }
 oxiview-window = { version = "0.0.0", path = "crates/oxiview-window" }
 oxiview-platform-headless = { version = "0.0.0", path = "crates/oxiview-platform-headless" }

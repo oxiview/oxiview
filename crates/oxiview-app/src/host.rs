@@ -122,6 +122,8 @@ pub struct ManagedWindow<H = ()> {
     recorder: oxiview_devtools::recording::EventRecorder,
     #[cfg(feature = "devtools")]
     recording_sink: Option<Arc<Mutex<Option<oxiview_devtools::recording::EventRecording>>>>,
+    #[cfg(feature = "hot-patch")]
+    hot_patch: Option<crate::hot_patch::HotPatchState<H>>,
 }
 
 impl<H> ManagedWindow<H> {
@@ -171,7 +173,14 @@ impl<H> ManagedWindow<H> {
             recorder,
             #[cfg(feature = "devtools")]
             recording_sink: None,
+            #[cfg(feature = "hot-patch")]
+            hot_patch: None,
         }
+    }
+    #[cfg(feature = "hot-patch")]
+    pub(crate) fn with_hot_patch(mut self, state: crate::hot_patch::HotPatchState<H>) -> Self {
+        self.hot_patch = Some(state);
+        self
     }
     /// Returns the retained tree.
     pub fn tree(&self) -> &UiTree {
@@ -387,10 +396,18 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
                 .map_err(ui_error)?
         };
         if matches!(event, WindowEvent::Destroyed) {
+            #[cfg(feature = "hot-patch")]
+            {
+                self.hot_patch = None;
+            }
             self.host.destroyed(&mut self.tree);
             scheduler.cancel_timed_request();
             self.caret_deadline = None;
             return Ok(());
+        }
+        #[cfg(feature = "hot-patch")]
+        if let Some(hot_patch) = &mut self.hot_patch {
+            hot_patch.handle_event(&mut self.host, &mut self.tree, scheduler)?;
         }
         if let WindowEvent::PreferencesChanged { preferences } = event {
             self.host
@@ -444,6 +461,10 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
     ) -> Result<(), oxiview_window::Error> {
         self.host
             .flush_platform(&mut self.tree, self.viewport, commands)?;
+        #[cfg(feature = "hot-patch")]
+        if let Some(hot_patch) = &mut self.hot_patch {
+            hot_patch.flush_platform(commands);
+        }
         self.tree.drain_text_clipboard_commands(commands);
         let input = self
             .tree

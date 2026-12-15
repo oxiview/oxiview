@@ -12,6 +12,7 @@ workspace = true
 [features]
 default = []
 gpu = ["oxiview-app/gpu", "dep:wgpu"]
+hot-patch = ["oxiview-app/hot-patch"]
 extra = ["extra-canvas", "extra-charts", "extra-graph", "extra-devtools"]
 extra-canvas = ["oxiview-widgets-extra/canvas"]
 extra-charts = ["oxiview-widgets-extra/charts"]

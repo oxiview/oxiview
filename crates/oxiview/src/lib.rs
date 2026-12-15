@@ -23,6 +23,12 @@ pub mod gpu {
     pub use wgpu;
 }
 
+/// Opt-in Rust binary hot patching via `subsecond` (`hot-patch` feature).
+#[cfg(feature = "hot-patch")]
+pub mod hot {
+    pub use oxiview_app::hot::*;
+}
+
 pub use oxiview_app::{
     AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
     WindowOpen, WindowOpenError, run_app, run_app_with_options, run_hosted,

@@ -27,6 +27,9 @@ pub type AppError = Error;
 
 type FactoryResult = Result<Box<dyn Application>, oxiview_window::Error>;
 type Factory = Box<dyn FnOnce(AppContext) -> FactoryResult + Send>;
+#[cfg(feature = "hot-patch")]
+type HotHostedSetup<H, B> =
+    Arc<dyn Fn(AppContext, &mut UiTree) -> Result<(H, B), WindowError> + Send + Sync + 'static>;
 
 /// Configuration and a factory for a window. Only the factory crosses threads.
 #[must_use]
@@ -161,6 +164,72 @@ impl AppWindow {
             host::mount_host(logical_size, |tree| build(context, tree))
         })
     }
+
+    /// Mounts a hot-patchable declarative view on a dedicated window thread.
+    ///
+    /// `setup` runs once per window instance in the window's root reactive
+    /// scope so host/app-owned signals survive hot patches, and returns a view
+    /// builder re-run inside a fresh child scope through `hot_call` on every
+    /// patch. If the builder returns an error or panics during a patch, the
+    /// window is closed and reopened from `setup`, resetting state and emitting
+    /// a `hot_patch.window_rebuilt` tracing event.
+    #[cfg(feature = "hot-patch")]
+    pub fn hot_view<B>(
+        config: WindowAttributes,
+        setup: impl Fn(AppContext, &mut UiTree) -> Result<B, WindowError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        B: FnMut(&mut UiTree) -> Result<View, WindowError> + 'static,
+    {
+        let setup = Arc::new(setup);
+        Self::hot_hosted(config, move |context, tree| {
+            let mut build = setup(context, tree)?;
+            Ok(((), move |_: &mut (), tree: &mut UiTree| build(tree)))
+        })
+    }
+
+    /// Mounts a hot-patchable hosted window on a dedicated window thread.
+    ///
+    /// `setup` runs once per window instance in the window's root reactive
+    /// scope and returns `(host, build_view)`. On each hot patch, `build_view`
+    /// runs inside a fresh child scope through `hot_call` while `host` and
+    /// root-scoped signals remain intact. If `build_view` returns an error or
+    /// panics, the window is closed and reopened from `setup` with a
+    /// `hot_patch.window_rebuilt` tracing event.
+    #[cfg(feature = "hot-patch")]
+    pub fn hot_hosted<H, B>(
+        config: WindowAttributes,
+        setup: impl Fn(AppContext, &mut UiTree) -> Result<(H, B), WindowError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        H: WindowHost + 'static,
+        B: FnMut(&mut H, &mut UiTree) -> Result<View, WindowError> + 'static,
+    {
+        let setup = Arc::new(setup);
+        Self::hot_hosted_arc(config, setup)
+    }
+
+    #[cfg(feature = "hot-patch")]
+    fn hot_hosted_arc<H, B>(config: WindowAttributes, setup: HotHostedSetup<H, B>) -> Self
+    where
+        H: WindowHost + 'static,
+        B: FnMut(&mut H, &mut UiTree) -> Result<View, WindowError> + 'static,
+    {
+        let logical_size = config.logical_size;
+        let rebuild_config = config.clone();
+        let rebuild_setup = Arc::clone(&setup);
+        let rebuild_window: Arc<dyn Fn() -> Self + Send + Sync> = Arc::new(move || {
+            Self::hot_hosted_arc(rebuild_config.clone(), Arc::clone(&rebuild_setup))
+        });
+        Self::try_new(config, move |context| {
+            crate::hot_patch::mount_hot_hosted(
+                logical_size,
+                context,
+                Some(rebuild_window),
+                move |context, tree| setup(context, tree),
+            )
+        })
+    }
 }
 
 /// Window identity, observation, and access to the running application loop.
@@ -291,6 +360,32 @@ impl AppContext {
     /// Returns the output observation handle for a headless window.
     pub fn headless_output(&self) -> Option<HeadlessOutput> {
         self.output.clone()
+    }
+
+    #[cfg(feature = "hot-patch")]
+    pub(crate) fn rebuild_window(
+        &self,
+        window: AppWindow,
+        old_waker: WindowWaker,
+        pending_close: Arc<AtomicBool>,
+    ) {
+        let runner = self.runner.clone();
+        let close_flag = Arc::clone(&pending_close);
+        let wake_on_done = old_waker.clone();
+        let operation = move |context: &mut dyn EventLoopContext| {
+            if let Some(owner) = runner.upgrade() {
+                owner.workers().reap_finished();
+                if let Err(error) = owner.open(context, window, None) {
+                    owner.workers().record(error);
+                }
+            }
+            close_flag.store(true, Ordering::Release);
+            let _ = wake_on_done.wake();
+        };
+        if self.dispatcher.try_dispatch(operation).is_err() {
+            pending_close.store(true, Ordering::Release);
+            let _ = old_waker.wake();
+        }
     }
 
     /// Queues creation of another independent window on the main event loop.

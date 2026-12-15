@@ -13,10 +13,13 @@ workspace = true
 default = []
 gpu = ["dep:wgpu"]
 devtools = ["dep:oxiview-devtools"]
+hot-patch = ["dep:oxiview-hotpatch", "dep:oxiview-reactive"]
 
 [dependencies]
 wgpu = { workspace = true, optional = true }
 oxiview-devtools = { workspace = true, optional = true }
+oxiview-hotpatch = { workspace = true, optional = true }
+oxiview-reactive = { workspace = true, optional = true }
 tracing.workspace = true
 oxiview-core.workspace = true
 oxiview-window.workspace = true

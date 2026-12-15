@@ -35,6 +35,14 @@ pub(super) fn run(
     ) -> Result<(), oxiview_platform::Error>,
 ) -> Result<(), Error> {
     options.prepare_gpu(matches!(backend, Backend::Native))?;
+    #[cfg(feature = "hot-patch")]
+    let _hot_patch_session = match oxiview_hotpatch::connect_from_env() {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::warn!(%error, "hot-patch devserver connection skipped");
+            None
+        }
+    };
     let runner = Arc::new(Runner {
         backend,
         options: options.into(),
