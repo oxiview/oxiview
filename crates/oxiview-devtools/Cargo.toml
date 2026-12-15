@@ -10,10 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+oxiview-base.workspace = true
+oxiview-platform.workspace = true
 oxiview-reactive.workspace = true
 oxiview-window.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-oxiview-platform.workspace = true
+thiserror.workspace = true

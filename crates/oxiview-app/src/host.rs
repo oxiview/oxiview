@@ -10,6 +10,8 @@ use oxiview_platform::{
     WindowEvent, WindowWaker,
 };
 use oxiview_window::{Application, FrameSubmission, FrameTiming, PaintedScene, Scheduler};
+#[cfg(feature = "devtools")]
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Maps a retained UI failure into the window error used by application runners.
@@ -111,10 +113,15 @@ pub struct ManagedWindow<H = ()> {
     reported_viewport: Size,
     physical_size: PhysicalSize,
     scale_factor: f64,
+    preferences: SystemPreferences,
     now: Duration,
     published_input: Option<TextInputSnapshot>,
     published_edit_menu: EditMenuState,
     caret_deadline: Option<Duration>,
+    #[cfg(feature = "devtools")]
+    recorder: oxiview_devtools::recording::EventRecorder,
+    #[cfg(feature = "devtools")]
+    recording_sink: Option<Arc<Mutex<Option<oxiview_devtools::recording::EventRecording>>>>,
 }
 
 impl<H> ManagedWindow<H> {
@@ -124,20 +131,46 @@ impl<H> ManagedWindow<H> {
             finite_extent(initial_viewport.width()),
             finite_extent(initial_viewport.height()),
         );
+        let physical_size = PhysicalSize {
+            width: physical_pixels(viewport.width()),
+            height: physical_pixels(viewport.height()),
+        };
+        #[cfg(feature = "devtools")]
+        let recorder = {
+            let window_id = oxiview_window::current_window_id()
+                .unwrap_or_else(|| oxiview_platform::WindowId::new(1));
+            if oxiview_window::WindowRunOptions::active().event_recording_enabled {
+                oxiview_devtools::recording::EventRecorder::started(
+                    window_id,
+                    physical_size,
+                    1.0,
+                    SystemPreferences::default(),
+                )
+            } else {
+                oxiview_devtools::recording::EventRecorder::new(
+                    window_id,
+                    physical_size,
+                    1.0,
+                    SystemPreferences::default(),
+                )
+            }
+        };
         Self {
             tree,
             host,
             viewport,
             reported_viewport: viewport,
-            physical_size: PhysicalSize {
-                width: physical_pixels(viewport.width()),
-                height: physical_pixels(viewport.height()),
-            },
+            physical_size,
             scale_factor: 1.0,
+            preferences: SystemPreferences::default(),
             now: Duration::ZERO,
             published_input: None,
             published_edit_menu: EditMenuState::default(),
             caret_deadline: None,
+            #[cfg(feature = "devtools")]
+            recorder,
+            #[cfg(feature = "devtools")]
+            recording_sink: None,
         }
     }
     /// Returns the retained tree.
@@ -172,6 +205,64 @@ impl<H> ManagedWindow<H> {
     pub fn now(&self) -> Duration {
         self.now
     }
+    /// Enables or disables event recording on this window before the event loop runs.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn with_event_recording(mut self, enabled: bool) -> Self {
+        if enabled {
+            self.start_event_recording();
+        } else {
+            let _ = self.stop_event_recording();
+        }
+        self
+    }
+    /// Attaches a sink that receives the captured recording when the window is destroyed.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn with_recording_sink(
+        mut self,
+        sink: Arc<Mutex<Option<oxiview_devtools::recording::EventRecording>>>,
+    ) -> Self {
+        self.recording_sink = Some(sink);
+        self
+    }
+    /// Starts (or restarts) event recording from the window's current size, scale, and preferences.
+    #[cfg(feature = "devtools")]
+    pub fn start_event_recording(&mut self) {
+        let window_id = oxiview_window::current_window_id()
+            .unwrap_or_else(|| oxiview_platform::WindowId::new(1));
+        self.recorder.start(
+            window_id,
+            self.physical_size,
+            self.scale_factor,
+            self.preferences,
+        );
+    }
+    /// Stops event recording and returns the captured recording.
+    #[cfg(feature = "devtools")]
+    pub fn stop_event_recording(&mut self) -> oxiview_devtools::recording::EventRecording {
+        self.recorder.stop()
+    }
+    /// Returns whether this window is currently recording events.
+    #[cfg(feature = "devtools")]
+    pub fn is_event_recording(&self) -> bool {
+        self.recorder.is_recording()
+    }
+    /// Clones the currently captured event recording without changing recording state.
+    #[cfg(feature = "devtools")]
+    pub fn event_recording_snapshot(&self) -> oxiview_devtools::recording::EventRecording {
+        self.recorder.snapshot()
+    }
+    /// Returns a shared reference to this window's [`oxiview_devtools::recording::EventRecorder`].
+    #[cfg(feature = "devtools")]
+    pub fn event_recorder(&self) -> &oxiview_devtools::recording::EventRecorder {
+        &self.recorder
+    }
+    /// Returns a mutable reference to this window's [`oxiview_devtools::recording::EventRecorder`].
+    #[cfg(feature = "devtools")]
+    pub fn event_recorder_mut(&mut self) -> &mut oxiview_devtools::recording::EventRecorder {
+        &mut self.recorder
+    }
     fn publish_surface(&mut self, physical_size: PhysicalSize, scale_factor: f64) {
         self.physical_size = physical_size;
         self.scale_factor = scale_factor;
@@ -186,6 +277,26 @@ impl<H> ManagedWindow<H> {
         self.now = self.now.max(timestamp);
     }
     fn observe(&mut self, event: &WindowEvent) {
+        #[cfg(feature = "devtools")]
+        {
+            if let Some(window_id) = oxiview_window::current_window_id() {
+                self.recorder.set_window_id(window_id);
+            }
+            let fallback_now = oxiview_window::current_window_clock_now().unwrap_or(self.now);
+            self.recorder.observe(event, fallback_now);
+            if matches!(event, WindowEvent::Destroyed)
+                && let Some(sink) = self.recording_sink.take()
+            {
+                let recording = if self.recorder.is_recording() {
+                    self.recorder.stop()
+                } else {
+                    self.recorder.snapshot()
+                };
+                if let Ok(mut slot) = sink.lock() {
+                    *slot = Some(recording);
+                }
+            }
+        }
         match event {
             WindowEvent::Resized {
                 physical_size,
@@ -202,6 +313,9 @@ impl<H> ManagedWindow<H> {
             } => self.advance_now(*predicted_presentation_timestamp),
             WindowEvent::ScaleFactorChanged { scale_factor } => {
                 self.publish_surface(self.physical_size, *scale_factor);
+            }
+            WindowEvent::PreferencesChanged { preferences } => {
+                self.preferences = *preferences;
             }
             WindowEvent::PointerMoved { timestamp, .. }
             | WindowEvent::PointerButton { timestamp, .. }
@@ -234,6 +348,14 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
         &mut self,
         preferences: SystemPreferences,
     ) -> Result<(), oxiview_window::Error> {
+        self.preferences = preferences;
+        #[cfg(feature = "devtools")]
+        {
+            if let Some(window_id) = oxiview_window::current_window_id() {
+                self.recorder.set_window_id(window_id);
+            }
+            self.recorder.set_initial_preferences(preferences);
+        }
         self.tree
             .set_system_preferences(preferences)
             .map_err(ui_error)?;

@@ -13,6 +13,8 @@ pub struct WindowRunOptions {
     pub frame_policy: oxiview_platform::FramePolicy,
     /// Optional bounded ring capacity for per-frame stage profiling. Off (`None`) by default.
     pub frame_profiling_capacity: Option<usize>,
+    /// Whether managed windows start recording events immediately. Off (`false`) by default.
+    pub event_recording_enabled: bool,
 }
 
 impl Default for WindowRunOptions {
@@ -21,6 +23,7 @@ impl Default for WindowRunOptions {
             state_transitions_enabled: true,
             frame_policy: Default::default(),
             frame_profiling_capacity: None,
+            event_recording_enabled: false,
         }
     }
 }
@@ -34,6 +37,12 @@ impl WindowRunOptions {
     /// Enables or disables initial per-frame stage profiling with a bounded ring capacity.
     pub const fn with_frame_profiling(mut self, capacity: Option<usize>) -> Self {
         self.frame_profiling_capacity = capacity;
+        self
+    }
+
+    /// Enables or disables initial event recording for managed windows.
+    pub const fn with_event_recording(mut self, enabled: bool) -> Self {
+        self.event_recording_enabled = enabled;
         self
     }
 

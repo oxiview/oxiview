@@ -27,6 +27,8 @@ mod underlay;
 pub use oxiview_base::UnderlayContent;
 mod host;
 mod multi_window;
+#[cfg(feature = "devtools")]
+mod replay;
 mod theme_file;
 pub use file_watch::FileWatch;
 pub use host::{HostTurn, ManagedWindow, WindowHost, ui_error};
@@ -37,6 +39,10 @@ pub use multi_window::{
 #[cfg(target_os = "macos")]
 pub use multi_window::{run_macos_multi_window, run_macos_multi_window_with_options};
 pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
+#[cfg(feature = "devtools")]
+pub use replay::{
+    ReplayError, ReplayOptions, ReplayReport, replay_headless, replay_headless_with_options,
+};
 pub use theme_file::{ThemeFile, ThemeReloadError};
 
 pub use oxiview_core::{
@@ -65,6 +71,8 @@ pub struct AppRunOptions {
     pub state_transitions_enabled: bool,
     /// Optional bounded ring capacity for per-frame stage profiling. Off (`None`) by default.
     pub frame_profiling_capacity: Option<usize>,
+    /// Whether managed windows start recording events immediately. Off (`false`) by default.
+    pub event_recording_enabled: bool,
     gpu_requirements: Option<oxiview_render_wgpu::GpuRequirements>,
 }
 
@@ -74,6 +82,7 @@ impl AppRunOptions {
         Self {
             state_transitions_enabled: true,
             frame_profiling_capacity: None,
+            event_recording_enabled: false,
             gpu_requirements: None,
         }
     }
@@ -87,6 +96,12 @@ impl AppRunOptions {
     /// Enables or disables initial per-frame stage profiling with a bounded ring capacity.
     pub const fn with_frame_profiling(mut self, capacity: Option<usize>) -> Self {
         self.frame_profiling_capacity = capacity;
+        self
+    }
+
+    /// Enables or disables initial event recording for managed windows.
+    pub const fn with_event_recording(mut self, enabled: bool) -> Self {
+        self.event_recording_enabled = enabled;
         self
     }
 
@@ -128,6 +143,7 @@ impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
         Self {
             state_transitions_enabled: options.state_transitions_enabled,
             frame_profiling_capacity: options.frame_profiling_capacity,
+            event_recording_enabled: options.event_recording_enabled,
             gpu_requirements: None,
         }
     }
@@ -138,6 +154,7 @@ impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
         Self {
             state_transitions_enabled: options.state_transitions_enabled,
             frame_profiling_capacity: options.frame_profiling_capacity,
+            event_recording_enabled: options.event_recording_enabled,
             ..Self::default()
         }
     }
@@ -167,6 +184,16 @@ pub struct Output {
     pub image: Option<RgbaImage>,
     /// Successful presentations, including initial resize.
     pub presents: u64,
+}
+
+#[cfg(feature = "devtools")]
+impl Output {
+    /// Computes the deterministic scene digest of the last rendered image, if any.
+    pub fn scene_digest(&self) -> Option<oxiview_devtools::recording::SceneDigest> {
+        self.image
+            .as_ref()
+            .map(oxiview_devtools::recording::SceneDigest::from_rgba_image)
+    }
 }
 /// Cloneable observation handle. Does not keep the window alive.
 #[derive(Clone, Default)]

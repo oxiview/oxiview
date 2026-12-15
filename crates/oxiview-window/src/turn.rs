@@ -61,6 +61,7 @@ impl WindowLoop {
         runtime: &window_runtime::WindowRuntime,
     ) -> Result<Self, Error> {
         let mut scheduler = runtime.scheduler();
+        runtime.set_window_id(endpoint.id());
         let size = PhysicalSize {
             width: 0,
             height: 0,

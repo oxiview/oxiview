@@ -478,4 +478,17 @@ impl Driver {
             state = self.shared.wait(state)?;
         }
     }
+    /// Deterministic handshake: waits until the window's event queue is empty, no wake
+    /// is pending, and the endpoint is sleeping in an event wait.
+    pub fn wait_until_idle(&self, id: WindowId) -> Result<()> {
+        let mut state = self.shared.lock()?;
+        loop {
+            let w = window(&mut state, id)?;
+            if w.event_waiters > 0 && w.events.is_empty() && !w.wake {
+                return Ok(());
+            }
+            live(w)?;
+            state = self.shared.wait(state)?;
+        }
+    }
 }

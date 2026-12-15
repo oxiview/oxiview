@@ -16,8 +16,9 @@ pub use scheduler::{FrameDemand, Schedule, Scheduler};
 pub use task::{WindowTask, WindowTurn, run_window, run_window_with_options};
 pub use window_options::WindowRunOptions;
 pub use window_runtime::{
-    WindowFrameContext, WindowFrameLink, WindowFrameSlot, frame_profiles, frame_profiling_enabled,
-    set_frame_profiling, take_frame_profiles,
+    WindowFrameContext, WindowFrameLink, WindowFrameSlot, current_window_clock_now,
+    current_window_id, frame_profiles, frame_profiling_enabled, set_frame_profiling,
+    take_frame_profiles,
 };
 
 #[cfg(test)]

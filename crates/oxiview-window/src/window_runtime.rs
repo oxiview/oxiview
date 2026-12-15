@@ -107,6 +107,7 @@ struct WindowPointer {
 
 #[derive(Default)]
 struct WindowFrames {
+    window_id: Cell<Option<WindowId>>,
     policy: Rc<WindowPolicy>,
     trees: RefCell<Vec<Weak<WindowFrameSlot>>>,
     pointer: RefCell<Option<WindowPointer>>,
@@ -363,6 +364,17 @@ pub fn take_frame_profiles() -> Vec<FrameProfile> {
     })
 }
 
+/// Returns the current window's identity on the window thread, or `None` outside a window scope.
+pub fn current_window_id() -> Option<WindowId> {
+    FRAME_SCOPE.with_borrow(|scope| scope.as_ref()?.window.window_id.get())
+}
+
+/// Samples the current window endpoint's monotonic backend clock, or `None` outside a window
+/// scope or when the endpoint does not expose a shared clock.
+pub fn current_window_clock_now() -> Option<Duration> {
+    FRAME_SCOPE.with_borrow(|scope| scope.as_ref()?.window.profiler.borrow().clock_now())
+}
+
 fn is_current_window(window: &Rc<WindowFrames>) -> bool {
     FRAME_SCOPE.with_borrow(|scope| {
         scope
@@ -515,6 +527,9 @@ impl WindowRuntime {
             executor,
             frames,
         })
+    }
+    pub(crate) fn set_window_id(&self, window_id: WindowId) {
+        self.frames.window_id.set(Some(window_id));
     }
     pub(crate) fn configure_profiling(
         &self,

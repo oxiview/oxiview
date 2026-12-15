@@ -1868,11 +1868,13 @@ dependencies = [
 name = "oxiview-devtools"
 version = "0.0.0"
 dependencies = [
+ "oxiview-base",
  "oxiview-platform",
  "oxiview-reactive",
  "oxiview-window",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
