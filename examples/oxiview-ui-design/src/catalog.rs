@@ -5,6 +5,7 @@ pub(crate) enum Portal {
     Components,
     Extensions,
     Compositing,
+    DevTools,
     Patterns,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +15,34 @@ pub(crate) enum Page {
     Detail(Kind),
     Extension(usize),
     Compositing(Showcase),
+    DevTools(DevTool),
     Pattern(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DevTool {
+    Inspector,
+    SignalGraph,
+    Performance,
+    Recording,
+    HotPatching,
+}
+impl DevTool {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Inspector,
+        Self::SignalGraph,
+        Self::Performance,
+        Self::Recording,
+        Self::HotPatching,
+    ];
+    pub(crate) const fn title(self, l: crate::i18n::Locale) -> &'static str {
+        match self {
+            Self::Inspector => l.tr("Inspector", "元素检查器"),
+            Self::SignalGraph => l.tr("Signal Graph", "信号依赖图"),
+            Self::Performance => l.tr("Performance & Trace Export", "性能与追踪导出"),
+            Self::Recording => l.tr("Record & Replay", "事件录制与回放"),
+            Self::HotPatching => l.tr("Hot Patching", "热更新"),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Showcase {
@@ -406,6 +434,7 @@ impl Page {
             Self::Design(_) => Portal::Design,
             Self::Overview | Self::Detail(_) => Portal::Components,
             Self::Compositing(_) => Portal::Compositing,
+            Self::DevTools(_) => Portal::DevTools,
             Self::Extension(_) => Portal::Extensions,
             Self::Pattern(_) => Portal::Patterns,
         }
@@ -416,6 +445,7 @@ impl Page {
             Self::Overview => "Component Overview",
             Self::Detail(k) => k.entry().name,
             Self::Compositing(p) => p.title(crate::i18n::Locale::En),
+            Self::DevTools(p) => p.title(crate::i18n::Locale::En),
             Self::Extension(i) => EXTENSIONS[i],
             Self::Pattern(i) => PATTERNS[i],
         }
@@ -427,6 +457,7 @@ impl Page {
             .chain(ENTRIES.iter().map(|e| Self::Detail(e.kind)))
             .chain((0..EXTENSIONS.len()).map(Self::Extension))
             .chain(Showcase::ALL.map(Self::Compositing))
+            .chain(DevTool::ALL.map(Self::DevTools))
             .chain((0..PATTERNS.len()).map(Self::Pattern))
     }
 }
@@ -437,6 +468,7 @@ impl Portal {
             Self::Components => Page::Overview,
             Self::Extensions => Page::Extension(0),
             Self::Compositing => Page::Compositing(Showcase::Viewport),
+            Self::DevTools => Page::DevTools(DevTool::Inspector),
             Self::Patterns => Page::Pattern(0),
         }
     }

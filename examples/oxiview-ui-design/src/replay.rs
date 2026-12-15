@@ -1,10 +1,11 @@
 //! Deterministic managed-window input, scene auditing and offscreen PNG export.
 mod compositing;
+mod devtools;
 mod workflows;
 use crate::{
     Result,
     app::{Host, SIZE},
-    catalog::{Kind, Page, Showcase},
+    catalog::{DevTool, Kind, Page, Showcase},
     i18n::Locale,
 };
 use oxiview::desktop::{
@@ -408,8 +409,9 @@ pub fn audit_chinese_pages(
     ]
     .into_iter()
     .chain(Showcase::ALL.map(Page::Compositing))
+    .chain(DevTool::ALL.map(Page::DevTools))
     {
-        let appearances = if matches!(p, Page::Compositing(_)) {
+        let appearances = if matches!(p, Page::Compositing(_) | Page::DevTools(_)) {
             2
         } else {
             1
@@ -443,7 +445,7 @@ fn page_scroll_area(r: &Replay) -> Result<NodeId> {
 
 fn assert_page_contained(r: &Replay, document: NodeId, p: Page) -> Result<()> {
     let tree = r.window.tree();
-    if matches!(p, Page::Compositing(_)) {
+    if matches!(p, Page::Compositing(_) | Page::DevTools(_)) {
         let header = r
             .nodes(|name| name == "Portals")?
             .into_iter()
@@ -457,6 +459,7 @@ fn assert_page_contained(r: &Replay, document: NodeId, p: Page) -> Result<()> {
             crate::catalog::Portal::Components,
             crate::catalog::Portal::Extensions,
             crate::catalog::Portal::Compositing,
+            crate::catalog::Portal::DevTools,
             crate::catalog::Portal::Patterns,
         ] {
             r.target_center(r.window.host().studio.locale.get()?.portal_title(portal))?;

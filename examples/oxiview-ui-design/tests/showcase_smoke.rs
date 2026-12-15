@@ -19,7 +19,7 @@ fn every_route_in_both_appearances_has_complete_glyphs() -> Result<()> {
         audited.insert(format!("{page} / {appearance:?}"));
         Ok(())
     })?;
-    assert_eq!(audited.len(), 94);
+    assert_eq!(audited.len(), 104);
     Ok(())
 }
 
@@ -33,6 +33,6 @@ fn chinese_locale_routes_render_complete_cjk_glyphs_and_fit_containers() -> Resu
         visited += 1;
         Ok(())
     })?;
-    assert_eq!(visited, 32);
+    assert_eq!(visited, 42);
     Ok(())
 }

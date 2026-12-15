@@ -35,6 +35,8 @@ impl Locale {
             (Self::Zh, Portal::Extensions) => "2D 专题",
             (Self::En, Portal::Compositing) => "3D & External",
             (Self::Zh, Portal::Compositing) => "3D 与外部",
+            (Self::En, Portal::DevTools) => "DevTools",
+            (Self::Zh, Portal::DevTools) => "开发工具",
             (Self::En, Portal::Patterns) => "Patterns",
             (Self::Zh, Portal::Patterns) => "范式",
         }
@@ -76,6 +78,7 @@ impl Locale {
                 "2D 火焰图与追踪瀑布流",
             ][i],
             (Self::Zh, Page::Compositing(p)) => p.title(self),
+            (Self::Zh, Page::DevTools(p)) => p.title(self),
             (Self::Zh, Page::Pattern(i)) => PATTERN_ZH[i],
         }
     }

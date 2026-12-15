@@ -6,6 +6,7 @@ mod components;
 mod compositing;
 // The two showcases exercise the same mesh, shader, independent presenter and transport.
 mod design;
+mod devtools;
 #[path = "../../compositing-lab/src/drawing.rs"]
 mod drawing;
 mod extensions;

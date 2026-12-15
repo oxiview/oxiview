@@ -25,8 +25,10 @@ pub(crate) fn view(s: Studio) -> Ui {
         move || Ok((page.get()?, locale.get()?)),
         move |(route, l)| {
             content.external.borrow_mut().leave().map_err(err)?;
+            content.devtools.borrow_mut().leave(None);
             let body = match route {
                 Page::Compositing(p) => crate::compositing::page(&content, p, l),
+                Page::DevTools(p) => crate::devtools::page(&content, p, l),
                 Page::Design(i) => design::page(&content, i, l),
                 Page::Overview => components::overview(&content, l),
                 Page::Detail(k) => components::detail(&content, k, l),
@@ -90,6 +92,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
             TabItem::new(Portal::Components, l.portal_title(Portal::Components)),
             TabItem::new(Portal::Extensions, l.portal_title(Portal::Extensions)),
             TabItem::new(Portal::Compositing, l.portal_title(Portal::Compositing)),
+            TabItem::new(Portal::DevTools, l.portal_title(Portal::DevTools)),
             TabItem::new(Portal::Patterns, l.portal_title(Portal::Patterns)),
         ],
     )
@@ -98,7 +101,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
     let zh_label = if s.cjk_capable { "中文" } else { "ZH" };
     let lang = Segmented::new(s.locale, Locale::En, "EN", Locale::Zh, zh_label)
         .selection_view("Language", font(TypeRole::LabelSm))?
-        .w(108.);
+        .w(92.);
     let appearance = Segmented::new(
         s.appearance,
         0,
@@ -107,7 +110,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
         l.tr("Dark", "深色"),
     )
     .selection_view("Appearance", font(TypeRole::LabelSm))?
-    .w(128.);
+    .w(112.);
     let open = s.palette;
     let jump = action(
         row(8.)
@@ -145,7 +148,7 @@ fn header(s: &Studio, l: Locale) -> Ui {
         .child(art::prism(s.appearance)?)
         .child(centered_label("Linear Precision", TypeRole::HeadlineMd))
         .child(node().grow())
-        .child(tabs.w(408.))
+        .child(tabs.w(474.))
         .child(node().grow())
         .child(jump)
         .child(lang)
@@ -268,6 +271,12 @@ fn sidebar(s: &Studio, portal: Portal, l: Locale) -> Ui {
             content = content.child(group(
                 l.tr("3D & External Content", "3D 与外部内容"),
                 Showcase::ALL.map(Page::Compositing).to_vec(),
+            ));
+        }
+        Portal::DevTools => {
+            content = content.child(group(
+                l.tr("Developer Tools", "开发者工具"),
+                DevTool::ALL.map(Page::DevTools).to_vec(),
             ));
         }
         Portal::Patterns => {

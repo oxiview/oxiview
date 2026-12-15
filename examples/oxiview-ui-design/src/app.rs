@@ -27,6 +27,7 @@ pub(crate) struct Studio {
     pub locale: Signal<Locale>,
     pub cjk_capable: bool,
     pub external: Rc<RefCell<crate::compositing::Scenes>>,
+    pub devtools: Rc<RefCell<crate::devtools::DevTools>>,
     pub reduced_motion: Rc<std::cell::Cell<bool>>,
     pub appearance_mode: Signal<AppearanceMode>,
     pub modifiers: Signal<oxiview::desktop::KeyModifiers>,
@@ -55,6 +56,7 @@ impl Studio {
             locale: signal(Locale::En)?,
             cjk_capable,
             external: Rc::new(RefCell::new(crate::compositing::Scenes::new(context))),
+            devtools: Rc::new(RefCell::new(crate::devtools::DevTools::new())),
             reduced_motion: Rc::default(),
             appearance_mode: signal(AppearanceMode::Light)?,
             modifiers: signal(Default::default())?,
@@ -179,8 +181,13 @@ impl Host {
             page = portal.home();
             s.page.set(page).map_err(failure)?;
         }
-        if self.previous_page != page && matches!(self.previous_page, Page::Compositing(_)) {
+        if self.previous_page != page
+            && matches!(self.previous_page, Page::Compositing(_) | Page::DevTools(_))
+        {
             tree.set_frame_policy(oxiview::FramePolicy::OnDemand);
+            if matches!(self.previous_page, Page::DevTools(_)) {
+                tree.set_inspector_highlight(None);
+            }
             self.receipts
                 .retain(|_, (origin, _)| *origin != self.previous_page);
             for (id, _) in s.notices.borrow_mut().drain(..) {
@@ -242,6 +249,7 @@ impl WindowHost for Host {
     ) -> Result<(), Error> {
         let old_deadline = self.next_deadline();
         check_dispatch(turn.dispatch)?;
+        self.studio.devtools.borrow_mut().observe(event, turn.now);
         if let WindowEvent::Key { modifiers, .. } = event {
             self.studio
                 .modifiers
@@ -262,7 +270,7 @@ impl WindowHost for Host {
         }
         if let WindowEvent::Clipboard { id, result } = event
             && let Some((origin, receipt)) = self.receipts.remove(id)
-            && (!matches!(origin, Page::Compositing(_))
+            && (!matches!(origin, Page::Compositing(_) | Page::DevTools(_))
                 || origin == self.studio.page.get().map_err(failure)?)
         {
             let l = self.studio.locale.get().unwrap_or_default();
@@ -292,6 +300,11 @@ impl WindowHost for Host {
             .borrow_mut()
             .sync(tree, turn.now, matches!(event, WindowEvent::Frame { .. }))
             .map_err(failure)?;
+        self.studio
+            .devtools
+            .borrow_mut()
+            .sync(tree, turn.now)
+            .map_err(failure)?;
         self.next_tick = self.next_tick.or(transport);
         turn.scheduler.set_frame_policy(tree.frame_policy());
         if old_deadline != self.next_deadline() {
@@ -318,6 +331,7 @@ impl WindowHost for Host {
     fn destroyed(&mut self, tree: &mut UiTree) {
         tree.set_frame_policy(oxiview::FramePolicy::OnDemand);
         let _ = self.studio.external.borrow_mut().leave();
+        self.studio.devtools.borrow_mut().leave(Some(tree));
         self.next_tick = None;
     }
     fn next_deadline(&self) -> Option<Duration> {

@@ -36,7 +36,8 @@ pub(super) fn exercise(r: &mut Replay) -> Result<()> {
     archive(r)?;
     collection(r)?;
     extensions(r)?;
-    super::compositing::exercise()
+    super::compositing::exercise()?;
+    super::devtools::exercise()
 }
 
 fn motion_scope_resets_across_pages(r: &mut Replay) -> Result<()> {
