@@ -110,7 +110,7 @@ impl AppWindow {
     ) -> Self {
         let logical_size = config.logical_size;
         Self::try_new(config, move |context| {
-            host::mount_view(logical_size, |tree| build(context, tree))
+            host::mount_view_with_context(logical_size, context, build)
         })
     }
     /// Mounts a declarative view on the shared window thread.
@@ -127,7 +127,7 @@ impl AppWindow {
     ) -> Self {
         let logical_size = config.logical_size;
         Self::try_shared(config, move |context| {
-            host::mount_view(logical_size, |tree| build(context, tree))
+            host::mount_view_with_context(logical_size, context, build)
         })
     }
     /// Builds a [`WindowHost`] on a dedicated window thread.
@@ -144,7 +144,7 @@ impl AppWindow {
     ) -> Self {
         let logical_size = config.logical_size;
         Self::try_new(config, move |context| {
-            host::mount_host(logical_size, |tree| build(context, tree))
+            host::mount_host_with_context(logical_size, context, build)
         })
     }
     /// Builds a [`WindowHost`] on the shared window thread.
@@ -161,7 +161,7 @@ impl AppWindow {
     ) -> Self {
         let logical_size = config.logical_size;
         Self::try_shared(config, move |context| {
-            host::mount_host(logical_size, |tree| build(context, tree))
+            host::mount_host_with_context(logical_size, context, build)
         })
     }
 
@@ -245,6 +245,8 @@ pub struct AppContext {
     runner: Weak<Runner>,
     cancelled_open: Arc<AtomicBool>,
     shared: Option<SharedContext>,
+    #[cfg(feature = "devtools")]
+    devtools: Option<crate::DevtoolsOptions>,
 }
 
 /// An accepted open request. May be inspected from any thread.
@@ -360,6 +362,11 @@ impl AppContext {
     /// Returns the output observation handle for a headless window.
     pub fn headless_output(&self) -> Option<HeadlessOutput> {
         self.output.clone()
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn devtools(&self) -> Option<&crate::DevtoolsOptions> {
+        self.devtools.as_ref()
     }
 
     #[cfg(feature = "hot-patch")]
@@ -478,7 +485,7 @@ impl AppContext {
     ) -> Result<WindowOpen, AppError> {
         let logical_size = config.logical_size;
         self.try_open_shared_window(config, move |context| {
-            host::mount_view(logical_size, |tree| build(context, tree))
+            host::mount_view_with_context(logical_size, context, build)
         })
     }
     /// Queues a hosted peer on this shared window thread.
@@ -497,7 +504,7 @@ impl AppContext {
     ) -> Result<WindowOpen, AppError> {
         let logical_size = config.logical_size;
         self.try_open_shared_window(config, move |context| {
-            host::mount_host(logical_size, |tree| build(context, tree))
+            host::mount_host_with_context(logical_size, context, build)
         })
     }
 }

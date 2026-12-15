@@ -122,6 +122,8 @@ pub struct ManagedWindow<H = ()> {
     recorder: oxiview_devtools::recording::EventRecorder,
     #[cfg(feature = "devtools")]
     recording_sink: Option<Arc<Mutex<Option<oxiview_devtools::recording::EventRecording>>>>,
+    #[cfg(feature = "devtools")]
+    devtools: Option<crate::devtools::TargetDevtools>,
     #[cfg(feature = "hot-patch")]
     hot_patch: Option<crate::hot_patch::HotPatchState<H>>,
 }
@@ -173,9 +175,18 @@ impl<H> ManagedWindow<H> {
             recorder,
             #[cfg(feature = "devtools")]
             recording_sink: None,
+            #[cfg(feature = "devtools")]
+            devtools: None,
             #[cfg(feature = "hot-patch")]
             hot_patch: None,
         }
+    }
+    #[cfg(feature = "devtools")]
+    pub(crate) fn with_devtools(mut self, context: crate::AppContext) -> Self {
+        if let Some(options) = context.devtools().cloned() {
+            self.devtools = Some(crate::devtools::TargetDevtools::new(context, options));
+        }
+        self
     }
     #[cfg(feature = "hot-patch")]
     pub(crate) fn with_hot_patch(mut self, state: crate::hot_patch::HotPatchState<H>) -> Self {
@@ -378,6 +389,13 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
         waker: &WindowWaker,
     ) -> Result<(), oxiview_window::Error> {
         self.observe(event);
+        #[cfg(feature = "devtools")]
+        if let Some(devtools) = &mut self.devtools
+            && devtools.before_dispatch(event, &mut self.tree, &mut self.recorder, scheduler)
+        {
+            scheduler.set_ui_frame_demand(self.tree.frame_demand());
+            return Ok(());
+        }
         if let WindowEvent::TextInput(input) = event {
             match self
                 .tree
@@ -461,6 +479,10 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
     ) -> Result<(), oxiview_window::Error> {
         self.host
             .flush_platform(&mut self.tree, self.viewport, commands)?;
+        #[cfg(feature = "devtools")]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.flush_platform(commands);
+        }
         #[cfg(feature = "hot-patch")]
         if let Some(hot_patch) = &mut self.hot_patch {
             hot_patch.flush_platform(commands);
@@ -486,7 +508,37 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
     }
     fn frame_submitted(&mut self, frame: FrameSubmission) {
         self.host.frame_submitted(&self.tree, frame);
+        #[cfg(feature = "devtools")]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.on_frame_submitted(&self.tree, &self.recorder);
+        }
     }
+}
+
+pub(crate) fn mount_host_with_context<H: WindowHost>(
+    logical_size: Size,
+    context: crate::AppContext,
+    build: impl FnOnce(crate::AppContext, &mut UiTree) -> Result<H, oxiview_window::Error>,
+) -> Result<ManagedWindow<H>, oxiview_window::Error> {
+    #[cfg(feature = "devtools")]
+    let devtools_context = context.clone();
+    let window = mount_host(logical_size, |tree| build(context, tree))?;
+    #[cfg(feature = "devtools")]
+    let window = window.with_devtools(devtools_context);
+    Ok(window)
+}
+
+pub(crate) fn mount_view_with_context(
+    logical_size: Size,
+    context: crate::AppContext,
+    build: impl FnOnce(crate::AppContext, &mut UiTree) -> Result<View, oxiview_window::Error>,
+) -> Result<ManagedWindow, oxiview_window::Error> {
+    #[cfg(feature = "devtools")]
+    let devtools_context = context.clone();
+    let window = mount_view(logical_size, |tree| build(context, tree))?;
+    #[cfg(feature = "devtools")]
+    let window = window.with_devtools(devtools_context);
+    Ok(window)
 }
 
 pub(crate) fn mount_host<H: WindowHost>(

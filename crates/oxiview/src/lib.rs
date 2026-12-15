@@ -29,6 +29,22 @@ pub mod hot {
     pub use oxiview_app::hot::*;
 }
 
+/// Opt-in runtime Developer Tools (`devtools` feature): in-process Inspector window,
+/// per-frame stage profiling, Chrome/Perfetto trace export, and deterministic event
+/// recording and headless replay.
+///
+/// This module is distinct from the `extra-devtools` feature, which exposes reusable
+/// `DiffView` and `Flamegraph` UI widgets in [`extra`](crate::extra) for embedding
+/// inside application views.
+#[cfg(feature = "devtools")]
+pub mod devtools {
+    pub use oxiview_app::{
+        DevtoolsOptions, ReplayError, ReplayOptions, ReplayReport, TOGGLE_INSPECTOR_MENU_ID,
+        replay_headless, replay_headless_with_options,
+    };
+    pub use oxiview_devtools::*;
+}
+
 pub use oxiview_app::{
     AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
     WindowOpen, WindowOpenError, run_app, run_app_with_options, run_hosted,
@@ -161,6 +177,10 @@ pub mod widgets {
 }
 
 /// Opt-in 2D extension surfaces: interactive canvases, charts, graphs, diffs, and flamegraphs.
+///
+/// The `extra-devtools` feature provides reusable `DiffView` and `Flamegraph` UI widgets
+/// for application views, and is distinct from the runtime `devtools` feature (`oxiview::devtools`)
+/// that hosts the framework's Inspector window, profiling, and recording/replay.
 #[cfg(any(
     feature = "extra-canvas",
     feature = "extra-charts",

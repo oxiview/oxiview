@@ -1,0 +1,72 @@
+[rules.inspector-shell]
+background = "@canvas"
+text_color = "@text_primary"
+
+[rules.inspector-header]
+background = "@base"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+
+[rules.inspector-toolbar]
+background = "@base"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+
+[rules.inspector-pane]
+background = "@elevated"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+
+[rules.inspector-card]
+background = "@base"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+
+[rules.inspector-table-header]
+background = "@base"
+border_color = "@border_subtle"
+text_color = "@text_secondary"
+
+[rules.inspector-table-row]
+background = "@elevated"
+border_color = "@border_subtle"
+text_color = "@text_primary"
+
+[rules.inspector-text-primary]
+text_color = "@text_primary"
+
+[rules.inspector-text-secondary]
+text_color = "@text_secondary"
+
+[rules.inspector-text-muted]
+text_color = "@text_muted"
+
+[rules.inspector-badge]
+background = "@container"
+border_color = "@border_subtle"
+text_color = "@text_secondary"
+
+[rules.inspector-badge-active]
+background = "@accent_container"
+border_color = "@accent"
+text_color = "@text_primary"
+
+[rules.inspector-box-margin]
+background = "@warning_bg"
+border_color = "@warning_border"
+text_color = "@warning_text"
+
+[rules.inspector-box-border]
+background = "@container"
+border_color = "@border_strong"
+text_color = "@text_primary"
+
+[rules.inspector-box-padding]
+background = "@diff_add_bg"
+border_color = "@diff_add_accent"
+text_color = "@diff_add_text"
+
+[rules.inspector-box-content]
+background = "@accent_container"
+border_color = "@accent"
+text_color = "@text_primary"

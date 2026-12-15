@@ -43,9 +43,13 @@ pub(super) fn run(
             None
         }
     };
+    #[cfg(feature = "devtools")]
+    let devtools = options.devtools().cloned();
     let runner = Arc::new(Runner {
         backend,
         options: options.into(),
+        #[cfg(feature = "devtools")]
+        devtools,
         workers: Mutex::new(Workers::default()),
         cancelled_open: Arc::new(AtomicBool::new(false)),
     });
@@ -78,6 +82,8 @@ type Worker = JoinHandle<Result<(), oxiview_window::Error>>;
 pub(super) struct Runner {
     backend: Backend,
     options: oxiview_window::WindowRunOptions,
+    #[cfg(feature = "devtools")]
+    devtools: Option<crate::DevtoolsOptions>,
     workers: Mutex<Workers>,
     cancelled_open: Arc<AtomicBool>,
 }
@@ -125,6 +131,8 @@ impl Runner {
                 frame_policy: window.frame_policy,
                 ..self.options
             },
+            #[cfg(feature = "devtools")]
+            devtools: self.devtools.clone(),
             dispatcher,
             runner: Arc::downgrade(self),
             cancelled_open: self.cancelled_open.clone(),
@@ -143,7 +151,7 @@ impl Runner {
                 };
                 worker.queue.clone()
             };
-            queue.send(SharedMessage::Start(job))?;
+            queue.send(SharedMessage::Start(Box::new(job)))?;
         } else {
             let worker = thread::Builder::new()
                 .name("oxiview-window".into())
@@ -230,6 +238,8 @@ impl PresenterConfig {
 struct Job {
     id: WindowId,
     options: oxiview_window::WindowRunOptions,
+    #[cfg(feature = "devtools")]
+    devtools: Option<crate::DevtoolsOptions>,
     dispatcher: EventLoopDispatcher,
     runner: Weak<Runner>,
     cancelled_open: Arc<AtomicBool>,
@@ -286,6 +296,8 @@ impl Job {
                 cancelled_open: self.cancelled_open,
                 output: self.output,
                 shared: shared.map(|(shared, _)| shared.clone()),
+                #[cfg(feature = "devtools")]
+                devtools: self.devtools,
             })?;
             Ok((application, presenter))
         })
@@ -357,7 +369,7 @@ fn take_factory(key: u64) -> Option<LocalFactory> {
 }
 
 enum SharedMessage {
-    Start(Job),
+    Start(Box<Job>),
     Discard(u64),
 }
 

@@ -163,10 +163,15 @@ where
         &mut host,
         &mut tree,
         Box::new(build_view),
-        context,
+        context.clone(),
         rebuild_window,
     )?;
-    Ok(ManagedWindow::new(tree, logical_size, host).with_hot_patch(hot_state))
+    let window = ManagedWindow::new(tree, logical_size, host).with_hot_patch(hot_state);
+    #[cfg(feature = "devtools")]
+    let window = window.with_devtools(context);
+    #[cfg(not(feature = "devtools"))]
+    let _ = context;
+    Ok(window)
 }
 
 fn run_builder_in_scope(

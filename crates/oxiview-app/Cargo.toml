@@ -12,7 +12,7 @@ workspace = true
 [features]
 default = []
 gpu = ["dep:wgpu"]
-devtools = ["dep:oxiview-devtools"]
+devtools = ["dep:oxiview-devtools", "dep:oxiview-reactive"]
 hot-patch = ["dep:oxiview-hotpatch", "dep:oxiview-reactive"]
 
 [dependencies]

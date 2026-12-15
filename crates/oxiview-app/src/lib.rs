@@ -28,6 +28,8 @@ pub mod hot {
     pub use oxiview_hotpatch::*;
 }
 
+#[cfg(feature = "devtools")]
+mod devtools;
 mod file_watch;
 #[cfg(feature = "hot-patch")]
 mod hot_patch;
@@ -38,6 +40,8 @@ mod multi_window;
 #[cfg(feature = "devtools")]
 mod replay;
 mod theme_file;
+#[cfg(feature = "devtools")]
+pub use devtools::{DevtoolsOptions, TOGGLE_INSPECTOR_MENU_ID};
 pub use file_watch::FileWatch;
 pub use host::{HostTurn, ManagedWindow, WindowHost, ui_error};
 pub use multi_window::{
@@ -81,6 +85,8 @@ pub struct AppRunOptions {
     pub frame_profiling_capacity: Option<usize>,
     /// Whether managed windows start recording events immediately. Off (`false`) by default.
     pub event_recording_enabled: bool,
+    #[cfg(feature = "devtools")]
+    devtools: Option<DevtoolsOptions>,
     gpu_requirements: Option<oxiview_render_wgpu::GpuRequirements>,
 }
 
@@ -91,6 +97,8 @@ impl AppRunOptions {
             state_transitions_enabled: true,
             frame_profiling_capacity: None,
             event_recording_enabled: false,
+            #[cfg(feature = "devtools")]
+            devtools: None,
             gpu_requirements: None,
         }
     }
@@ -111,6 +119,19 @@ impl AppRunOptions {
     pub const fn with_event_recording(mut self, enabled: bool) -> Self {
         self.event_recording_enabled = enabled;
         self
+    }
+
+    /// Enables the in-process Developer Tools Inspector and shortcuts for managed windows.
+    #[cfg(feature = "devtools")]
+    pub fn with_devtools(mut self, options: DevtoolsOptions) -> Self {
+        self.devtools = Some(options);
+        self
+    }
+
+    /// Returns the Developer Tools options configured for this run, if enabled.
+    #[cfg(feature = "devtools")]
+    pub fn devtools(&self) -> Option<&DevtoolsOptions> {
+        self.devtools.as_ref()
     }
 
     /// Requests device capabilities before starting the event loop.
@@ -152,6 +173,8 @@ impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
             state_transitions_enabled: options.state_transitions_enabled,
             frame_profiling_capacity: options.frame_profiling_capacity,
             event_recording_enabled: options.event_recording_enabled,
+            #[cfg(feature = "devtools")]
+            devtools: None,
             gpu_requirements: None,
         }
     }

@@ -1844,6 +1844,7 @@ dependencies = [
  "oxiview-app",
  "oxiview-base",
  "oxiview-core",
+ "oxiview-devtools",
  "oxiview-layout",
  "oxiview-macros",
  "oxiview-platform",
@@ -1920,8 +1921,15 @@ name = "oxiview-devtools"
 version = "0.0.0"
 dependencies = [
  "oxiview-base",
+ "oxiview-core",
+ "oxiview-layout",
  "oxiview-platform",
  "oxiview-reactive",
+ "oxiview-scene",
+ "oxiview-style",
+ "oxiview-text",
+ "oxiview-widgets",
+ "oxiview-widgets-extra",
  "oxiview-window",
  "serde",
  "serde_json",
