@@ -12,8 +12,9 @@ use oxiview_devtools::{
     recording::EventRecorder,
 };
 use oxiview_platform::{
-    DesktopCommand, DesktopEvent, DesktopRequest, KeyCode, Menu, MenuItem, PlatformCommand,
-    PointerButton, RequestId, WindowAttributes, WindowEvent, WindowId,
+    DesktopCommand, DesktopEvent, DesktopRequest, KeyCode, Menu, MenuItem, PhysicalSize,
+    PlatformCommand, PointerButton, RequestId, SystemPreferences, WindowAttributes, WindowEvent,
+    WindowId,
 };
 use oxiview_reactive::TriggerEvent;
 use oxiview_window::Scheduler;
@@ -75,6 +76,7 @@ impl TargetDevtools {
         tree: &mut UiTree,
         recorder: &mut EventRecorder,
         scheduler: &mut Scheduler,
+        live_window: (PhysicalSize, f64, SystemPreferences),
     ) -> bool {
         if matches!(event, WindowEvent::Destroyed) {
             self.close_inspector(tree);
@@ -89,7 +91,7 @@ impl TargetDevtools {
             self.open_inspector(tree, recorder);
         }
 
-        self.drain_commands(tree, recorder);
+        self.drain_commands(tree, recorder, live_window);
 
         if is_toggle_shortcut(event) || is_toggle_menu(event) {
             self.toggle_inspector(tree, recorder);
@@ -169,7 +171,12 @@ impl TargetDevtools {
         }
     }
 
-    fn drain_commands(&mut self, tree: &mut UiTree, recorder: &mut EventRecorder) {
+    fn drain_commands(
+        &mut self,
+        tree: &mut UiTree,
+        recorder: &mut EventRecorder,
+        live_window: (PhysicalSize, f64, SystemPreferences),
+    ) {
         let mut commands = Vec::new();
         if let Some(session) = &self.session {
             while let Ok(cmd) = session.command_rx.try_recv() {
@@ -201,8 +208,10 @@ impl TargetDevtools {
                     );
                     push_needed = true;
                 }
-                InspectorCommand::SetTriggerTrace(capacity) => {
-                    self.trigger_trace_capacity = capacity.filter(|cap| *cap > 0);
+                InspectorCommand::SetTriggerTrace(active) => {
+                    self.trigger_trace_capacity = active
+                        .then_some(self.options.trigger_trace_capacity)
+                        .filter(|&cap| cap > 0);
                     let _ = oxiview_reactive::set_trigger_trace(self.trigger_trace_capacity);
                     if self.trigger_trace_capacity.is_none() {
                         self.trigger_trace.clear();
@@ -211,31 +220,13 @@ impl TargetDevtools {
                 }
                 InspectorCommand::SetRecording(active) => {
                     if active {
-                        let current = recorder.snapshot();
-                        let window_id = self.context.window_id();
-                        let (size, scale, prefs) = current.windows.first().map_or_else(
-                            || {
-                                (
-                                    oxiview_platform::PhysicalSize {
-                                        width: 0,
-                                        height: 0,
-                                    },
-                                    1.0,
-                                    oxiview_platform::SystemPreferences::default(),
-                                )
-                            },
-                            |w| {
-                                (
-                                    oxiview_platform::PhysicalSize {
-                                        width: w.initial_size.width,
-                                        height: w.initial_size.height,
-                                    },
-                                    w.scale_factor,
-                                    oxiview_platform::SystemPreferences::default(),
-                                )
-                            },
+                        let (physical_size, scale_factor, preferences) = live_window;
+                        recorder.start(
+                            self.context.window_id(),
+                            physical_size,
+                            scale_factor,
+                            preferences,
                         );
-                        recorder.start(window_id, size, scale, prefs);
                     } else {
                         let _ = recorder.stop();
                     }

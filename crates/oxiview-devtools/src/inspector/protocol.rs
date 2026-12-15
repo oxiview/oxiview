@@ -84,8 +84,8 @@ pub enum InspectorCommand {
     SetPickMode(bool),
     /// Enables or disables per-frame stage profiling on the target window.
     SetProfiling(bool),
-    /// Enables (`Some(capacity)`) or disables (`None`) reactive trigger tracing.
-    SetTriggerTrace(Option<usize>),
+    /// Enables or disables reactive trigger tracing on the target window.
+    SetTriggerTrace(bool),
     /// Starts (`true`) or stops (`false`) live event recording on the target window.
     SetRecording(bool),
     /// Requests the target window to send its captured `.oxirec.json` recording for export.

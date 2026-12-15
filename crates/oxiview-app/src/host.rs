@@ -391,7 +391,13 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
         self.observe(event);
         #[cfg(feature = "devtools")]
         if let Some(devtools) = &mut self.devtools
-            && devtools.before_dispatch(event, &mut self.tree, &mut self.recorder, scheduler)
+            && devtools.before_dispatch(
+                event,
+                &mut self.tree,
+                &mut self.recorder,
+                scheduler,
+                (self.physical_size, self.scale_factor, self.preferences),
+            )
         {
             scheduler.set_ui_frame_demand(self.tree.frame_demand());
             return Ok(());

@@ -31,7 +31,7 @@ const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// Failures when serializing or deserializing an [`EventRecording`].
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RecordingError {
     /// Recording carries an unsupported `format_version`.
     #[error("unsupported recording format version {found} (expected {expected})")]
@@ -43,7 +43,7 @@ pub enum RecordingError {
     },
     /// JSON parsing or serialization failed.
     #[error("recording JSON error: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(String),
 }
 
 /// Complete versioned event recording for deterministic headless replay.
@@ -98,7 +98,7 @@ impl EventRecording {
 /// # Errors
 /// Returns [`RecordingError::Json`] if serialization fails.
 pub fn to_json(recording: &EventRecording) -> Result<String, RecordingError> {
-    Ok(serde_json::to_string_pretty(recording)?)
+    serde_json::to_string_pretty(recording).map_err(|error| RecordingError::Json(error.to_string()))
 }
 
 /// Parses an `.oxirec.json` string and verifies [`FORMAT_VERSION`] before decoding events.
@@ -115,14 +115,15 @@ pub fn from_json(json: &str) -> Result<EventRecording, RecordingError> {
         format_version: u32,
     }
 
-    let header: VersionHeader = serde_json::from_str(json)?;
+    let header: VersionHeader =
+        serde_json::from_str(json).map_err(|error| RecordingError::Json(error.to_string()))?;
     if header.format_version != FORMAT_VERSION {
         return Err(RecordingError::UnsupportedVersion {
             found: header.format_version,
             expected: FORMAT_VERSION,
         });
     }
-    Ok(serde_json::from_str(json)?)
+    serde_json::from_str(json).map_err(|error| RecordingError::Json(error.to_string()))
 }
 
 /// Deterministic 64-bit FNV-1a digest of a rendered scene image.

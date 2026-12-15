@@ -10,9 +10,13 @@ use crate::{
 };
 use oxiview_base::{Point, Rect, Size};
 use oxiview_core::{NodeSemantics, PointerEventKind, SemanticRole, UiTree, View, node};
-use oxiview_devtools::inspector::InspectorSnapshot;
+use oxiview_devtools::{
+    inspector::InspectorSnapshot,
+    recording::{RecordedSize, RecordedSystemAppearance},
+};
 use oxiview_platform::{
-    FilePanelKind, KeyCode, KeyModifiers, LogicalKey, PointerButton, WindowAttributes, WindowId,
+    FilePanelKind, KeyCode, KeyModifiers, LogicalKey, PhysicalSize, PointerButton,
+    SystemAppearance, SystemPreferences, WindowAttributes, WindowId,
 };
 use oxiview_platform_headless::KeyTransition;
 use oxiview_reactive::{effect, memo, signal};
@@ -545,6 +549,141 @@ fn devtools_menu_toggle_and_recording_export() {
         .menu_activate(harness.target_id, crate::TOGGLE_INSPECTOR_MENU_ID)
         .unwrap();
     harness.driver.wait_until_idle(harness.target_id).unwrap();
+    harness.wait_for_window_closed(inspector_id);
+    harness.finish();
+}
+
+#[test]
+fn inspector_recording_captures_live_resize_scale_and_preferences() {
+    let probe = ProbeGuard::acquire();
+    let clicks = Arc::new(AtomicUsize::new(0));
+    let options = AppRunOptions::new().with_devtools(DevtoolsOptions::new());
+    let harness = MultiWindowHarness::start(options, build_target_app(Arc::clone(&clicks)));
+
+    let live_size = PhysicalSize {
+        width: 1280,
+        height: 720,
+    };
+    let live_scale = 2.0;
+    let live_prefs = SystemPreferences {
+        appearance: Some(SystemAppearance::Dark),
+        reduced_motion: Some(true),
+        ..SystemPreferences::default()
+    };
+    harness
+        .driver
+        .resize(harness.target_id, live_size, live_scale)
+        .unwrap();
+    harness
+        .driver
+        .preferences_changed(harness.target_id, live_prefs)
+        .unwrap();
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(harness.target_id).unwrap();
+
+    let inspector_id = WindowId::new(2);
+    harness.send_toggle_shortcut();
+    harness.wait_for_window(inspector_id);
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let rec_tab = find_semantic_center(&probe, "Recording");
+    harness.click(inspector_id, rec_tab);
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let start_rec = find_semantic_center(&probe, "Start Recording");
+    harness.click(inspector_id, start_rec);
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(harness.target_id).unwrap();
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let save_rec = find_semantic_center(&probe, "Save Recording");
+    harness.click(inspector_id, save_rec);
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(harness.target_id).unwrap();
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let requests = harness.driver.file_panel_requests(inspector_id).unwrap();
+    let save_req = requests
+        .last()
+        .expect("Save Recording must emit a FilePanelRequest");
+    let out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/xtask");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let rec_path = out_dir.join("m11-inspector-live-recording-test.oxirec.json");
+    let _ = std::fs::remove_file(&rec_path);
+
+    harness
+        .driver
+        .file_panel_reply(inspector_id, save_req.id, Ok(Some(rec_path.clone())))
+        .unwrap();
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let raw_json = std::fs::read_to_string(&rec_path).expect("recording file not written");
+    let _ = std::fs::remove_file(&rec_path);
+    let recording = oxiview_devtools::recording::EventRecording::from_json(&raw_json)
+        .expect("exported recording must parse as valid v1 .oxirec.json");
+    assert_eq!(recording.windows.len(), 1);
+    let win = &recording.windows[0];
+    assert_eq!(
+        win.initial_size,
+        RecordedSize {
+            width: 1280,
+            height: 720,
+        }
+    );
+    assert_eq!(win.scale_factor, 2.0);
+    assert_eq!(
+        win.initial_preferences.appearance,
+        Some(RecordedSystemAppearance::Dark)
+    );
+    assert_eq!(win.initial_preferences.reduced_motion, Some(true));
+
+    harness.send_toggle_shortcut();
+    harness.wait_for_window_closed(inspector_id);
+    harness.finish();
+}
+
+#[test]
+fn inspector_trigger_trace_honors_devtools_options_capacity() {
+    let probe = ProbeGuard::acquire();
+    let clicks = Arc::new(AtomicUsize::new(0));
+    let options =
+        AppRunOptions::new().with_devtools(DevtoolsOptions::new().with_trigger_trace_capacity(3));
+    let harness = MultiWindowHarness::start(options, build_target_app(Arc::clone(&clicks)));
+
+    let inspector_id = WindowId::new(2);
+    harness.send_toggle_shortcut();
+    harness.wait_for_window(inspector_id);
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let signals_tab = find_semantic_center(&probe, "Signals");
+    harness.click(inspector_id, signals_tab);
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let start_trace = find_semantic_center(&probe, "Start Trace");
+    harness.click(inspector_id, start_trace);
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(harness.target_id).unwrap();
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    for _ in 0..5 {
+        harness.click(harness.target_id, Point::new(40.0, 20.0));
+        harness.driver.advance_by(STEP).unwrap();
+        harness.driver.wait_until_idle(harness.target_id).unwrap();
+    }
+    harness.driver.advance_by(STEP).unwrap();
+    harness.driver.wait_until_idle(inspector_id).unwrap();
+
+    let snap = probe.received_snapshot().unwrap();
+    assert_eq!(snap.trigger_trace_capacity, Some(3));
+    assert_eq!(snap.trigger_trace.len(), 3);
+
+    harness.send_toggle_shortcut();
     harness.wait_for_window_closed(inspector_id);
     harness.finish();
 }

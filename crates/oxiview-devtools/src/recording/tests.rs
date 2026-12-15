@@ -244,12 +244,23 @@ fn from_json_version_mismatch_returns_typed_error() {
         "events": [{ "future_field": true }]
     }"#;
     let err = from_json(future_json).unwrap_err();
-    match err {
-        RecordingError::UnsupportedVersion { found, expected } => {
-            assert_eq!(found, 99);
-            assert_eq!(expected, FORMAT_VERSION);
+    assert_eq!(
+        err,
+        RecordingError::UnsupportedVersion {
+            found: 99,
+            expected: FORMAT_VERSION,
         }
-        other => panic!("expected UnsupportedVersion, got {other:?}"),
+    );
+}
+
+#[test]
+fn from_json_invalid_json_returns_owned_json_error() {
+    let err = from_json("{ not valid json").unwrap_err();
+    let cloned = err.clone();
+    assert_eq!(err, cloned);
+    match err {
+        RecordingError::Json(message) => assert!(!message.is_empty()),
+        other => panic!("expected RecordingError::Json, got {other:?}"),
     }
 }
 

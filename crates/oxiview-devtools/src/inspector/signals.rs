@@ -19,8 +19,6 @@ use oxiview_widgets::{Button, ScrollArea, SplitPane};
 use oxiview_widgets_extra::graph::{DagEdge, DagNode, DagNodeStatus, DagView};
 use std::collections::HashMap;
 
-const DEFAULT_TRIGGER_TRACE_CAPACITY: usize = 256;
-
 pub(super) fn signals_tab(
     snapshot: Signal<InspectorSnapshot>,
     appearance: Signal<AppearanceMode>,
@@ -72,15 +70,13 @@ fn signals_toolbar(snapshot: Signal<InspectorSnapshot>, callbacks: InspectorCall
         if active {
             Ok(
                 Button::default().primary_view("Stop Trace", TextStyle::default(), move || {
-                    cb.send_command(InspectorCommand::SetTriggerTrace(None));
+                    cb.send_command(InspectorCommand::SetTriggerTrace(false));
                 }),
             )
         } else {
             Ok(
                 Button::default().view("Start Trace", TextStyle::default(), move || {
-                    cb.send_command(InspectorCommand::SetTriggerTrace(Some(
-                        DEFAULT_TRIGGER_TRACE_CAPACITY,
-                    )));
+                    cb.send_command(InspectorCommand::SetTriggerTrace(true));
                 }),
             )
         }
