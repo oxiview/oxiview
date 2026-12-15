@@ -45,6 +45,14 @@ impl<T: LayoutTree> Adapter<'_, T> {
         if !x.is_finite()
             || !y.is_finite()
             || ![
+                raw.margin.left,
+                raw.margin.right,
+                raw.margin.top,
+                raw.margin.bottom,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+            || ![
                 raw.size.width,
                 raw.size.height,
                 raw.padding.left,
@@ -71,6 +79,7 @@ impl<T: LayoutTree> Adapter<'_, T> {
                 location: Point::new(x, y),
                 size: Size::new(f64::from(raw.size.width), f64::from(raw.size.height)),
                 content_size: Size::new(content_width, content_height),
+                margin: convert_edges(raw.margin),
                 padding: convert_edges(raw.padding),
                 border: convert_edges(raw.border),
             },

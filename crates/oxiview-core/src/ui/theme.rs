@@ -163,6 +163,12 @@ pub(super) struct NodeStyles {
     pub(super) focus_ring: Option<PositionedFocusRing>,
 }
 
+impl NodeStyles {
+    pub(super) fn role_name(&self) -> Option<&str> {
+        self.local.role.as_ref().map(|role| role.widget.as_ref())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PositionedFocusRing {
     pub(super) ring: FocusRing,

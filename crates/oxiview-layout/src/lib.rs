@@ -35,6 +35,8 @@ pub struct LayoutBox {
     pub size: Size,
     /// Content dimensions before painting clips.
     pub content_size: Size,
+    /// Resolved outer margin widths (may be negative).
+    pub margin: Edges<f64>,
     /// Resolved padding widths.
     pub padding: Edges<f64>,
     /// Resolved border widths.

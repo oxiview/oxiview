@@ -43,6 +43,10 @@ impl ExternalSources {
         self.nodes.is_empty()
     }
 
+    pub(super) fn contains(&self, id: NodeId) -> bool {
+        self.nodes.iter().any(|mount| mount.id == id)
+    }
+
     pub(super) fn remove(&mut self, slot: usize) {
         self.nodes.retain(|mount| mount.id.slot != slot);
     }

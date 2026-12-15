@@ -11,6 +11,7 @@ pub use external_texture::ExternalTextureSource;
 mod focus;
 mod frame_clock;
 mod image;
+mod inspect;
 mod interaction;
 mod keyboard;
 mod keymap;
@@ -37,6 +38,10 @@ pub use diagnostics::UiDiagnostics;
 pub use editable::{Editable, EditorInputError, EditorWindowState, editable_text};
 pub use focus::{FocusEvent, FocusEventKind, FocusPolicy};
 pub use image::{ImageFit, ImageView, image, image_mask};
+pub use inspect::{
+    BoxModel, InspectHighlight, InspectNode, InspectNodeKind, InspectOptions, InspectSnapshot,
+    InspectStateFlags, InspectStyleSummary,
+};
 pub use keyboard::KEY_SEQUENCE_TIMEOUT;
 pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
@@ -306,6 +311,7 @@ impl UiTree {
                 semantics: sparse::SparseColumn::new(),
                 texts: sparse::SparseColumn::new(),
                 attachments: sparse::SparseColumn::new(),
+                debug_names: sparse::SparseColumn::new(),
                 closing: false,
                 closed: false,
             },
@@ -320,6 +326,7 @@ impl UiTree {
                 underlay: None,
                 paint_cache: None,
                 paint_dirty: true,
+                inspector_highlight: None,
                 frame_clock: frame_clock::FrameClock::default(),
                 text_system: std::cell::OnceCell::new(),
                 mounting_text_system: None,
@@ -710,6 +717,8 @@ fn validate_viewport(size: Size) -> Result<(), UiError> {
 
 #[cfg(test)]
 mod attachment_tests;
+#[cfg(test)]
+mod inspect_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

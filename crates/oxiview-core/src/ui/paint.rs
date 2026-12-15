@@ -121,6 +121,8 @@ pub(super) struct PaintCache {
     groups: SparseColumn<CompositeGroup>,
     changes: HashMap<NodeId, DrawChanges>,
     composites: Vec<NodeId>,
+    inspector_overlay: Option<SceneNodeId>,
+    pub(super) inspector_dirty: bool,
 }
 
 impl Placement {
@@ -286,6 +288,7 @@ impl UiTree {
             && cache.scale == scale
             && cache.changes.is_empty()
             && cache.composites.is_empty()
+            && !cache.inspector_dirty
         {
             let scene = cache.snapshot();
             self.commands.diagnostics.scene_cache_hits =
@@ -372,6 +375,7 @@ impl UiTree {
             && cache.scale == scale
             && cache.changes.is_empty()
             && cache.composites.is_empty()
+            && !cache.inspector_dirty
         {
             let scene = cache.snapshot();
             self.commands.diagnostics.scene_cache_hits =
@@ -501,6 +505,7 @@ impl UiTree {
                 }
             }
         }
+        let inspector_overlay = self.paint_inspector_highlight(&mut frame.scene, root, scale)?;
         let PaintFrame {
             frosted,
             scale: _,
@@ -531,6 +536,8 @@ impl UiTree {
             groups,
             changes: HashMap::new(),
             composites: Vec::new(),
+            inspector_overlay,
+            inspector_dirty: false,
         });
         self.set_paint_dirty(false);
         Ok(PaintedScene {

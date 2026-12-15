@@ -76,6 +76,14 @@ impl PaintCache {
                 )?;
             }
         }
+        if self.inspector_dirty {
+            if let Some(old) = self.inspector_overlay.take() {
+                self.scene.remove(old)?;
+            }
+            self.inspector_overlay =
+                tree.paint_inspector_highlight(&mut self.scene, self.root, self.scale)?;
+            self.inspector_dirty = false;
+        }
         Ok(())
     }
 

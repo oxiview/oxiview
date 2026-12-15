@@ -40,18 +40,31 @@ impl UiTree {
         let mut order = Vec::new();
         self.flatten_context(context_root, &mut order)?;
         for id in order.into_iter().rev() {
-            let node = self.node(id)?;
-            if !node.style.hit_test {
+            if !self.node(id)?.style.hit_test {
                 continue;
             }
-            if let Some((point, origin)) = self.inverse_hit_path(node, position, true, MAX_DEPTH)? {
-                let rect = Rect::from_origin_size(origin, node.layout.size);
-                if rounded_contains(rect, normalized_radii(rect, node.style.border_radii), point) {
-                    return Ok(Some(id));
-                }
+            if self.hit_test_node_geometry(id, position)? {
+                return Ok(Some(id));
             }
         }
         Ok(None)
+    }
+
+    pub(in crate::ui) fn hit_test_node_geometry(
+        &self,
+        id: NodeId,
+        position: Point,
+    ) -> Result<bool, UiError> {
+        let node = self.node(id)?;
+        let Some((point, origin)) = self.inverse_hit_path(node, position, true, MAX_DEPTH)? else {
+            return Ok(false);
+        };
+        let rect = Rect::from_origin_size(origin, node.layout.size);
+        Ok(rounded_contains(
+            rect,
+            normalized_radii(rect, node.style.border_radii),
+            point,
+        ))
     }
 
     /// Captured routes can still deliver input when a transform is singular.

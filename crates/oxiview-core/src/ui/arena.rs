@@ -147,6 +147,7 @@ pub(super) struct Arena {
     pub(super) semantics: sparse::SparseColumn<NodeSemantics>,
     pub(super) texts: sparse::SparseColumn<Rc<TextNode>>,
     pub(super) attachments: sparse::SparseColumn<sparse::NodeAttachments>,
+    pub(super) debug_names: sparse::SparseColumn<String>,
     pub(super) closing: bool,
     pub(super) closed: bool,
 }
@@ -565,6 +566,7 @@ impl UiTree {
         }
         self.interaction.editors.remove(slot);
         self.arena.attachments.remove(slot);
+        self.arena.debug_names.remove(slot);
         if let Some(removed) = self.spatial.overlays.entries.remove(slot) {
             self.spatial.overlays.nodes.retain(|&id| id != removed.id);
         }

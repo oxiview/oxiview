@@ -19,6 +19,7 @@ pub(super) struct VisualState {
     pub(super) layers: super::layers::Layers,
     pub(super) paint_cache: Option<paint::PaintCache>,
     pub(super) paint_dirty: bool,
+    pub(super) inspector_highlight: Option<super::inspect::InspectHighlight>,
     pub(super) frame_clock: frame_clock::FrameClock,
     pub(super) text_system: OnceCell<Rc<RefCell<TextSystem>>>,
     pub(super) mounting_text_system: Option<Rc<RefCell<TextSystem>>>,

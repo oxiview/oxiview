@@ -139,12 +139,13 @@ pub mod layout {
 pub mod input {
     pub use oxiview_base::PointerCursor;
     pub use oxiview_core::{
-        Action, ActionEvent, ActionSource, CheckedState, DismissReason, Editable, EditorInputError,
-        EditorWindowState, FocusEvent, FocusEventKind, FocusPolicy, KEY_SEQUENCE_TIMEOUT,
-        KeyBinding, KeyChord, Keymap, KeymapError, NodeSemantics, NumericSemantics,
-        PointerEventKind, PreferenceSignals, ReducedMotionPolicy, SemanticRole, ShortcutKey,
-        UiBatchReport, UiCommandOutcome, UiCommandSender, UiDiagnostics, UiDispatchResult,
-        UiPointerEvent,
+        Action, ActionEvent, ActionSource, BoxModel, CheckedState, DismissReason, Editable,
+        EditorInputError, EditorWindowState, FocusEvent, FocusEventKind, FocusPolicy,
+        InspectHighlight, InspectNode, InspectNodeKind, InspectOptions, InspectSnapshot,
+        InspectStateFlags, InspectStyleSummary, KEY_SEQUENCE_TIMEOUT, KeyBinding, KeyChord, Keymap,
+        KeymapError, NodeSemantics, NumericSemantics, PointerEventKind, PreferenceSignals,
+        ReducedMotionPolicy, SemanticRole, ShortcutKey, UiBatchReport, UiCommandOutcome,
+        UiCommandSender, UiDiagnostics, UiDispatchResult, UiPointerEvent,
     };
 }
 
