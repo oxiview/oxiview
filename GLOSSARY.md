@@ -273,3 +273,26 @@ _Avoid_: runtime, main crate
 
 **Pure domain crate**:
 A workspace crate whose production code computes deterministically over explicit inputs without ambient OS clocks, filesystem, network, process, environment, or thread-spawning access.
+
+## Developer tools
+
+**Inspector**:
+An in-process developer window that displays snapshots of a target window's retained UI tree, reactive dependency graph, per-frame timings, and event recorder without sharing mutable tree ownership across threads.
+
+**Inspect snapshot**:
+A read-only plain-data capture of a window's committed UI tree, computed box models, style summaries, interaction state flags, and diagnostics in paint order.
+
+**Reactive graph snapshot**:
+A read-only capture of a window thread's active scopes, signals, derived memos, effects, dependency edges, and write/run counters.
+
+**Trigger trace**:
+A bounded chronological log of signal writes and the reactive computations they caused to execute.
+
+**Frame profile**:
+Per-frame stage durations (events, reactive flush, layout, scene paint, render/submit, and total) measured on the window endpoint clock.
+
+**Event recording**:
+A versioned `.oxirec.json` capture of window metadata and monotonic-clock input and lifecycle events suitable for deterministic headless replay.
+
+**Hot patch**:
+An in-process binary code update applied through a runtime jump table that remounts window views inside a fresh child scope while preserving host-owned signals.

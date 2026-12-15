@@ -77,3 +77,6 @@ Language: **English**
 | [0071](0071-repaint-boundaries-and-underlay-surfaces.md) | Composite through repaint boundaries and one underlay surface per window | 3 Frame scheduling / 6 Retained tree / invalidation / 11 Rendering / 12 Compositing and external content |
 | [0072](0072-native-view-handle-constructor.md) | Native view handle constructor in oxiview-base for native child views (amends 0048) | 2 Platform abstraction / 12 Compositing and external content |
 | [0073](0073-tagged-registry-release-snapshots.md) | Tag off-main release commits as `release/<version>` before publishing crates.io snapshots | Engineering / 16 Native integration |
+| [0074](0074-cross-thread-inspector-by-snapshot.md) | Cross-thread Inspector window by plain-data snapshot and Chrome Trace Event JSON export | 3 Frame scheduling / 4 State and reactivity / 15 Developer experience |
+| [0075](0075-subsecond-hot-patching-adapter.md) | Subsecond binary hot patching in an isolated unsafe-eligible adapter (`oxiview-hotpatch`) | 15 Developer experience / Engineering |
+| [0076](0076-event-recording-and-deterministic-replay.md) | Versioned `.oxirec.json` event recording and deterministic headless replay | 2 Platform abstraction / 15 Developer experience |
