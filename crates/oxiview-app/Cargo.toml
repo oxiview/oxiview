@@ -48,3 +48,9 @@ oxiview-platform-macos.workspace = true
 name = "m10"
 path = "../../benches/m10.rs"
 harness = false
+
+[[bench]]
+name = "m11"
+path = "../../benches/m11.rs"
+harness = false
+required-features = ["devtools"]

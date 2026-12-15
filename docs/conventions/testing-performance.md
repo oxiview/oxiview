@@ -199,6 +199,20 @@ The report contains nearest-rank pixel, capture-to-submit and paint-to-submit p5
 
 The machine metric `fullscreen_input_to_pixel_ms` stores fullscreen pixel p95 and the display interval. A missing measurement in the baseline fails comparison (exit 1). After owner confirmation, `cargo xtask bench --m10-fullscreen --record` records just this metric. Subsequent comparisons allow up to 1.15 times the recorded p95, inclusively. A display interval differing by more than 0.1% produces an environment error (exit 2). [Latency gate decision](../adr/0026-m1-native-latency-gates.md)
 
+## M11 developer tools benchmarks
+
+`cargo xtask bench --m11` runs five window-free CPU workloads in `oxiview-app` with the `devtools` feature enabled. Tree construction, reactive graph setup, initial warm-up, and recording construction happen outside the timed loops. Each metric uses the median of three Divan medians in ns per iteration and the workspace default 10% regression threshold. The scoped report is written to `target/xtask/bench-m11-results.json`, with raw Divan rounds in `target/xtask/bench-m11-1.log` through `bench-m11-3.log`. [Benchmark source](../../benches/m11.rs)
+
+| Metric | Samples × iterations per round | Timed operation |
+| --- | ---: | --- |
+| `m11/inspect_snapshot_10k_nodes` | 40 × 1 | Call `UiTree::inspect` over a committed 10,000-node tree without triggering layout or paint. |
+| `m11/reactive_graph_snapshot_5k` | 40 × 1 | Call `graph_snapshot()` over 5,000 live reactive nodes (2,000 signals, 2,000 memos, and 1,000 effects). |
+| `m11/flush_with_trigger_trace` | 100 × 100 | Write a source signal and flush a diamond graph with bounded trigger tracing enabled. |
+| `m11/record_event` | 100 × 256 | Observe a `WindowEvent::PointerMoved` into an active `EventRecorder`. |
+| `m11/replay_1k_events` | 20 × 1 | Deterministically replay a 1,000-event `EventRecording` through `replay_headless`. |
+
+Recording with `cargo xtask bench --m11 --record` updates only these five metrics and requires prior human confirmation.
+
 ## Recording and updating
 
 ### Publishing measurements in the READMEs

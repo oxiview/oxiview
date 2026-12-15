@@ -472,6 +472,13 @@ const M10_METRICS: &[&str] = &[
     "m10/continuous_layer_core_frame",
     "m10/continuous_layer_gpu_frame",
 ];
+const M11_METRICS: &[&str] = &[
+    "m11/flush_with_trigger_trace",
+    "m11/inspect_snapshot_10k_nodes",
+    "m11/reactive_graph_snapshot_5k",
+    "m11/record_event",
+    "m11/replay_1k_events",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -487,6 +494,7 @@ pub(crate) enum Scope {
     M9,
     M10,
     M10Fullscreen,
+    M11,
 }
 
 impl Scope {
@@ -504,6 +512,7 @@ impl Scope {
             Self::M9 => "bench-m9",
             Self::M10 => "bench-m10",
             Self::M10Fullscreen => "bench-m10-fullscreen",
+            Self::M11 => "bench-m11",
         }
     }
 
@@ -521,6 +530,7 @@ impl Scope {
             "bench-m9" => Some(Self::M9),
             "bench-m10" => Some(Self::M10),
             "bench-m10-fullscreen" => Some(Self::M10Fullscreen),
+            "bench-m11" => Some(Self::M11),
             _ => None,
         }
     }
@@ -603,6 +613,12 @@ impl Scope {
                 "bench-m10-2.log",
                 "bench-m10-3.log",
             ],
+            Self::M11 => &[
+                "bench-m11-results.json",
+                "bench-m11-1.log",
+                "bench-m11-2.log",
+                "bench-m11-3.log",
+            ],
         }
     }
 
@@ -624,6 +640,7 @@ impl Scope {
             Self::M9 => Some(("M9", M9_METRICS)),
             Self::M10 => Some(("M10", M10_METRICS)),
             Self::M10Fullscreen => Some(("M10 fullscreen", &[fullscreen::METRIC])),
+            Self::M11 => Some(("M11", M11_METRICS)),
         }
     }
 
@@ -693,6 +710,16 @@ impl Scope {
                 "m9",
             ],
             Self::M10 => &["bench", "--locked", "-p", "oxiview-app", "--bench", "m10"],
+            Self::M11 => &[
+                "bench",
+                "--locked",
+                "-p",
+                "oxiview-app",
+                "--features",
+                "devtools",
+                "--bench",
+                "m11",
+            ],
         })
     }
 
@@ -718,6 +745,7 @@ impl Scope {
             Self::M9 => "cargo xtask bench --m9 --record",
             Self::M10 => "cargo xtask bench --m10 --record",
             Self::M10Fullscreen => "cargo xtask bench --m10-fullscreen --record",
+            Self::M11 => "cargo xtask bench --m11 --record",
         }
     }
 }
@@ -929,6 +957,7 @@ impl BenchCheck {
             Scope::M10Fullscreen => {
                 log.push_str("Scope: M10 fullscreen and windowed continuous latency\n");
             }
+            Scope::M11 => log.push_str("Scope: M11 developer tools (5 metrics)\n"),
         }
     }
 

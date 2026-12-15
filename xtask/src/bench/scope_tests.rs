@@ -60,6 +60,12 @@ const DIVAN_M9: &str = "m9 fastest │ slowest │ median │ mean │ samples �
 const DIVAN_M10: &str = "m10 fastest │ slowest │ median │ mean │ samples │ iters
 ├─ continuous_layer_core_frame 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 3200
 ╰─ continuous_layer_gpu_frame 1 µs │ 3 µs │ 2 µs │ 2 µs │ 30 │ 30";
+const DIVAN_M11: &str = "m11 fastest │ slowest │ median │ mean │ samples │ iters
+├─ flush_with_trigger_trace 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 10000
+├─ inspect_snapshot_10k_nodes 1 µs │ 3 µs │ 2 µs │ 2 µs │ 40 │ 40
+├─ reactive_graph_snapshot_5k 1 µs │ 3 µs │ 2 µs │ 2 µs │ 40 │ 40
+├─ record_event 1 µs │ 3 µs │ 2 µs │ 2 µs │ 100 │ 25600
+╰─ replay_1k_events 1 µs │ 3 µs │ 2 µs │ 2 µs │ 20 │ 20";
 
 fn fixture_machine() -> Machine {
     Machine {
@@ -403,6 +409,23 @@ fn later_scope_args(scope: Scope) -> &'static [&'static str] {
             "m10::continuous_layer_core_frame",
             "m10::continuous_layer_gpu_frame",
         ],
+        Scope::M11 => &[
+            "bench",
+            "--locked",
+            "-p",
+            "oxiview-app",
+            "--features",
+            "devtools",
+            "--bench",
+            "m11",
+            "--",
+            "--exact",
+            "m11::flush_with_trigger_trace",
+            "m11::inspect_snapshot_10k_nodes",
+            "m11::reactive_graph_snapshot_5k",
+            "m11::record_event",
+            "m11::replay_1k_events",
+        ],
         _ => unreachable!("only later scopes use this fixture"),
     }
 }
@@ -529,6 +552,7 @@ fn each_milestone_records_only_its_metrics_and_preserves_earlier_baselines() {
         (Scope::M8, "m8", M8_METRICS, DIVAN_M8),
         (Scope::M9, "m9", M9_METRICS, DIVAN_M9),
         (Scope::M10, "m10", M10_METRICS, DIVAN_M10),
+        (Scope::M11, "m11", M11_METRICS, DIVAN_M11),
     ] {
         let baseline = || -> Value {
             serde_json::from_slice(&fs::read(fixture.path()).expect("machine baseline"))
