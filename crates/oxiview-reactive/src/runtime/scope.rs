@@ -1,6 +1,6 @@
 //! Controls scope ownership and disposal on the reactive runtime thread.
 
-use super::{Key, ResourceState, Runtime, ScopeState, runtime};
+use super::{Key, ReactiveNodeId, ResourceState, Runtime, ScopeState, runtime};
 use crate::{ReactiveError, Result};
 use std::{any::Any, marker::PhantomData, rc::Rc};
 
@@ -36,6 +36,10 @@ impl Scope {
                 thread: PhantomData,
             },
         })
+    }
+    /// Returns the opaque reactive graph node identity for this scope.
+    pub fn id(&self) -> ReactiveNodeId {
+        self.owner.id()
     }
     /// Returns a copyable context without extending this scope's lifetime.
     pub fn owner(&self) -> Owner {
@@ -105,6 +109,10 @@ impl Drop for ContextGuard {
     }
 }
 impl Owner {
+    /// Returns the opaque reactive graph node identity for this scope owner.
+    pub fn id(self) -> ReactiveNodeId {
+        ReactiveNodeId::scope(self.key)
+    }
     pub(super) fn check_runtime(self, state: &Runtime) -> Result<()> {
         if self.runtime != state.id {
             Err(ReactiveError::ForeignRuntime)

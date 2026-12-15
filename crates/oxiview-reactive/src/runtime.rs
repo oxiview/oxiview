@@ -1,10 +1,17 @@
 //! Owns the thread-local dependency graph and effect queue. The runtime drops user values after releasing its mutable borrow.
 
 mod effect;
+mod introspect;
 mod scope;
 mod signal;
 
 pub use effect::{EffectHandle, batch, effect, flush, untrack};
+use introspect::TriggerTrace;
+pub use introspect::{
+    ComputationKind, ComputationSnapshot, GraphSnapshot, ReactiveNodeId, ScopeSnapshot,
+    SignalSnapshot, TriggerEvent, TriggerKind, graph_snapshot, set_trigger_trace,
+    take_trigger_trace,
+};
 pub use scope::{Owner, Scope};
 pub(super) use scope::{current_owner, hold_resource, release_resource};
 pub use signal::{Memo, Signal, memo, signal};
@@ -12,8 +19,10 @@ pub use signal::{Memo, Signal, memo, signal};
 use crate::{ReactiveError, Result};
 use std::{
     any::Any,
+    borrow::Cow,
     cell::RefCell,
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    panic::Location,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -107,6 +116,20 @@ impl<T> Arena<T> {
         })
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = (Key, &T)> + '_ {
+        self.slots.iter().enumerate().filter_map(|(index, slot)| {
+            slot.value.as_ref().map(|value| {
+                (
+                    Key {
+                        index,
+                        generation: slot.generation,
+                    },
+                    value,
+                )
+            })
+        })
+    }
+
     pub(super) fn len(&self) -> usize {
         self.slots
             .iter()
@@ -142,6 +165,7 @@ struct SignalState {
     owner: Key,
     value: Value,
     subscribers: BTreeSet<Key>,
+    writes: u64,
 }
 struct EffectState {
     owner: Key,
@@ -152,12 +176,21 @@ struct EffectState {
     queued: bool,
     running: bool,
     failure: Option<ReactiveError>,
+    runs: u64,
 }
 #[derive(Default)]
 struct Garbage {
     signals: Vec<SignalState>,
     effects: Vec<EffectState>,
     resources: Vec<Box<dyn Any>>,
+}
+#[derive(Default)]
+struct IntrospectMeta {
+    signal_locations: Vec<Option<&'static Location<'static>>>,
+    effect_locations: Vec<Option<&'static Location<'static>>>,
+    signal_labels: BTreeMap<Key, Cow<'static, str>>,
+    effect_labels: BTreeMap<Key, Cow<'static, str>>,
+    memo_outputs: BTreeSet<Key>,
 }
 struct Runtime {
     id: u64,
@@ -174,6 +207,8 @@ struct Runtime {
     effect_depth: usize,
     evaluations: usize,
     queue: VecDeque<Key>,
+    trigger_trace: Option<Box<TriggerTrace>>,
+    meta: Box<IntrospectMeta>,
 }
 impl Runtime {
     fn new() -> Self {
@@ -199,6 +234,8 @@ impl Runtime {
             effect_depth: 0,
             evaluations: 0,
             queue: VecDeque::new(),
+            trigger_trace: None,
+            meta: Box::default(),
         }
     }
     fn validate_adoption(&self, moving: Owner, new_parent: Owner) -> Result<Option<Key>> {
@@ -265,16 +302,74 @@ impl Runtime {
             }
         }
     }
+    fn schedule_traced(&mut self, key: Key, causes: &[ReactiveNodeId]) {
+        let mut pending = vec![key];
+        let mut visited = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if !visited.insert(key) {
+                continue;
+            }
+            let output = match self.effects.get_mut(key) {
+                Ok(effect) => {
+                    if let Some(trace) = &mut self.trigger_trace {
+                        trace.add_pending_causes(key, causes);
+                    }
+                    if !effect.queued {
+                        effect.queued = true;
+                        effect.failure = None;
+                        self.queue.push_back(key);
+                    }
+                    effect.output
+                }
+                Err(_) => continue,
+            };
+            if let Some(output) = output
+                && let Ok(signal) = self.signals.get(output)
+            {
+                for dependent in signal.subscribers.iter().rev() {
+                    if self
+                        .effects
+                        .get(*dependent)
+                        .is_ok_and(|effect| effect.derived)
+                    {
+                        pending.push(*dependent);
+                    }
+                }
+            }
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn notify_traced(&mut self, key: Key, subscribers: &[Key]) {
+        let Some(trace) = &mut self.trigger_trace else {
+            return;
+        };
+        let memo_output = self.meta.memo_outputs.contains(&key);
+        let propagated = if !memo_output {
+            let signal_id = ReactiveNodeId::signal(key);
+            let label = self.meta.signal_labels.get(&key).cloned();
+            let causes = trace.current_causes();
+            trace.record(TriggerKind::SignalWrite, signal_id, label, causes);
+            vec![signal_id]
+        } else {
+            trace.current_causes()
+        };
+        for &effect in subscribers {
+            self.schedule_traced(effect, &propagated);
+        }
+    }
     fn notify(&mut self, key: Key) -> Result<()> {
-        let subscribers = self
-            .signals
-            .get(key)?
-            .subscribers
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
-        for effect in subscribers {
-            self.schedule(effect);
+        let subscribers = {
+            let signal = self.signals.get_mut(key)?;
+            signal.writes = signal.writes.saturating_add(1);
+            signal.subscribers.iter().copied().collect::<Vec<_>>()
+        };
+        if self.trigger_trace.is_none() {
+            for effect in subscribers {
+                self.schedule(effect);
+            }
+        } else {
+            self.notify_traced(key, &subscribers);
         }
         Ok(())
     }
@@ -298,6 +393,15 @@ impl Runtime {
                 scope.effects.remove(&key);
             }
             self.queue.retain(|queued| *queued != key);
+            if !self.meta.effect_labels.is_empty() {
+                self.meta.effect_labels.remove(&key);
+            }
+            if let Some(slot) = self.meta.effect_locations.get_mut(key.index) {
+                *slot = None;
+            }
+            if let Some(trace) = &mut self.trigger_trace {
+                trace.remove_effect(key);
+            }
             garbage.effects.push(effect);
         }
     }
@@ -310,6 +414,15 @@ impl Runtime {
             }
             if let Ok(scope) = self.scopes.get_mut(signal.owner) {
                 scope.signals.remove(&key);
+            }
+            if !self.meta.signal_labels.is_empty() {
+                self.meta.signal_labels.remove(&key);
+            }
+            if !self.meta.memo_outputs.is_empty() {
+                self.meta.memo_outputs.remove(&key);
+            }
+            if let Some(slot) = self.meta.signal_locations.get_mut(key.index) {
+                *slot = None;
             }
             garbage.signals.push(signal);
         }
@@ -359,6 +472,9 @@ impl Runtime {
                     effect.failure = Some(reason.clone());
                 }
             }
+        }
+        if let Some(trace) = &mut self.trigger_trace {
+            trace.clear_pending();
         }
     }
 }

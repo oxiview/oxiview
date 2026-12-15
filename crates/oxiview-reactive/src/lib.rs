@@ -13,8 +13,10 @@ pub use executor::{
 };
 
 pub use runtime::{
-    EffectHandle, Memo, Owner, RuntimeStats, Scope, Signal, batch, effect, flush, memo,
-    runtime_stats, signal, untrack,
+    ComputationKind, ComputationSnapshot, EffectHandle, GraphSnapshot, Memo, Owner, ReactiveNodeId,
+    RuntimeStats, Scope, ScopeSnapshot, Signal, SignalSnapshot, TriggerEvent, TriggerKind, batch,
+    effect, flush, graph_snapshot, memo, runtime_stats, set_trigger_trace, signal,
+    take_trigger_trace, untrack,
 };
 
 /// Maximum callbacks evaluated by one synchronous flush.

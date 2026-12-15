@@ -1,8 +1,13 @@
 //! Schedules effects and settles writes on the reactive runtime thread.
 
-use super::{Callback, EffectState, Garbage, Key, MAX_EFFECT_DEPTH, runtime, scope::ContextGuard};
+use super::{
+    Callback, EffectState, Garbage, Key, MAX_EFFECT_DEPTH, ReactiveNodeId, TriggerKind, runtime,
+    scope::ContextGuard,
+};
 use crate::{EFFECT_BUDGET, ReactiveError, Result};
-use std::{cell::RefCell, collections::BTreeSet, marker::PhantomData, rc::Rc};
+use std::{
+    borrow::Cow, cell::RefCell, collections::BTreeSet, marker::PhantomData, panic::Location, rc::Rc,
+};
 
 /// A non-owning effect identity; dropping this handle does not stop the effect.
 #[derive(Clone, Copy, Debug)]
@@ -11,6 +16,25 @@ pub struct EffectHandle {
     thread: PhantomData<Rc<()>>,
 }
 impl EffectHandle {
+    /// Returns the opaque reactive graph node identity for this effect.
+    pub fn id(&self) -> ReactiveNodeId {
+        ReactiveNodeId::computation(self.key)
+    }
+
+    /// Assigns an optional diagnostic label for graph snapshots and trigger traces.
+    ///
+    /// # Errors
+    /// Returns an error if the effect is disposed or the runtime is unavailable or already
+    /// borrowed.
+    pub fn set_label(&self, label: impl Into<Cow<'static, str>>) -> Result<()> {
+        let label = label.into();
+        runtime(|state| {
+            state.effects.get(self.key)?;
+            state.meta.effect_labels.insert(self.key, label);
+            Ok(())
+        })
+    }
+
     /// Stops this effect and releases its subscriptions and callback.
     ///
     /// # Errors
@@ -30,12 +54,14 @@ impl EffectHandle {
 /// # Errors
 /// Returns an error if the current owner is disposed, the runtime is unavailable or borrowed,
 /// or initial evaluation fails.
+#[track_caller]
 pub fn effect(f: impl FnMut() -> Result<()> + 'static) -> Result<EffectHandle> {
-    create_effect(f, None)
+    create_effect(f, None, Location::caller())
 }
 pub(super) fn create_effect(
     f: impl FnMut() -> Result<()> + 'static,
     output: Option<Key>,
+    location: &'static Location<'static>,
 ) -> Result<EffectHandle> {
     let callback: Callback = Rc::new(RefCell::new(Box::new(f)));
     let key = runtime(|state| {
@@ -49,7 +75,17 @@ pub(super) fn create_effect(
             queued: false,
             running: false,
             failure: None,
+            runs: 0,
         });
+        if key.index >= state.meta.effect_locations.len() {
+            state.meta.effect_locations.resize(key.index + 1, None);
+        }
+        if let Some(slot) = state.meta.effect_locations.get_mut(key.index) {
+            *slot = Some(location);
+        }
+        if let Some(output_key) = output {
+            state.meta.memo_outputs.insert(output_key);
+        }
         state.scopes.get_mut(state.owner)?.effects.insert(key);
         state.schedule(key);
         Ok(key)
@@ -145,11 +181,17 @@ impl Drop for ProcessingGuard {
 struct EffectGuard {
     _context: ContextGuard,
     key: Key,
+    pushed_trace_causes: bool,
 }
 impl Drop for EffectGuard {
     fn drop(&mut self) {
         let _ = runtime(|state| {
             state.effect_depth = state.effect_depth.saturating_sub(1);
+            if self.pushed_trace_causes
+                && let Some(trace) = &mut state.trigger_trace
+            {
+                trace.pop_active_causes();
+            }
             if let Ok(effect) = state.effects.get_mut(self.key) {
                 effect.running = false;
             }
@@ -183,10 +225,19 @@ pub(super) fn execute(key: Key) -> Result<()> {
                 signal.subscribers.remove(&key);
             }
         }
-        let effect = state.effects.get_mut(key)?;
-        effect.dependencies.clear();
-        effect.running = true;
-        effect.queued = false;
+        let derived = {
+            let effect = state.effects.get_mut(key)?;
+            effect.dependencies.clear();
+            effect.running = true;
+            effect.queued = false;
+            effect.runs = effect.runs.saturating_add(1);
+            effect.derived
+        };
+        let pushed_trace_causes = if state.trigger_trace.is_none() {
+            false
+        } else {
+            record_effect_run(state, key, derived)
+        };
         state.queue.retain(|queued| *queued != key);
         let context = ContextGuard {
             entered_owner: true,
@@ -205,6 +256,7 @@ pub(super) fn execute(key: Key) -> Result<()> {
             EffectGuard {
                 _context: context,
                 key,
+                pushed_trace_causes,
             },
         ))
     })?;
@@ -274,4 +326,27 @@ pub fn flush() -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+#[cold]
+#[inline(never)]
+fn record_effect_run(state: &mut super::Runtime, key: Key, derived: bool) -> bool {
+    let Some(trace) = &mut state.trigger_trace else {
+        return false;
+    };
+    let causes = trace.take_pending_causes(key);
+    let kind = if derived {
+        TriggerKind::MemoRun
+    } else {
+        TriggerKind::EffectRun
+    };
+    let label = state.meta.effect_labels.get(&key).cloned();
+    trace.record(
+        kind,
+        ReactiveNodeId::computation(key),
+        label,
+        causes.clone(),
+    );
+    trace.push_active_causes(causes);
+    true
 }
