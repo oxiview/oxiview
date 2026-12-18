@@ -6,16 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-alpha.3] - 2026-12-18
+
 ### Added
 
 - An opt-in Inspector window with element picking, box-model highlights, a live signal dependency graph, trigger history, per-frame profiling and Chrome trace export. See the [DevTools Lab](examples/devtools-lab/README.md) for the keyboard shortcuts and a runnable example.
 - Versioned event recordings with deterministic headless replay, plus optional Rust hot patching that preserves host-owned signals.
+- A [live hot-patch check](examples/devtools-lab/README.md#live-hot-patch-check) that verifies a Rust edit and its reversal in one process with Dioxus CLI 0.7.10.
 
 ### Fixed
 
 - A live `dx` patch now reaches the updated Rust view builder in `AppWindow::hot_hosted` and `AppWindow::hot_view`. DevTools Lab updates completed-row styling immediately and checks rendered output across remounts.
 - Inspector properties now scroll beneath a fixed header. Graph cards, connections and zoom controls stay within the graph pane when it sits below a toolbar.
 - Reactive updates reuse notification storage and replace signal values in place. This reduces the cost of bound style updates and batched memo propagation.
+
+### Known limitations
+
+- The macOS hot-patch probe confirmed submission of the edited frame. Metal did not report a positive presentation timestamp for that frame. The [headless and offscreen checks](docs/plans/m11-developer-tools.md#local-verification-on-december-18-2026) verified the changed pixels and their restoration.
 
 ## [0.0.1-alpha.2] - 2026-12-11
 
