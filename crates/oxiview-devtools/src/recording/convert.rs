@@ -175,7 +175,7 @@ impl From<RecordedFilePanelResult> for Result<Option<PathBuf>, String> {
 impl RecordedLogicalKey {
     /// Converts this recorded logical key back into a platform [`LogicalKey`].
     ///
-    /// Unknown named key strings fall back to [`LogicalKey::Named(KeyCode::Unidentified)`].
+    /// Unknown named keys map to [`LogicalKey::Named`] with [`KeyCode::Unidentified`].
     pub fn to_platform(&self) -> LogicalKey {
         match self {
             Self::Named(name) => {

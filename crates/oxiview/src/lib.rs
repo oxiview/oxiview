@@ -33,9 +33,8 @@ pub mod hot {
 /// per-frame stage profiling, Chrome/Perfetto trace export, and deterministic event
 /// recording and headless replay.
 ///
-/// This module is distinct from the `extra-devtools` feature, which exposes reusable
-/// `DiffView` and `Flamegraph` UI widgets in [`extra`](crate::extra) for embedding
-/// inside application views.
+/// Enable the separate `extra-devtools` feature to embed the reusable
+/// `DiffView` and `Flamegraph` widgets from `oxiview::extra` in an application.
 #[cfg(feature = "devtools")]
 pub mod devtools {
     pub use oxiview_app::{

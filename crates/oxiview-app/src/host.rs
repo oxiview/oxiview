@@ -102,7 +102,7 @@ impl WindowHost for () {}
 
 /// Retained window state plus an optional [`WindowHost`].
 ///
-/// The default host is [`()`], a ready-made declarative view.
+/// The default host `()` uses the built-in [`WindowHost`] behavior for declarative views.
 pub struct ManagedWindow<H = ()> {
     tree: UiTree,
     host: H,
