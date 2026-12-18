@@ -87,7 +87,7 @@ pub(super) fn create_effect(
             state.meta.memo_outputs.insert(output_key);
         }
         state.scopes.get_mut(state.owner)?.effects.insert(key);
-        state.schedule(key);
+        state.schedule(key, None);
         Ok(key)
     })?;
     let handle = EffectHandle {
@@ -215,12 +215,10 @@ pub(super) fn execute(key: Key) -> Result<()> {
             state.queue.retain(|queued| *queued != key);
             return Err(ReactiveError::UpdateLimit);
         }
-        let effect = state.effects.get(key)?;
         let owner = effect.owner;
         let callback = Rc::clone(&effect.callback);
-        let deps = effect.dependencies.clone();
         state.scopes.get(owner)?;
-        for dep in deps {
+        for &dep in &effect.dependencies {
             if let Ok(signal) = state.signals.get_mut(dep) {
                 signal.subscribers.remove(&key);
             }

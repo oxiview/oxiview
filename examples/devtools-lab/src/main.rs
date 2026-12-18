@@ -12,6 +12,8 @@ mod model;
 #[cfg(target_os = "macos")]
 mod native;
 mod render;
+#[cfg(test)]
+mod snapshot;
 mod theme;
 mod view;
 
@@ -30,6 +32,11 @@ struct Options {
     /// Run the deterministic window-free full-journey verification.
     #[arg(long, group = "mode")]
     headless: bool,
+
+    /// Under dx serve, verify a real visible source edit and its reversal without opening a window.
+    #[cfg(feature = "hot-patch")]
+    #[arg(long, requires = "headless")]
+    live_hot_patch: bool,
     /// Export CPU review PNGs of the task board (Light/Dark) and Inspector views.
     #[arg(
         long,
@@ -45,6 +52,10 @@ struct Options {
 }
 
 fn run(options: Options) -> Result<()> {
+    #[cfg(feature = "hot-patch")]
+    if options.live_hot_patch {
+        return headless::verify_live_hot_patch();
+    }
     if options.headless {
         return headless::run();
     }
@@ -87,6 +98,15 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[cfg(feature = "hot-patch")]
+    #[test]
+    fn live_hot_patch_requires_the_window_free_driver() {
+        assert!(Options::try_parse_from(["devtools-lab", "--live-hot-patch"]).is_err());
+        let live = Options::try_parse_from(["devtools-lab", "--headless", "--live-hot-patch"])
+            .expect("explicit live headless mode");
+        assert!(live.live_hot_patch && live.headless);
+    }
 
     #[test]
     fn cli_modes_parse_and_stay_mutually_exclusive() {

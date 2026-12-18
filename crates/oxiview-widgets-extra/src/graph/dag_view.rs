@@ -154,7 +154,7 @@ impl DagView {
             ))
         })?;
         let rects = derived(move || layout.with(|l| l.positions.values().copied().collect()))?;
-        let surface = Surface::new(self.camera, rects, self.appearance)?;
+        let surface = Surface::new(self.camera, rects, self.appearance, self.hud)?;
         let lineage = derived(move || {
             let edges = edges.get()?;
             Ok(selected

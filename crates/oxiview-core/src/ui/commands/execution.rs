@@ -1,8 +1,8 @@
 //! Executes deferred mutations, settles interaction, and publishes FIFO batch outcomes.
 
 use super::{
-    Batch, COMMAND_BUDGET, Command, UiBatchReport, UiCommandOutcome, UiCommands, UiDispatchResult,
-    Work,
+    Batch, COMMAND_BUDGET, Command, QueuedCommand, UiBatchReport, UiCommandOutcome, UiCommands,
+    UiDispatchResult, Work,
 };
 use crate::ui::{
     ActionSource, NodeId, UiError, UiTree,
@@ -146,7 +146,7 @@ impl UiTree {
 
     pub(in crate::ui) fn push_batch(
         &mut self,
-        commands: Vec<Command>,
+        commands: Vec<QueuedCommand>,
         notify: bool,
     ) -> Result<(), UiError> {
         if commands.is_empty() {
@@ -197,11 +197,11 @@ impl UiTree {
                 canceled_bindings: 0,
             };
             let mut exceeded = false;
-            for (sequence, command) in batch.commands.into_iter().enumerate() {
-                if command.canceled_binding()? {
+            for (sequence, queued) in batch.commands.into_iter().enumerate() {
+                let Some(command) = queued.into_active()? else {
                     report.canceled_bindings += 1;
                     continue;
-                }
+                };
                 let id = command.node();
                 let mut result = if exceeded
                     || work.commands >= COMMAND_BUDGET
@@ -263,8 +263,6 @@ impl UiTree {
         work: &mut Work,
     ) -> Result<(), UiError> {
         match command {
-            Command::Scoped(_, command) => self.apply(*command, handler, work),
-            Command::CanceledBinding(_) => Err(UiError::QueueClosed),
             Command::Create {
                 reservation,
                 parent,
@@ -272,14 +270,14 @@ impl UiTree {
                 style,
             } => {
                 let index = index.unwrap_or(self.node(parent)?.children.len());
-                self.insert_reserved(reservation.id, parent, index, style)
+                self.insert_reserved(reservation.id, parent, index, *style)
             }
             Command::Style(id, style) => {
-                self.set_local_style(id, style, handler, work)?;
+                self.set_local_style(id, *style, handler, work)?;
                 Ok(())
             }
             Command::TransitionStyle(id, style, spec) => self
-                .transition_local_style(id, style, spec, handler, work)
+                .transition_local_style(id, *style, spec, handler, work)
                 .map(|_| ()),
             Command::ScrollOffset(id, offset) => self.set_scroll_offset(id, offset).map(|_| ()),
             Command::FramePolicy(_, policy) => {
@@ -546,11 +544,11 @@ impl UiTree {
         while let Some(batch) = self.commands.queue.pop_front() {
             let mut outcomes = Vec::new();
             let mut canceled_bindings = 0;
-            for (sequence, command) in batch.commands.into_iter().enumerate() {
-                if command.canceled_binding()? {
+            for (sequence, queued) in batch.commands.into_iter().enumerate() {
+                let Some(command) = queued.into_active()? else {
                     canceled_bindings += 1;
                     continue;
-                }
+                };
                 outcomes.push(UiCommandOutcome {
                     sequence,
                     node: Some(command.node()),

@@ -152,7 +152,7 @@ impl NodeEditor {
         })?;
         let nodes = derived(move || displayed.with(|d| d.nodes().to_vec()))?;
         let rects = derived(move || nodes.with(|ns| ns.iter().map(GraphNode::rect).collect()))?;
-        let surface = Surface::new(self.camera, rects, self.appearance)?;
+        let surface = Surface::new(self.camera, rects, self.appearance, self.toolbar)?;
         let state = EditorController {
             history,
             displayed,

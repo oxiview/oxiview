@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- An opt-in Inspector window with element picking, box-model highlights, a live signal dependency graph, trigger history, per-frame profiling and Chrome trace export. See the [DevTools Lab](examples/devtools-lab/README.md) for the keyboard shortcuts and a runnable example.
+- Versioned event recordings with deterministic headless replay, plus optional Rust hot patching that preserves host-owned signals.
+
+### Fixed
+
+- A live `dx` patch now reaches the updated Rust view builder in `AppWindow::hot_hosted` and `AppWindow::hot_view`. DevTools Lab updates completed-row styling immediately and checks rendered output across remounts.
+- Inspector properties now scroll beneath a fixed header. Graph cards, connections and zoom controls stay within the graph pane when it sits below a toolbar.
+- Reactive updates reuse notification storage and replace signal values in place. This reduces the cost of bound style updates and batched memo propagation.
+
 ## [0.0.1-alpha.2] - 2026-12-11
 
 ### Added

@@ -146,8 +146,8 @@ impl InspectorView {
                     ))
                     .style_patch(StylePatch {
                         layout: LayoutPatch {
-                            width: Some(Length::Percent(100.0)),
-                            height: Some(Length::Percent(100.0)),
+                            width: Some(Length::Percent(1.0)),
+                            height: Some(Length::Percent(1.0)),
                             ..Default::default()
                         },
                         overflow: Some(Overflow::Clip),

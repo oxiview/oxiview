@@ -65,7 +65,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     run_view(attrs, |_ctx, _tree| {
-        let name = signal(String::from("Rustacean")).map_err(oxiview::ui_error)?;
+        let name = signal(String::from("Rustacean"))
+            .map_err(|error| oxiview::window::Error::Application(error.to_string()))?;
         let palette = LinearPalette::light();
         let body = linear_text_style(TypeRole::BodyMd, palette.text_primary);
         let label = linear_text_style(TypeRole::LabelLg, palette.text_primary);

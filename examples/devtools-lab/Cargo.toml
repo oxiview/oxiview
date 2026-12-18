@@ -23,3 +23,6 @@ serde_json.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 oxiview-app.workspace = true
 oxiview-platform-macos = { workspace = true, features = ["diagnostics"] }
+
+[dev-dependencies]
+oxiview-testing.workspace = true

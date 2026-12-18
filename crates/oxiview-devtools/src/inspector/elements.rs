@@ -551,7 +551,9 @@ fn format_state_flags(target: &InspectNode) -> String {
 }
 
 pub(super) fn reactive_view(build: impl Fn() -> Result<View, UiError> + 'static) -> View {
-    reactive_container(flex_fill(column(0.0)), build)
+    // A virtual scroll body has no intrinsic height. Its rebuilt pane must
+    // share the host's remaining space before rows can be materialized.
+    reactive_container(flex_fill(column(0.0)), move || build().map(flex_fill))
 }
 
 pub(super) fn reactive_inline(build: impl Fn() -> Result<View, UiError> + 'static) -> View {

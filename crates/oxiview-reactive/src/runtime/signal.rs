@@ -45,7 +45,7 @@ pub fn signal<T: 'static>(value: T) -> Result<Signal<T>> {
 }
 
 fn create_signal<T: 'static>(value: T, location: &'static Location<'static>) -> Result<Signal<T>> {
-    let value: Value = Rc::new(RefCell::new(Box::new(value)));
+    let value: Value = Rc::new(RefCell::new(value));
     let key = runtime(|state| {
         state.scopes.get(state.owner)?;
         let key = state.signals.insert(SignalState {
@@ -127,21 +127,7 @@ impl<T: 'static> Signal<T> {
     /// Returns an error for a stale or incompatible handle, a borrow conflict, an unavailable
     /// runtime, or failure to settle dependent effects.
     pub fn set(&self, value: T) -> Result<()> {
-        batch(|| {
-            let cell = self.value()?;
-            let old = {
-                let mut borrowed = cell
-                    .try_borrow_mut()
-                    .map_err(|_| ReactiveError::BorrowConflict)?;
-                if !borrowed.is::<T>() {
-                    return Err(ReactiveError::TypeMismatch);
-                }
-                std::mem::replace(&mut *borrowed, Box::new(value))
-            };
-            runtime(|state| state.notify(self.key))?;
-            drop(old);
-            Ok(())
-        })
+        self.replace_unless_equal(value, |_, _| false).map(|_| ())
     }
     /// Replaces a changed value, returning whether subscribers were notified.
     ///
@@ -152,21 +138,27 @@ impl<T: 'static> Signal<T> {
     where
         T: PartialEq,
     {
+        self.replace_unless_equal(value, T::eq)
+    }
+
+    fn replace_unless_equal(&self, value: T, equal: impl FnOnce(&T, &T) -> bool) -> Result<bool> {
         batch(|| {
             let cell = self.value()?;
             let old = {
                 let mut borrowed = cell
                     .try_borrow_mut()
                     .map_err(|_| ReactiveError::BorrowConflict)?;
-                let old = borrowed
-                    .downcast_ref::<T>()
+                let slot = borrowed
+                    .downcast_mut::<T>()
                     .ok_or(ReactiveError::TypeMismatch)?;
-                if old == &value {
+                if equal(slot, &value) {
                     return Ok(false);
                 }
-                std::mem::replace(&mut *borrowed, Box::new(value))
+                std::mem::replace(slot, value)
             };
             runtime(|state| state.notify(self.key))?;
+            // A destructor may read the replacement and write other signals
+            // before this batch settles.
             drop(old);
             Ok(true)
         })

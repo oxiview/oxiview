@@ -256,11 +256,11 @@ pub(super) fn duration_to_micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
-/// Converts a platform [`WindowEvent`] into `(timestamp_us, RecordedEvent)`.
+/// Converts input and service events left after the recorder handles motion and resizing.
 ///
 /// Returns `None` for internal scheduling/lifecycle events (`Frame`, `ScaleFactorChanged`,
 /// `Wake`, `PresentationReady`, `Destroyed`) that are not recorded as input events.
-pub(super) fn map_window_event(
+pub(super) fn map_remaining_event(
     event: &WindowEvent,
     fallback_now: Duration,
 ) -> Option<(u64, RecordedEvent)> {
@@ -279,16 +279,6 @@ pub(super) fn map_window_event(
 
 fn map_pointer_or_keyboard_event(event: &WindowEvent) -> Option<(u64, RecordedEvent)> {
     match event {
-        WindowEvent::PointerMoved {
-            position,
-            timestamp,
-        } => Some((
-            duration_to_micros(*timestamp),
-            RecordedEvent::PointerMoved {
-                x: position.x(),
-                y: position.y(),
-            },
-        )),
         WindowEvent::PointerButton {
             button,
             pressed,
@@ -375,18 +365,6 @@ fn map_window_or_service_event(
             duration_to_micros(fallback_now),
             RecordedEvent::PreferencesChanged {
                 preferences: (*preferences).into(),
-            },
-        ),
-        WindowEvent::Resized {
-            physical_size,
-            scale_factor,
-            ..
-        } => (
-            duration_to_micros(fallback_now),
-            RecordedEvent::Resized {
-                width: physical_size.width,
-                height: physical_size.height,
-                scale_factor: *scale_factor,
             },
         ),
         WindowEvent::RedrawRequested => (

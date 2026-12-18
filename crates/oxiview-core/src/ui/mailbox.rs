@@ -2,7 +2,7 @@
 
 use super::{
     Identities, Keymap, NodeId, Reservation, UiError, UiTree,
-    commands::{Command, Mutation, UiCommands},
+    commands::{Command, Mutation, QueuedCommand, UiCommands},
 };
 use oxiview_base::Point;
 use oxiview_reactive::Owner;
@@ -15,7 +15,7 @@ use std::{
 };
 
 pub(super) struct CommandBuffer {
-    pub(super) commands: RefCell<Vec<Command>>,
+    pub(super) commands: RefCell<Vec<QueuedCommand>>,
     pub(super) failed: Cell<bool>,
     pub(super) accepting: bool,
 }
@@ -27,17 +27,17 @@ impl CommandBuffer {
             accepting,
         })
     }
-    pub(super) fn push(&self, command: Command) -> Result<(), UiError> {
+    pub(super) fn push(&self, command: impl Into<QueuedCommand>) -> Result<(), UiError> {
         self.commands
             .try_borrow_mut()
             .map_err(|_| UiError::CommandBufferBusy)?
-            .push(command);
+            .push(command.into());
         Ok(())
     }
 }
 #[derive(Default)]
 struct State {
-    pending: Vec<Command>,
+    pending: Vec<QueuedCommand>,
     active: Option<Weak<CommandBuffer>>,
     closed: bool,
 }
@@ -65,16 +65,11 @@ impl UiCommandSender {
             .map_err(|_| UiError::CommandBufferBusy)?;
         let active = state.active.as_ref().and_then(Weak::upgrade);
         let accepting = !state.closed && active.as_ref().is_none_or(|active| active.accepting);
-        let command = if !accepting {
-            if self.owner.is_none() {
-                return Err(UiError::QueueClosed);
-            }
-            Command::CanceledBinding(command.node())
-        } else {
-            match self.owner {
-                Some(owner) => Command::Scoped(owner, Box::new(command)),
-                None => command,
-            }
+        let command = match (accepting, self.owner) {
+            (true, Some(owner)) => QueuedCommand::Binding(owner, command),
+            (true, None) => QueuedCommand::Explicit(command),
+            (false, Some(_)) => QueuedCommand::CanceledBinding,
+            (false, None) => return Err(UiError::QueueClosed),
         };
         if let Some(active) = active {
             drop(state);
@@ -94,7 +89,7 @@ impl UiCommandSender {
     }
     /// Queues a style replacement, joining the active event batch when called in a handler.
     pub fn set_style(&self, node: NodeId, style: Style) -> Result<(), UiError> {
-        self.post(Command::Style(node, style))
+        self.post(Command::Style(node, Box::new(style)))
     }
     /// Queues a change to the node's inherited disabled state.
     pub fn set_disabled(&self, node: NodeId, disabled: bool) -> Result<(), UiError> {
@@ -155,7 +150,7 @@ impl UiCommandSender {
             reservation,
             parent,
             index: None,
-            style,
+            style: Box::new(style),
         })?;
         Ok(id)
     }
@@ -173,7 +168,7 @@ impl UiCommandSender {
             previous,
         })
     }
-    pub(super) fn take_pending(&self) -> Result<Vec<Command>, UiError> {
+    pub(super) fn take_pending(&self) -> Result<Vec<QueuedCommand>, UiError> {
         let mut state = self
             .state
             .try_borrow_mut()

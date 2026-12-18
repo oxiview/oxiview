@@ -146,7 +146,8 @@ fn build_live_counters(state: BoardState) -> View {
                 let total = state.tasks.get()?.len();
                 let done = state.completed_count.get()?;
                 let clicks = state.interaction_count.get()?;
-                let label = format!("{done}/{total} done · {clicks} clicks");
+                let unit = if clicks == 1 { "click" } else { "clicks" };
+                let label = format!("{done}/{total} done · {clicks} {unit}");
                 sender
                     .update(id, move |tree| tree.set_text(id, label))
                     .map_err(|e| oxiview::ReactiveError::User(e.to_string()))
@@ -356,10 +357,18 @@ fn build_task_row(state: BoardState, item: Signal<TaskItem>) -> View {
 
     row(10.0)
         .debug_name(row_name)
-        .theme_type(if initial.done {
-            "lab-row-done"
-        } else {
-            "lab-row"
+        .theme_type("lab-row")
+        .on_binding(move |id, sender| {
+            let binding = effect(move || {
+                let done = item.with(|task| task.done)?;
+                sender
+                    .set_theme_type(id, if done { "lab-row-done" } else { "lab-row" })
+                    .map_err(|error| oxiview::ReactiveError::User(error.to_string()))
+            })
+            .map_err(reactive_err)?;
+            binding
+                .set_label(format!("render_task_row_{task_id}"))
+                .map_err(reactive_err)
         })
         .semantics(NodeSemantics::new(SemanticRole::Row, semantic_name))
         .style_patch(StylePatch {

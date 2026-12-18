@@ -91,15 +91,13 @@ fn signals_toolbar(snapshot: Signal<InspectorSnapshot>, callbacks: InspectorCall
             .filter(|c| c.kind == ComputationKind::Memo)
             .count();
         let effects = snap.graph.computations.len().saturating_sub(memos);
+        let count = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
         Ok(row(6.0)
+            .child(badge(count(snap.graph.signals.len(), "signal"), false))
+            .child(badge(count(memos, "memo"), false))
+            .child(badge(count(effects, "effect"), false))
             .child(badge(
-                format!("{} signals", snap.graph.signals.len()),
-                false,
-            ))
-            .child(badge(format!("{memos} memos"), false))
-            .child(badge(format!("{effects} effects"), false))
-            .child(badge(
-                format!("{} events", snap.trigger_trace.len()),
+                count(snap.trigger_trace.len(), "event"),
                 snap.trigger_trace_capacity.is_some(),
             )))
     });
@@ -242,7 +240,7 @@ fn detail_row(key: &str, value: &str) -> View {
 fn build_dag(graph: &GraphSnapshot) -> (Vec<DagNode>, Vec<DagEdge>) {
     let mut nodes = Vec::with_capacity(graph.signals.len() + graph.computations.len());
     let mut edges = Vec::new();
-    let card_size = Size::new(168.0, 56.0);
+    let card_size = Size::new(168.0, 64.0);
 
     for sig in &graph.signals {
         let title = sig

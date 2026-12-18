@@ -307,6 +307,41 @@
       "regression_percent": 15.0,
       "target": null,
       "refresh_interval_ms": 8.333333
+    },
+    "m11/flush_with_trigger_trace": {
+      "value": 1124.0,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m11/inspect_snapshot_10k_nodes": {
+      "value": 2057999.9999999998,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m11/reactive_graph_snapshot_5k": {
+      "value": 823600.0,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m11/record_event": {
+      "value": 12.38,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
+    },
+    "m11/replay_1k_events": {
+      "value": 24600000.0,
+      "unit": "ns",
+      "direction": "lower",
+      "regression_percent": 10.0,
+      "target": null
     }
   }
 }

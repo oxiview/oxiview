@@ -18,7 +18,7 @@ Standalone native reference application for the [Linear Precision](../../docs/co
 # Launch the interactive native desktop window (ask owner confirmation before opening on shared desktop)
 cargo run -p oxiview-ui-design
 
-# Exercise live Metal 3D, underlay, AVKit playback and zero-frame page exits on macOS (~5-8s)
+# Exercise Metal 3D, underlay, AVKit, all five Developer Tools pages and idle exits on macOS (~8–11 s)
 cargo run --release -p oxiview-ui-design -- --native-smoke
 
 # Replay input, frame policies, transport, and page-exit idle checks without a window

@@ -76,16 +76,15 @@ pub struct UiDispatchResult {
 type AttachmentUpdate = Box<dyn FnOnce(&mut super::UiTree) -> Result<(), UiError>>;
 
 pub(super) enum Command {
-    Scoped(Owner, Box<Command>),
-    CanceledBinding(NodeId),
+    // Keep a complete style out of the inline payload of every queued mutation.
     Create {
         reservation: Reservation,
         parent: NodeId,
         index: Option<usize>,
-        style: Style,
+        style: Box<Style>,
     },
-    Style(NodeId, Style),
-    TransitionStyle(NodeId, Style, oxiview_style::motion::MotionSpec),
+    Style(NodeId, Box<Style>),
+    TransitionStyle(NodeId, Box<Style>, oxiview_style::motion::MotionSpec),
     ScrollOffset(NodeId, Point),
     FramePolicy(NodeId, oxiview_platform::FramePolicy),
     Content(NodeId, Vec<Primitive>),
@@ -115,8 +114,6 @@ pub(super) enum Command {
 impl Command {
     pub(super) fn node(&self) -> NodeId {
         match self {
-            Self::Scoped(_, command) => command.node(),
-            Self::CanceledBinding(node) => *node,
             Self::Create { reservation, .. } => reservation.id,
             Self::Style(id, _)
             | Self::TransitionStyle(id, _, _)
@@ -146,25 +143,39 @@ impl Command {
             | Self::RemoveAttachment(id, _) => *id,
         }
     }
-    fn canceled_binding(&self) -> Result<bool, UiError> {
-        if matches!(self, Self::CanceledBinding(_)) {
-            return Ok(true);
-        }
-        if let Self::Scoped(owner, _) = self {
-            match owner.run(|| Ok(())) {
-                Ok(()) => Ok(false),
-                Err(ReactiveError::Disposed) => Ok(true),
+}
+
+// Scope checks belong to the queue. Carry the owner alongside the mutation
+// so a binding does not need a second, boxed command for every signal write.
+pub(super) enum QueuedCommand {
+    Explicit(Command),
+    Binding(Owner, Command),
+    CanceledBinding,
+}
+
+impl From<Command> for QueuedCommand {
+    fn from(command: Command) -> Self {
+        Self::Explicit(command)
+    }
+}
+
+impl QueuedCommand {
+    fn into_active(self) -> Result<Option<Command>, UiError> {
+        match self {
+            Self::Explicit(command) => Ok(Some(command)),
+            Self::CanceledBinding => Ok(None),
+            Self::Binding(owner, command) => match owner.run(|| Ok(())) {
+                Ok(()) => Ok(Some(command)),
+                Err(ReactiveError::Disposed) => Ok(None),
                 Err(error) => Err(UiError::Reactive(error.to_string())),
-            }
-        } else {
-            Ok(false)
+            },
         }
     }
 }
 
 pub(super) struct Batch {
     number: u64,
-    commands: Vec<Command>,
+    commands: Vec<QueuedCommand>,
     notify: bool,
 }
 
@@ -216,13 +227,13 @@ impl UiCommands {
             reservation,
             parent,
             index,
-            style,
+            style: Box::new(style),
         })?;
         Ok(id)
     }
     /// Queues a validated style replacement.
     pub fn set_style(&mut self, id: NodeId, style: Style) {
-        self.push(Command::Style(id, style));
+        self.push(Command::Style(id, Box::new(style)));
     }
     /// Queues a typed style transition at this input event's time.
     pub fn transition_style(
@@ -231,7 +242,7 @@ impl UiCommands {
         style: Style,
         spec: oxiview_style::motion::MotionSpec,
     ) {
-        self.push(Command::TransitionStyle(id, style, spec));
+        self.push(Command::TransitionStyle(id, Box::new(style), spec));
     }
     /// Queues a clamped viewport offset and interrupts the current scroll gesture.
     pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point) {

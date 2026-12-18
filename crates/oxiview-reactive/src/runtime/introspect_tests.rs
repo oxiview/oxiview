@@ -1,6 +1,10 @@
 use super::*;
 use crate::{ReactiveError, Scope, batch, effect, memo, signal};
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 fn require_send_sync<T: Send + Sync + 'static>() {}
 
@@ -268,6 +272,54 @@ fn trigger_trace_attributes_causing_signals_across_memos_and_batches() -> Result
 
     set_trigger_trace(None)?;
     Ok(())
+}
+
+#[test]
+fn trace_toggle_preserves_batched_subscriber_order_and_shared_causes() -> Result<()> {
+    let scope = Scope::new()?;
+    scope.run(|| {
+        let source = signal(0)?;
+        let other = signal(0)?;
+        let left = memo(move || Ok(source.get()? + 1))?;
+        let right = memo(move || Ok(source.get()? + other.get()?))?;
+        let sum = memo(move || Ok(left.get()? + right.get()?))?;
+        let runs = Rc::new(RefCell::new(Vec::new()));
+        for index in 0..3 {
+            let runs = Rc::clone(&runs);
+            effect(move || {
+                runs.borrow_mut().push((index, source.get()?, sum.get()?));
+                Ok(())
+            })?;
+        }
+        for (n, capacity) in [(1, None), (2, Some(32)), (3, None)] {
+            runs.borrow_mut().clear();
+            set_trigger_trace(capacity)?;
+            batch(|| {
+                source.set(n)?;
+                other.set(n)?;
+                source.set(n)
+            })?;
+            let expected = 3 * n + 1;
+            assert_eq!(
+                *runs.borrow(),
+                [(0, n, expected), (1, n, expected), (2, n, expected)]
+            );
+            let events = take_trigger_trace()?;
+            if capacity.is_some() {
+                let observers: Vec<_> = events
+                    .iter()
+                    .filter(|e| e.kind == TriggerKind::EffectRun)
+                    .collect();
+                assert_eq!(observers.len(), 3);
+                for event in observers {
+                    assert_eq!(event.causes, [source.id(), other.id()]);
+                }
+            } else {
+                assert!(events.is_empty());
+            }
+        }
+        Ok(())
+    })
 }
 
 #[test]

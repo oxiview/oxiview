@@ -41,9 +41,7 @@ impl<H: WindowHost> HotPatchState<H> {
         rebuild_window: Option<WindowRebuildFactory>,
     ) -> Result<Self, WindowError> {
         let view_scope = Scope::new().map_err(reactive_error)?;
-        let view = run_builder_in_scope(&view_scope, || {
-            oxiview_hotpatch::hot_call(|| build_view(host, tree))
-        })?;
+        let view = run_builder_in_scope(&view_scope, || build_view(host, tree))?;
         let root = tree.root();
         tree.mount(root, view).map_err(ui_error)?;
 
@@ -92,9 +90,7 @@ impl<H: WindowHost> HotPatchState<H> {
         };
 
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run_builder_in_scope(&new_scope, || {
-                oxiview_hotpatch::hot_call(|| (self.build_view)(host, tree))
-            })
+            run_builder_in_scope(&new_scope, || (self.build_view)(host, tree))
         }));
 
         match outcome {
@@ -158,11 +154,15 @@ where
     B: FnMut(&mut H, &mut UiTree) -> Result<View, WindowError> + 'static,
 {
     let mut tree = UiTree::new().map_err(ui_error)?;
-    let (mut host, build_view) = setup(context.clone(), &mut tree)?;
+    let (mut host, mut build_view) = setup(context.clone(), &mut tree)?;
+    // Wrap the concrete builder before type erasure. Calling through a saved
+    // trait-object vtable inside hot_call would still dispatch to the old code.
+    let build_view: HotViewBuilder<H> =
+        Box::new(move |host, tree| oxiview_hotpatch::hot_call(|| build_view(host, tree)));
     let hot_state = HotPatchState::mount_initial(
         &mut host,
         &mut tree,
-        Box::new(build_view),
+        build_view,
         context.clone(),
         rebuild_window,
     )?;

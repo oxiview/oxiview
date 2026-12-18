@@ -6,7 +6,7 @@
 use super::{
     DEFAULT_REFRESH_INTERVAL_US, EventRecording, FORMAT_VERSION, RecordedEvent, RecordedEventEntry,
     RecordedWindow,
-    convert::{duration_to_micros, map_window_event},
+    convert::{duration_to_micros, map_remaining_event},
 };
 use oxiview_platform::{PhysicalSize, SystemPreferences, WindowEvent, WindowId};
 use std::time::Duration;
@@ -139,6 +139,22 @@ impl EventRecorder {
     /// `PreferencesChanged`, and `CloseRequested`).
     pub fn observe(&mut self, event: &WindowEvent, fallback_now: Duration) {
         match event {
+            // Pointer motion dominates long captures. Append its small payload
+            // directly without materializing an intermediate input variant.
+            WindowEvent::PointerMoved {
+                position,
+                timestamp,
+            } => {
+                if self.recording {
+                    self.push(
+                        duration_to_micros(*timestamp),
+                        RecordedEvent::PointerMoved {
+                            x: position.x(),
+                            y: position.y(),
+                        },
+                    );
+                }
+            }
             WindowEvent::Resized {
                 physical_size,
                 scale_factor,
@@ -163,19 +179,15 @@ impl EventRecorder {
                 if !self.recording {
                     return;
                 }
-                let timestamp_us = duration_to_micros(fallback_now);
-                self.advance_duration(timestamp_us);
                 self.advance_duration(duration_to_micros(*predicted_presentation_timestamp));
-                self.events.push(RecordedEventEntry {
-                    window_id: self.window_id.as_u64(),
-                    timestamp_us,
-                    event: RecordedEvent::Resized {
+                self.push(
+                    duration_to_micros(fallback_now),
+                    RecordedEvent::Resized {
                         width: physical_size.width,
                         height: physical_size.height,
                         scale_factor: *scale_factor,
                     },
-                });
-                return;
+                );
             }
             WindowEvent::Frame {
                 predicted_presentation_timestamp,
@@ -185,18 +197,17 @@ impl EventRecorder {
                 if self.recording {
                     self.advance_duration(duration_to_micros(*predicted_presentation_timestamp));
                 }
-                return;
+            }
+            _ if self.recording => {
+                if let Some((timestamp_us, recorded)) = map_remaining_event(event, fallback_now) {
+                    self.push(timestamp_us, recorded);
+                }
             }
             _ => {}
         }
+    }
 
-        if !self.recording {
-            return;
-        }
-
-        let Some((timestamp_us, recorded)) = map_window_event(event, fallback_now) else {
-            return;
-        };
+    fn push(&mut self, timestamp_us: u64, recorded: RecordedEvent) {
         self.advance_duration(timestamp_us);
         if matches!(recorded, RecordedEvent::Unsupported { .. }) {
             self.unsupported_count = self.unsupported_count.saturating_add(1);

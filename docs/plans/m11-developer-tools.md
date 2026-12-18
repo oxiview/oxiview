@@ -46,23 +46,51 @@ Each window keeps single-threaded ownership of its `UiTree` and reactive runtime
 | Signal dependency graph and trigger trace | Thread-local runtime introspection | Identical thread-local runtime introspection | Identical (pure domain) |
 | Frame profiling and Chrome trace export | Endpoint clock stage timings, saved via native file panel | Virtual clock stage ordering and stubbed file panel | Scheduled for M14 / M15 |
 | Event recording and deterministic replay | Live capture via `ManagedWindow::observe`, saved as `.oxirec.json` | Live capture and `replay_headless` with Scene digest verification | Scheduled for M14 / M15 |
-| Subsecond hot patching | `oxiview-hotpatch` via `dx serve --hotpatch` (`~/.cargo/bin/dx`) | Pure protocol parsing and `simulate_patch()` remount/rebuild tests | Scheduled for M14 / M15 |
+| Subsecond hot patching | `oxiview-hotpatch` via `dx serve --hot-patch` (`~/.cargo/bin/dx`) | Protocol tests, simulated remount and rebuild, plus a [live two-edit check](../../examples/devtools-lab/README.md#live-hot-patch-check) with the macOS toolchain | Scheduled for M14 / M15 |
 
 ## Verification
 
-Ordinary verification is window-free and covers `devtools-lab` and `oxiview-ui-design` headless replays, `--m11` benchmarks, and workspace checks. Native smoke tests and manual `dx serve --hotpatch` sessions open windows and require owner readiness under the [engineering conventions](../../AGENTS.md). Only a human-approved recording may establish performance baselines or accept snapshots. [Performance conventions](../conventions/testing-performance.md) · [Pixel snapshots](../conventions/testing-snapshots.md)
+Ordinary verification is window-free and covers `devtools-lab` and `oxiview-ui-design` headless replays, `--m11` benchmarks, and workspace checks. Native smoke tests and interactive `dx serve --hot-patch` sessions open windows and require owner readiness under the [engineering conventions](../../AGENTS.md). Only a human-approved recording may establish performance baselines or accept snapshots. [Performance conventions](../conventions/testing-performance.md) · [Pixel snapshots](../conventions/testing-snapshots.md)
+
+The default Lab build skips the simulated patch. Run the feature-enabled replay and integration tests separately to cover state preservation and recovery from a failing or panicking builder. These checks require no devserver.
+
+The [live check](../../examples/devtools-lab/README.md#live-hot-patch-check) uses Dioxus CLI 0.7.10 and the headless backend to check actual code replacement. It edits no files itself. Change the heading and restore it at the two prompts. Both edits must reach the same running process.
 
 ```sh
 cargo run --release -p devtools-lab -- --headless
+cargo run --release -p devtools-lab --features hot-patch -- --headless
+cargo test -p oxiview-app --features hot-patch --test hot_patch
 cargo run --release -p oxiview-ui-design -- --headless
 cargo xtask bench --m3
 cargo xtask bench --m11
 cargo xtask verify
 ```
 
+The native Lab opens the task board and Inspector and checks for a presented Inspector frame followed by 1.5 seconds of idle time. The native design showcase visits all five Developer Tools pages and checks for a return to idle after each exit.
+
 ```sh
 cargo run --release -p devtools-lab -- --native-smoke
 cargo run --release -p oxiview-ui-design -- --native-smoke
 ```
+
+### Local verification on December 18, 2026
+
+The owner approved the five pixel snapshots and authorized recording the five M11 performance metrics on the Apple M2 Pro. All 42 pre-existing metrics and their thresholds were preserved.
+
+| Exercise | Observed result |
+| --- | --- |
+| Inspector and UI tree | The [Lab replay](../../examples/devtools-lab/src/headless/inspector_journey.rs) opened the Inspector by shortcut. Selecting the header changed the target Scene digest. Picking a task consumed the click without changing the application click counter. Both windows scheduled **0 frames across 10 idle intervals**. [Inspection tests](../../crates/oxiview-core/src/ui/inspect_tests.rs) check the box model, unchanged layout and paint counters, and ordinary hit testing under the highlight. |
+| Inspector layout | [Pane tests](../../crates/oxiview-devtools/src/inspector/tests.rs) check that the Properties table shows values, scrolls to the final row and keeps its header fixed. The Signals canvas and zoom controls fit inside the visible pane. A [graph interaction test](../../crates/oxiview-widgets-extra/tests/graph.rs) checks that the first row clears the toolbar on a dense graph. |
+| Reactive graph and trace | [Runtime tests](../../crates/oxiview-reactive/src/runtime/introspect_tests.rs) cover labels, creation sites, dependency removal, counters, bounded trace capacity and causing signals. Toggling tracing across a batched diamond preserved observer order and attributed both source writes without duplicates. |
+| Profiling and export | [Headless profiling](../../crates/oxiview-app/tests/frame_profiling.rs) captured **3 ordered profiles for 3 driven frames** and none during idle. [Trace tests](../../crates/oxiview-devtools/src/trace_tests.rs) checked the exported Chrome trace structure. The Lab exported both frame and reactive events with cause data. |
+| Event recording and replay | The [Lab recording](../../examples/devtools-lab/src/headless/replay_journey.rs) round-tripped **12 events** through the version 1 JSON format and reproduced the final Scene digest. [Replay tests](../../crates/oxiview-app/tests/event_replay.rs) cover repeated replays and unsupported events. [Recorder tests](../../crates/oxiview-devtools/src/recording/tests.rs) preserve distinct pointer samples even at the same timestamp. |
+| Hot patching | The feature-enabled Lab passed **7/7 checks**, including a simulated remount with two total mounts, preserved host-owned signals and zero idle frames. [Integration tests](../../crates/oxiview-app/tests/hot_patch.rs) also covered builder errors and panics. [Protocol fixtures](../../crates/oxiview-hotpatch/src/tests.rs) ran without a devserver. |
+| Live code replacement | Dioxus CLI **0.7.10** applied two Rust patches to [the board heading](../../examples/devtools-lab/src/view.rs) in one macOS process. The [headless driver](../../examples/devtools-lab/src/headless/hotpatch_journey.rs) observed **3 mounts**, a changed frame on edit, the original Scene digest on restoration, preserved counters and **0 additional frames** over eight idle intervals after each patch. Repeating the test with the original builder dispatch reproduced the stale heading. Separate checks exercised both `hot_hosted` and `hot_view`. |
+| GPU output and native presentation | An isolated Metal readback check found **231 changed pixels** confined to the heading and **0 differences** after undoing the edit at 820 × 560. The native window submitted the edited title with the same signal identity, **2/4 tasks done** and **1 click**. Neither the display-link probe nor the default presentation path reported a positive Metal presentation timestamp for that edited frame before timeout. On-screen presentation of the patched title remains unconfirmed. |
+| Native and headless examples | The [native Lab](../../examples/devtools-lab/src/native.rs) mounted **4 tasks**, observed an Inspector presentation and counted **0 idle frame events over 1.5 s**. The [native showcase](../../examples/oxiview-ui-design/src/native.rs) presented all five Developer Tools pages and the four 3D & External pages, returning to idle after each exit. [Headless showcase replay](../../examples/oxiview-ui-design/src/replay/devtools.rs) exercised all **20** page, locale and appearance combinations, including localized code copying. |
+| Pixel snapshots | The owner approved five CPU baselines. All five passed exact comparison with no pending review entries. [Highlight](../../crates/oxiview-app/tests/snapshots/m11-inspector-highlight.png) · [Elements Light](../../crates/oxiview-app/tests/snapshots/m11-inspector-elements-light.png) · [Elements Dark](../../crates/oxiview-app/tests/snapshots/m11-inspector-elements-dark.png) · [Signals](../../crates/oxiview-app/tests/snapshots/m11-inspector-signals.png) · [Task board](../../examples/devtools-lab/tests/snapshots/m11-devtools-lab-board.png) |
+| M3 regression checks | [All four workloads](../../benches/components.rs) passed against the unchanged machine baseline. The batched memo diamond took **571.7 ns**, the bound style update **550.1 ns**, the 32-row reorder **61.83 µs**, and Show mount and disposal **10.86 µs**. |
+| M11 benchmarks | The owner authorized the five new [machine baselines](../../perf/baselines/macos-8a09e0b60732277a.json). Immediate comparison and both post-fix runs passed. The last [M11 comparison](../../benches/m11.rs) measured **1.711 ms** for inspecting 10,000 nodes, **619.9 µs** for the 5,000-node reactive graph, **1.085 µs** for a traced flush, **11.24 ns** for recording an event, and **24.89 ms** for replaying 1,000 events. Replay varied with background load. The recorded **24.60 ms** reflects this machine during the run. |
+| Local verification | `cargo xtask verify` passed all **10 checks** on Rust 1.100.1. The workspace ran **158 test binaries** and checked **17 doctest crates**, with **1,444 passed, 0 failed and 6 ignored**. Linux and Windows Clippy passed. The separate hot-patch build also passed Clippy with warnings denied and its simulated remount test passed in **10/10 fresh processes**. |
 
 ## Acceptance record

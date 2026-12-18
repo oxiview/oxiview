@@ -159,7 +159,7 @@ struct ResourceState {
     owner: Key,
     value: Box<dyn Any>,
 }
-type Value = Rc<RefCell<Box<dyn Any>>>;
+type Value = Rc<RefCell<dyn Any>>;
 type Callback = Rc<RefCell<Box<dyn FnMut() -> Result<()>>>>;
 struct SignalState {
     owner: Key,
@@ -207,6 +207,8 @@ struct Runtime {
     effect_depth: usize,
     evaluations: usize,
     queue: VecDeque<Key>,
+    // Drained before any user callback runs, so writes can reuse this DFS stack.
+    propagation: Vec<Key>,
     trigger_trace: Option<Box<TriggerTrace>>,
     meta: Box<IntrospectMeta>,
 }
@@ -234,6 +236,7 @@ impl Runtime {
             effect_depth: 0,
             evaluations: 0,
             queue: VecDeque::new(),
+            propagation: Vec::new(),
             trigger_trace: None,
             meta: Box::default(),
         }
@@ -275,72 +278,37 @@ impl Runtime {
         }
         Err(ReactiveError::ScopeCycle)
     }
-    fn schedule(&mut self, key: Key) {
-        let mut pending = vec![key];
-        while let Some(key) = pending.pop() {
-            let output = match self.effects.get_mut(key) {
-                Ok(effect) if !effect.queued => {
-                    effect.queued = true;
-                    effect.failure = None;
-                    self.queue.push_back(key);
-                    effect.output
-                }
-                _ => continue,
-            };
-            if let Some(output) = output
-                && let Ok(signal) = self.signals.get(output)
-            {
-                for dependent in signal.subscribers.iter().rev() {
-                    if self
-                        .effects
-                        .get(*dependent)
-                        .is_ok_and(|effect| effect.derived)
-                    {
-                        pending.push(*dependent);
-                    }
-                }
+    fn schedule(&mut self, key: Key, causes: Option<&[ReactiveNodeId]>) {
+        let Ok(effect) = self.effects.get_mut(key) else {
+            return;
+        };
+        // While tracing, a queued memo can still acquire new causes from
+        // another write in this batch. Propagate them to its descendants.
+        if let Some(causes) = causes {
+            if let Some(trace) = &mut self.trigger_trace {
+                trace.add_pending_causes(key, causes);
             }
+        } else if effect.queued {
+            return;
         }
-    }
-    fn schedule_traced(&mut self, key: Key, causes: &[ReactiveNodeId]) {
-        let mut pending = vec![key];
-        let mut visited = BTreeSet::new();
-        while let Some(key) = pending.pop() {
-            if !visited.insert(key) {
-                continue;
-            }
-            let output = match self.effects.get_mut(key) {
-                Ok(effect) => {
-                    if let Some(trace) = &mut self.trigger_trace {
-                        trace.add_pending_causes(key, causes);
-                    }
-                    if !effect.queued {
-                        effect.queued = true;
-                        effect.failure = None;
-                        self.queue.push_back(key);
-                    }
-                    effect.output
-                }
-                Err(_) => continue,
-            };
-            if let Some(output) = output
-                && let Ok(signal) = self.signals.get(output)
-            {
-                for dependent in signal.subscribers.iter().rev() {
-                    if self
-                        .effects
-                        .get(*dependent)
-                        .is_ok_and(|effect| effect.derived)
-                    {
-                        pending.push(*dependent);
-                    }
+        if !effect.queued {
+            effect.queued = true;
+            effect.failure = None;
+            self.queue.push_back(key);
+        }
+        if let Some(output) = effect.output
+            && let Ok(signal) = self.signals.get(output)
+        {
+            for dependent in signal.subscribers.iter().rev() {
+                if self.effects.get(*dependent).is_ok_and(|e| e.derived) {
+                    self.propagation.push(*dependent);
                 }
             }
         }
     }
     #[cold]
     #[inline(never)]
-    fn notify_traced(&mut self, key: Key, subscribers: &[Key]) {
+    fn notify_traced(&mut self, key: Key) {
         let Some(trace) = &mut self.trigger_trace else {
             return;
         };
@@ -354,22 +322,24 @@ impl Runtime {
         } else {
             trace.current_causes()
         };
-        for &effect in subscribers {
-            self.schedule_traced(effect, &propagated);
+        let mut visited = BTreeSet::new();
+        while let Some(effect) = self.propagation.pop() {
+            if visited.insert(effect) {
+                self.schedule(effect, Some(&propagated));
+            }
         }
     }
     fn notify(&mut self, key: Key) -> Result<()> {
-        let subscribers = {
-            let signal = self.signals.get_mut(key)?;
-            signal.writes = signal.writes.saturating_add(1);
-            signal.subscribers.iter().copied().collect::<Vec<_>>()
-        };
+        let signal = self.signals.get_mut(key)?;
+        signal.writes = signal.writes.saturating_add(1);
+        self.propagation
+            .extend(signal.subscribers.iter().rev().copied());
         if self.trigger_trace.is_none() {
-            for effect in subscribers {
-                self.schedule(effect);
+            while let Some(effect) = self.propagation.pop() {
+                self.schedule(effect, None);
             }
         } else {
-            self.notify_traced(key, &subscribers);
+            self.notify_traced(key);
         }
         Ok(())
     }

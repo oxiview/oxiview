@@ -6,7 +6,10 @@ use oxiview_core::{Action, NodeSemantics, PointerEventKind, SemanticRole, View, 
 use oxiview_platform::PointerButton;
 use oxiview_reactive::{ReactiveError, Signal, effect, signal};
 use oxiview_scene::{Brush, Primitive};
-use oxiview_style::{AppearanceMode, Length, Position, Style, linear::TypeRole};
+use oxiview_style::{
+    AppearanceMode, Length, Position, Style,
+    linear::{LinearMetrics, TypeRole},
+};
 
 pub(super) fn derived<T: PartialEq + 'static>(
     read: impl Fn() -> Result<T, ReactiveError> + 'static,
@@ -31,6 +34,7 @@ pub(super) struct Surface {
     pub camera: Signal<Viewport2D>,
     pub rects: Signal<Vec<Rect>>,
     size: Signal<Size>,
+    fit_below_toolbar: bool,
     pub appearance: Option<Signal<AppearanceMode>>,
 }
 impl Surface {
@@ -38,12 +42,14 @@ impl Surface {
         camera: Option<Signal<Viewport2D>>,
         rects: Signal<Vec<Rect>>,
         appearance: Option<Signal<AppearanceMode>>,
+        toolbar: bool,
     ) -> Result<Self, ReactiveError> {
         let surface = Self {
             camera: optional(camera)?,
             rects,
             appearance,
             size: signal(Size::default())?,
+            fit_below_toolbar: camera.is_none() && toolbar,
         };
         if camera.is_none() {
             let mut fitted = false;
@@ -61,13 +67,22 @@ impl Surface {
         Ok(surface)
     }
     fn fit(self) {
-        if let (Ok(rects), Ok(size)) = (self.rects.get(), self.size.get()) {
-            let _ = self.camera.set(Viewport2D::fit_bounds(
-                bounds(rects.into_iter()),
-                size,
-                20.,
-                Viewport2D::MIN_ZOOM..=4.,
-            ));
+        let world = self.rects.with(|rects| bounds(rects.iter().copied()));
+        if let (Ok(world), Ok(size)) = (world, self.size.get()) {
+            let margin = LinearMetrics::SPACE_5;
+            let fit = |area| Viewport2D::fit_bounds(world, area, margin, Viewport2D::MIN_ZOOM..=4.);
+            let mut camera = fit(size);
+            // Keep the original centering when there is already room for the
+            // floating controls. Caller-owned cameras retain full-canvas fits.
+            let reserve = LinearMetrics::COMFORTABLE_CONTROL_MIN + 2. * LinearMetrics::SPACE_1;
+            if self.fit_below_toolbar
+                && size.height() > reserve + 2. * margin
+                && camera.world_to_view(world.origin()).y() < reserve + margin
+            {
+                camera = fit(Size::new(size.width(), size.height() - reserve))
+                    .pan_by(Point::new(0., reserve));
+            }
+            let _ = self.camera.set(camera);
         }
     }
     fn zoom_by(self, factor: f64) {
@@ -102,6 +117,9 @@ impl Surface {
             })
             .on_action(Action::new("fit", "Fit graph"), move |_, _, _| self.fit());
         let mut s = Style::default();
+        // Anchor the canvas layers and controls to this pane even when the
+        // graph is inset below a window toolbar or inside a split view.
+        s.layout.position = Position::Relative;
         s.layout.width = Length::Percent(1.);
         s.layout.height = Length::Percent(1.);
         let mut view = node().style(s).child(canvas);

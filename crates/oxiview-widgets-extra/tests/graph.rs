@@ -423,6 +423,34 @@ fn editor_shortcuts_and_pointer_camera_share_the_live_document() -> Test {
     Ok(())
 }
 #[test]
+fn dag_initial_fit_keeps_the_top_row_below_the_zoom_controls() -> Test {
+    let mut tree = UiTree::new()?;
+    tree.layout(SIZE)?;
+    let nodes = (0..15)
+        .map(|n| DagNode::new(n.to_string(), format!("Task {n}")))
+        .collect();
+    let edges = (0..10)
+        .map(|n| DagEdge::new(n.to_string(), (n + 5).to_string()))
+        .collect();
+    let selected = signal(None)?;
+    let root = tree.mount(
+        tree.root(),
+        DagView::new(nodes, edges)
+            .show_minimap(false)
+            .selected_node(selected)
+            .view(),
+    )?;
+    tree.flush_updates(SIZE, |_, _, _| {})?;
+    let controls = find(&tree, root, "Graph tools").ok_or("missing zoom controls")?;
+    let [_, _, right, bottom] = tree.bounds(controls)?.edges();
+    click(&mut tree, right - 8., bottom + 1.)?;
+    assert_eq!(selected.get()?, None, "a card straddled the toolbar edge");
+    click(&mut tree, right - 8., bottom + 40.)?;
+    assert_eq!(selected.get()?.as_deref(), Some("0"));
+    Ok(())
+}
+
+#[test]
 fn dag_initial_fit_handles_late_data_and_preserves_focus_on_status_change() -> Test {
     let mut tree = UiTree::new()?;
     tree.layout(SIZE)?;

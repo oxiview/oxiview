@@ -308,6 +308,38 @@ fn recorder_disabled_records_no_events_until_started() {
 }
 
 #[test]
+fn recorder_keeps_each_pointer_sample_and_its_input_timestamp() {
+    let mut recorder = EventRecorder::started(
+        WindowId::new(9),
+        PhysicalSize {
+            width: 120,
+            height: 80,
+        },
+        1.0,
+        SystemPreferences::default(),
+    );
+    for x in [12.5, 13.0] {
+        recorder.observe(
+            &WindowEvent::PointerMoved {
+                position: Point::new(x, 24.0),
+                timestamp: ms(3),
+            },
+            ms(50),
+        );
+    }
+    let recording = recorder.stop();
+    assert_eq!(recording.duration_us, 3_000);
+    assert_eq!(
+        recording.events,
+        [12.5, 13.0].map(|x| RecordedEventEntry {
+            window_id: 9,
+            timestamp_us: 3_000,
+            event: RecordedEvent::PointerMoved { x, y: 24.0 },
+        })
+    );
+}
+
+#[test]
 fn scene_digest_is_deterministic_and_detects_pixel_changes() {
     let image_a = RgbaImage::new(
         PixelSize {

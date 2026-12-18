@@ -141,6 +141,36 @@ fn update_batches_nested_writes_and_rejects_conflicting_borrows() -> Result<()> 
 }
 
 #[test]
+fn replacing_a_signal_releases_the_borrow_before_drop_and_batches_nested_writes() -> Result<()> {
+    struct NotifyOnDrop(Signal<Option<NotifyOnDrop>>, Signal<bool>);
+    impl Drop for NotifyOnDrop {
+        fn drop(&mut self) {
+            if self.0.with(Option::is_none) == Ok(true) {
+                let _ = self.1.set(true);
+            }
+        }
+    }
+
+    let scope = Scope::new()?;
+    scope.run(|| {
+        let slot = signal(None)?;
+        let dropped = signal(false)?;
+        slot.set(Some(NotifyOnDrop(slot, dropped)))?;
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let output = Rc::clone(&seen);
+        effect(move || {
+            output
+                .borrow_mut()
+                .push((slot.with(Option::is_some)?, dropped.get()?));
+            Ok(())
+        })?;
+        slot.set(None)?;
+        assert_eq!(*seen.borrow(), [(true, false), (false, true)]);
+        Ok(())
+    })
+}
+
+#[test]
 fn disposed_pending_effects_do_not_run_and_resources_drop_once() -> Result<()> {
     struct CountDrop(Rc<Cell<usize>>);
     impl Drop for CountDrop {

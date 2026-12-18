@@ -1,7 +1,7 @@
 //! Headless unit tests for the Linear Precision Inspector UI and protocol.
 
 use super::{InspectorCallbacks, InspectorCommand, InspectorSnapshot, InspectorTab, InspectorView};
-use oxiview_base::Size;
+use oxiview_base::{Point, Size};
 use oxiview_core::{InspectOptions, NodeSemantics, SemanticRole, UiTree, node};
 use oxiview_platform::WindowId;
 use oxiview_reactive::{
@@ -165,4 +165,88 @@ fn inspector_view_renders_all_four_tabs_in_light_and_dark() {
             .iter()
             .any(|n| n.semantic_name.as_deref() == Some("oxiview Inspector"))
     );
+}
+
+fn mounted_inspector(tab: InspectorTab) -> UiTree {
+    let snapshot = signal(sample_snapshot()).unwrap();
+    let mut tree = UiTree::new().unwrap();
+    let view = InspectorView::new(snapshot)
+        .active_tab(signal(tab).unwrap())
+        .view();
+    tree.mount(tree.root(), view).unwrap();
+    let viewport = Size::new(960.0, 640.0);
+    tree.flush_updates(viewport, |_, _, _| {}).unwrap();
+    tree.paint(viewport, 1.0).unwrap();
+    tree
+}
+
+#[test]
+fn inspector_elements_scrolls_through_properties_under_a_fixed_header() {
+    let mut tree = mounted_inspector(InspectorTab::Elements);
+    let snapshot = tree.inspect(InspectOptions::default());
+    let table = snapshot
+        .nodes
+        .iter()
+        .find(|node| {
+            node.semantic_name.as_deref() == Some("Properties table")
+                && node.semantic_role == Some(SemanticRole::ScrollArea)
+        })
+        .expect("properties table");
+    let body = snapshot
+        .nodes
+        .iter()
+        .find(|node| node.parent == Some(table.id) && node.scroll_offset.is_some())
+        .expect("scrollable table body");
+    let header = snapshot
+        .nodes
+        .iter()
+        .find(|node| tree.text_source(node.id).as_deref() == Ok("Property"))
+        .unwrap();
+    let [left, top, right, bottom] = body.bounds.edges();
+    assert!(top >= header.bounds.edges()[3] && bottom <= snapshot.viewport.height());
+    for label in ["kind", "root"] {
+        assert!(
+            snapshot.nodes.iter().any(|node| {
+                let [x, y, end_x, end_y] = node.bounds.edges();
+                x >= left
+                    && end_x <= right
+                    && y >= top
+                    && end_y > y
+                    && end_y <= bottom
+                    && tree.text_source(node.id).as_deref() == Ok(label)
+            }),
+            "missing visible property cell {label}"
+        );
+    }
+
+    let max = tree.scroll_max_offset(body.id).unwrap();
+    assert!(max.y() > 0.0);
+    tree.set_scroll_offset(body.id, Point::new(0.0, max.y()))
+        .unwrap();
+    tree.paint(snapshot.viewport, 1.0).unwrap();
+    assert_eq!(tree.bounds(header.id).unwrap(), header.bounds);
+    let scrolled = tree.inspect(InspectOptions::default());
+    assert!(scrolled.nodes.iter().any(|node| {
+        tree.text_source(node.id).as_deref() == Ok("scene_builds")
+            && node.bounds.edges()[1] >= top
+            && node.bounds.edges()[3] <= bottom
+    }));
+}
+
+#[test]
+fn inspector_signals_fits_graph_in_the_visible_pane() {
+    let tree = mounted_inspector(InspectorTab::Signals);
+    let snapshot = tree.inspect(InspectOptions::default());
+    let named = |label: &str| {
+        snapshot
+            .nodes
+            .iter()
+            .find(|node| node.semantic_name.as_deref() == Some(label))
+            .unwrap()
+    };
+    let [left, top, right, bottom] = named("Signals dependency graph").bounds.edges();
+    assert!(top > 0.0 && bottom <= snapshot.viewport.height());
+    let [x, y, end_x, end_y] = named("Graph tools").bounds.edges();
+    assert!(x >= left && y >= top && end_x <= right && end_y <= bottom);
+    assert!(named("task_count").focusable);
 }

@@ -1,9 +1,9 @@
-//! Bounded macOS smoke check for live external content and zero-frame page exits.
+//! Bounded macOS smoke check for external content, developer tools and idle page exits.
 
 use crate::{
     Result,
     app::{Host, SIZE, failure},
-    catalog::{Page, Showcase},
+    catalog::{DevTool, Page, Showcase},
     compositing::LiveSnapshot,
     i18n::Locale,
 };
@@ -152,7 +152,7 @@ impl Application for Observed {
     }
 }
 
-/// Exercises the four live 3D & External pages on macOS and verifies zero-frame page exits.
+/// Exercises 3D & External and Developer Tools on macOS and verifies zero-frame page exits.
 ///
 /// # Errors
 /// Returns the first native presentation, media playback, or idle-settlement failure.
@@ -337,10 +337,20 @@ impl Driver<'_> {
         })?;
         self.check_exit_idle(Page::Overview, Locale::En)?;
 
+        for tool in DevTool::ALL {
+            let page = Page::DevTools(tool);
+            let before = self.drain_callbacks()?;
+            let start = self.port.send(Command::Go(page, Locale::En))?;
+            self.until(tool.title(Locale::En), |o, presented| {
+                Ok(o.page == page && o.submissions > start.submissions && presented > before)
+            })?;
+            self.check_exit_idle(Page::Overview, Locale::En)?;
+        }
+
         #[expect(clippy::print_stdout, reason = "report native showcase smoke outcomes")]
         {
             println!(
-                "oxiview-ui-design native smoke passed. All four 3D & External pages displayed live Metal/AVKit content and settled to zero frame requests on exit."
+                "oxiview-ui-design native smoke passed. All four 3D & External and five Developer Tools pages presented and settled to zero frame requests on exit."
             );
         }
         Ok(())
