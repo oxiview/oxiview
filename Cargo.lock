@@ -1887,6 +1887,7 @@ dependencies = [
  "oxiview-platform",
  "oxiview-platform-headless",
  "oxiview-platform-macos",
+ "oxiview-platform-windows",
  "oxiview-reactive",
  "oxiview-render-cpu",
  "oxiview-render-wgpu",
@@ -2046,6 +2047,17 @@ dependencies = [
  "oxiview-base",
  "oxiview-platform",
  "tracing",
+]
+
+[[package]]
+name = "oxiview-platform-windows"
+version = "0.0.0"
+dependencies = [
+ "oxiview-base",
+ "oxiview-platform",
+ "tracing",
+ "windows",
+ "windows-sys",
 ]
 
 [[package]]
@@ -2990,7 +3002,6 @@ dependencies = [
  "oxiview-macros",
  "oxiview-platform",
  "oxiview-platform-headless",
- "oxiview-platform-macos",
  "oxiview-reactive",
  "oxiview-render-cpu",
  "oxiview-render-wgpu",
@@ -3910,6 +3921,13 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "window-lab"
+version = "0.0.0"
+dependencies = [
+ "oxiview",
 ]
 
 [[package]]

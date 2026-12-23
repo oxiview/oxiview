@@ -46,11 +46,11 @@ Done when `git status` is clean, `HEAD` equals `git rev-parse "refs/tags/release
 From the tagged detached `HEAD`, publish every package in strict topological DAG order (normal, optional, target-specific, and dev-dependencies all pointing forward) with full Cargo verification (never `--no-verify`):
 
 1. `cargo publish --manifest-path vendor/vello_cpu/Cargo.toml --target-dir target` (while active)
-2. Foundation, syntax, and reactivity (`oxiview-base`, `oxiview-syntax`, `oxiview-reactive`), then proc-macros and LSP (`oxiview-macros`, `oxiview-lsp`)
+2. Foundation, syntax, reactivity, and hot patching (`oxiview-base`, `oxiview-syntax`, `oxiview-reactive`, `oxiview-hotpatch`), then proc-macros and LSP (`oxiview-macros`, `oxiview-lsp`)
 3. Ports and leaf adapters (`oxiview-scene`, `oxiview-layout`, `oxiview-platform`, `oxiview-text`, `oxiview-style`, `oxiview-media-macos`)
 4. `oxiview-testing` (before crates that declare it in `[dev-dependencies]`)
-5. Rendering and platform adapters (`oxiview-render-cpu`, `oxiview-render-wgpu`, `oxiview-platform-headless`, `oxiview-platform-macos`)
-6. Runtime, core, widgets, composition root, and facade last (`oxiview-window`, `oxiview-core`, `oxiview-widgets`, `oxiview-widgets-extra`, `oxiview-app`, `oxiview`)
+5. Rendering and platform adapters (`oxiview-render-cpu`, `oxiview-render-wgpu`, `oxiview-platform-headless`, `oxiview-platform-macos`, `oxiview-platform-windows`)
+6. Runtime, core, widgets, developer tools, composition root, and facade last (`oxiview-window`, `oxiview-core`, `oxiview-widgets`, `oxiview-widgets-extra`, `oxiview-devtools`, `oxiview-app`, `oxiview`)
 
 ## 5. Smoke-test, restore `main`, and report manual tag push
 

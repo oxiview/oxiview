@@ -4,7 +4,7 @@
 
 **A GPU-accelerated, self-drawn Rust UI framework exclusively for native macOS, Windows, and Linux desktops — zero WebView, zero HTML/CSS, zero virtual-DOM diffing.**
 
-> **1.0 Release Goal**: Deliver a production-grade native desktop Rust UI framework across **macOS, Windows, and Linux** from a single codebase. Today (`0.0.0` pre-release on Rust `1.100.1` stable, Edition 2024), the core architecture, dual GPU/CPU renderers, fine-grained reactive retained tree, 20+ official controls, interruptible physics motion engine, multi-window desktop services, and the native macOS and deterministic headless backends are complete (`M-1` through `M9`). Native Windows (`M14`) and Linux (`M15`) backends are scheduled on the [roadmap](docs/roadmap.md).
+> **1.0 Release Goal**: Deliver a production-grade native desktop Rust UI framework across **macOS, Windows, and Linux** from a single codebase. Today (`0.0.0` pre-release on Rust `1.100.1` stable, Edition 2024), the core architecture, dual GPU/CPU renderers, fine-grained reactive retained tree, 20+ official controls, interruptible physics motion engine, multi-window desktop services, and the native macOS and deterministic headless backends are complete (`M-1` through `M9`). The Windows x64 backend is in native validation (`M14`). The Linux backend is scheduled for `M15` on the [roadmap](docs/roadmap.md).
 
 ![oxiview Linear Precision UI showcase](docs/assets/ui-showcase.png)
 
@@ -201,7 +201,7 @@ cargo run --release -p animation-fps -- --objects 128 --measure 5 --fullscreen -
 | --- | --- | --- |
 | **macOS** (`14+`) | **Complete (`M1`–`M9`)** | AppKit + Metal (`wgpu`), 120 Hz display-link pacing, multi-window, inline IME, menus, file panels/sheets, clipboard, drag & drop, window materials |
 | **Headless** (macOS / Windows / Linux) | **Complete (`M0`–`M9`)** | `HeadlessPlatform` + `vello_cpu`, virtual clocks, deterministic input/IME replay, pixel snapshots, contrast & glyph audits |
-| **Windows** | **Scheduled (`M14`)** | Win32 + Direct3D 12, modal resize loop, Per-Monitor DPI, TSF IME, accessibility; packaging in `M13` (`x86_64-pc-windows-msvc` Clippy enforced today) |
+| **Windows x64** | **In progress (`M14`)** | Win32 with DX12-first presentation, native CPU fallback, Per-Monitor V2 and IMM32. Run `cargo run -p window-lab` on Windows 10 or 11. Set `OXIVIEW_FORCE_CPU=1` to exercise GDI. Native validation, TSF and accessibility remain open. |
 | **Linux** | **Scheduled (`M15`)** | Wayland-first + X11 compatibility, Vulkan (`wgpu`), IME, accessibility; packaging in `M13` (`x86_64-unknown-linux-musl` Clippy enforced today) |
 
 Upcoming milestones toward **1.0** ([full roadmap](docs/roadmap.md)):

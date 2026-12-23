@@ -1,4 +1,4 @@
-//! Unstable composition root for headless CPU and native macOS GPU windows.
+//! Unstable composition root for headless and native desktop windows.
 //! Application and presenter state are initialized on each window thread.
 
 #![cfg_attr(
@@ -34,6 +34,10 @@ mod file_watch;
 #[cfg(feature = "hot-patch")]
 mod hot_patch;
 mod underlay;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use multi_window::{run_windows_multi_window, run_windows_multi_window_with_options};
 pub use oxiview_base::UnderlayContent;
 mod host;
 mod multi_window;

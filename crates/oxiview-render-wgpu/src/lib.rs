@@ -32,7 +32,7 @@ mod vector;
 
 pub use gpu::{GpuContext, GpuListenerGuard};
 pub use offscreen::OffscreenTarget;
-pub use process::prepare_gpu;
+pub use process::{gpu_required, prepare_gpu};
 pub use requirements::{DeviceGeneration, GpuError, GpuRequirements};
 pub use surface::{FrameOutcome, UnderlaySurface, WindowSurface};
 pub use texture::GpuTexture;

@@ -509,8 +509,8 @@ impl AppContext {
     }
 }
 
-/// Runs native windows on the process main thread. The default native adapter
-/// is currently macOS. Closing the last window ends the run.
+/// Runs native windows on the process main thread. Selects AppKit on macOS and Win32 on Windows.
+/// Closing the last window ends the run.
 pub fn run_multi_window(windows: Vec<AppWindow>) -> Result<(), AppError> {
     run_multi_window_with_options(AppRunOptions::default(), windows)
 }
@@ -530,7 +530,15 @@ pub fn run_multi_window_with_options(
         )
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        run_windows_multi_window_with_options(
+            oxiview_platform_windows::WindowsPlatform,
+            options,
+            windows,
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = options;
         drop(windows);
@@ -561,6 +569,32 @@ pub fn run_macos_multi_window_with_options(
 ) -> Result<(), AppError> {
     let backend = Backend::Native;
     run(platform, backend, options, windows, |_, _| Ok(()))
+}
+
+/// Runs Win32 windows on the process main thread with the default options.
+///
+/// # Errors
+/// Reports platform, renderer or window thread failure.
+#[cfg(windows)]
+pub fn run_windows_multi_window(
+    platform: oxiview_platform_windows::WindowsPlatform,
+    windows: Vec<AppWindow>,
+) -> Result<(), AppError> {
+    run_windows_multi_window_with_options(platform, AppRunOptions::default(), windows)
+}
+
+/// Runs Win32 windows on the process main thread. Ordinary windows may
+/// fall back to CPU presentation before the first GPU submission.
+///
+/// # Errors
+/// Reports unmet GPU requirements, platform, renderer or window thread failure.
+#[cfg(windows)]
+pub fn run_windows_multi_window_with_options(
+    platform: oxiview_platform_windows::WindowsPlatform,
+    options: AppRunOptions,
+    windows: Vec<AppWindow>,
+) -> Result<(), AppError> {
+    run(platform, Backend::Native, options, windows, |_, _| Ok(()))
 }
 
 /// Runs multiple CPU-rendered windows on a deterministic headless event loop.

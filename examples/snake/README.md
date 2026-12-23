@@ -13,13 +13,13 @@ precompiled `.oxi` files and runs the same gameplay replay.
 
 ## Run
 
-From the repository root, on macOS 14+ with a visible Metal-capable display:
+From the repository root on macOS 14+ with Metal or Windows 10/11 x64:
 
 ```sh
 cargo run --release -p snake
 ```
 
-Build a local application bundle for direct opening:
+On macOS, build a local application bundle for direct opening:
 
 ```sh
 ./examples/snake/package-macos.sh

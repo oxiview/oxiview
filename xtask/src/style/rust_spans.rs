@@ -10,9 +10,10 @@ use super::super::snake_case;
 
 pub(super) fn domain(crate_name: &str) -> Option<&'static str> {
     match crate_name {
-        "oxiview-platform" | "oxiview-platform-macos" | "oxiview-platform-headless" => {
-            Some("platform")
-        }
+        "oxiview-platform"
+        | "oxiview-platform-macos"
+        | "oxiview-platform-windows"
+        | "oxiview-platform-headless" => Some("platform"),
         "oxiview-window" => Some("window"),
         "oxiview-app" => Some("app"),
         "oxiview-reactive" => Some("reactive"),

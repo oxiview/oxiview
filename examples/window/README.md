@@ -49,9 +49,9 @@ cargo run --release -p window -- --measure-latency 120 --json
 cargo run --release -p window -- --idle-check 30 --json
 ```
 
-The native demo requires macOS 14+, a visible WindowServer display session and
-a Metal GPU. It renders a pointer-following rounded rectangle through a wgpu
-surface, on demand, on its window thread. Close the window to exit.
+The interactive demo runs on macOS 14+ with Metal and Windows 10/11 x64.
+The measurement modes require a visible macOS WindowServer session and Metal.
+The window thread renders a pointer-following rounded rectangle on demand. Close the window to exit.
 The headless mode renders the scene with the CPU adapter and writes
 `target/xtask/window.png`, without starting AppKit or a GPU.
 

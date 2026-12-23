@@ -1,6 +1,6 @@
 //! Presents a leased native drawable or renders a frame with the current shared device.
 
-use super::{FrameOutcome, WindowSurface, configure, create, scoped, with_surface_pool};
+use super::{FrameOutcome, WindowSurface, configure, scoped, with_surface_pool};
 #[cfg(target_os = "macos")]
 use super::{MetalFrameOutcome, metal_observer};
 use crate::Error;
@@ -119,11 +119,44 @@ impl WindowSurface {
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(FrameOutcome::Suspended);
         }
+        match self.render_attempt(scene, root) {
+            Ok(Some(outcome)) => return Ok(outcome),
+            Ok(None) => {}
+            #[cfg(target_os = "windows")]
+            Err(Error::DeviceLost(reason)) => {
+                tracing::warn!(%reason, "retrying after device loss");
+            }
+            Err(error) => return Err(error),
+        }
+        if !self.lease.handle().is_valid() {
+            return Ok(FrameOutcome::Skipped);
+        }
+        // No process lock or acquired texture survives owner-thread dispatch.
+        self.replace_surface()?;
+        self.render_attempt(scene, root)?
+            .ok_or_else(|| Error::Surface("surface unavailable after bounded retry".into()))
+    }
+
+    // None requests a fresh native surface under the existing lease.
+    fn render_attempt(
+        &mut self,
+        scene: &Scene,
+        root: NodeId,
+    ) -> Result<Option<FrameOutcome>, Error> {
         let mut prepared = self.take_preparation()?;
         let mut process =
             crate::process::active(&self.context.process, None).map_err(Error::initialization)?;
-        let crate::Process { instance, gpu, .. } = &mut *process;
-        let gpu = gpu
+        #[cfg(target_os = "windows")]
+        {
+            if self.swapchain_generation.is_some()
+                && self.swapchain_generation != process.generation
+            {
+                return Ok(None);
+            }
+            self.swapchain_generation = process.generation;
+        }
+        let gpu = process
+            .gpu
             .as_mut()
             .ok_or_else(|| Error::DeviceLost("device unavailable".into()))?;
         let encoded = gpu.encode_scene(scene, root)?;
@@ -141,61 +174,39 @@ impl WindowSurface {
                 self.display_sync,
             )?);
         }
-        let mut frame = None;
-        for attempt in 0..2 {
-            let acquired = match prepared.take() {
-                Some(acquired) => acquired,
-                None => scoped(gpu, || self.surface.get_current_texture())?,
-            };
-            match acquired {
-                wgpu::CurrentSurfaceTexture::Success(texture) => {
-                    frame = Some(texture);
-                    break;
-                }
-                wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                    self.configuration = None;
-                    frame = Some(texture);
-                    break;
-                }
-                wgpu::CurrentSurfaceTexture::Timeout => {
-                    tracing::warn!("surface acquisition timed out; skipping frame");
-                    return Ok(FrameOutcome::Skipped);
-                }
-                wgpu::CurrentSurfaceTexture::Occluded => return Ok(FrameOutcome::Skipped),
-                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost
-                    if attempt == 0 =>
-                {
-                    if !self.lease.handle().is_valid() {
-                        return Ok(FrameOutcome::Skipped);
-                    }
-                    // Acquisition finished and no drawable is held here.
-                    // Replace the old wgpu surface before configuring the new one.
-                    self.surface = Arc::new(create(instance, &self.lease)?);
-                    self.configuration = Some(configure(
-                        &self.surface,
-                        &self.lease,
-                        gpu,
-                        self.size,
-                        self.display_sync,
-                    )?);
-                }
-                other => {
-                    if gpu.lost.load(Ordering::Acquire) {
-                        return Err(Error::DeviceLost(
-                            "surface acquisition after device loss".into(),
-                        ));
-                    }
-                    return Err(Error::Surface(format!(
-                        "acquisition failed after bounded retry: {other:?}"
-                    )));
-                }
+        let acquired = match prepared {
+            Some(acquired) => acquired,
+            None => scoped(gpu, || self.surface.get_current_texture())?,
+        };
+        use wgpu::CurrentSurfaceTexture as Acquired;
+        let frame = match acquired {
+            Acquired::Success(texture) => texture,
+            Acquired::Suboptimal(texture) => {
+                self.configuration = None;
+                texture
             }
+            Acquired::Timeout => {
+                tracing::warn!("surface acquisition timed out; skipping frame");
+                return Ok(Some(FrameOutcome::Skipped));
+            }
+            Acquired::Occluded => return Ok(Some(FrameOutcome::Skipped)),
+            Acquired::Outdated | Acquired::Lost => return Ok(None),
+            other => {
+                if gpu.lost.load(Ordering::Acquire) {
+                    return Err(Error::DeviceLost(
+                        "surface acquisition after device loss".into(),
+                    ));
+                }
+                return Err(Error::Surface(format!("acquisition failed: {other:?}")));
+            }
+        };
+        if !self.lease.handle().is_valid() {
+            return Ok(Some(FrameOutcome::Skipped));
         }
-        let frame = frame.ok_or_else(|| Error::Surface("no drawable after retry".into()))?;
         match gpu.render_scene(&encoded, self.size, Some(&frame.texture), false) {
             Ok(_) => {
                 scoped(gpu, || gpu.queue.present(frame))?;
-                Ok(FrameOutcome::Presented)
+                Ok(Some(FrameOutcome::Presented))
             }
             Err(error) => {
                 drop(frame);

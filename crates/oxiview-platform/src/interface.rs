@@ -523,6 +523,11 @@ pub trait WindowEndpoint: Send {
     fn deadline_timeout(&self, deadline: Duration) -> Option<Duration> {
         Some(deadline.saturating_sub(self.now()))
     }
+    /// Remaining monotonic wait for an endpoint that produces display events
+    /// when polled. Backends with an independently notified display clock return None.
+    fn frame_timeout(&self) -> Option<Duration> {
+        None
+    }
     /// Arms one frame on the next display (or virtual) vsync, from the window thread.
     /// Repeated requests before delivery coalesce. Delivery disarms the request;
     /// on-demand delivery then stops until rearmed. A resize wait must not block delivery.

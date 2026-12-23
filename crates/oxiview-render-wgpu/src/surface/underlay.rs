@@ -19,7 +19,13 @@ impl UnderlaySurface {
     /// # Errors
     /// Returns WindowClosed, SurfaceInUse, or an unsupported native surface error.
     pub fn new(handle: NativeSurfaceHandle, content: UnderlayContent) -> Result<Self, GpuError> {
-        validate_kind(handle.kind(), cfg!(target_os = "macos")).map_err(surface_error)?;
+        validate_kind(handle.kind()).map_err(surface_error)?;
+        if !matches!(
+            handle.kind(),
+            oxiview_base::NativeSurfaceKind::MacosMetalLayer
+        ) {
+            return Err(surface_error(crate::Error::UnsupportedSurface));
+        }
         let lease = handle.try_acquire().ok_or_else(|| {
             if handle.is_valid() {
                 GpuError::SurfaceInUse

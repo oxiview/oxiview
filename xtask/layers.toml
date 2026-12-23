@@ -2,7 +2,7 @@
 # The dev-only exception lets any checked crate use test tools in tests.
 # Skip crates not yet created; new workspace members must be registered.
 # Examples are applications, so they are exempt; the xtask ban still applies to them.
-exempt = ["xtask", "window", "snake", "snake-oxi", "snake-m5-oxi", "markdown-editor-oxi", "log-viewer-oxi", "animation-fps", "motion-lab", "compositing-lab", "desktop-workbench", "widget-gallery", "oxiview-ui-design", "devtools-lab"]
+exempt = ["xtask", "window", "snake", "snake-oxi", "snake-m5-oxi", "markdown-editor-oxi", "log-viewer-oxi", "animation-fps", "motion-lab", "compositing-lab", "desktop-workbench", "widget-gallery", "oxiview-ui-design", "devtools-lab", "window-lab"]
 forbidden = ["xtask"]
 dev-only = ["oxiview-testing"]
 cross-targets = ["x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
@@ -109,6 +109,11 @@ role = "adapter"
 host-only = true
 allow = ["oxiview-base", "oxiview-platform"]
 
+[crates.oxiview-platform-windows]
+context = "platform"
+role = "adapter"
+allow = ["oxiview-base", "oxiview-platform"]
+
 [crates.oxiview-platform-headless]
 context = "platform"
 role = "adapter"
@@ -151,7 +156,7 @@ allow = ["oxiview-base"]
 [crates.oxiview-app]
 context = "application-composition"
 role = "composition-root"
-allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-devtools", "oxiview-hotpatch", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-headless", "oxiview-window", "oxiview-media-macos"]
+allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-devtools", "oxiview-hotpatch", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-windows", "oxiview-platform-headless", "oxiview-window", "oxiview-media-macos"]
 
 [crates.oxiview-macros]
 context = "procedural-macros"
@@ -222,3 +227,7 @@ allow = ["oxiview-app"]
 packages = ["subsecond", "subsecond-types", "tungstenite"]
 allow = ["oxiview-hotpatch"]
 
+
+[[external]]
+packages = ["windows-sys", "windows"]
+allow = ["oxiview-platform-windows"]

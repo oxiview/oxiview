@@ -17,13 +17,32 @@ use std::{
 pub enum NativeSurfaceKind {
     /// A macOS Core Animation Metal layer.
     MacosMetalLayer,
+    /// A Win32 window owned by its creating thread.
+    Win32Hwnd {
+        /// The module instance associated with this window.
+        instance: NonZeroUsize,
+    },
 }
 
 /// Owns the native resources associated with a surface handle.
 ///
 /// The constructor of the handle establishes how this owner keeps the native
 /// object alive and how it may release it across threads.
-pub trait NativeSurfaceKeepAlive: Send + Sync + 'static {}
+pub trait NativeSurfaceKeepAlive: Send + Sync + 'static {
+    /// Runs a native operation on the thread that created the presentation object.
+    ///
+    /// Called from the renderer. Return true after the operation completes, or
+    /// false after discarding it. The operation must never outlive this call.
+    /// The default rejects operations for objects without a thread dispatcher.
+    fn on_owner_thread(&self, _operation: Box<dyn FnOnce() + Send>) -> bool {
+        false
+    }
+
+    /// Signals a possible retirement after a renderer relinquishes its lease.
+    /// May run on any thread. The owner must check invalidation and lease state
+    /// before retiring the object, since another renderer may have acquired it.
+    fn lease_released(&self) {}
+}
 
 /// A stage of synchronized native presentation, reported to an optional observer.
 #[non_exhaustive]
@@ -132,7 +151,7 @@ struct NativeSurface {
     kind: NativeSurfaceKind,
     address: NonZeroUsize,
     state: AtomicU8,
-    _keepalive: Arc<dyn NativeSurfaceKeepAlive>,
+    keepalive: Arc<dyn NativeSurfaceKeepAlive>,
 }
 
 const IN_USE: u8 = 1;
@@ -163,36 +182,41 @@ impl fmt::Debug for NativeSurfaceHandle {
 }
 
 impl NativeSurfaceHandle {
-    /// Wraps a macOS `CAMetalLayer` and its owner.
+    /// Wraps a native presentation object with its platform-owned lifetime.
     ///
     /// # Safety
     ///
-    /// `address` must be the exposed address of a live, initialized `CAMetalLayer`
-    /// with pointer provenance suitable for reconstruction. Create one handle
-    /// per layer and clone it for all consumers of that layer.
+    /// The platform must supply a live, initialized object of exactly `kind`.
+    /// Create one handle per object and clone it for all consumers. Synchronize
+    /// native mutations with rendering and keep in-flight operations valid
+    /// through invalidation and detachment. The keepalive may drop on any thread.
     ///
-    /// `keepalive` must keep the layer and all objects required for safe native
-    /// surface operations (including any weak delegate) alive until its last
-    /// owner drops. The layer must support creation, presentation, and teardown
-    /// off the main thread. Synchronize native mutations with rendering and
-    /// preserve validity for in-flight operations through invalidation and
-    /// detachment. The owner must release its resources safely on any thread
-    /// where the last reference can drop.
-    // ADR-0048 permits this declaration without permitting unsafe operations here.
+    /// For Metal, `address` must expose the pointer provenance of a CAMetalLayer.
+    /// Retain the layer and any weak delegate until the last owner drops. The
+    /// layer must support off-main-thread creation of a rendering surface,
+    /// presentation and teardown.
+    ///
+    /// For Win32, `address` and `instance` must be the paired HWND and HINSTANCE.
+    /// The keepalive must run accepted operations synchronously on the HWND's
+    /// creator thread. Protect both handles against destruction or reuse until
+    /// invalidation and the end of any lease. Only that thread may destroy
+    /// the HWND. Rendering and presentation may occur on a different thread.
+    // ADR-0077 permits this declaration without permitting unsafe operations here.
     #[expect(
         unsafe_code,
         reason = "sole native surface constructor declaration outside an adapter"
     )]
-    pub unsafe fn from_macos_metal_layer(
+    pub unsafe fn from_native(
+        kind: NativeSurfaceKind,
         address: NonZeroUsize,
         keepalive: Arc<dyn NativeSurfaceKeepAlive>,
     ) -> Self {
         Self {
             surface: Arc::new(NativeSurface {
-                kind: NativeSurfaceKind::MacosMetalLayer,
+                kind,
                 address,
                 state: AtomicU8::new(0),
-                _keepalive: keepalive,
+                keepalive,
             }),
             frames: None,
         }
@@ -239,6 +263,13 @@ impl NativeSurfaceHandle {
         self.surface.state.fetch_or(INVALIDATED, Ordering::AcqRel);
     }
 
+    /// Whether a renderer holds a lease, including through native teardown.
+    /// After invalidation, observing false on the owner thread establishes that
+    /// no renderer can still use the native object or acquire a new lease.
+    pub fn is_leased(&self) -> bool {
+        self.surface.state.load(Ordering::Acquire) & IN_USE != 0
+    }
+
     /// Reports whether the platform still accepts new presentation work.
     pub fn is_valid(&self) -> bool {
         self.surface.state.load(Ordering::Acquire) & INVALIDATED == 0
@@ -252,6 +283,31 @@ pub struct NativeSurfaceLease {
 }
 
 impl NativeSurfaceLease {
+    /// Runs an operation synchronously on the native owner thread from the
+    /// renderer. Returns None if dispatch is unavailable or the handle closed.
+    /// The lease keeps the object alive if invalidation races the operation.
+    pub fn on_owner_thread<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        if !self.handle.is_valid() {
+            return None;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let accepted = self
+            .handle
+            .surface
+            .keepalive
+            .on_owner_thread(Box::new(move || {
+                let _ = sender.send(operation());
+            }));
+        if accepted {
+            receiver.try_recv().ok()
+        } else {
+            None
+        }
+    }
+
     /// Borrows the owned handle for surface creation and recreation.
     pub fn handle(&self) -> &NativeSurfaceHandle {
         &self.handle
@@ -264,5 +320,6 @@ impl Drop for NativeSurfaceLease {
             .surface
             .state
             .fetch_and(!IN_USE, Ordering::Release);
+        self.handle.surface.keepalive.lease_released();
     }
 }

@@ -41,8 +41,12 @@ oxiview-testing.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+notify = { workspace = true, features = ["macos_fsevent"] }
 oxiview-media-macos.workspace = true
 oxiview-platform-macos.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+oxiview-platform-windows.workspace = true
 
 [[bench]]
 name = "m10"

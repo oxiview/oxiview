@@ -1331,27 +1331,18 @@ pub(super) fn run(
         println!("Preview images: {}", directory.display());
         return Ok(true);
     }
-    #[cfg(target_os = "macos")]
-    {
-        println!(
-            "M2 preview: use ADD/REMOVE/WRAP/RESIZE/LAYER/RESET; hover or click tiles; drag the orange tile across the clip or outside the window."
-        );
-        oxiview_app::run_macos(
-            oxiview_platform_macos::MacOsPlatform::default(),
-            WindowAttributes {
-                title: "oxiview — M2 Layout Lab".into(),
-                logical_size: Size::new(f64::from(WIDTH), f64::from(HEIGHT)),
-                resize_timeout: Duration::from_millis(250),
-            },
-            move || LayoutDemo::new(presents, trace_input).map_err(application_error),
-        )?;
-        Ok(true)
-    }
-    #[cfg(not(target_os = "macos"))]
-    Err(
-        "native M2 preview currently requires macOS; use --layout-demo --headless on other hosts"
-            .into(),
-    )
+    println!(
+        "M2 preview: use ADD/REMOVE/WRAP/RESIZE/LAYER/RESET; hover or click tiles; drag the orange tile across the clip or outside the window."
+    );
+    oxiview_app::run_app(
+        WindowAttributes {
+            title: "oxiview — M2 Layout Lab".into(),
+            logical_size: Size::new(f64::from(WIDTH), f64::from(HEIGHT)),
+            resize_timeout: Duration::from_millis(250),
+        },
+        move |_| LayoutDemo::new(presents, trace_input).map_err(application_error),
+    )?;
+    Ok(true)
 }
 
 #[cfg(test)]

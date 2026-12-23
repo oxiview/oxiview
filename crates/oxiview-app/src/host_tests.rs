@@ -377,6 +377,51 @@ fn declarative_view_renders_at_scale_and_follows_pointer_and_signal() {
     session.shutdown().unwrap();
 }
 #[test]
+fn host_wake_binding_paints_at_next_vsync_without_another_event() {
+    struct WakeHost;
+    impl WindowHost for WakeHost {
+        fn event(
+            &mut self,
+            event: &WindowEvent,
+            tree: &mut UiTree,
+            _: &mut super::HostTurn<'_>,
+        ) -> Result<(), oxiview_window::Error> {
+            if matches!(event, WindowEvent::Wake) {
+                tree.set_appearance_mode(oxiview_style::AppearanceMode::Dark)?;
+            }
+            Ok(())
+        }
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let red = [220, 32, 32, 255];
+    let blue = [32, 64, 220, 255];
+    let window = AppWindow::try_hosted(config(), move |context, tree| {
+        let preferences = tree.preference_signals();
+        tree.mount(
+            tree.root(),
+            node().bind_style(move || {
+                let rgb = if preferences.is_dark()? { blue } else { red };
+                Ok(cover(color(rgb)))
+            }),
+        )?;
+        tx.send(context.waker()).unwrap();
+        Ok(WakeHost)
+    });
+    let mut session = Session::start(SystemPreferences::default(), window, None);
+    let waker = rx.recv_timeout(WAIT).unwrap();
+    session.driver.wait_until_idle(session.id).unwrap();
+    assert_eq!(pixel(&session.output, 1, 1).2, red);
+    waker.wake().unwrap();
+    session.driver.wait_until_idle(session.id).unwrap();
+    session.driver.advance_by(INTERVAL).unwrap();
+    session.driver.wait_until_idle(session.id).unwrap();
+    assert_eq!(pixel(&session.output, 1, 1).2, blue);
+    assert_eq!(session.driver.counters(session.id).unwrap().frames, 1);
+    session.shutdown().unwrap();
+}
+
+#[test]
 fn hosted_window_reports_lifecycle_resize_deadlines_and_deferred_close() {
     let (tx, rx) = mpsc::channel();
     let allow_close = Arc::new(AtomicBool::new(false));

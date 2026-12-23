@@ -16,7 +16,6 @@ oxiview-core.workspace = true
 oxiview-window.workspace = true
 oxiview-platform.workspace = true
 oxiview-platform-headless.workspace = true
-oxiview-platform-macos.workspace = true
 oxiview-reactive.workspace = true
 oxiview-macros.workspace = true
 oxiview-style.workspace = true

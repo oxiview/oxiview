@@ -5,7 +5,7 @@
 )]
 use objc2::rc::Retained;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
-use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive};
+use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind};
 use std::{num::NonZeroUsize, sync::Arc};
 
 struct TestLayer(Retained<CAMetalLayer>);
@@ -24,7 +24,9 @@ pub(super) fn owned_handle(layer: Retained<CAMetalLayer>) -> Result<NativeSurfac
         .ok_or("null Metal test layer")?;
     // SAFETY: The owner retains the exposed standalone CAMetalLayer and
     // the tests use the renderer lease for all surface operations.
-    Ok(unsafe { NativeSurfaceHandle::from_macos_metal_layer(address, owner) })
+    Ok(unsafe {
+        NativeSurfaceHandle::from_native(NativeSurfaceKind::MacosMetalLayer, address, owner)
+    })
 }
 
 pub(super) fn detached_layer() -> Retained<CAMetalLayer> {

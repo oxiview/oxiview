@@ -75,10 +75,20 @@ fn rgb(hex: u32) -> Color {
     Color::from_rgba8(red, green, blue, 255)
 }
 
+/// Official interface families with the Windows system UI fallback.
+#[cfg(target_os = "windows")]
+pub const SANS_STACK: &str = r#""Inter", "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", sans-serif"#;
+
 /// Official ordered family stack for interface text.
+#[cfg(not(target_os = "windows"))]
 pub const SANS_STACK: &str = r#""Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif"#;
 
+/// Official code families with Windows monospace and Chinese fallbacks.
+#[cfg(target_os = "windows")]
+pub const MONO_STACK: &str = r#""JetBrains Mono", "SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", monospace"#;
+
 /// Official ordered family stack for monospaced code.
+#[cfg(not(target_os = "windows"))]
 pub const MONO_STACK: &str =
     r#""JetBrains Mono", "SF Mono", "Cascadia Code", "PingFang SC", "Noto Sans SC", monospace"#;
 

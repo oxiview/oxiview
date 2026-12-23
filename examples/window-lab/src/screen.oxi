@@ -1,0 +1,22 @@
+// The same editor controls stay mounted across native and replayed events.
+
+/// Keeps the two counters independent of editor focus and selection.
+pub(crate) view screen(ui: Ui) {
+    <Node
+        theme_type={"lab-page"}
+        auto_scroll={ScrollAxes::VERTICAL}
+        style_patch={page()}
+    >
+        {header(&ui)}
+        <Node theme_type={"lab-paper"} style_patch={paper()}>
+            {label("Title", TypeRole::LabelLg)}
+            {ui.title.view("Title", TextStyle::default())}
+            {label("Note", TypeRole::LabelLg)}
+            {ui.body.bound_view("Note", TextStyle::default(), ui.note)}
+            {label("Secure field", TypeRole::LabelLg)}
+            {ui.secure.view("Secure field", TextStyle::default())}
+            {actions(&ui)}
+        </Node>
+        {status(&ui)}
+    </Node>
+}

@@ -40,7 +40,7 @@ pub enum Error {
     /// The platform could not complete an operation.
     #[error("platform operation failed: {0}")]
     OperationFailed(String),
-    /// AppKit presentation must run on the process main thread.
+    /// Native event loops must run on the process main thread.
     #[error("window presentation requires the main thread")]
     MainThreadRequired,
 }

@@ -1,0 +1,16 @@
+version = 1
+palette = "linear"
+
+[rules.lab-page]
+background = "@canvas"
+
+[rules.lab-paper]
+background = "@elevated"
+border_color = "@border_subtle"
+border_radii = 12
+
+[rules.lab-ink]
+text_color = "@text_primary"
+
+[rules.lab-hint]
+text_color = "@text_secondary"

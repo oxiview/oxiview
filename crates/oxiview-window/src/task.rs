@@ -171,9 +171,10 @@ impl<'a> WindowTask<'a> {
                 if delivered {
                     return Ok(TurnStatus::Progress);
                 }
-                Ok(TurnStatus::Idle(deadline.and_then(|deadline| {
-                    self.endpoint.deadline_timeout(deadline)
-                })))
+                let timed = deadline.and_then(|at| self.endpoint.deadline_timeout(at));
+                Ok(TurnStatus::Idle(
+                    timed.into_iter().chain(self.endpoint.frame_timeout()).min(),
+                ))
             });
             match result {
                 Ok(TurnStatus::Progress) => Ok(WindowTurn::Progress(self)),

@@ -195,6 +195,8 @@ SELF_TEST_CASES = {
     "cargo run --release -p devtools-lab -- --help": False,
     "cargo run --release -p devtools-lab -- --native-smoke": True,
     "cargo run -p devtools-lab": True,
+    "cargo run -p window-lab -- --headless": False,
+    "cargo run --release -p window-lab -- --native-smoke": True,
     "cargo run --release -p compositing-lab -- --fullscreen-latency --json": True,
     "cargo run --release -p compositing-lab -- --help": False,
     "cargo xtask bench --m10": False,

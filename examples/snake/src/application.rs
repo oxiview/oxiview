@@ -1134,14 +1134,12 @@ pub fn run_native(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Opens the supplied screen with the shared native window and game loop.
-#[cfg(target_os = "macos")]
 pub fn run_native_with_screen(
     config: Config,
     screen: Screen,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let counters = Arc::new(Counters::default());
-    oxiview_app::run_macos(
-        oxiview_platform_macos::MacOsPlatform::default(),
+    oxiview_app::run_app(
         WindowAttributes {
             title: if config.debug_overlay {
                 "Snake — oxiview · Debug"
@@ -1152,13 +1150,7 @@ pub fn run_native_with_screen(
             logical_size: Size::new(f64::from(config.width), f64::from(config.height)),
             resize_timeout: Duration::from_millis(250),
         },
-        move || SnakeApp::with_screen(config, counters, screen),
+        move |_| SnakeApp::with_screen(config, counters, screen),
     )?;
     Ok(())
-}
-
-/// Reports that only the headless game is currently available on other hosts.
-#[cfg(not(target_os = "macos"))]
-pub fn run_native_with_screen(_: Config, _: Screen) -> Result<(), Box<dyn std::error::Error>> {
-    Err("the native game currently requires macOS 14+; use --headless on other hosts".into())
 }

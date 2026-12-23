@@ -231,8 +231,7 @@ fn run(presents: Arc<AtomicU64>) -> Result<bool, Box<dyn Error>> {
         }
         return render_headless(&presents);
     }
-    #[cfg(target_os = "macos")]
-    return run_native(
+    run_native(
         presents,
         NativeOptions {
             idle,
@@ -241,9 +240,7 @@ fn run(presents: Arc<AtomicU64>) -> Result<bool, Box<dyn Error>> {
             debug_overlay,
             fullscreen_check,
         },
-    );
-    #[cfg(not(target_os = "macos"))]
-    Err("native demo requires macOS 14 or later".into())
+    )
 }
 
 #[expect(
@@ -282,13 +279,43 @@ fn render_headless(presents: &AtomicU64) -> Result<bool, Box<dyn Error>> {
     Ok(true)
 }
 
-#[cfg(target_os = "macos")]
 struct NativeOptions {
     idle: Option<Duration>,
     samples: Option<usize>,
     json: bool,
     debug_overlay: bool,
     fullscreen_check: bool,
+}
+
+fn attributes() -> WindowAttributes {
+    WindowAttributes {
+        title: "oxiview — M1".into(),
+        logical_size: Size::new(f64::from(WIDTH), f64::from(HEIGHT)),
+        resize_timeout: Duration::from_millis(250),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_native(presents: Arc<AtomicU64>, options: NativeOptions) -> Result<bool, Box<dyn Error>> {
+    if options.idle.is_some()
+        || options.samples.is_some()
+        || options.fullscreen_check
+        || options.json
+    {
+        return Err("native measurement modes require macOS and Metal".into());
+    }
+    oxiview_app::run_app(attributes(), move |_| {
+        Ok(Demo {
+            pointer: Point::new(320.0, 210.0),
+            presents,
+            first: None,
+            timing: None,
+            input_events: Arc::default(),
+            fullscreen: false,
+            overlay: options.debug_overlay.then(overlay::Overlay::new),
+        })
+    })?;
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]
@@ -339,27 +366,19 @@ fn run_native(presents: Arc<AtomicU64>, options: NativeOptions) -> Result<bool, 
             result
         })
     });
-    let result = oxiview_app::run_macos(
-        platform,
-        WindowAttributes {
-            title: "oxiview — M1".into(),
-            logical_size: Size::new(f64::from(WIDTH), f64::from(HEIGHT)),
-            resize_timeout: Duration::from_millis(250),
-        },
-        move || {
-            Ok(Demo {
-                pointer: Point::new(320.0, 210.0),
-                presents,
-                first: Some(tx),
-                probe,
-                timing: None,
-                paint_started: Duration::ZERO,
-                input_events,
-                fullscreen: false,
-                overlay: debug_overlay.then(overlay::Overlay::new),
-            })
-        },
-    );
+    let result = oxiview_app::run_macos(platform, attributes(), move || {
+        Ok(Demo {
+            pointer: Point::new(320.0, 210.0),
+            presents,
+            first: Some(tx),
+            probe,
+            timing: None,
+            paint_started: Duration::ZERO,
+            input_events,
+            fullscreen: false,
+            overlay: debug_overlay.then(overlay::Overlay::new),
+        })
+    });
     let idle_result = idle_worker
         .map(|worker| {
             worker

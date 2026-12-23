@@ -59,9 +59,11 @@ impl WindowEndpoint for Endpoint {
     }
     fn request_frame(&mut self) -> Result<(), oxiview_platform::Error> {
         let observed = self.observed.lock().unwrap();
-        assert_eq!(observed.attempts, 1);
-        assert_eq!(observed.presented, 0);
-        assert!(observed.acknowledgements.is_empty());
+        if self.requests == 0 {
+            assert_eq!(observed.attempts, 1);
+            assert_eq!(observed.presented, 0);
+            assert!(observed.acknowledgements.is_empty());
+        }
         self.requests += 1;
         Ok(())
     }
@@ -113,7 +115,15 @@ fn rejected_window_policy_restores_scheduler_before_propagating_error() {
 
 struct App(Arc<Mutex<Observed>>);
 impl Application for App {
-    fn event(&mut self, _: &WindowEvent, _: &mut Scheduler, _: &WindowWaker) -> Result<(), Error> {
+    fn event(
+        &mut self,
+        event: &WindowEvent,
+        scheduler: &mut Scheduler,
+        _: &WindowWaker,
+    ) -> Result<(), Error> {
+        if matches!(event, WindowEvent::Wake) {
+            scheduler.request_at(Duration::ZERO);
+        }
         Ok(())
     }
     fn paint(&mut self, _: FrameTiming, _: PhysicalSize, _: f64) -> Result<PaintedScene, Error> {
@@ -150,6 +160,25 @@ impl Presenter for Skipper {
 
 #[test]
 fn resize_token_waits_for_a_presented_retry() {
+    assert_eq!(requests_after_retry([]), 1);
+}
+
+#[test]
+fn blocking_turn_due_timer_arms_a_frame_despite_queued_events() {
+    // Wake arms an already-due timer. A subsequent event takes precedence
+    // over the timeout, and there is no empty wait before terminal delivery.
+    assert_eq!(
+        requests_after_retry([
+            WindowEvent::Wake,
+            WindowEvent::PointerLeft {
+                timestamp: Duration::ZERO
+            }
+        ]),
+        2
+    );
+}
+
+fn requests_after_retry(events: impl IntoIterator<Item = WindowEvent>) -> usize {
     let token = ResizeToken::new(WindowId::new(1), 1);
     let observed = Arc::new(Mutex::new(Observed::default()));
     let mut endpoint = Endpoint {
@@ -171,15 +200,16 @@ fn resize_token_waits_for_a_presented_retry() {
                 predicted_presentation_timestamp: Duration::from_millis(20),
                 refresh_interval: Duration::from_millis(10),
             },
-            WindowEvent::Destroyed,
         ]),
     };
+    endpoint.events.extend(events);
+    endpoint.events.push_back(WindowEvent::Destroyed);
     window_loop(
         &mut endpoint,
         &mut App(observed.clone()),
         &mut Skipper(observed.clone()),
     )
     .unwrap();
-    assert_eq!(endpoint.requests, 1);
     assert_eq!(observed.lock().unwrap().acknowledgements, vec![token]);
+    endpoint.requests
 }

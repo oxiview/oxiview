@@ -42,7 +42,8 @@ pub(crate) enum MetalFrameOutcome<'a> {
 /// frames may acquire one texture on a worker after their display opportunity.
 /// Resize retires an older acquisition before wgpu reconfiguration and paints
 /// synchronously inside the native resize transaction. The platform manages
-/// presentsWithTransaction and its bounded resize acknowledgement wait.
+/// the bounded resize acknowledgement wait. Win32 dispatches raw surface
+/// creation and recreation to the HWND owner, then presents on this thread.
 pub struct WindowSurface {
     // Field order drops an unsubmitted native frame, joins the worker, and
     // releases pending textures and the wgpu surface before the lease lets
@@ -52,6 +53,10 @@ pub struct WindowSurface {
     prepared: Option<AcquiredTexture>,
     surface: Arc<NativeSurface>,
     configuration: Option<Configuration>,
+    // A dormant DXGI swapchain still belongs to its creating device even
+    // after suspension or a suboptimal acquisition clears the configuration.
+    #[cfg(target_os = "windows")]
+    swapchain_generation: Option<crate::DeviceGeneration>,
     context: RenderContext,
     size: PixelSize,
     display_sync: bool,
@@ -138,9 +143,10 @@ impl Drop for LayerConfigurationTransaction {
     }
 }
 
-pub(crate) fn validate_kind(kind: NativeSurfaceKind, metal: bool) -> Result<(), Error> {
+pub(crate) fn validate_kind(kind: NativeSurfaceKind) -> Result<(), Error> {
     match kind {
-        NativeSurfaceKind::MacosMetalLayer if metal => Ok(()),
+        NativeSurfaceKind::MacosMetalLayer if cfg!(target_os = "macos") => Ok(()),
+        NativeSurfaceKind::Win32Hwnd { .. } if cfg!(target_os = "windows") => Ok(()),
         _ => Err(Error::UnsupportedSurface),
     }
 }
@@ -159,11 +165,52 @@ fn create(instance: &wgpu::Instance, lease: &NativeSurfaceLease) -> Result<Nativ
         .map(|surface| NativeSurface(ManuallyDrop::new(surface)))
         .map_err(|e| Error::Surface(e.to_string()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        use wgpu::rwh::{Win32WindowHandle, WindowsDisplayHandle};
+
+        let NativeSurfaceKind::Win32Hwnd { instance: module } = lease.handle().kind() else {
+            return Err(Error::UnsupportedSurface);
+        };
+        let address = lease.handle().address();
+        let instance = instance.clone();
+        lease
+            .on_owner_thread(move || {
+                let mut window = Win32WindowHandle::new(address.cast_signed());
+                window.hinstance = Some(module.cast_signed());
+                let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_window_handle: window.into(),
+                    raw_display_handle: Some(WindowsDisplayHandle::new().into()),
+                };
+                // SAFETY: The Win32 constructor binds this HWND and HINSTANCE to
+                // the window's creator thread. The renderer holds its exclusive
+                // lease through acquisition shutdown and surface destruction.
+                unsafe { instance.create_surface_unsafe(target) }
+                    .map(|surface| NativeSurface(ManuallyDrop::new(surface)))
+                    .map_err(|e| Error::Surface(e.to_string()))
+            })
+            .ok_or_else(|| Error::Surface("window closed during surface creation".into()))?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (instance, lease);
         Err(Error::UnsupportedSurface)
     }
+}
+
+fn create_for_context(
+    context: &RenderContext,
+    lease: &NativeSurfaceLease,
+) -> Result<NativeSurface, Error> {
+    // A Win32 owner operation may pump more messages. Never hold the shared
+    // device lock across the main-thread handoff, including on recovery.
+    let instance = context
+        .process
+        .lock()
+        .map_err(|e| Error::DeviceLost(e.to_string()))?
+        .instance
+        .clone();
+    create(&instance, lease)
 }
 
 /// Returns false for suspension; no zero-sized configuration reaches wgpu.
@@ -179,24 +226,31 @@ pub(crate) fn validate_size(size: PixelSize, limit: u32) -> Result<bool, Error> 
 
 impl WindowSurface {
     pub(crate) fn new(context: RenderContext, handle: NativeSurfaceHandle) -> Result<Self, Error> {
-        validate_kind(handle.kind(), cfg!(target_os = "macos"))?;
+        validate_kind(handle.kind())?;
         let frame_source = handle.frame_source().cloned();
         let lease = handle
             .try_acquire()
             .ok_or_else(|| Error::Surface("native surface is closed or already in use".into()))?;
-        let surface = {
-            let process = context
-                .process
-                .lock()
-                .map_err(|e| Error::DeviceLost(e.to_string()))?;
-            create(&process.instance, &lease)?
-        };
+        let surface = create_for_context(&context, &lease)?;
+        #[cfg(target_os = "windows")]
+        {
+            // Reject an incompatible process device before the first resize
+            // so startup can still use native CPU presentation.
+            let process =
+                crate::process::active(&context.process, None).map_err(Error::initialization)?;
+            let gpu = process
+                .live_gpu()
+                .ok_or_else(|| Error::DeviceLost("device unavailable".into()))?;
+            surface_format(&surface.get_capabilities(&gpu.adapter))?;
+        }
         Ok(Self {
             leased_frame: None,
             acquisition: None,
             prepared: None,
             surface: Arc::new(surface),
             configuration: None,
+            #[cfg(target_os = "windows")]
+            swapchain_generation: None,
             context,
             size: PixelSize {
                 width: 0,
@@ -234,6 +288,18 @@ impl WindowSurface {
         self.acquisition.take();
         let mut process =
             crate::process::active(&self.context.process, None).map_err(Error::initialization)?;
+        #[cfg(target_os = "windows")]
+        {
+            if self.swapchain_generation.is_some()
+                && self.swapchain_generation != process.generation
+            {
+                drop(process);
+                self.replace_surface()?;
+                process = crate::process::active(&self.context.process, None)
+                    .map_err(Error::initialization)?;
+            }
+            self.swapchain_generation = process.generation;
+        }
         let gpu = process
             .gpu
             .as_mut()
@@ -246,6 +312,19 @@ impl WindowSurface {
         self.configuration = Some(config);
         self.display_sync = display_sync;
         self.size = size;
+        Ok(())
+    }
+
+    fn replace_surface(&mut self) -> Result<(), Error> {
+        // Release the previous swapchain before configuring its replacement.
+        self.prepared.take();
+        self.acquisition.take();
+        self.configuration = None;
+        self.surface = Arc::new(create_for_context(&self.context, &self.lease)?);
+        #[cfg(target_os = "windows")]
+        {
+            self.swapchain_generation = None;
+        }
         Ok(())
     }
 
@@ -351,12 +430,19 @@ impl WindowSurface {
         if let Some(worker) = &mut self.acquisition
             && worker.pending()
         {
-            return match worker.poll()? {
-                Poll::Ready(acquired) => {
+            return match worker.poll() {
+                Ok(Poll::Ready(acquired)) => {
                     self.prepared = Some(acquired);
                     Ok(Poll::Ready(()))
                 }
-                Poll::Pending => Ok(Poll::Pending),
+                Ok(Poll::Pending) => Ok(Poll::Pending),
+                #[cfg(target_os = "windows")]
+                Err(Error::DeviceLost(_)) => {
+                    // The next render attempt recovers the shared device and
+                    // replaces its swapchain under the same bounded retry.
+                    Ok(Poll::Ready(()))
+                }
+                Err(error) => Err(error),
             };
         }
         let Some(config) = &self.configuration else {
@@ -438,6 +524,19 @@ impl WindowSurface {
     }
 }
 
+fn surface_format(capabilities: &wgpu::SurfaceCapabilities) -> Result<wgpu::TextureFormat, Error> {
+    if !capabilities
+        .present_modes
+        .contains(&wgpu::PresentMode::Fifo)
+    {
+        return Err(Error::Surface("FIFO presentation unavailable".into()));
+    }
+    crate::copy::SURFACE_FORMATS
+        .into_iter()
+        .find(|format| capabilities.formats.contains(format))
+        .ok_or_else(|| Error::Surface("no supported RGBA8 surface format".into()))
+}
+
 fn configure(
     surface: &wgpu::Surface<'_>,
     lease: &NativeSurfaceLease,
@@ -452,17 +551,11 @@ fn configure(
     let mut config = surface
         .get_default_config(&gpu.adapter, size.width, size.height)
         .ok_or_else(|| Error::Surface("surface incompatible with shared adapter".into()))?;
-    config.format = crate::copy::SURFACE_FORMATS
-        .into_iter()
-        .find(|format| capabilities.formats.contains(format))
-        .ok_or_else(|| Error::Surface("no supported RGBA8 surface format".into()))?;
-    if !capabilities
-        .present_modes
-        .contains(&wgpu::PresentMode::Fifo)
-    {
-        return Err(Error::Surface("FIFO presentation unavailable".into()));
-    }
-    config.present_mode = if !display_sync
+    config.format = surface_format(&capabilities)?;
+    // DXGI Immediate sets DXGI_PRESENT_ALLOW_TEARING. The Windows resize
+    // contract requires synchronized presentation even in windowed mode.
+    config.present_mode = if !cfg!(target_os = "windows")
+        && !display_sync
         && capabilities
             .present_modes
             .contains(&wgpu::PresentMode::Immediate)
@@ -544,3 +637,31 @@ pub use underlay::UnderlaySurface;
 
 #[cfg(all(test, target_os = "macos"))]
 mod transaction_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::surface_format;
+    use wgpu::{PresentMode, SurfaceCapabilities, TextureFormat};
+
+    #[test]
+    fn surface_format_requires_fifo_and_a_supported_output_conversion() {
+        let mut capabilities = SurfaceCapabilities {
+            formats: vec![TextureFormat::Bgra8Unorm],
+            present_modes: vec![PresentMode::Immediate],
+            ..Default::default()
+        };
+        assert!(surface_format(&capabilities).is_err());
+        capabilities.present_modes.push(PresentMode::Fifo);
+        assert_eq!(
+            surface_format(&capabilities).ok(),
+            Some(TextureFormat::Bgra8Unorm)
+        );
+        capabilities.formats.push(TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(
+            surface_format(&capabilities).ok(),
+            Some(TextureFormat::Bgra8UnormSrgb)
+        );
+        capabilities.formats.clear();
+        assert!(surface_format(&capabilities).is_err());
+    }
+}

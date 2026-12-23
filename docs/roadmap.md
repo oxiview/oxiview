@@ -38,7 +38,7 @@ rows close work that belongs to an existing plan.
 | M12 | Accessibility | AccessKit and macOS adapter | 0014 |
 | — | [Design system completion](plans/native-design-system-and-component-libraries.md) | Finish the Linear Precision guide and the remaining `oxiview-widgets` and `oxiview-widgets-extra` waves in the [component inventory](plans/design-system-component-inventory.md). Acceptance includes macOS screen-reader checks through the M12 adapter. | 0051, 0057, 0067, 0068 |
 | — | [M7 native scrolling follow-up](plans/m7-widgets-and-scrolling.md#native-scrolling-follow-up) | Close stable 120 FPS and average Apple hitch time ≤ 1.2 ms/s on the native 100,000-row list | 0046 |
-| M14 | Windows port | Win32 + D3D12; modal resize loop; DPI; TSF; complete accessibility | 0002, 0018 |
+| M14 | [Windows port](plans/m14-windows-desktop.md) | Windows x64 Win32, DX12, CPU fallback, modal resize, DPI and IMM32. Native acceptance, TSF and accessibility remain open. | 0002, 0018, 0077 |
 | M15 | Linux port | Wayland first, X11 compatibility; complete accessibility; full platform matrix | 0002, 0018 |
 | M13 | Distribution | Packaging, signing, automatic updates and application lifecycle for macOS, Windows and Linux | 0017, 0069 |
 

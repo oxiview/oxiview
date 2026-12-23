@@ -271,6 +271,29 @@ fn raster_cache_preserves_variations_after_transient_font_churn() -> Result<(), 
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_ui_and_monospace_shape_chinese_and_tabular_numbers() -> Result<(), Error> {
+    let mut system = TextSystem::new();
+    for family in [None, Some("monospace".into())] {
+        let style = TextStyle {
+            family,
+            tabular_nums: true,
+            ..TextStyle::default()
+        };
+        let sample = system.layout("Windows 中文输入 0123456789", &style, None)?;
+        assert_eq!(sample.missing_glyph_count(), 0);
+        assert!(sample.glyph_count() > 0);
+        let width = system.layout("0000", &style, None)?.size().width();
+        for digit in '1'..='9' {
+            let number = digit.to_string().repeat(4);
+            let measured = system.layout(&number, &style, None)?.size().width();
+            assert!((width - measured).abs() < 0.01);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn system_font_fallback_renders_chinese_and_color_emoji_without_a_window() -> Result<(), Error> {

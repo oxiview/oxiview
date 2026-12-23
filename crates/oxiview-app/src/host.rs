@@ -55,6 +55,7 @@ pub trait WindowHost {
     ) {
     }
     /// Runs after retained dispatch, with the logical viewport and monotonic clock.
+    /// Bindings queued here settle before this turn publishes input and frame demand.
     fn event(
         &mut self,
         _event: &WindowEvent,
@@ -452,6 +453,15 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
                 waker,
             };
             self.host.event(event, &mut self.tree, &mut turn)?;
+        }
+        // A host can update bound signals after dispatch drained the mailbox.
+        // An idle window may receive no further input to flush them.
+        if self.tree.has_pending_commands()? {
+            let host = &mut self.host;
+            self.tree
+                .flush_updates(self.viewport, |pointer, tree, commands| {
+                    host.pointer_event(pointer, tree, commands);
+                })?;
         }
         let (_, caret_at) = self.tree.advance_editor_caret(self.now).map_err(ui_error)?;
         self.caret_deadline = caret_at;

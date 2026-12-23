@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-alpha.4] - 2026-12-23
+
+### Added
+
+- A Windows x64 Win32 backend with DX12-first wgpu presentation, CPU fallback, per-monitor DPI, multi-window scheduling, IMM32, clipboard, asynchronous file panels and file drops. See [Window Lab](examples/window-lab/README.md) and the [coverage matrix](docs/plans/m14-windows-desktop.md#backend-coverage).
+
+### Changed
+
+- The native surface constructor now takes the object kind and a platform owner. Window threads honor display deadlines independently of host timers and check due timers during sustained input.
+
+### Fixed
+
+- Signal bindings updated in a hosted event now settle before the window schedules its next frame, including when a background worker wakes an idle window.
+- Windows file panels receive a cancellation request on their owning thread when their window closes.
+
+### Known limitations
+
+- Windows Server 2025 x64 testing over RDP confirmed native CPU presentation and software DX12. WARP exceeded the 12-second smoke timeout on two first runs and missed the initial resize deadlines. Set `OXIVIEW_FORCE_CPU=1` for ordinary hosted windows on slow software adapters. Hardware DX12, Vulkan, Windows 10/11 client editions and interactive IME candidate positioning still need validation.
+
 ## [0.0.1-alpha.3] - 2026-12-18
 
 ### Added

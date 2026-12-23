@@ -198,6 +198,21 @@ impl Drop for ActiveBatch {
 }
 
 impl UiTree {
+    /// Whether a completed batch or a sender has queued work for the next flush.
+    /// Call on the window thread outside active event handlers.
+    ///
+    /// # Errors
+    /// Returns [`UiError::CommandBufferBusy`] if a sender is writing to this mailbox.
+    pub fn has_pending_commands(&self) -> Result<bool, UiError> {
+        let state = self
+            .commands
+            .mailbox
+            .state
+            .try_borrow()
+            .map_err(|_| UiError::CommandBufferBusy)?;
+        Ok(!state.pending.is_empty() || !self.commands.queue.is_empty())
+    }
+
     /// Returns a sender whose work is applied at the next dispatch or flush boundary.
     pub fn command_sender(&self) -> UiCommandSender {
         self.commands.mailbox.clone()

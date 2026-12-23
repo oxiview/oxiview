@@ -130,7 +130,8 @@ impl WindowLoop {
         options: WindowRunOptions,
     ) -> Result<(), Error> {
         loop {
-            let event = if let Some(deadline) = self.schedule(turn.endpoint, turn.runtime)? {
+            let deadline = self.schedule(turn.endpoint, turn.runtime)?;
+            let event = if let Some(deadline) = deadline {
                 match turn.endpoint.wait_event_until(deadline)? {
                     Some(event) => event,
                     None => {
@@ -143,6 +144,11 @@ impl WindowLoop {
             };
             if !options.scope(|| self.event(turn, event))? {
                 return Ok(());
+            }
+            // The endpoint returns queued events before an expired deadline.
+            // Match shared turns so continuous input cannot starve a timed frame.
+            if let Some(at) = deadline.filter(|at| turn.endpoint.now() >= *at) {
+                self.scheduler.deadline_reached(at);
             }
         }
     }

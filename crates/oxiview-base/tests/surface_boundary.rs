@@ -2,7 +2,7 @@
 
 use oxiview_base::{
     NativeFrameClaim, NativeFrameLease, NativeFrameSource, NativeRenderEvent, NativeRenderObserver,
-    NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceLease,
+    NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind, NativeSurfaceLease,
 };
 use std::{
     any::Any,
@@ -112,7 +112,13 @@ fn surface_handle(value: usize) -> Result<NativeSurfaceHandle, String> {
 
     let address = NonZeroUsize::new(value).ok_or_else(|| "address is zero".to_owned())?;
     // SAFETY: The opaque address is only stored and compared, never dereferenced.
-    Ok(unsafe { NativeSurfaceHandle::from_macos_metal_layer(address, Arc::new(Owner)) })
+    Ok(unsafe {
+        NativeSurfaceHandle::from_native(
+            NativeSurfaceKind::MacosMetalLayer,
+            address,
+            Arc::new(Owner),
+        )
+    })
 }
 
 fn fingerprint(handle: &impl Hash) -> u64 {
@@ -368,5 +374,50 @@ fn native_views_share_identity_and_exclude_concurrent_attachments() -> Result<()
     assert!(!lease.handle().is_valid());
     drop(lease);
     assert!(handle.try_acquire().is_none());
+    Ok(())
+}
+
+#[test]
+#[expect(
+    unsafe_code,
+    reason = "tests lease retirement using opaque Win32 handle identities"
+)]
+fn win32_surface_invalidation_drains_active_lease_before_retirement() -> Result<(), String> {
+    struct Owner(Arc<AtomicBool>);
+    impl NativeSurfaceKeepAlive for Owner {
+        fn on_owner_thread(&self, operation: Box<dyn FnOnce() + Send>) -> bool {
+            operation();
+            true
+        }
+
+        fn lease_released(&self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    let released = Arc::new(AtomicBool::new(false));
+    let owner = Arc::new(Owner(released.clone()));
+    let address = NonZeroUsize::MIN;
+    let kind = NativeSurfaceKind::Win32Hwnd {
+        instance: NonZeroUsize::new(2).ok_or("invalid test instance")?,
+    };
+    // SAFETY: These opaque test identities never enter a native API. Owner
+    // operations run synchronously on this test thread while the lease is live.
+    let handle = unsafe { NativeSurfaceHandle::from_native(kind, address, owner) };
+    let stale = handle.clone();
+    assert_eq!(handle.kind(), kind);
+    assert_eq!(handle.address(), address);
+    let lease = handle.try_acquire().ok_or("claim failed")?;
+    assert_eq!(lease.on_owner_thread(|| 42), Some(42));
+    handle.invalidate();
+    assert_eq!(lease.on_owner_thread(|| 42), None);
+    assert!(handle.is_leased());
+    assert!(!released.load(Ordering::Acquire));
+    assert!(stale.try_acquire().is_none());
+    std::thread::spawn(move || drop(lease))
+        .join()
+        .map_err(|_| "release failed")?;
+    assert!(released.load(Ordering::Acquire));
+    assert!(!handle.is_leased());
+    assert!(stale.try_acquire().is_none());
     Ok(())
 }

@@ -120,6 +120,22 @@ impl TextStyle {
 
     fn font_families(&self) -> Cow<'_, str> {
         let families = self.family.as_deref().unwrap_or("system-ui");
+        // Pin Simplified Chinese after the Western face, before locale-based
+        // DirectWrite fallback. Explicit application stacks keep their order.
+        #[cfg(target_os = "windows")]
+        match families {
+            "system-ui" => {
+                return Cow::Borrowed(
+                    r#"system-ui, "Microsoft YaHei UI", "Microsoft YaHei", sans-serif"#,
+                );
+            }
+            "monospace" => {
+                return Cow::Borrowed(
+                    r#""Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Microsoft YaHei", monospace"#,
+                );
+            }
+            _ => {}
+        }
         // Fontique exposes AppKit's UI family as system-ui.
         #[cfg(target_os = "macos")]
         if families.contains("-apple-system, BlinkMacSystemFont,") {

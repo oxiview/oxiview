@@ -937,11 +937,17 @@ fn encoding_rejects_nonfinite_geometry_without_a_device() -> TestResult {
 #[test]
 fn surface_kind_and_configuration_validation() -> TestResult {
     use oxiview_base::NativeSurfaceKind;
-    assert!(matches!(
-        surface::validate_kind(NativeSurfaceKind::MacosMetalLayer, false),
-        Err(Error::UnsupportedSurface)
-    ));
-    surface::validate_kind(NativeSurfaceKind::MacosMetalLayer, true)?;
+    assert_eq!(
+        surface::validate_kind(NativeSurfaceKind::MacosMetalLayer).is_ok(),
+        cfg!(target_os = "macos"),
+    );
+    assert_eq!(
+        surface::validate_kind(NativeSurfaceKind::Win32Hwnd {
+            instance: std::num::NonZeroUsize::MIN,
+        })
+        .is_ok(),
+        cfg!(target_os = "windows"),
+    );
     for (width, height) in [(0, 0), (0, 64), (64, 0)] {
         assert!(!surface::validate_size(PixelSize { width, height }, 4096)?);
     }

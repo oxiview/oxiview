@@ -13,7 +13,7 @@ use objc2::{DefinedClass, define_class, msg_send, rc::Retained};
 use objc2_foundation::{NSObject, NSObjectProtocol};
 use objc2_metal::MTLDrawable;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
-use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive};
+use oxiview_base::{NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind};
 use oxiview_platform::Error;
 use std::ptr::NonNull;
 use std::sync::atomic::AtomicBool;
@@ -219,7 +219,9 @@ pub(super) fn layer(
     // delegate. Native keeps the owner through main-thread detachment;
     // consumers serialize wgpu use with a lease. The layer can be used
     // off-main-thread and the delegate short-circuits AppKit lookups.
-    let handle = unsafe { NativeSurfaceHandle::from_macos_metal_layer(address, owner) };
+    let handle = unsafe {
+        NativeSurfaceHandle::from_native(NativeSurfaceKind::MacosMetalLayer, address, owner)
+    };
     Ok((layer, handle))
 }
 

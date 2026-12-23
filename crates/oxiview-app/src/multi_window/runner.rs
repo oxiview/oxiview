@@ -22,6 +22,23 @@ type EventNotifier = Arc<dyn Fn() + Send + Sync>;
 pub(super) enum Backend {
     Headless,
     Native,
+    #[cfg(windows)]
+    WindowsCpu,
+}
+
+impl Backend {
+    fn prepare(self, options: &AppRunOptions) -> Result<Self, Error> {
+        match self {
+            Self::Headless => options.prepare_gpu(false)?,
+            #[cfg(not(windows))]
+            Self::Native => options.prepare_gpu(true)?,
+            #[cfg(windows)]
+            Self::Native if crate::windows::select_cpu(options)? => return Ok(Self::WindowsCpu),
+            #[cfg(windows)]
+            Self::Native | Self::WindowsCpu => {}
+        }
+        Ok(self)
+    }
 }
 
 pub(super) fn run(
@@ -34,7 +51,7 @@ pub(super) fn run(
         &[(WindowId, HeadlessOutput)],
     ) -> Result<(), oxiview_platform::Error>,
 ) -> Result<(), Error> {
-    options.prepare_gpu(matches!(backend, Backend::Native))?;
+    let backend = backend.prepare(&options)?;
     #[cfg(feature = "hot-patch")]
     let _hot_patch_session = match oxiview_hotpatch::connect_from_env() {
         Ok(session) => session,
@@ -117,6 +134,8 @@ impl Runner {
                 let output = HeadlessOutput::default();
                 (Some(output.clone()), PresenterConfig::Headless(output))
             }
+            #[cfg(windows)]
+            Backend::WindowsCpu => (None, PresenterConfig::WindowsCpu),
             Backend::Native => (
                 None,
                 PresenterConfig::Native {
@@ -213,7 +232,11 @@ impl Workers {
 
 enum PresenterConfig {
     Headless(HeadlessOutput),
-    Native { display_sync: bool },
+    Native {
+        display_sync: bool,
+    },
+    #[cfg(windows)]
+    WindowsCpu,
 }
 
 impl PresenterConfig {
@@ -227,6 +250,13 @@ impl PresenterConfig {
                 endpoint.native_surface_handle()?;
                 Ok(Box::new(CpuPresenter::new(output)))
             }
+            #[cfg(windows)]
+            Self::WindowsCpu => crate::windows::presenter(endpoint, true, false),
+            #[cfg(windows)]
+            Self::Native { display_sync } => {
+                crate::windows::presenter(endpoint, false, display_sync)
+            }
+            #[cfg(not(windows))]
             Self::Native { display_sync } => Ok(Box::new(crate::SurfacePresenter::new(
                 endpoint,
                 display_sync,
