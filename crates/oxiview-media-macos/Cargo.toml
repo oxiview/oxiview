@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["multimedia::video", "gui", "os::macos-apis"]
+description = "macOS AVKit and AVFoundation native video child-view adapter for oxiview"
+publish = ["crates-io"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true
@@ -25,3 +30,6 @@ objc2-foundation = { workspace = true, features = ["NSDate"] }
 [[test]]
 name = "playback"
 harness = false
+
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"

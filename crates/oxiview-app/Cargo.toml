@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Single- and multi-window application composition root and managed window host for oxiview"
+publish = ["crates-io"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true
@@ -58,3 +63,6 @@ name = "m11"
 path = "../../benches/m11.rs"
 harness = false
 required-features = ["devtools"]
+
+[package.metadata.docs.rs]
+features = ["gpu", "devtools", "hot-patch"]
