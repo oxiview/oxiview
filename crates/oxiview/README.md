@@ -1,0 +1,80 @@
+# oxiview
+
+oxiview is a native desktop UI framework written in Rust. Version `0.0.1-alpha.5` supports macOS 14+ with AppKit and Metal and a Windows x64 preview with Win32, DX12-first wgpu rendering and native CPU fallback. Headless applications run on macOS, Windows and Linux.
+
+The Windows preview was tested on Windows Server 2025 over RDP. On systems without hardware acceleration, WARP can start slowly. Set `OXIVIEW_FORCE_CPU=1` to use the native CPU renderer for ordinary hosted windows. Hardware DX12, Vulkan, Windows 10/11 client editions and interactive IME candidate placement still need validation.
+
+The framework includes fine-grained reactive signals, keyed lists, incremental Flex and Grid layout, text editing with IME support, interruptible animation, multiple windows and native desktop services. The Linear Precision controls support light and dark appearances, keyboard navigation and Reduce Motion. Application views can use Rust Builders or optional precompiled `.oxi` files.
+
+## Installation
+
+Use Rust 1.100.1 stable and edition 2024.
+
+```toml
+[dependencies]
+oxiview = "=0.0.1-alpha.5"
+```
+
+| Cargo feature | What it enables |
+| --- | --- |
+| `devtools` | The in-process Inspector, signal graph, frame profiling, Chrome trace export, event recording and headless replay |
+| `hot-patch` | Rust view remounts with host state preservation through Subsecond and Dioxus CLI 0.7.10 |
+| `extra` | Optional controls including the interactive canvas, charts, graphs, diff viewer and flamegraph |
+| `renderer-wgpu` | Default renderer. On Windows, use `default-features = false` for CPU-only presentation |
+| `gpu` | Enables `renderer-wgpu`. Shared GPU device access, external textures and independent surface rendering |
+
+For example, enable `features = ["devtools", "hot-patch"]` on the dependency to run the [DevTools Lab workflow](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/examples/devtools-lab/README.md). The `extra-devtools` feature includes the standalone diff and flamegraph widgets. Enable `devtools` separately for the Inspector window.
+
+Install the matching language server for `.oxi` files with `cargo install --locked oxiview-lsp --version 0.0.1-alpha.5`.
+
+## Windows distribution
+
+Install the optional packaging CLI with `cargo install --locked oxiview-bundler --version 0.0.1-alpha.5`. ZIP, MSI and MSIX exports can use a prebuilt application. For an interactive Setup.exe, use the matching [release workspace](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/Cargo.toml) or prebuilt setup and maintenance templates. The [packaging guide](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/crates/oxiview-bundler/README.md) covers signing, previews, installation scopes, recovery and updates. The UI runtime has no dependency on these tools.
+
+## A native window
+
+This example uses the default native backend on macOS and Windows. Editing the text field updates the greeting through a signal binding.
+
+```rust
+use oxiview::style::linear::{LinearPalette, TypeRole};
+use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
+use oxiview::text::linear_text_style;
+use oxiview::{Button, Size, TextField, WindowAttributes, node, run_view, signal, text};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let attrs = WindowAttributes {
+        title: "Hello oxiview".into(),
+        logical_size: Size::new(480.0, 260.0),
+        resize_timeout: Duration::from_millis(250),
+    };
+    run_view(attrs, |_ctx, _tree| {
+        let name = signal(String::from("Rustacean"))
+            .map_err(|error| oxiview::window::Error::Application(error.to_string()))?;
+        let palette = LinearPalette::light();
+        let body = linear_text_style(TypeRole::BodyMd, palette.text_primary);
+        let label = linear_text_style(TypeRole::LabelLg, palette.text_primary);
+        let input = TextField::new("Rustacean")
+            .with_placeholder("Workspace name")
+            .bound_view("Workspace name", body.clone(), name);
+        let greeting = text("", body)
+            .bind_text(move || Ok(format!("Hello, {}!", name.get()?)));
+        let reset = Button::default().primary_view("Reset", label, move || {
+            let _ = name.set("Rustacean".into());
+        });
+        Ok(node()
+            .style_patch(StylePatch::layout(
+                LayoutPatch::column(Points(12.0)).padding(Edges::all(Points(24.0))),
+            ))
+            .children([input, greeting, reset]))
+    })?;
+    Ok(())
+}
+```
+
+## Resources
+
+- [Examples and source](https://github.com/oxiview/oxiview/tree/release/0.0.1-alpha.5/examples)
+- [Release notes](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/CHANGELOG.md)
+- [Architecture](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/docs/architecture.md)
+- [Roadmap](https://github.com/oxiview/oxiview/blob/main/docs/roadmap.md)

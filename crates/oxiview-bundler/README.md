@@ -1,13 +1,20 @@
 # Windows x64 packaging
 
-Use the standalone `cargo-oxiview` command to package a native Windows application. Building or installing an ordinary application does not require the packaging crates. [Window Lab](../../examples/window-lab/oxiview.toml) is the example project.
+Use the standalone `cargo-oxiview` command to package a native Windows application. Building or installing an ordinary application does not require the packaging crates. [Window Lab](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/examples/window-lab/oxiview.toml) is the example project.
+
+## Install the CLI
+
+```sh
+cargo install --locked oxiview-bundler --version 0.0.1-alpha.5
+```
+
+The CLI can export a ZIP, MSI or MSIX from an existing executable. The native setup UI lives in the [matching source tree](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/tools/oxiview-setup/Cargo.toml). To build Setup.exe, check out `release/0.0.1-alpha.5` and run the examples below from its root, or supply prebuilt templates. For preview and test, use the workspace root or pass `--stub` to select a compiled template.
 
 ## Build a release
 
 Run the following commands on a Windows x64 developer machine with Rust, the MSVC linker and Windows SDK. Use a private directory for the seed outside the application, resource tree, workspace and output directory. Back it up securely. Run key generation once for a publisher. Retain the printed public key in a separate trusted location.
 
 ```powershell
-cargo install --locked --path crates/oxiview-bundler
 $seed = Join-Path $HOME "oxiview-release.seed"
 $pin = cargo oxiview keygen --output $seed
 cargo oxiview bundle --release --config examples/window-lab/oxiview.toml --format setup,zip --signing-key $seed --output dist
@@ -23,7 +30,7 @@ The equivalent checkout-only command prefix is `cargo run -p oxiview-bundler --`
 
 ## Describe an application
 
-Paths in `windows.resources` are relative to the TOML file. List individual files or complete directories with a trailing `/**`. Specify the executable stem without `.exe`. Supply an optional UTF-8 license path in `windows.installer.license` and an sRGB `#RRGGBB` value in `accent`. The compact template supports English and simplified Chinese. Edit the [compiled view](../../tools/oxiview-setup/src/ui/view.oxi) and rebuild the shell for custom pages. The runtime does not evaluate installer scripts.
+Paths in `windows.resources` are relative to the TOML file. List individual files or complete directories with a trailing `/**`. Specify the executable stem without `.exe`. Supply an optional UTF-8 license path in `windows.installer.license` and an sRGB `#RRGGBB` value in `accent`. The compact template supports English and simplified Chinese. Edit the [compiled view](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/tools/oxiview-setup/src/ui/view.oxi) and rebuild the shell for custom pages. The runtime does not evaluate installer scripts.
 
 Product ID and channel are lowercase ASCII identifiers. The display name may change. Keep the publisher label, verification pin and scope stable during upgrades. Use a positive increasing integer `revision` independently of the human-readable semantic version. Reuse the exact same package for a repair. A revision with different contents is rejected. One previous release can be retained with `retain_previous = 1`. Rollback does not migrate application data.
 
@@ -85,4 +92,4 @@ cargo test -p oxiview-bundler -p oxiview-installer-core -p oxiview-windows-insta
 
 Check the standalone setup tree excludes wgpu and the ordinary application tree excludes installation code. Building both in one Cargo invocation may unify renderer features. Inspect PE imports on the actual release build.
 
-After confirming desktop readiness, run `cargo oxiview installer preview --scenario welcome --locale zh-CN`. Scenarios include `options`, `installing`, `files-in-use`, `disk-full`, `rollback`, `failure`, `cancelled` and `success`. Preview uses a sample product and never writes an installation. Selecting **Install** from the welcome preview runs a short simulation. Selecting **Launch** closes the preview without starting a process. The standalone `installing` scenario stays at 68% for inspection. Real packages control shortcut availability through their signed manifest. For native acceptance use the [distribution plan](../../docs/plans/m13-distribution.md).
+After confirming desktop readiness, run `cargo oxiview installer preview --scenario welcome --locale zh-CN`. Scenarios include `options`, `installing`, `files-in-use`, `disk-full`, `rollback`, `failure`, `cancelled` and `success`. Preview uses a sample product and never writes an installation. Selecting **Install** from the welcome preview runs a short simulation. Selecting **Launch** closes the preview without starting a process. The standalone `installing` scenario stays at 68% for inspection. Real packages control shortcut availability through their signed manifest. For native acceptance use the [distribution plan](https://github.com/oxiview/oxiview/blob/release/0.0.1-alpha.5/docs/plans/m13-distribution.md).
