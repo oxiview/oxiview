@@ -17,6 +17,12 @@ Register restricted external dependencies with `packages` and `allow` in [layers
 
 Run `cargo xtask deps` to review direction, licenses, advisories, duplicate versions, and sources. Duplicate versions currently produce warnings rather than a blanket ban. Pass `cargo xtask verify` again before committing. Advisory refresh failure is an environment error; do not present old results as success.
 
+## Distribution tools
+
+The installer core uses RustCrypto SHA-256, Ed25519 verification and a bounded classic ZIP subset. `zip` writes archives and `flate2` uses the Rust backend for Deflate. The reader checks CRC-32, declared sizes and per-file digests independently. `semver` validates labels. Release ordering uses an integer revision. The CLI uses OS randomness, `zeroize` for private seed buffers and `same-file` to exclude key aliases. The MSI writer uses `msi`, `cab` and `uuid` for native tables, cabinets and component identities. Only the CLI incurs their compound-file, code-page and date dependencies. MSIX reuses PNG, base64 and ZIP support. These codecs require no external installer toolchain. Windows system integration reuses the workspace Windows bindings.
+
+Keep archive and signing dependencies pinned and check advisories with `cargo xtask deps`. Avoid additional network runtimes by restricting online transfers to the Windows adapter. The optional publisher signing command invokes the developer's own Windows SDK tool. Neither the installed application nor the portable ZIP depends on that tool.
+
 ## Upstream patch queue
 
 Use version-controlled local paths in the root `[patch.crates-io]` table

@@ -22,7 +22,7 @@ oxiview-render-cpu.workspace = true
 png.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-oxiview-app.workspace = true
+oxiview-app = { workspace = true, default-features = true }
 oxiview-platform-macos = { workspace = true, features = ["diagnostics"] }
 serde.workspace = true
 serde_json.workspace = true

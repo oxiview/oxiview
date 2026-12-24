@@ -10,4 +10,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-oxiview.workspace = true
+oxiview = { workspace = true, default-features = true }

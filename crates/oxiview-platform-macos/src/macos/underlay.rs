@@ -38,7 +38,9 @@ impl Host {
         feedback
             .diagnostics
             .store(ui.diagnostics.load(Ordering::Relaxed), Ordering::Relaxed);
-        let (layer, handle) = presentation_probe::layer(feedback.clone())?;
+        #[cfg(feature = "diagnostics")]
+        let diagnostics = Arc::clone(&feedback);
+        let (layer, handle) = presentation_probe::layer(feedback)?;
         layer.setOpaque(false);
         // SAFETY: QuartzCore's constant gravity string has process lifetime, and
         // this layer is still confined to its constructing main thread.
@@ -58,7 +60,7 @@ impl Host {
             handle,
             rect: Cell::new(None),
             #[cfg(feature = "diagnostics")]
-            feedback,
+            feedback: diagnostics,
         })
     }
 

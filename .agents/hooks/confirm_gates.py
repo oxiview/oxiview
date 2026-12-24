@@ -105,6 +105,10 @@ def cargo_run_gate(args: list[str], examples: set[str]) -> str | None:
             example = following
         elif arg.startswith("--example="):
             example = arg.split("=", 1)[1]
+    if package == "oxiview-setup" and not set(app_args).intersection(WINDOW_FREE_APP_ARGS | {"--verify", "--silent", "--recover"}):
+        return "the native installer opens a window on the owner's desktop"
+    if package == "oxiview-bundler" and app_args[:2] == ["installer", "preview"]:
+        return "the installer preview opens a native window"
     native_example = example is not None and "probe" in example
     if not native_example and package not in examples:
         return None
@@ -123,6 +127,8 @@ def gate_reason(command: str) -> tuple[str | None, bool]:
             continue
         if tokens[1] == "xtask":
             reason = xtask_gate(tokens[2:])
+        elif tokens[1:4] == ["oxiview", "installer", "preview"]:
+            reason = "the installer preview opens a native window"
         elif tokens[1] == "run":
             reason = cargo_run_gate(tokens[2:], examples)
         else:
@@ -196,6 +202,11 @@ SELF_TEST_CASES = {
     "cargo run --release -p devtools-lab -- --native-smoke": True,
     "cargo run -p devtools-lab": True,
     "cargo run -p window-lab -- --headless": False,
+    "cargo run -p oxiview-setup -- --headless": False,
+    "cargo run -p oxiview-setup -- --preview welcome": True,
+    "cargo run -p oxiview-bundler -- installer preview": True,
+    "cargo oxiview installer preview --scenario success": True,
+    "cargo oxiview installer test": False,
     "cargo run --release -p window-lab -- --native-smoke": True,
     "cargo run --release -p compositing-lab -- --fullscreen-latency --json": True,
     "cargo run --release -p compositing-lab -- --help": False,

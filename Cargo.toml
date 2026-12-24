@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*", "xtask"]
+members = ["crates/*", "examples/*", "tools/oxiview-setup", "xtask"]
 
 [workspace.package]
 edition = "2024"
@@ -28,8 +28,30 @@ opt-level = 2
 [profile.dev.package.harfrust]
 opt-level = 2
 
+[profile.installer]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [workspace.dependencies]
-oxiview = { version = "0.0.0", path = "crates/oxiview" }
+oxiview-installer-core = { version = "0.0.0", path = "crates/oxiview-installer-core" }
+oxiview-windows-installer = { version = "0.0.0", path = "crates/oxiview-windows-installer" }
+base64 = "=0.23.1"
+cab = "=0.6.0"
+msi = "=0.11.1"
+uuid = "=1.30.0"
+ed25519-dalek = "=3.0.0"
+sha2 = "=0.10.9"
+crc32fast = "=1.5.5"
+same-file = "=1.0.6"
+zeroize = "=1.9.1"
+semver = "=1.0.28"
+getrandom = "=0.4.3"
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+oxiview = { version = "0.0.0", path = "crates/oxiview", default-features = false }
 oxiview-widgets = { version = "0.0.0", path = "crates/oxiview-widgets" }
 oxiview-widgets-extra = { version = "0.0.0", path = "crates/oxiview-widgets-extra" }
 oxiview-syntax = { version = "0.0.0", path = "crates/oxiview-syntax" }
@@ -53,7 +75,7 @@ oxiview-layout = { version = "0.0.0", path = "crates/oxiview-layout" }
 block2 = "=0.6.2"
 objc2-metal = { version = "=0.3.2", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
 libc = "=0.2.191"
-oxiview-app = { version = "0.0.0", path = "crates/oxiview-app" }
+oxiview-app = { version = "0.0.0", path = "crates/oxiview-app", default-features = false }
 oxiview-devtools = { version = "0.0.0", path = "crates/oxiview-devtools" }
 oxiview-hotpatch = { version = "0.0.0", path = "crates/oxiview-hotpatch" }
 subsecond = "=0.7.10"

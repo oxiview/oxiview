@@ -11,12 +11,12 @@ workspace = true
 
 [dependencies]
 clap.workspace = true
-oxiview = { workspace = true, features = ["gpu"] }
+oxiview = { workspace = true, default-features = true, features = ["gpu"] }
 oxiview-core.workspace = true
 oxiview-platform-headless.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-oxiview-app.workspace = true
+oxiview-app = { workspace = true, default-features = true }
 oxiview-base.workspace = true
 oxiview-platform.workspace = true
 oxiview-platform-macos = { workspace = true, features = ["diagnostics"] }

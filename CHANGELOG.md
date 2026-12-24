@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-alpha.5] - 2026-12-24
+
+### Added
+
+- The standalone `cargo oxiview` CLI builds Windows x64 setup executables, portable ZIPs, MSI databases and MSIX packages. It can inspect signed release manifests and invoke the publisher's Windows SDK signing tool. See the [packaging guide](crates/oxiview-bundler/README.md).
+- The native CPU setup template supports English and simplified Chinese, light and dark appearances, keyboard navigation and silent installation. The [Window Lab configuration](examples/window-lab/oxiview.toml) demonstrates the package format.
+- The Windows installation engine supports per-user and machine scope, verified staging, recovery, upgrades, rollback, source-based repair, uninstall and explicit HTTPS updates for signed per-user installations.
+
+### Changed
+
+- Windows applications can disable the default `renderer-wgpu` feature to build with CPU presentation only. The `gpu` feature continues to enable wgpu.
+
 ## [0.0.1-alpha.4] - 2026-12-23
 
 ### Added

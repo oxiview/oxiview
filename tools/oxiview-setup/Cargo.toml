@@ -1,0 +1,18 @@
+[package]
+name = "oxiview-setup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+dev-unsigned = ["oxiview-windows-installer/dev-unsigned"]
+
+[dependencies]
+oxiview.workspace = true
+oxiview-installer-core.workspace = true
+oxiview-windows-installer.workspace = true

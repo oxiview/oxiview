@@ -40,7 +40,7 @@ rows close work that belongs to an existing plan.
 | — | [M7 native scrolling follow-up](plans/m7-widgets-and-scrolling.md#native-scrolling-follow-up) | Close stable 120 FPS and average Apple hitch time ≤ 1.2 ms/s on the native 100,000-row list | 0046 |
 | M14 | [Windows port](plans/m14-windows-desktop.md) | Windows x64 Win32, DX12, CPU fallback, modal resize, DPI and IMM32. Native acceptance, TSF and accessibility remain open. | 0002, 0018, 0077 |
 | M15 | Linux port | Wayland first, X11 compatibility; complete accessibility; full platform matrix | 0002, 0018 |
-| M13 | Distribution | Packaging, signing, automatic updates and application lifecycle for macOS, Windows and Linux | 0017, 0069 |
+| [M13](plans/m13-distribution.md) | Distribution | Windows x64 installer and packaging in progress. Cross-platform signing, automatic updates and application lifecycle remain open. | 0017, 0069, 0078 |
 
 The [Layout Lab](../examples/window/README.md) exercises the M2 tree and
 [Snake](../examples/snake/README.md) integrates M3 views with M4 text.

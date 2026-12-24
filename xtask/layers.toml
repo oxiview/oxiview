@@ -46,6 +46,27 @@ allow = [
     "oxiview-macros",
 ]
 
+[crates.oxiview-setup]
+context = "distribution"
+role = "composition-root"
+allow = ["oxiview", "oxiview-windows-installer", "oxiview-installer-core"]
+
+[crates.oxiview-installer-core]
+context = "distribution"
+role = "port"
+pure-domain = true
+allow = []
+
+[crates.oxiview-bundler]
+context = "distribution"
+role = "tooling"
+allow = ["oxiview-installer-core"]
+
+[crates.oxiview-windows-installer]
+context = "distribution"
+role = "adapter"
+allow = ["oxiview-installer-core"]
+
 [crates.oxiview-base]
 context = "shared-foundation"
 role = "foundation"
@@ -230,4 +251,12 @@ allow = ["oxiview-hotpatch"]
 
 [[external]]
 packages = ["windows-sys", "windows"]
-allow = ["oxiview-platform-windows"]
+allow = ["oxiview-platform-windows", "oxiview-windows-installer"]
+
+[[external]]
+packages = ["cab", "msi"]
+allow = ["oxiview-bundler"]
+
+[[external]]
+packages = ["zip", "ed25519-dalek"]
+allow = ["oxiview-installer-core", "oxiview-bundler"]

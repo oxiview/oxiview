@@ -296,3 +296,14 @@ A versioned `.oxirec.json` capture of window metadata and monotonic-clock input 
 
 **Hot patch**:
 An in-process binary code update applied through a runtime jump table that remounts window views inside a fresh child scope while preserving host-owned signals.
+
+## Distribution
+
+**Release revision**
+The positive, monotonically increasing number that orders releases of one product, channel and installation scope. Its semantic version is a display label.
+
+**Installation receipt**
+The signed release manifest and the local slot and shortcut selections that identify an installed version. The launcher verifies the selected files before starting the application.
+
+**Maintenance executable**
+The installed application-specific tool that verifies, restores, updates or removes a deployment owned by the EXE installer.

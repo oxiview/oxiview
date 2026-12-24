@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 oxiview-base.workspace = true
-oxiview-app.workspace = true
+oxiview-app = { workspace = true, default-features = true }
 oxiview-core.workspace = true
 oxiview-window.workspace = true
 oxiview-platform.workspace = true

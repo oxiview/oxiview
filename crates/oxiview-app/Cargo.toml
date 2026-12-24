@@ -10,8 +10,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = []
-gpu = ["dep:wgpu"]
+default = ["renderer-wgpu"]
+renderer-wgpu = ["dep:oxiview-render-wgpu"]
+gpu = ["renderer-wgpu", "dep:wgpu"]
 devtools = ["dep:oxiview-devtools", "dep:oxiview-reactive"]
 hot-patch = ["dep:oxiview-hotpatch", "dep:oxiview-reactive"]
 
@@ -28,7 +29,6 @@ oxiview-platform.workspace = true
 oxiview-platform-headless.workspace = true
 oxiview-scene.workspace = true
 oxiview-render-cpu.workspace = true
-oxiview-render-wgpu.workspace = true
 oxiview-style.workspace = true
 notify.workspace = true
 thiserror.workspace = true
@@ -47,6 +47,10 @@ oxiview-platform-macos.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 oxiview-platform-windows.workspace = true
+oxiview-render-wgpu = { workspace = true, optional = true }
+
+[target.'cfg(not(windows))'.dependencies]
+oxiview-render-wgpu.workspace = true
 
 [[bench]]
 name = "m10"

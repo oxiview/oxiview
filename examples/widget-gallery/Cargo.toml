@@ -13,7 +13,7 @@ workspace = true
 native-smoke = ["dep:oxiview-platform-macos", "oxiview-platform-macos/diagnostics"]
 
 [dependencies]
-oxiview.workspace = true
+oxiview = { workspace = true, default-features = true }
 png.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

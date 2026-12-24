@@ -8,6 +8,8 @@ Date: 2026-12-04
 
 Partially supersedes [ADR-0018](0018-macos-first-headless-backend-hedge.md): macOS distribution no longer has to be complete before porting, and M13 is no longer limited to macOS. The rest of ADR-0018 still applies, including accessibility before the ports. [Roadmap](../roadmap.md)
 
+[ADR-0078](0078-native-windows-installer.md) amends the order for Windows distribution tooling.
+
 ## Context
 
 ADR-0018 scheduled M13 before M14 and M15. Packaging, signing, automatic updates and application lifecycle ([ADR-0017](0017-native-system-integration.md)) would therefore be designed for macOS alone, and each port would extend them later. The owner reordered the remaining roadmap as M10, M11, M12, design system completion, the M7 native scrolling follow-up, M14, M15, then M13.

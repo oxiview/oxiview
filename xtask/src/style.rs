@@ -57,16 +57,25 @@ impl StyleCheck {
         let rules = read_rules(root)?;
         let crates = package_dirs(root, "crates")?;
         let examples = package_dirs(root, "examples")?;
+        let tools = if root.join("tools").is_dir() {
+            package_dirs(root, "tools")?
+        } else {
+            BTreeSet::new()
+        };
         for name in &self.packages {
-            if !crates.contains(name) && !examples.contains(name) {
+            if !crates.contains(name) && !examples.contains(name) && !tools.contains(name) {
                 return Err(format!(
-                    "Unknown style package {name:?}; expected a package under crates/ or examples/"
+                    "Unknown style package {name:?}; expected a package under crates/, tools/ or examples/"
                 ));
             }
         }
 
         let mut jobs = Vec::new();
-        for (parent, names) in [("crates", &crates), ("examples", &examples)] {
+        for (parent, names) in [
+            ("crates", &crates),
+            ("examples", &examples),
+            ("tools", &tools),
+        ] {
             for name in names {
                 if self.packages.is_empty() || self.packages.contains(name) {
                     jobs.push(Package {
@@ -99,7 +108,12 @@ impl Package<'_> {
         if !self.example {
             rust::check_crate(root, &self.dir, self.name, self.layer, &files, findings)?;
         }
-        oxi::check_files(root, &files, self.example, findings)
+        oxi::check_files(
+            root,
+            &files,
+            self.example || self.dir.starts_with("tools"),
+            findings,
+        )
     }
 }
 

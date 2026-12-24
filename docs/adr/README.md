@@ -81,3 +81,4 @@ Language: **English**
 | [0075](0075-subsecond-hot-patching-adapter.md) | Subsecond binary hot patching in an isolated unsafe-eligible adapter (`oxiview-hotpatch`) | 15 Developer experience / Engineering |
 | [0076](0076-event-recording-and-deterministic-replay.md) | Versioned `.oxirec.json` event recording and deterministic headless replay | 2 Platform abstraction / 15 Developer experience |
 | [0077](0077-win32-presentation-ownership.md) | Win32 surface creation, exclusive presentation and retirement (amends 0048) | 2 Platform abstraction / 11 Rendering |
+| [0078](0078-native-windows-installer.md) | Independent Rust Windows installer and early distribution work (amends 0069) | 16 Native integration |

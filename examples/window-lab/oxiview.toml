@@ -1,0 +1,21 @@
+[app]
+id = "org.oxiview.window-lab"
+name = "Window Lab"
+publisher = "oxiview"
+binary = "window-lab"
+version = "1.0.0"
+revision = 1
+channel = "preview"
+
+[windows]
+scope = "user"
+start_menu = true
+desktop_shortcut = false
+retain_previous = 1
+resources = ["README.md"]
+
+[windows.installer]
+template = "compact"
+locales = ["en-US", "zh-CN"]
+renderer = "cpu"
+accent = "#0067C0"

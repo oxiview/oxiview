@@ -10,8 +10,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = []
-gpu = ["oxiview-app/gpu", "dep:wgpu"]
+default = ["renderer-wgpu"]
+renderer-wgpu = ["oxiview-app/renderer-wgpu"]
+gpu = ["renderer-wgpu", "oxiview-app/gpu", "dep:wgpu"]
 devtools = ["oxiview-app/devtools", "dep:oxiview-devtools"]
 hot-patch = ["oxiview-app/hot-patch"]
 extra = ["extra-canvas", "extra-charts", "extra-graph", "extra-devtools"]

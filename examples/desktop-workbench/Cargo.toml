@@ -10,11 +10,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-oxiview.workspace = true
+oxiview = { workspace = true, default-features = true }
 png.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-oxiview-app.workspace = true
+oxiview-app = { workspace = true, default-features = true }
 oxiview-platform-macos = { workspace = true, features = ["presentation-diagnostics"] }
 
 [dev-dependencies]

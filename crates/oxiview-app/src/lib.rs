@@ -91,6 +91,7 @@ pub struct AppRunOptions {
     pub event_recording_enabled: bool,
     #[cfg(feature = "devtools")]
     devtools: Option<DevtoolsOptions>,
+    #[cfg(any(not(windows), feature = "renderer-wgpu"))]
     gpu_requirements: Option<oxiview_render_wgpu::GpuRequirements>,
 }
 
@@ -103,6 +104,7 @@ impl AppRunOptions {
             event_recording_enabled: false,
             #[cfg(feature = "devtools")]
             devtools: None,
+            #[cfg(any(not(windows), feature = "renderer-wgpu"))]
             gpu_requirements: None,
         }
     }
@@ -157,7 +159,12 @@ impl AppRunOptions {
             oxiview_render_wgpu::prepare_gpu(self.gpu_requirements.as_ref(), native)
                 .map_err(Error::Gpu)
         }
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(all(windows, not(feature = "renderer-wgpu")))]
+        {
+            let _ = native;
+            Ok(())
+        }
+        #[cfg(all(not(feature = "gpu"), any(not(windows), feature = "renderer-wgpu")))]
         {
             oxiview_render_wgpu::prepare_gpu(self.gpu_requirements.as_ref(), native)
                 .map_err(|error| Error::Operation(error.to_string()))
@@ -179,6 +186,7 @@ impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
             event_recording_enabled: options.event_recording_enabled,
             #[cfg(feature = "devtools")]
             devtools: None,
+            #[cfg(any(not(windows), feature = "renderer-wgpu"))]
             gpu_requirements: None,
         }
     }
@@ -456,10 +464,12 @@ pub fn render_headless_scene(scene: &PaintedScene, size: PixelSize) -> Result<Rg
     Ok(underlay::render(&mut CpuRenderer, scene, size)?)
 }
 
+#[cfg(any(not(windows), feature = "renderer-wgpu"))]
 pub(crate) struct SurfacePresenter {
     surface: oxiview_render_wgpu::WindowSurface,
     sync_windowed: bool,
 }
+#[cfg(any(not(windows), feature = "renderer-wgpu"))]
 impl Presenter for SurfacePresenter {
     fn prepare_frame(
         &mut self,
@@ -515,6 +525,7 @@ impl Presenter for SurfacePresenter {
         }
     }
 }
+#[cfg(any(not(windows), feature = "renderer-wgpu"))]
 impl SurfacePresenter {
     pub(crate) fn new(
         endpoint: &mut dyn oxiview_platform::WindowEndpoint,

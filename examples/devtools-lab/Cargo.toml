@@ -15,13 +15,13 @@ hot-patch = ["oxiview/hot-patch"]
 
 [dependencies]
 clap.workspace = true
-oxiview = { workspace = true, features = ["devtools"] }
+oxiview = { workspace = true, default-features = true, features = ["devtools"] }
 oxiview-platform-headless.workspace = true
 png.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-oxiview-app.workspace = true
+oxiview-app = { workspace = true, default-features = true }
 oxiview-platform-macos = { workspace = true, features = ["diagnostics"] }
 
 [dev-dependencies]

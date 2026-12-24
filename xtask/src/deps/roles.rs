@@ -46,6 +46,7 @@ fn permits(name: &str, layer: &Layer, dependency: &str, target: &Layer) -> bool 
         | ("composition-root", "foundation" | "port" | "context" | "adapter")
         | ("facade", "foundation" | "port" | "context" | "composition-root")
         | ("tooling", "foundation" | "port" | "tooling") => true,
+        ("composition-root", "facade") => name == "oxiview-setup" && dependency == "oxiview",
         ("port", "port") => name == "oxiview-style" && dependency == "oxiview-scene",
         ("adapter", "port") => target.context == layer.context,
         ("facade", "tooling") => target.context == "procedural-macros",
@@ -85,7 +86,7 @@ mod tests {
     use crate::deps::read_rules;
 
     #[test]
-    fn live_roles_pass_with_nine_pure_domains() {
+    fn live_roles_pass_with_registered_pure_domains() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let rules = read_rules(&root).expect("live role rules");
         let pure: Vec<_> = rules
@@ -99,6 +100,7 @@ mod tests {
                 "oxiview-base",
                 "oxiview-core",
                 "oxiview-devtools",
+                "oxiview-installer-core",
                 "oxiview-layout",
                 "oxiview-reactive",
                 "oxiview-scene",
