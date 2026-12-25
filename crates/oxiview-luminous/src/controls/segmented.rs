@@ -101,6 +101,10 @@ impl DualSpeedSegmented {
         self.last_transition_instant.get()
     }
 
+    pub(crate) fn last_transition_instant_flag(&self) -> Rc<Cell<bool>> {
+        Rc::clone(&self.last_transition_instant)
+    }
+
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
         let palette = self.palette;

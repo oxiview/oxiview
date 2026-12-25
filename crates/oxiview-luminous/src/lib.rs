@@ -8,9 +8,13 @@
 pub mod comet;
 pub mod controls;
 pub mod error;
+pub mod kinetic_text;
 pub mod oklch;
+pub mod oscilloscope;
 pub mod palette;
 pub mod rim_card;
+pub mod signal_dag;
+pub mod telemetry_chart;
 
 pub use comet::{
     CometBorderTrail, CometMode, CometTrailOptions, REDUCED_MOTION_PHASE, comet_primitives,
@@ -22,10 +26,24 @@ pub use controls::{
     OpticalCommandPalette, OpticalDock, SquishSwitch, StatusCapsule, StatusTone,
 };
 pub use error::Error;
+pub use kinetic_text::{BlurTextHandle, BlurTextHeadline, OdometerHandle, RollingOdometer};
 pub use oklch::{contrast_ratio, oklch_to_srgb, relative_luminance, with_alpha};
+pub use oscilloscope::{
+    KEYBOARD_LOCK_HEADER, OscilloscopeHandle, OscilloscopeMode, POINTER_SPRING_HEADER,
+    SpringOscilloscope, TRACE_CAPACITY,
+};
 pub use palette::{
     AURORA_LIGHT_FIELD_WGSL, AuroraLightFieldSpec, DEFAULT_ACCENT_HUE_DEG, LuminousAppearance,
     LuminousPalette, LuminousSprings, LuminousTypeRole, MAX_ACCENT_HUE_DEG, MIN_ACCENT_HUE_DEG,
     MONO_FONT_STACK, SANS_FONT_STACK, luminous_text_style, render_aurora_cpu,
 };
 pub use rim_card::ProximityRimCard;
+pub use signal_dag::{
+    DagNodeId, DagNodeState, LOUPE_MAGNIFICATION, OpticalLoupe, SignalDagHandle, SignalPulseDag,
+    edge_bezier_path,
+};
+pub use telemetry_chart::{
+    DEFAULT_SAMPLE_COUNT, FRAME_BUDGET_MS, LuminousTelemetryChart, MAX_Y_MS, RangeScrubber,
+    TelemetryChartHandle, TelemetryHudReadout, TelemetryMode, TelemetrySample, decimate_window,
+    generate_telemetry_series,
+};

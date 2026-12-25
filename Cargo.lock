@@ -2234,6 +2234,7 @@ dependencies = [
  "oxiview-testing",
  "oxiview-text",
  "oxiview-widgets",
+ "oxiview-widgets-extra",
  "thiserror 2.0.21",
 ]
 
