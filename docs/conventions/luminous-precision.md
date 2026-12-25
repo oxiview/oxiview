@@ -1,0 +1,150 @@
+# Luminous Precision
+
+Luminous Precision is the opt-in optical visual design system and kinetic component pack for `oxiview`. It coexists independently alongside the baseline [Linear Precision](ui-design.md) house style: applications that do not enable the `luminous` facade feature incur zero compile-time, binary, or visual changes. Applications adopt Luminous Precision through `oxiview-luminous` (re-exported via `oxiview::luminous` when `features = ["luminous"]` is enabled). [Design decision](../adr/0079-luminous-precision-visual-pack.md)
+
+Luminous Precision is designed exclusively for native macOS, Windows, and Linux desktop applications rendered directly by `oxiview-scene` (`oxiview-render-wgpu` and `oxiview-render-cpu`). Every control must remain legible, keyboard-operable, IME-safe, and deterministic in both `ObsidianDark` and `PorcelainLight` appearances and under system Reduce Motion.
+
+## Coexistence and promotion criteria
+
+1. **Zero breaking impact on Linear Precision.** Keep `oxiview-widgets`, `oxiview-widgets-extra`, and [ui-design.md](ui-design.md) untouched as the default house style while Luminous Precision matures.
+2. **Reuse core semantics and editing.** Build interactive controls on `oxiview-core` focus traversal, `Action`, `Keymap`, inline IME preedit, `OverlayLayer`, and `ScrollViewport` rather than duplicating input or text engines.
+3. **Promotion bar.** Luminous Precision may be promoted to the default house style only after all 16 component recipes pass Light/Dark pixel snapshots, keyboard and IME replay, `0.0 FPS` idle settlement checks, and M12 accessibility review.
+
+## Color, OKLCH light field, and dual appearances
+
+Luminous Precision defines 28 paired semantic and optical roles across `ObsidianDark` and `PorcelainLight`, plus a live OKLCH accent-hue parameter (`accent_hue` in `175.0..=320.0` degrees, default `238.0` degrees). All tokens resolve to straight sRGB `Color` values at theme resolution time and convert to premultiplied linear light during rendering.
+
+| Role | Obsidian Dark | Porcelain Light | Use |
+| --- | --- | --- | --- |
+| `canvas` | `#090A0D` | `#F4F6FA` | Window shell and outermost backdrop |
+| `base` | `#0D0F14` | `#FAFBFD` | Primary workbench stage and hero shell |
+| `plate` | `#14171F` | `#FFFFFF` | Cards, panels, and elevated controls |
+| `well` | `#06070A` | `#ECF0F7` | Recessed tracks, chart stages, and input wells |
+| `obsidian_core` | `#0A0C12` | `#FFFFFF` | Pitch-dark high-DR active capsule and comet card interior |
+| `glass_fill` | `#10131BCC` | `#FFFFFFDB` | Frosted modal, dock, and HUD backdrop fill |
+| `border_hairline` | `#FFFFFF14` | `#0F172A17` | Quiet 1-point resting hairline |
+| `border_strong` | `#FFFFFF29` | `#0F172A2E` | Focused containers, keycaps, and dividers |
+| `catchlight` | `#FFFFFF24` | `#FFFFFFF2` | 1-point top inset specular bevel highlight |
+| `grid_dot` | `#FFFFFF17` | `#0F172A17` | Technical dot-matrix backdrop markers |
+| `text_primary` | `#F3F4F6` | `#111318` | Headings, active labels, and primary metrics |
+| `text_secondary` | `#9CA3AF` | `#4B5563` | Descriptions, inactive tabs, and metadata |
+| `text_muted` | `#6B7280` | `#6B7280` | Placeholders, captions, and axis labels |
+| `cta_bg` | `#F3F4F6` | `#111318` | Monochrome porcelain/ink primary action fill |
+| `cta_fg` | `#090A0D` | `#FFFFFF` | Label on monochrome primary action |
+| `iris` | `#6E7BF2` | `#4F5DE0` | Primary optical accent (OKLCH hue-driven, default 238 deg) |
+| `cyan` | `#22D3EE` | `#0891B2` | Secondary chromatic dispersion and telemetry highlight |
+| `incandescent` | `#F8FAFC` | `#FFFFFF` | Leading white-hot needle core of comet trails and specular arcs |
+| `indigo_tail` | `#6366F1` | `#4338CA` | Exponential trailing tail of constant-arc-length comets |
+| `emerald` | `#10B981` | `#059669` | Verified state, healthy status dot, and output bus pulses |
+| `amber` | `#F59E0B` | `#D97706` | 120 Hz frame-budget threshold (8.33 ms) and warnings |
+| `rose` | `#F87171` | `#DC2626` | Validation errors and destructive actions |
+| `error_bg` | `#3B1519` | `#FEE2E2` | Inline error surface |
+| `focus_halo` | `#6E7BF26B` | `#4F5DE06B` | 2-point keyboard focus ring |
+| `scrim` | `#05060A9E` | `#0F172A4D` | Translucent modal backdrop scrim |
+| `scrollbar_idle` | `#94A3B838` | `#47556938` | Floating optical scrollbar thumb at rest |
+| `scrollbar_hover` | `#6E7BF294` | `#4F5DE08C` | Floating optical scrollbar thumb on pointer hover |
+| `scrollbar_active` | `#22D3EECC` | `#0891B2CC` | Floating optical scrollbar thumb while dragging |
+
+### Contrast floor and dynamic-range law
+
+- Primary body text on `plate`, `base`, and `obsidian_core` must measure at least **12:1** contrast. Secondary labels and primary action labels (`cta_fg` on `cta_bg`) must measure at least **4.5:1**.
+- **Pitch-dark contrast floor:** At least 90% of the interior area of an active command row, segmented capsule, or `BorderTrail` card must stay at `obsidian_core` (or crisp white in `PorcelainLight`). Never wash an entire row interior with a milky semi-opaque accent fill; darkness behind the interior is what gives a 1-point incandescent rim perceived HDR brilliance.
+- Pair every status color (`emerald`, `amber`, `rose`, `cyan`) with a written label, glyph, or geometric indicator so meaning never relies on hue alone.
+
+## Typography, kinetic text, and micro-geometry
+
+Resolve `Inter` first for interface copy, followed by the native system sans and CJK fallbacks (`PingFang SC`, `Noto Sans SC`, `Microsoft YaHei`, `Hiragino Sans GB`). Resolve `JetBrains Mono` first for metrics, shader identifiers, and keycaps, followed by `SF Mono`, `Cascadia Code`, and platform monospace. Enable OpenType `tnum` tabular figures on all counters, frame times, and table numerals.
+
+| Role | Size / line height (pt) | Weight | Tracking (pt) | Use |
+| --- | --- | --- | --- | --- |
+| `HeroDisplay` | 34 / 39 | 700 | -0.85 | Stage hero headline (`BlurTextHeadline`) |
+| `SectionTitle` | 22 / 28 | 700 | -0.45 | Matrix and modal titles |
+| `OdometerDigit` | 23 / 28 | 600 | 0.0 | Mod-10 rolling metric reels (tabular monospace) |
+| `CardTitle` | 14 / 20 | 600 | -0.15 | Bento card headings |
+| `Body` | 13 / 20 | 400 | 0.0 | Command rows, prose, and descriptions |
+| `ControlLabel` | 12 / 16 | 500 | 0.0 | Buttons, segmented options, and switches |
+| `MonoMeta` | 11 / 16 | 500 | 0.1 | Telemetry HUD, badges, and status capsules |
+| `Keycap` | 10 / 14 | 500 | 0.0 | Shortcut badges (`⌘K`, `ESC`, `⇧⌘L`) |
+
+### Kinetic text rules
+
+- **`BlurTextHeadline`**: Split headlines by whitespace into word spans; stagger entrance by `42 ms` per word, transitioning `opacity: 0 -> 1`, `blur: 10pt -> 0pt`, and `translateY: 14pt -> 0pt` over `520 ms` with `cubic-bezier(0.23, 1.0, 0.32, 1.0)`.
+- **`RollingOdometer`**: Clip each decimal digit inside a `28pt` viewport (`Overflow::Clip`) and drive the `0..9` vertical reel with a damped spring (`520 ms` ease-out equivalent); flash the enclosing box border to `cyan` for `360 ms` on bursts.
+- **`TextScramble`**: Deterministically decode characters left-to-right over `480 ms` from the technical glyph set `0123456789ABCDEF◈▒░×·` using monotonic `Duration` timestamps.
+- **`GraphemeMorph`**: Crossfade per-grapheme clusters (`opacity: 0 -> 1`, `blur: 4pt -> 0pt`, `translateY: 6pt -> 0pt`) staggered at `18 ms` per cluster.
+
+### Geometry and floating optical scrollbars
+
+Lay out on a 4-point grid with `16pt` Bento gutters and `18pt` card padding. Use radii of `4pt` for keycaps, `7pt` for segmented thumbs, `8pt` for buttons and command rows, `10pt` for recessed wells, `14pt` for Bento cards, `16pt` for modals, and `18pt` for hero shells and floating docks.
+
+Every scrollable surface (`LuminousScrollArea`) replaces thick native gutters with a **floating optical capsule scrollbar**: `10pt` total track width, transparent track background, `3pt` transparent inset on all sides yielding a `4pt` pill thumb (`scrollbar_idle` at rest, `scrollbar_hover` on hover, `scrollbar_active` while dragging).
+
+## Optical materials and photometry
+
+### 1. Constant-arc-length `CometBorderTrail`
+
+Active command rows, compiling islands, and spotlight cards must **never** use center-origin polar `SweepGradient` (`conic-gradient`) rotation on rectangular aspect ratios, because constant angular velocity distorts linear speed by up to `225x` on `12:1` rows and dilutes energy at corners.
+
+Instead, parameterize the rounded-rectangle perimeter by **constant arc length (`ds/dt = const`)** via `StrokeStyle::with_trim` and `StrokeStyle::with_trim_offset` over a clockwise rounded-rectangle `BezierPath`, layered in four coupled passes:
+
+1. **Quiet Base Hairline**: `1.0pt` full perimeter stroke in `border_hairline`.
+2. **Exponential Indigo Tail**: arc span `17.5%` (`0.175`), `1.2pt` round-capped stroke in `indigo_tail` at `0.44` opacity.
+3. **Chromatic Cyan Body**: arc span `7.4%` (`0.074`), leading head aligned with tail, `1.4pt` round-capped stroke in `cyan` at `0.90` opacity.
+4. **Incandescent White-Hot Core**: arc span `1.8%` (`0.018`), leading head aligned with body, `1.65pt` round-capped stroke in `incandescent` at `1.0` opacity.
+5. **Coupled Localized Edge Halation**: A `54pt x 54pt` radial glow (`cyan` `0.34` -> `iris` `0.16` -> transparent) filtered by `NodeKind::LayerBlur(8.0)` and clipped inside the card, positioned at the exact analytical perimeter point `point_on_rounded_rect(rect, radius, t)` of the leading white-hot core.
+
+Supported modes: `SingleComet` (default focal orbit, `3600–4200 ms`), `DualFiber` (two antipodal comets separated by `0.5` arc fraction), `OneShot` (damped `680–760 ms` single orbit settling to `0.0 FPS`), and `LegacyPolarCompare` (educational comparison mode in `BorderTrailLab` only).
+
+### 2. Cursor-steered specular rims (`ProximityRimCard` and `CursorGlowingGrid`)
+
+- **Resting state**: Quiet `1pt` `border_hairline` and `0.0 FPS` idle cost.
+- **Hover / proximity state**: Set `Style.border_gradient` to a radial gradient centered at the pointer's local coordinates (`incandescent` `0%` -> `iris` `26%` -> `cyan` `52%` -> transparent `76%`), paired with a subtle interior subsurface radial tint (`iris` `0.11` -> transparent).
+- In `CursorGlowingGrid`, an enclosing container translates pointer coordinates into every child tile's local frame simultaneously so adjacent corners across `6pt` seams illuminate in unison.
+- Secondary buttons (`LuminousButton`) anchor a tight `92pt` incandescent radial border gradient at the cursor with a `48pt` `0.13`-alpha edge glow and zero continuous spinning.
+
+### 3. `OpticalGlass`, `ProgressiveBlur`, and `PrismLamp`
+
+- **`OpticalGlass`**: `Style.backdrop_blur` of `18..=26pt` over `glass_fill`, `1pt` `border_strong` outline, and `1pt` top inset `catchlight` shadow.
+- **`ProgressiveBlur`**: Stack 4 `Primitive::MaskedBackdropBlur` bands (`σ = 1.5, 4.0, 9.0, 16.0pt`) with linear alpha-gradient masks (`1.0 -> 0.0`) along the top and bottom `48pt` edges of scrolling logs. Use `NodeKind::AlphaMask` for foreground list edge fading over glass modals.
+- **`PrismLamp`**: A `2pt` horizontal white-hot emitter slit (`transparent -> accent -> #FFFFFF -> accent -> transparent`) paired with two opposing `SweepGradient` cones rendered with `BlendMode::Screen` and `LayerBlur(22.0)`, steered horizontally by a damped pointer spring.
+
+## Dual-speed physical motion and zero-frame idle discipline
+
+All pointer-initiated transitions use analytical closed-form damped springs from [motion.rs](../../crates/oxiview-style/src/motion.rs) with velocity-preserving mid-flight `retarget`:
+
+| Preset | Mass | Stiffness | Damping | Epsilon | Target use |
+| --- | --- | --- | --- | --- | --- |
+| `SegmentedPill` | `0.35` | `320.0` | `24.0` | `0.05` | Sliding segmented capsule and command row glide |
+| `DynamicIsland` | `0.32` | `310.0` | `24.0` | `0.10` | Container width/height morphing without glyph distortion |
+| `DockWave` | `0.14` | `200.0` | `14.0` | `0.001` | Floating Optical Dock Gaussian magnification (`σ = 56pt`) |
+| `ParallaxTilt` | `0.50` | `220.0` | `20.0` | `0.001` | Card 2D affine parallax and multi-plane depth shift |
+| `LoupeFollow` | `0.25` | `320.0` | `24.0` | `0.05` | `2.5x` `OpticalLoupe` pointer chase |
+
+### Mandatory desktop motion contracts
+
+1. **Dual-speed keyboard iron law (`0 ms` lock):** Repeated `ArrowLeft` / `ArrowRight` in `DualSpeedSegmented` and `ArrowUp` / `ArrowDown` in `OpticalCommandPalette` MUST snap immediately (`Duration::ZERO`), bypassing spring lag while pointer hover/clicks retain full spring glide.
+2. **Zero-frame idle settlement (`0.0 FPS`):** Every animation driver registers through `UiTree`'s frame-clock driver and returns `Settled` as soon as curves rest or live-stream showcase mode is toggled off, dropping window `FrameDemand` to zero.
+3. **Reduce Motion compliance:** Under `ReducedMotionPolicy::Reduce`, continuous comet orbits freeze at a static subtle corner catchlight (`t = 0.08`), FLIP and `Presence` transitions settle immediately or crossfade opacity within `<= 60 ms`, and parallax/dock magnification disable translation and scale.
+
+## Component recipes (16 primitives and controls)
+
+1. **`AuroraLightField`**: Hero OKLCH 4-octave FBM optical light field with spring-damped pointer luminance. Runs as a shared `wgpu` WGSL fragment pass (`ExternalTexture`) when `features = ["luminous", "gpu"]` is enabled, with a deterministic CPU fallback rasterizer for `oxiview-render-cpu` snapshots.
+2. **`BlurTextHeadline` & `RollingOdometer`**: Staggered word reveal and mod-10 rolling metric strip with burst flash halo.
+3. **`LuminousButton`**: Monochrome `cta_bg`/`cta_fg` primary button, cursor-steered incandescent `1pt` rim secondary button, optional magnetic spring pull, and blur-bridged state morph (`Commit Frame -> Compiling WGSL -> Committed`).
+4. **`DualSpeedSegmented`**: Recessed `well` track, `obsidian_core` spring thumb with cursor catchlight and `680 ms` one-shot switch comet, plus `0 ms` arrow-key navigation.
+5. **`SquishSwitch`, `StatusCapsule`, `LuminousKeycap`**: Tactile pill switch with press knob elongation (`16pt -> 20pt`), pulsing telemetry capsule, and bottom-lipped monospace keycap.
+6. **`LuminousScrollArea`**: `ScrollViewport` paired with the `10pt` floating optical capsule scrollbar.
+7. **`ProximityRimCard` & `FlipMorphDialog`**: Bento card with colorful fluid radial `border_gradient`, 2D affine spring response, and `⤢` trigger opening a `shared_layout` FLIP modal with `Presence` exit and `ESC` focus restoration.
+8. **`OpticalDock`**: Bottom-centered `OpticalGlass` dock applying Gaussian magnification `1 + 0.46 * exp(-d^2 / (2 * 56^2))` and tooltip popovers.
+9. **`OpticalCommandPalette` (`⌘K`)**: `580pt` `OpticalGlass` modal with search `TextField`, `AlphaMask` edge-faded list, 240 Hz spring-gliding `obsidian_core` `CometBorderTrail` active pill, and `0 ms` `↑/↓` navigation.
+10. **`LuminousTelemetryChart` & `RangeScrubber`**: 100k-point LTTB streaming spline chart (`Live` / `Burst` / `Calm` interpolation), gradient area fade, `8.33 ms` dashed budget line, pulsing 3-ring cursor halo, `OpticalGlass` HUD, and draggable mini-waveform scrubber.
+11. **`SpringOscilloscope`**: 140-sample live spring displacement and velocity (`px/s`) trace paired with `DualSpeedSegmented`.
+12. **`SignalPulseDag` & `OpticalLoupe`**: Draggable reactive node cards (`Signal<Query>` inline `TextField`, `Memo`, `OpticalGlassPass`, `VirtualTable`), cubic Bézier wires with multi-hop trimmed light pulses, and `Shift`-activated `2.5x` circular zero-copy `NodeKind::Reference` magnifier.
+13. **`BorderTrailLab` & `CursorGlowingGrid`**: Interactive constant-arc-length comet workbench (4 modes + sliders on `12:1` row and `3:2` card) and `2x2` shared-cursor obsidian grid.
+14. **`DynamicStatusIsland`**: 4-state (`Idle`, `Compiling WGSL`, `Frame Profiler` 18-bar sparkline, `Verified ✓`) spring-morphed hardware capsule with velocity-preserving interruption.
+15. **`ProgressiveBlurScroll` & `PrismLampHeader`**: 4-layer `MaskedBackdropBlur` render-pass log with legacy-fade comparison toggle, and spring-steered dual-cone prism lamp header.
+16. **`AnimatedBeamHub`, `TextScrambleLab`, `MultiPlaneParallaxCard`**: Bidirectional asynchronous cubic Bézier fiber bus into `Vello Hub`, cryptographic scramble / grapheme blur morph readout, and 4-plane (`Z = 0, +12, +26, +42pt`) subpixel-safe 2D affine parallax card.
+
+## Acceptance
+
+Every component in `oxiview-luminous` must pass hermetic unit and headless `UiTree` behavioral tests covering both `ObsidianDark` and `PorcelainLight`, WCAG contrast ratios, pointer spring vs. `0 ms` keyboard lock, IME preedit safety, Reduce Motion fallbacks, and `0.0 FPS` idle settlement. Full-page visual review runs through the `examples/luminous-precision` showcase (`--headless`, `--render <dir>`, and owner-confirmed native 120 Hz review) under the [snapshot conventions](testing-snapshots.md).

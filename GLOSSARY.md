@@ -239,6 +239,12 @@ _Avoid_: compositing layer, repaint boundary
 A painting unit that can update independently and then compose with other layers. External textures also enter as layers.
 _Avoid_: Layer (without qualification), surface
 
+**Alpha mask**:
+A brush-painted coverage field that modulates an isolated subtree's or backdrop blur's premultiplied linear alpha channel before composition.
+
+**Subtree reference**:
+A cycle-checked scene placement (`NodeKind::Reference`) that paints an existing retained subtree under an additional affine transform without copying its geometry.
+
 **External texture**:
 A GPU texture that an application renders on the shared device and places in the Scene, with a CPU fallback image for software rendering.
 _Avoid_: texture layer, video layer
