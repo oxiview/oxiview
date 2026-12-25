@@ -108,6 +108,14 @@ Supported modes: `SingleComet` (default focal orbit, `3600–4200 ms`), `DualFib
 - **`ProgressiveBlur`**: Stack 4 `Primitive::MaskedBackdropBlur` bands (`σ = 1.5, 4.0, 9.0, 16.0pt`) with linear alpha-gradient masks (`1.0 -> 0.0`) along the top and bottom `48pt` edges of scrolling logs. Use `NodeKind::AlphaMask` for foreground list edge fading over glass modals.
 - **`PrismLamp`**: A `2pt` horizontal white-hot emitter slit (`transparent -> accent -> #FFFFFF -> accent -> transparent`) paired with two opposing `SweepGradient` cones rendered with `BlendMode::Screen` and `LayerBlur(22.0)`, steered horizontally by a damped pointer spring.
 
+### 4. Two-Tier Frosted Matte vs. Clear Liquid Glass (`ClearGlassStudio`)
+
+- **Dual-rail split architecture**: Pair a `52pt` Tier 1 smoked-glass icon rail and a `224pt` Tier 2 translucent workspace glass sidebar (each with independent `Style.backdrop_blur`) against a solid `#0B0C0F` obsidian project stage across a crisp `1pt` vertical glass-to-obsidian seam.
+- **Frosted Matte Acrylic (`Clear glass = OFF`)**: `backdrop_blur = 30.0pt`, warm-charcoal matte tint `rgba(26, 29, 34, 0.58)`, and subtle matte border `rgba(255, 255, 255, 0.10)`, diffusing high-DR scenic wallpaper into a calm creamy gradient.
+- **Clear Liquid Glass (`Clear glass = ON`)**: `backdrop_blur = 16.0pt`, crystal tint `rgba(255, 255, 255, 0.08)` plus a subtle vertical sky-reflection gradient, crisp `1pt` specular white-alpha refraction rim `rgba(255, 255, 255, 0.26)`, and `1pt` top/left inset bevel catchlight so alpine ridges and dark pine silhouettes refract vividly through the glass.
+- **Liquid-glass hover pill**: Inactive workspace navigation rows illuminate on hover with a translucent `rgba(255, 255, 255, 0.16)` capsule, `1pt` specular border, and `1pt` top inset catchlight while active items hold a crisp `#F4F5F7` porcelain pill with `#0F1117` dark ink.
+- **Optical physics settlement**: Interpolate `sigma`, tint alpha, specular rim, and `Focus mode` outer wallpaper dim via `LuminousSprings::DYNAMIC_ISLAND`, settling to `0.0 FPS` at rest and snapping immediately under Reduce Motion.
+
 ## Dual-speed physical motion and zero-frame idle discipline
 
 All pointer-initiated transitions use analytical closed-form damped springs from [motion.rs](../../crates/oxiview-style/src/motion.rs) with velocity-preserving mid-flight `retarget`:

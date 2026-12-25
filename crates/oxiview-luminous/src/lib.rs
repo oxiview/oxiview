@@ -40,10 +40,11 @@ pub use palette::{
 };
 pub use primitives::{
     AnimatedBeamHandle, AnimatedBeamHub, BlurEdgeMode, BorderTrailLab, BorderTrailLabHandle,
-    CursorGlowingGrid, DynamicIslandHandle, DynamicStatusIsland, GlowingGridTile, IslandState,
-    LampTemperature, MultiPlaneParallaxCard, PrismLampHandle, PrismLampHeader,
-    ProgressiveBlurHandle, ProgressiveBlurScroll, TextScrambleHandle, TextScrambleLab,
-    TextTransitionMode,
+    ClearGlassStudio, ClearGlassStudioHandle, CursorGlowingGrid, DynamicIslandHandle,
+    DynamicStatusIsland, GlowingGridTile, IslandState, LampTemperature, MultiPlaneParallaxCard,
+    PrismLampHandle, PrismLampHeader, ProgressiveBlurHandle, ProgressiveBlurScroll,
+    ScenicBackdropPreset, TextScrambleHandle, TextScrambleLab, TextTransitionMode,
+    render_scenic_backdrop,
 };
 pub use rim_card::ProximityRimCard;
 pub use signal_dag::{

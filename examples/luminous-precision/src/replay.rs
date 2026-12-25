@@ -283,6 +283,48 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
         r.frame()
             .map_err(|e| format!("step 9 compare {split}: {e}"))?;
     }
+
+    // 10. View ④ (Clear Glass Studio): toggle Clear glass OFF -> ON, Focus mode, and assert 0.0 FPS settle.
+    r.window.host().state.active_view.set(3)?;
+    r.advance_frames(3)
+        .map_err(|e| format!("step 10 glass mount: {e}"))?;
+    let glass = r
+        .window
+        .host()
+        .state
+        .handles
+        .clear_glass
+        .borrow()
+        .clone()
+        .ok_or("ClearGlassStudioHandle was not mounted on View ④")?;
+    let now = r.time;
+    glass
+        .set_clear_glass(r.window.tree_mut(), true, now)
+        .map_err(|e| format!("step 10 clear on: {e}"))?;
+    glass
+        .set_focus_mode(r.window.tree_mut(), true, now)
+        .map_err(|e| format!("step 10 focus on: {e}"))?;
+    for _ in 0..4 {
+        r.time += Duration::from_millis(500);
+        let _ = r.paint().map_err(|e| format!("step 10 settle: {e}"))?;
+    }
+    r.frame()?;
+    let _ = r.paint().map_err(|e| format!("step 10 final paint: {e}"))?;
+    if (glass.sidebar_blur_sigma() - 16.0).abs() > 0.3 {
+        return Err(format!(
+            "Expected Clear glass settled sigma ~16pt, got {}",
+            glass.sidebar_blur_sigma()
+        )
+        .into());
+    }
+    let demand = r.window.tree().frame_demand();
+    let sched = r.scheduler.schedule();
+    if demand.needs_frame() || sched.request_frame {
+        return Err(format!(
+            "Expected zero frame demand after View ④ ClearGlassStudio settled (demand={demand:?}, sched={sched:?})"
+        )
+        .into());
+    }
     Ok(())
 }
 
@@ -350,6 +392,36 @@ pub fn render(directory: &Path) -> Result<()> {
     r.advance_frames(3)?;
     let s6 = r.paint()?;
     write_png(&directory.join("06-before-after-split.png"), &s6)?;
+
+    // 07: View ④ Clear Glass Studio — Frosted Matte Acrylic (Clear glass = OFF)
+    r.window.host().state.active_view.set(3)?;
+    r.advance_frames(4)?;
+    let glass = r
+        .window
+        .host()
+        .state
+        .handles
+        .clear_glass
+        .borrow()
+        .clone()
+        .ok_or("ClearGlassStudioHandle was not mounted for render")?;
+    let now = r.time;
+    glass.set_clear_glass(r.window.tree_mut(), false, now)?;
+    glass.set_hovered_nav(r.window.tree_mut(), None)?;
+    r.advance_frames(4)?;
+    let s7 = r.paint()?;
+    write_png(&directory.join("07-clear-glass-frosted-off.png"), &s7)?;
+
+    // 08: View ④ Clear Glass Studio — Clear Liquid Glass (Clear glass = ON + Overview hovered)
+    let now = r.time;
+    glass.set_clear_glass(r.window.tree_mut(), true, now)?;
+    glass.set_hovered_nav(r.window.tree_mut(), Some(0))?;
+    for _ in 0..4 {
+        r.time += Duration::from_millis(500);
+        r.frame()?;
+    }
+    let s8 = r.paint()?;
+    write_png(&directory.join("08-clear-glass-liquid-on.png"), &s8)?;
 
     Ok(())
 }

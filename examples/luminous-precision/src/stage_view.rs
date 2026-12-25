@@ -4,13 +4,13 @@ use crate::app::{StudioState, reactive_col, reactive_slot, to_ui_err};
 use crate::{compare_view, gallery_view};
 use oxiview::input::{NodeSemantics, PointerEventKind, SemanticRole};
 use oxiview::luminous::{
-    AnimatedBeamHub, BlurTextHeadline, BorderTrailLab, ButtonVariant, CursorGlowingGrid, DockItem,
-    DualSpeedSegmented, DynamicStatusIsland, FlipMorphDialog, LuminousAppearance, LuminousButton,
-    LuminousCommandItem, LuminousKeycap, LuminousPalette, LuminousScrollArea,
-    LuminousSegmentOption, LuminousTelemetryChart, LuminousTypeRole, MultiPlaneParallaxCard,
-    OpticalCommandPalette, OpticalDock, PrismLampHeader, ProgressiveBlurScroll, ProximityRimCard,
-    RangeScrubber, RollingOdometer, SignalPulseDag, SpringOscilloscope, StatusCapsule, StatusTone,
-    TextScrambleLab, luminous_text_style,
+    AnimatedBeamHub, BlurTextHeadline, BorderTrailLab, ButtonVariant, ClearGlassStudio,
+    CursorGlowingGrid, DockItem, DualSpeedSegmented, DynamicStatusIsland, FlipMorphDialog,
+    LuminousAppearance, LuminousButton, LuminousCommandItem, LuminousKeycap, LuminousPalette,
+    LuminousScrollArea, LuminousSegmentOption, LuminousTelemetryChart, LuminousTypeRole,
+    MultiPlaneParallaxCard, OpticalCommandPalette, OpticalDock, PrismLampHeader,
+    ProgressiveBlurScroll, ProximityRimCard, RangeScrubber, RollingOdometer, SignalPulseDag,
+    SpringOscilloscope, StatusCapsule, StatusTone, TextScrambleLab, luminous_text_style,
 };
 use oxiview::style::{
     Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
@@ -58,6 +58,7 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
             match active {
                 1 => gallery_view::view(&body_state, pal),
                 2 => compare_view::view(&body_state, pal),
+                3 => clear_glass_studio_view(&body_state, pal),
                 _ => main_stage_view(&body_state, pal),
             }
         },
@@ -115,6 +116,7 @@ fn top_studio_bar(state: &StudioState) -> Result<View, UiError> {
             LuminousSegmentOption::new("stage", "① 动态交互主舞台 (WGSL + Spring + FLIP)"),
             LuminousSegmentOption::new("gallery", "② 3 屏桌面工作台画廊"),
             LuminousSegmentOption::new("compare", "③ Before / After 对比"),
+            LuminousSegmentOption::new("glass", "④ 毛玻璃工作台专场 (Clear Glass Studio)"),
         ],
     )
     .map_err(to_ui_err)?
@@ -616,9 +618,9 @@ fn primitives_matrix_section(
         "Primitive category filter",
         state.matrix_filter,
         vec![
-            LuminousSegmentOption::new("all", "全部 (8)"),
+            LuminousSegmentOption::new("all", "全部 (9)"),
             LuminousSegmentOption::new("rim", "光学边框 & 聚光"),
-            LuminousSegmentOption::new("morph", "灵动形态 & 模糊"),
+            LuminousSegmentOption::new("morph", "毛玻璃 & 灵动形态"),
             LuminousSegmentOption::new("beam", "拓扑光束 & 字符"),
         ],
     )
@@ -639,7 +641,7 @@ fn primitives_matrix_section(
             ..Style::default()
         })
         .child(text(
-            "8-Case Advanced Optical & Kinetic Primitive Matrix",
+            "9-Case Advanced Optical & Kinetic Primitive Matrix",
             luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
         ))
         .child(filter_bar);
@@ -726,6 +728,17 @@ fn primitives_grid(
             scramble.view(),
         ));
     }
+    if category == 0 || category == 2 {
+        let studio = ClearGlassStudio::new(palette)
+            .map_err(to_ui_err)?
+            .min_height(560.0);
+        *state.handles.clear_glass.borrow_mut() = Some(studio.handle());
+        cards.push(matrix_full_width_card(
+            palette,
+            "09 · ClearGlassStudio",
+            studio.view(),
+        ));
+    }
 
     let mut row = node().style(Style {
         layout: LayoutStyle {
@@ -772,6 +785,94 @@ fn matrix_card(palette: LuminousPalette, title: &str, child: View) -> View {
             ..Style::default()
         })
         .child(ProximityRimCard::new(palette, body).view())
+}
+
+fn matrix_full_width_card(palette: LuminousPalette, title: &str, child: View) -> View {
+    let body = node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                width: Length::Percent(1.0),
+                row_gap: Length::Points(10.0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(text(
+            title,
+            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+        ))
+        .child(child);
+
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                width: Length::Percent(1.0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(ProximityRimCard::new(palette, body).view())
+}
+
+fn clear_glass_studio_view(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
+    let studio = ClearGlassStudio::new(palette)
+        .map_err(to_ui_err)?
+        .min_height(710.0);
+    *state.handles.clear_glass.borrow_mut() = Some(studio.handle());
+
+    let content = node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                width: Length::Percent(1.0),
+                padding: Edges {
+                    left: Length::Points(24.0),
+                    right: Length::Points(24.0),
+                    top: Length::Points(18.0),
+                    bottom: Length::Points(88.0),
+                },
+                row_gap: Length::Points(14.0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(
+            node()
+                .style(Style {
+                    layout: LayoutStyle {
+                        flex_direction: FlexDirection::Row,
+                        align_items: Alignment::Center,
+                        justify_content: ContentAlignment::SpaceBetween,
+                        width: Length::Percent(1.0),
+                        ..LayoutStyle::default()
+                    },
+                    ..Style::default()
+                })
+                .child(text(
+                    "④ Clear Glass Studio · Dual-Rail Frosted Matte vs. Clear Liquid Glass",
+                    luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
+                ))
+                .child(
+                    StatusCapsule::new(palette, "σ 30pt FROSTED ↔ σ 16pt CLEAR LIQUID GLASS")
+                        .tone(StatusTone::Telemetry)
+                        .pulsing(false)
+                        .view(),
+                ),
+        )
+        .child(studio.view());
+
+    Ok(node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_grow: 1.0,
+                width: Length::Percent(1.0),
+                height: Length::Percent(1.0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(LuminousScrollArea::new(palette).vertical("Clear glass studio scroll", content)))
 }
 
 fn stage_overlays(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
@@ -834,6 +935,7 @@ fn bottom_optical_dock(state: &StudioState, palette: LuminousPalette) -> View {
     let s4 = state.clone();
     let s5 = state.clone();
     let s6 = state.clone();
+    let s7 = state.clone();
     let items = vec![
         DockItem::new("stage", "①", "Main Stage", move || {
             let _ = s1.active_view.set_if_changed(0);
@@ -844,15 +946,18 @@ fn bottom_optical_dock(state: &StudioState, palette: LuminousPalette) -> View {
         DockItem::new("compare", "③", "Before / After", move || {
             let _ = s3.active_view.set_if_changed(2);
         }),
+        DockItem::new("glass", "🫧", "Clear Glass Studio", move || {
+            let _ = s4.active_view.set_if_changed(3);
+        }),
         DockItem::new("odometer", "🎲", "Jitter Metrics", move || {
-            s4.jitter_odometers();
+            s5.jitter_odometers();
         }),
         DockItem::new("theme", "◐", "Toggle Dark/Light", move || {
-            s5.toggle_appearance();
+            s6.toggle_appearance();
         }),
         DockItem::new("palette", "⌘K", "Command Palette", move || {
-            let open = s6.palette_open.get().unwrap_or(false);
-            let _ = s6.palette_open.set(!open);
+            let open = s7.palette_open.get().unwrap_or(false);
+            let _ = s7.palette_open.set(!open);
         }),
     ];
 
@@ -884,6 +989,7 @@ fn command_palette_modal(state: &StudioState, palette: LuminousPalette) -> Resul
     let s5 = state.clone();
     let s6 = state.clone();
     let s7 = state.clone();
+    let s8 = state.clone();
     let items = vec![
         LuminousCommandItem::new("view-stage", "Switch to View ① Main Stage", move || {
             let _ = s1.active_view.set_if_changed(0);
@@ -908,6 +1014,15 @@ fn command_palette_modal(state: &StudioState, palette: LuminousPalette) -> Resul
         )
         .group("Views")
         .shortcut("3"),
+        LuminousCommandItem::new(
+            "view-clear-glass",
+            "🫧 打开 Clear Glass 液态毛玻璃双轨工作台",
+            move || {
+                let _ = s8.active_view.set_if_changed(3);
+            },
+        )
+        .group("Views")
+        .shortcut("4"),
         LuminousCommandItem::new(
             "toggle-appearance",
             "Toggle Obsidian Dark / Porcelain Light",

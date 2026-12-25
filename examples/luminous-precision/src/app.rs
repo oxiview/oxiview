@@ -5,10 +5,10 @@ use crate::stage_view;
 use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey, WindowEvent};
 use oxiview::input::{Action, KeyBinding, KeyChord, Keymap, ReducedMotionPolicy, SemanticRole};
 use oxiview::luminous::{
-    AnimatedBeamHandle, AuroraLightFieldSpec, BlurTextHandle, BorderTrailLabHandle, CometMode,
-    DEFAULT_ACCENT_HUE_DEG, DynamicIslandHandle, LuminousAppearance, LuminousPalette,
-    OdometerHandle, OscilloscopeHandle, PrismLampHandle, ProgressiveBlurHandle, SignalDagHandle,
-    TelemetryChartHandle, TextScrambleHandle,
+    AnimatedBeamHandle, AuroraLightFieldSpec, BlurTextHandle, BorderTrailLabHandle,
+    ClearGlassStudioHandle, CometMode, DEFAULT_ACCENT_HUE_DEG, DynamicIslandHandle,
+    LuminousAppearance, LuminousPalette, OdometerHandle, OscilloscopeHandle, PrismLampHandle,
+    ProgressiveBlurHandle, SignalDagHandle, TelemetryChartHandle, TextScrambleHandle,
 };
 use oxiview::style::{AppearanceMode, FlexDirection, LayoutStyle, Length, Style};
 use oxiview::text::TextSystem;
@@ -107,6 +107,7 @@ pub(crate) struct StageHandles {
     pub prism_lamp: Rc<RefCell<Option<PrismLampHandle>>>,
     pub beam_hub: Rc<RefCell<Option<AnimatedBeamHandle>>>,
     pub scramble_lab: Rc<RefCell<Option<TextScrambleHandle>>>,
+    pub clear_glass: Rc<RefCell<Option<ClearGlassStudioHandle>>>,
 }
 
 /// Shared reactive model for the entire Luminous Precision studio.
@@ -511,6 +512,9 @@ impl Host {
                     }
                     KeyCode::Digit3 => {
                         let _ = self.state.active_view.set_if_changed(2);
+                    }
+                    KeyCode::Digit4 => {
+                        let _ = self.state.active_view.set_if_changed(3);
                     }
                     _ => {}
                 }

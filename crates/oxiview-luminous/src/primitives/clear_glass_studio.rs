@@ -1,0 +1,433 @@
+//! Dual-rail Frosted Matte Acrylic & Clear Liquid Glass workbench showcase
+//! ([`ClearGlassStudio`]) backed by a procedural high-dynamic-range alpine wallpaper.
+
+pub mod backdrop;
+mod driver;
+mod sidebar;
+mod stage;
+mod styles;
+
+pub use backdrop::{ScenicBackdropPreset, render_scenic_backdrop};
+
+use crate::error::Error;
+use crate::palette::{LuminousPalette, LuminousSprings};
+use driver::{
+    apply_glass_styles, apply_nav_styles, install_signal_bindings, paint_scenic_surfaces,
+    step_studio_driver, wake_root,
+};
+use oxiview_base::Size;
+use oxiview_core::{NodeId, NodeSemantics, SemanticRole, UiError, UiTree, View, node};
+use oxiview_reactive::{Signal, signal};
+use oxiview_style::motion::{Easing, Motion, MotionSpec};
+use sidebar::{build_glass_sidebar, build_icon_rail};
+use stage::build_project_stage;
+use std::{cell::RefCell, rc::Rc, time::Duration};
+use styles::{
+    CLEAR_BLUR_SIGMA, FROSTED_BLUR_SIGMA, backdrop_layer_style, floating_window_style,
+    focus_dim_scrim_style, lerp, outer_shell_style, sidebar_rim_alpha_for, sidebar_tint_alpha_for,
+};
+
+pub(super) struct StudioState {
+    pub palette: LuminousPalette,
+    pub clear_glass: Signal<bool>,
+    pub focus_mode: Signal<bool>,
+    pub blur_slider: Signal<f64>,
+    pub pan_slider: Signal<f64>,
+    pub preset: ScenicBackdropPreset,
+    pub active_nav: usize,
+    pub hovered_nav: Option<usize>,
+    pub pan_x: f64,
+    pub pan_y: f64,
+    pub clear_motion: Option<Motion>,
+    pub focus_motion: Option<Motion>,
+    pub current_clear_t: f64,
+    pub current_focus_t: f64,
+    pub current_sigma: f64,
+    pub last_tick: Duration,
+    pub blur_override_active: bool,
+    pub backdrop_dirty: bool,
+    pub settled: bool,
+    pub last_backdrop_size: Size,
+    pub min_height: f64,
+    pub root_node: Option<NodeId>,
+    pub backdrop_node: Option<NodeId>,
+    pub scrim_node: Option<NodeId>,
+    pub window_node: Option<NodeId>,
+    pub icon_rail_node: Option<NodeId>,
+    pub sidebar_node: Option<NodeId>,
+    pub sigma_label_node: Option<NodeId>,
+    pub hero_shot_node: Option<NodeId>,
+    pub nav_nodes: [Option<NodeId>; 5],
+    pub nav_label_nodes: [Option<NodeId>; 5],
+    pub thumb_nodes: [Option<NodeId>; 4],
+}
+
+impl StudioState {
+    fn new(palette: LuminousPalette, min_height: f64) -> Result<Self, Error> {
+        Ok(Self {
+            palette,
+            clear_glass: signal(false)?,
+            focus_mode: signal(false)?,
+            blur_slider: signal(FROSTED_BLUR_SIGMA)?,
+            pan_slider: signal(0.0)?,
+            preset: ScenicBackdropPreset::AlpinePineRidge,
+            active_nav: 1,
+            hovered_nav: None,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            clear_motion: Motion::new(0.0).ok(),
+            focus_motion: Motion::new(0.0).ok(),
+            current_clear_t: 0.0,
+            current_focus_t: 0.0,
+            current_sigma: FROSTED_BLUR_SIGMA,
+            last_tick: Duration::ZERO,
+            blur_override_active: false,
+            backdrop_dirty: true,
+            settled: true,
+            last_backdrop_size: Size::new(0.0, 0.0),
+            min_height,
+            root_node: None,
+            backdrop_node: None,
+            scrim_node: None,
+            window_node: None,
+            icon_rail_node: None,
+            sidebar_node: None,
+            sigma_label_node: None,
+            hero_shot_node: None,
+            nav_nodes: [None; 5],
+            nav_label_nodes: [None; 5],
+            thumb_nodes: [None; 4],
+        })
+    }
+
+    pub(super) fn retarget_clear(&mut self, enabled: bool, at: Duration, reduced: bool) {
+        let target = if enabled { 1.0 } else { 0.0 };
+        self.blur_override_active = false;
+        let _ = self.blur_slider.set_if_changed(if enabled {
+            CLEAR_BLUR_SIGMA
+        } else {
+            FROSTED_BLUR_SIGMA
+        });
+        let spec = optical_motion_spec(reduced);
+        if let Some(m) = &mut self.clear_motion {
+            let _ = m.retarget(target, spec, at);
+        }
+        if reduced {
+            self.current_clear_t = target;
+            self.current_sigma = lerp(FROSTED_BLUR_SIGMA, CLEAR_BLUR_SIGMA, target);
+        }
+        self.settled = reduced;
+    }
+
+    pub(super) fn retarget_focus(&mut self, enabled: bool, at: Duration, reduced: bool) {
+        let target = if enabled { 1.0 } else { 0.0 };
+        let spec = optical_motion_spec(reduced);
+        if let Some(m) = &mut self.focus_motion {
+            let _ = m.retarget(target, spec, at);
+        }
+        if reduced {
+            self.current_focus_t = target;
+        }
+        self.settled = reduced;
+    }
+}
+
+fn optical_motion_spec(reduced: bool) -> MotionSpec {
+    if reduced {
+        MotionSpec::Timed {
+            duration: Duration::ZERO,
+            easing: Easing::Linear,
+        }
+    } else {
+        MotionSpec::Spring(LuminousSprings::DYNAMIC_ISLAND)
+    }
+}
+
+/// Handle controlling and inspecting a mounted [`ClearGlassStudio`].
+#[derive(Clone)]
+#[must_use]
+pub struct ClearGlassStudioHandle {
+    state: Rc<RefCell<StudioState>>,
+}
+
+impl ClearGlassStudioHandle {
+    /// Toggles `Clear glass` (`false` = Frosted Matte Acrylic, `true` = Clear Liquid Glass).
+    ///
+    /// # Errors
+    /// Returns a tree error if updating styles or waking the animation driver fails.
+    pub fn set_clear_glass(
+        &self,
+        tree: &mut UiTree,
+        enabled: bool,
+        at: Duration,
+    ) -> Result<(), UiError> {
+        let reduced = tree.reduced_motion();
+        let root = {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            let _ = guard.clear_glass.set_if_changed(enabled);
+            guard.last_tick = at;
+            guard.retarget_clear(enabled, at, reduced);
+            guard.root_node
+        };
+        apply_glass_styles(tree, &self.state)?;
+        wake_root(tree, root)
+    }
+
+    /// Toggles `Focus mode`, dimming outer scenic wallpaper luminance and chrome distractions.
+    ///
+    /// # Errors
+    /// Returns a tree error if updating styles or waking the animation driver fails.
+    pub fn set_focus_mode(
+        &self,
+        tree: &mut UiTree,
+        enabled: bool,
+        at: Duration,
+    ) -> Result<(), UiError> {
+        let reduced = tree.reduced_motion();
+        let root = {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            let _ = guard.focus_mode.set_if_changed(enabled);
+            guard.last_tick = at;
+            guard.retarget_focus(enabled, at, reduced);
+            guard.root_node
+        };
+        apply_glass_styles(tree, &self.state)?;
+        wake_root(tree, root)
+    }
+
+    /// Switches the active scenic alpine wallpaper and hero shot preset.
+    ///
+    /// # Errors
+    /// Returns a tree error if repainting the scenic backdrop or thumbnails fails.
+    pub fn set_preset(
+        &self,
+        tree: &mut UiTree,
+        preset: ScenicBackdropPreset,
+    ) -> Result<(), UiError> {
+        {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            guard.preset = preset;
+            guard.backdrop_dirty = true;
+        }
+        paint_scenic_surfaces(tree, &self.state)
+    }
+
+    /// Sets the active workspace navigation row (`0..5`).
+    ///
+    /// # Errors
+    /// Returns a tree error if updating navigation row styles fails.
+    pub fn set_active_nav(&self, tree: &mut UiTree, index: usize) -> Result<(), UiError> {
+        {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            guard.active_nav = index.min(4);
+        }
+        apply_nav_styles(tree, &self.state)
+    }
+
+    /// Sets the hovered workspace navigation row (`Some(0..5)` illuminates the liquid-glass pill).
+    ///
+    /// # Errors
+    /// Returns a tree error if updating navigation row styles fails.
+    pub fn set_hovered_nav(&self, tree: &mut UiTree, index: Option<usize>) -> Result<(), UiError> {
+        {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            guard.hovered_nav = index.map(|i| i.min(4));
+        }
+        apply_nav_styles(tree, &self.state)
+    }
+
+    /// Shifts the scenic alpine backdrop pan offsets (`pan_x`, `pan_y`) and repaints.
+    ///
+    /// # Errors
+    /// Returns a tree error if repainting the backdrop fails.
+    pub fn set_backdrop_pan(
+        &self,
+        tree: &mut UiTree,
+        pan_x: f64,
+        pan_y: f64,
+    ) -> Result<(), UiError> {
+        {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            guard.pan_x = pan_x.clamp(-1.0, 1.0);
+            guard.pan_y = pan_y.clamp(-1.0, 1.0);
+            let _ = guard.pan_slider.set_if_changed(guard.pan_x);
+            guard.backdrop_dirty = true;
+        }
+        paint_scenic_surfaces(tree, &self.state)
+    }
+
+    /// Returns the current interpolated sidebar `backdrop_blur` sigma in logical points.
+    #[must_use]
+    pub fn sidebar_blur_sigma(&self) -> f64 {
+        self.state.borrow().current_sigma
+    }
+
+    /// Returns the current interpolated sidebar surface tint alpha (`0.08..=0.58`).
+    #[must_use]
+    pub fn sidebar_tint_alpha(&self) -> f64 {
+        sidebar_tint_alpha_for(self.state.borrow().current_clear_t)
+    }
+
+    /// Returns the current interpolated sidebar specular rim alpha (`0.10..=0.26`).
+    #[must_use]
+    pub fn sidebar_rim_alpha(&self) -> f64 {
+        sidebar_rim_alpha_for(self.state.borrow().current_clear_t)
+    }
+
+    /// Returns whether `Clear glass` mode is currently enabled.
+    #[must_use]
+    pub fn is_clear_glass(&self) -> bool {
+        self.state.borrow().clear_glass.get().unwrap_or(false)
+    }
+
+    /// Returns whether `Focus mode` is currently enabled.
+    #[must_use]
+    pub fn is_focus_mode(&self) -> bool {
+        self.state.borrow().focus_mode.get().unwrap_or(false)
+    }
+
+    /// Returns the active [`ScenicBackdropPreset`].
+    #[must_use]
+    pub fn preset(&self) -> ScenicBackdropPreset {
+        self.state.borrow().preset
+    }
+
+    /// Returns the active workspace navigation row index (`0..5`).
+    #[must_use]
+    pub fn active_nav(&self) -> usize {
+        self.state.borrow().active_nav
+    }
+
+    /// Returns the currently hovered workspace navigation row index, if any.
+    #[must_use]
+    pub fn hovered_nav(&self) -> Option<usize> {
+        self.state.borrow().hovered_nav
+    }
+
+    /// Returns whether all optical transition springs have settled (`0.0 FPS`).
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        self.state.borrow().settled
+    }
+
+    /// Returns the mounted Tier 2 translucent glass sidebar node identity, if mounted.
+    #[must_use]
+    pub fn sidebar_node(&self) -> Option<NodeId> {
+        self.state.borrow().sidebar_node
+    }
+
+    /// Returns the mounted workspace navigation row node identity for `index`, if mounted.
+    #[must_use]
+    pub fn nav_node(&self, index: usize) -> Option<NodeId> {
+        self.state.borrow().nav_nodes.get(index).copied().flatten()
+    }
+}
+
+/// Dual-rail Frosted Matte Acrylic & Clear Liquid Glass workbench showcase floating over a
+/// procedural high-dynamic-range alpine wallpaper.
+#[must_use]
+pub struct ClearGlassStudio {
+    state: Rc<RefCell<StudioState>>,
+}
+
+impl ClearGlassStudio {
+    /// Creates a new [`ClearGlassStudio`] resting in Frosted Matte Acrylic (`Clear glass = OFF`).
+    ///
+    /// # Errors
+    /// Returns [`Error::Ui`] if reactive signal creation fails.
+    pub fn new(palette: LuminousPalette) -> Result<Self, Error> {
+        Ok(Self {
+            state: Rc::new(RefCell::new(StudioState::new(palette, 640.0)?)),
+        })
+    }
+
+    /// Overrides the minimum logical height of the scenic studio showcase shell.
+    pub fn min_height(self, height: f64) -> Self {
+        if let Ok(mut guard) = self.state.try_borrow_mut() {
+            guard.min_height = height.max(480.0);
+        }
+        self
+    }
+
+    /// Returns a cloneable handle for controlling and inspecting the studio.
+    pub fn handle(&self) -> ClearGlassStudioHandle {
+        ClearGlassStudioHandle {
+            state: Rc::clone(&self.state),
+        }
+    }
+
+    /// Builds the retained [`View`].
+    pub fn view(self) -> View {
+        let (palette, min_height) = {
+            let g = self.state.borrow();
+            (g.palette, g.min_height)
+        };
+
+        let bg_ref = Rc::clone(&self.state);
+        let backdrop_layer = node().style(backdrop_layer_style()).on_mount(move |id| {
+            if let Ok(mut guard) = bg_ref.try_borrow_mut() {
+                guard.backdrop_node = Some(id);
+            }
+        });
+
+        let scrim_ref = Rc::clone(&self.state);
+        let focus_scrim = node()
+            .style(focus_dim_scrim_style(0.0))
+            .on_mount(move |id| {
+                if let Ok(mut guard) = scrim_ref.try_borrow_mut() {
+                    guard.scrim_node = Some(id);
+                }
+            });
+
+        let win_ref = Rc::clone(&self.state);
+        let floating_window = node()
+            .style(floating_window_style(0.0))
+            .on_mount(move |id| {
+                if let Ok(mut guard) = win_ref.try_borrow_mut() {
+                    guard.window_node = Some(id);
+                }
+            })
+            .child(build_icon_rail(Rc::clone(&self.state)))
+            .child(build_glass_sidebar(palette, Rc::clone(&self.state)))
+            .child(build_project_stage(palette, Rc::clone(&self.state)));
+
+        let mount_ref = Rc::clone(&self.state);
+        let bind_ref = Rc::clone(&self.state);
+        let driver_ref = Rc::clone(&self.state);
+
+        node()
+            .semantics(NodeSemantics::new(
+                SemanticRole::Region,
+                "Clear Glass Studio Workbench",
+            ))
+            .style(outer_shell_style(min_height))
+            .on_mount(move |id| {
+                if let Ok(mut guard) = mount_ref.try_borrow_mut() {
+                    guard.root_node = Some(id);
+                }
+            })
+            .on_binding(move |root_id, sender| install_signal_bindings(root_id, sender, bind_ref))
+            .on_animation_frame(move |tree, _id, at| step_studio_driver(tree, at, &driver_ref))
+            .child(backdrop_layer)
+            .child(focus_scrim)
+            .child(floating_window)
+    }
+}
