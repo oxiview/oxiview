@@ -54,6 +54,7 @@ flate2 = { version = "=1.1.11", default-features = false, features = ["rust_back
 oxiview = { version = "0.0.0", path = "crates/oxiview", default-features = false }
 oxiview-widgets = { version = "0.0.0", path = "crates/oxiview-widgets" }
 oxiview-widgets-extra = { version = "0.0.0", path = "crates/oxiview-widgets-extra" }
+oxiview-luminous = { version = "0.0.0", path = "crates/oxiview-luminous" }
 oxiview-syntax = { version = "0.0.0", path = "crates/oxiview-syntax" }
 lsp-server = "=0.10.0"
 url = "=2.5.9"

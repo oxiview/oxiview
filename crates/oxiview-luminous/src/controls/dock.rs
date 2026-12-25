@@ -1,0 +1,329 @@
+//! Floating `OpticalGlass` dock with Gaussian distance-field 240 Hz spring magnification.
+
+use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
+use oxiview_base::{CornerRadii, PointerCursor};
+use oxiview_core::{
+    AnimationStatus, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole, UiError,
+    UiTree, View, node, text,
+};
+use oxiview_platform::PointerButton;
+use oxiview_style::{
+    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Position,
+    Style, TransformOrigin,
+    motion::{Motion, MotionSpec},
+};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+/// Base dock icon tile size in logical points.
+const BASE_TILE_SIZE: f64 = 40.0;
+
+/// Gaussian falloff sigma in logical points (`1 + 0.46 * exp(-d^2 / (2 * 56^2))`).
+const GAUSSIAN_SIGMA: f64 = 56.0;
+
+/// Peak magnification boost (`+46%`).
+const MAGNIFICATION_BOOST: f64 = 0.46;
+
+/// One interactive item inside [`OpticalDock`].
+#[derive(Clone)]
+#[must_use]
+pub struct DockItem {
+    /// Stable item identifier.
+    pub id: String,
+    /// Short glyph or monogram rendered inside the tile.
+    pub glyph: String,
+    /// Tooltip label shown above the item on hover.
+    pub label: String,
+    /// Callback invoked on click.
+    pub on_activate: Rc<dyn Fn()>,
+}
+
+impl DockItem {
+    /// Creates a dock item.
+    pub fn new(
+        id: impl Into<String>,
+        glyph: impl Into<String>,
+        label: impl Into<String>,
+        on_activate: impl Fn() + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            glyph: glyph.into(),
+            label: label.into(),
+            on_activate: Rc::new(on_activate),
+        }
+    }
+}
+
+/// Evaluates the Luminous Precision dock Gaussian magnification curve at horizontal distance `d`.
+#[must_use]
+pub fn dock_gaussian_scale(distance_pt: f64) -> f64 {
+    if !distance_pt.is_finite() {
+        return 1.0;
+    }
+    let denom = 2.0 * GAUSSIAN_SIGMA * GAUSSIAN_SIGMA;
+    1.0 + MAGNIFICATION_BOOST * (-(distance_pt * distance_pt) / denom).exp()
+}
+
+/// Floating frosted-glass dock with Gaussian distance-field spring magnification and
+/// hover tooltip labels. Disables scale magnification under Reduce Motion.
+#[must_use]
+pub struct OpticalDock {
+    palette: LuminousPalette,
+    items: Vec<DockItem>,
+}
+
+impl OpticalDock {
+    /// Creates a dock containing `items`.
+    pub fn new(palette: LuminousPalette, items: Vec<DockItem>) -> Self {
+        Self { palette, items }
+    }
+
+    /// Builds the retained [`View`].
+    pub fn view(self) -> View {
+        let palette = self.palette;
+        let count = self.items.len();
+        let state = Rc::new(RefCell::new(DockState::new(count)));
+
+        let mut dock = node()
+            .style(dock_glass_style(palette))
+            .semantics(NodeSemantics::new(SemanticRole::Toolbar, "Optical dock"));
+
+        for (index, item) in self.items.into_iter().enumerate() {
+            let mount_state = Rc::clone(&state);
+            let tooltip_state = Rc::clone(&state);
+            let click_cb = Rc::clone(&item.on_activate);
+
+            let tooltip = node()
+                .style(tooltip_style(palette, false))
+                .on_mount(move |id| {
+                    if let Ok(mut guard) = tooltip_state.try_borrow_mut()
+                        && index < guard.tooltips.len()
+                    {
+                        guard.tooltips[index] = Some(id);
+                    }
+                })
+                .child(text(
+                    &item.label,
+                    luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_primary),
+                ));
+
+            let tile = node()
+                .style(tile_style(palette, 1.0))
+                .focusable(FocusPolicy::Tab)
+                .semantics(NodeSemantics::new(SemanticRole::Button, &item.label))
+                .on_mount(move |id| {
+                    if let Ok(mut guard) = mount_state.try_borrow_mut()
+                        && index < guard.tiles.len()
+                    {
+                        guard.tiles[index] = Some(id);
+                    }
+                })
+                .on_pointer(move |event, _, commands| {
+                    if event.kind == PointerEventKind::Up
+                        && event.button == Some(PointerButton::Primary)
+                    {
+                        commands.stop_propagation();
+                        click_cb();
+                    }
+                })
+                .child(tooltip)
+                .child(text(
+                    item.glyph,
+                    luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+                ));
+            dock = dock.child(tile);
+        }
+
+        let pointer_state = Rc::clone(&state);
+        let driver_state = Rc::clone(&state);
+
+        dock.on_pointer(move |event, tree, commands| {
+            let target = event.current_target;
+            let Ok(mut guard) = pointer_state.try_borrow_mut() else {
+                return;
+            };
+            match event.kind {
+                PointerEventKind::Enter | PointerEventKind::Move => {
+                    let px = event.position.x();
+                    let reduced = tree.reduced_motion();
+                    let mut closest: Option<(usize, f64)> = None;
+                    let spec = MotionSpec::Spring(LuminousSprings::DOCK_WAVE);
+                    for i in 0..guard.tiles.len() {
+                        let Some(tile_id) = guard.tiles[i] else {
+                            continue;
+                        };
+                        let Ok(rect) = tree.bounds(tile_id) else {
+                            continue;
+                        };
+                        let [rx0, _, rx1, _] = rect.edges();
+                        let center_x = (rx0 + rx1) * 0.5;
+                        let dist = (px - center_x).abs();
+                        if closest.is_none_or(|(_, best)| dist < best) {
+                            closest = Some((i, dist));
+                        }
+                        let scale_target = if reduced {
+                            1.0
+                        } else {
+                            dock_gaussian_scale(dist)
+                        };
+                        if let Some(m) = &mut guard.scales[i] {
+                            let _ = m.retarget(scale_target, spec, event.timestamp);
+                        }
+                    }
+                    guard.hovered_index = closest
+                        .and_then(|(idx, dist)| (dist <= BASE_TILE_SIZE * 0.75).then_some(idx));
+                    commands.update(target, move |tree| tree.wake_animation_driver(target));
+                }
+                PointerEventKind::Leave | PointerEventKind::Cancel => {
+                    guard.hovered_index = None;
+                    let spec = MotionSpec::Spring(LuminousSprings::DOCK_WAVE);
+                    for motion in guard.scales.iter_mut().flatten() {
+                        let _ = motion.retarget(1.0, spec, event.timestamp);
+                    }
+                    commands.update(target, move |tree| tree.wake_animation_driver(target));
+                }
+                PointerEventKind::Down | PointerEventKind::Up => {}
+            }
+        })
+        .on_animation_frame(move |tree, _id, at| step_dock_wave(tree, at, &driver_state, palette))
+    }
+}
+
+struct DockState {
+    tiles: Vec<Option<NodeId>>,
+    tooltips: Vec<Option<NodeId>>,
+    scales: Vec<Option<Motion>>,
+    hovered_index: Option<usize>,
+}
+
+impl DockState {
+    fn new(count: usize) -> Self {
+        Self {
+            tiles: vec![None; count],
+            tooltips: vec![None; count],
+            scales: (0..count).map(|_| Motion::new(1.0).ok()).collect(),
+            hovered_index: None,
+        }
+    }
+}
+
+fn step_dock_wave(
+    tree: &mut UiTree,
+    at: Duration,
+    state: &Rc<RefCell<DockState>>,
+    palette: LuminousPalette,
+) -> Result<AnimationStatus, UiError> {
+    let reduced = tree.reduced_motion();
+    let guard = state.try_borrow().map_err(|_| UiError::HandlerBusy)?;
+    let hovered = guard.hovered_index;
+    let mut updates = Vec::with_capacity(guard.tiles.len());
+    let mut tooltip_updates = Vec::with_capacity(guard.tooltips.len());
+    let mut any_active = false;
+
+    for i in 0..guard.tiles.len() {
+        let sample = guard.scales[i].as_ref().map(|m| m.sample(at));
+        let scale = if reduced {
+            1.0
+        } else {
+            sample.map_or(1.0, |s| s.value)
+        };
+        if !reduced && sample.is_some_and(|s| s.active) {
+            any_active = true;
+        }
+        if let Some(tile_id) = guard.tiles[i] {
+            updates.push((tile_id, scale));
+        }
+        if let Some(tip_id) = guard.tooltips[i] {
+            tooltip_updates.push((tip_id, hovered == Some(i)));
+        }
+    }
+    drop(guard);
+
+    for (tile_id, scale) in updates {
+        if tree.contains(tile_id) {
+            tree.set_style(tile_id, tile_style(palette, scale))?;
+        }
+    }
+    for (tip_id, visible) in tooltip_updates {
+        if tree.contains(tip_id) {
+            tree.set_style(tip_id, tooltip_style(palette, visible))?;
+        }
+    }
+
+    Ok(if any_active {
+        AnimationStatus::Active
+    } else {
+        AnimationStatus::Settled
+    })
+}
+
+fn dock_glass_style(palette: LuminousPalette) -> Style {
+    Style {
+        background: palette.glass_fill,
+        backdrop_blur: 22.0,
+        border_color: palette.border_strong,
+        border_radii: CornerRadii::uniform(18.0),
+        box_shadow: vec![BoxShadow {
+            color: palette.catchlight,
+            offset_x: 0.0,
+            offset_y: 1.0,
+            blur: 0.0,
+            spread: 0.0,
+            inset: true,
+        }],
+        layout: LayoutStyle {
+            flex_direction: FlexDirection::Row,
+            align_items: Alignment::End,
+            justify_content: ContentAlignment::Center,
+            column_gap: Length::Points(10.0),
+            padding: Edges::symmetric(Length::Points(14.0), Length::Points(10.0)),
+            border_width: Edges::all(1.0),
+            ..LayoutStyle::default()
+        },
+        ..Style::default()
+    }
+}
+
+fn tile_style(palette: LuminousPalette, scale: f64) -> Style {
+    Style {
+        background: palette.plate,
+        border_color: palette.border_strong,
+        border_radii: CornerRadii::uniform(12.0),
+        scale: scale.clamp(1.0, 1.6),
+        transform_origin: TransformOrigin::new(Length::Percent(0.5), Length::Percent(1.0)),
+        cursor: Some(PointerCursor::Hand),
+        layout: LayoutStyle {
+            position: Position::Relative,
+            width: Length::Points(BASE_TILE_SIZE),
+            height: Length::Points(BASE_TILE_SIZE),
+            align_items: Alignment::Center,
+            justify_content: ContentAlignment::Center,
+            border_width: Edges::all(1.0),
+            ..LayoutStyle::default()
+        },
+        ..Style::default()
+    }
+}
+
+fn tooltip_style(palette: LuminousPalette, visible: bool) -> Style {
+    Style {
+        hit_test: false,
+        background: palette.obsidian_core,
+        border_color: palette.border_strong,
+        border_radii: CornerRadii::uniform(6.0),
+        opacity: if visible { 1.0 } else { 0.0 },
+        layout: LayoutStyle {
+            position: Position::Absolute,
+            padding: Edges::symmetric(Length::Points(8.0), Length::Points(3.0)),
+            border_width: Edges::all(1.0),
+            inset: Edges {
+                bottom: Length::Points(BASE_TILE_SIZE + 8.0),
+                left: Length::Auto,
+                right: Length::Auto,
+                top: Length::Auto,
+            },
+            ..LayoutStyle::default()
+        },
+        ..Style::default()
+    }
+}

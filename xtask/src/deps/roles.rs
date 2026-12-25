@@ -102,6 +102,7 @@ mod tests {
                 "oxiview-devtools",
                 "oxiview-installer-core",
                 "oxiview-layout",
+                "oxiview-luminous",
                 "oxiview-reactive",
                 "oxiview-scene",
                 "oxiview-style",

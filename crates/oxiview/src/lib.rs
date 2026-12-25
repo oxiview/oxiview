@@ -190,6 +190,12 @@ pub mod extra {
     pub use oxiview_widgets_extra::*;
 }
 
+/// Opt-in Luminous Precision optical visual design system and kinetic controls (`luminous` feature).
+#[cfg(feature = "luminous")]
+pub mod luminous {
+    pub use oxiview_luminous::*;
+}
+
 /// Platform-neutral window events, menus, file panels, clipboard, and theme watching.
 pub mod desktop {
     pub use oxiview_app::{FileWatch, ThemeFile, ThemeReloadError};

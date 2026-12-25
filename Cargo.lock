@@ -2054,6 +2054,7 @@ dependencies = [
  "oxiview-core",
  "oxiview-devtools",
  "oxiview-layout",
+ "oxiview-luminous",
  "oxiview-macros",
  "oxiview-platform",
  "oxiview-reactive",
@@ -2217,6 +2218,23 @@ dependencies = [
  "serde_json",
  "toml",
  "url",
+]
+
+[[package]]
+name = "oxiview-luminous"
+version = "0.0.0"
+dependencies = [
+ "oxiview-base",
+ "oxiview-core",
+ "oxiview-layout",
+ "oxiview-platform",
+ "oxiview-reactive",
+ "oxiview-scene",
+ "oxiview-style",
+ "oxiview-testing",
+ "oxiview-text",
+ "oxiview-widgets",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

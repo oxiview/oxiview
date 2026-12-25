@@ -20,6 +20,7 @@ extra-canvas = ["oxiview-widgets-extra/canvas"]
 extra-charts = ["oxiview-widgets-extra/charts"]
 extra-graph = ["oxiview-widgets-extra/graph"]
 extra-devtools = ["oxiview-widgets-extra/devtools"]
+luminous = ["dep:oxiview-luminous"]
 
 [dependencies]
 wgpu = { workspace = true, optional = true }
@@ -36,6 +37,7 @@ oxiview-style.workspace = true
 oxiview-text.workspace = true
 oxiview-widgets.workspace = true
 oxiview-widgets-extra = { workspace = true, optional = true }
+oxiview-luminous = { workspace = true, optional = true }
 oxiview-window.workspace = true
 
 [dev-dependencies]

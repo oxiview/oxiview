@@ -21,7 +21,7 @@ pub(super) fn domain(crate_name: &str) -> Option<&'static str> {
         "oxiview-style" => Some("style"),
         "oxiview-layout" => Some("layout"),
         "oxiview-text" => Some("text"),
-        "oxiview-widgets" | "oxiview-widgets-extra" => Some("widgets"),
+        "oxiview-widgets" | "oxiview-widgets-extra" | "oxiview-luminous" => Some("widgets"),
         "oxiview-scene" => Some("scene"),
         "oxiview-render-cpu" | "oxiview-render-wgpu" => Some("render"),
         _ => None,
