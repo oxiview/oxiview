@@ -231,7 +231,9 @@ pub(super) fn canvas(device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
     texture(
         device,
         size,
-        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+        wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
     )
 }
 

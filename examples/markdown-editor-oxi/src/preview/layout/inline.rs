@@ -130,7 +130,7 @@ struct Object {
 
 enum ObjectContent {
     Graphic { graphic: Arc<Graphic>, math: bool },
-    Code(Piece),
+    Code(Box<Piece>),
 }
 
 impl Flow {
@@ -161,11 +161,11 @@ impl Flow {
                         shaping(role),
                         Some((width - x_pad * 2.0).max(1.0)),
                     )?;
-                    self.push_object(ObjectContent::Code(Piece::code(
+                    self.push_object(ObjectContent::Code(Box::new(Piece::code(
                         layout,
                         palette.container,
                         x_pad,
-                    )));
+                    ))));
                 }
                 InlineKind::Text(text) => {
                     self.push_text(text, style_for_marks(run.marks, palette));
@@ -392,7 +392,7 @@ impl Flow {
                     let em = if *math { style.font_size } else { 1.0 };
                     Piece::graphic(graphic.clone(), em, width)
                 }
-                ObjectContent::Code(piece) => piece.clone(),
+                ObjectContent::Code(piece) => (**piece).clone(),
             };
             pieces.push(piece);
             cursor = object.range.end;

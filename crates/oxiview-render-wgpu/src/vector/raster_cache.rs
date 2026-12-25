@@ -100,8 +100,11 @@ impl Backend {
                 clips,
             } = op
             else {
-                if matches!(op, EncodedOperation::BeginLayerBlur { .. })
-                    || (input.has_blurs() && matches!(op, EncodedOperation::BeginLayer { .. }))
+                if matches!(
+                    op,
+                    EncodedOperation::BeginLayerBlur { .. }
+                        | EncodedOperation::BeginAlphaMask { .. }
+                ) || (input.has_blurs() && matches!(op, EncodedOperation::BeginLayer { .. }))
                 {
                     return Ok(None);
                 }
@@ -140,7 +143,9 @@ impl Backend {
                     };
                     bounds
                 }
-                Primitive::BackdropBlur { .. } => return Ok(None),
+                Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. } => {
+                    return Ok(None);
+                }
             };
             checked([rect.x0, rect.y0, rect.x1, rect.y1])?;
             if let Primitive::Fill(.., oxiview_scene::Brush::Solid(color)) = primitive

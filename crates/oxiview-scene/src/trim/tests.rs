@@ -141,3 +141,64 @@ fn partial_trim_rejects_unrepresentable_length_and_empty_trim_skips_measurement(
     );
     Ok(())
 }
+
+#[test]
+fn trim_offset_wraps_closed_contour_across_seam_and_normalizes_turns() -> TestResult {
+    let p = Point::new;
+    // Closed 10x10 square with perimeter 40.
+    let square = BezierPath::new(vec![
+        MoveTo(p(0.0, 0.0)),
+        LineTo(p(10.0, 0.0)),
+        LineTo(p(10.0, 10.0)),
+        LineTo(p(0.0, 10.0)),
+        Close,
+    ])?;
+    // Full range borrows original commands even with a non-zero finite offset.
+    let full = StrokeStyle::default()
+        .with_trim_offset(0.35)
+        .trimmed_commands(&square)?;
+    assert!(matches!(full, Cow::Borrowed(commands) if std::ptr::eq(commands, square.commands())));
+
+    // [0.0, 0.25] shifted by 0.875 crosses the 0/1 seam at (0, 0) as one continuous subpath.
+    let expected = [
+        MoveTo(p(0.0, 5.0)),
+        LineTo(p(0.0, 0.0)),
+        LineTo(p(5.0, 0.0)),
+    ];
+    for offset in [0.875, -0.125, 2.875, -2.125] {
+        let trimmed = StrokeStyle::default()
+            .with_trim(0.0, 0.25)
+            .with_trim_offset(offset)
+            .trimmed_commands(&square)?;
+        assert_eq!(trimmed.as_ref(), expected, "offset {offset}");
+    }
+
+    // Open contour wrapping emits a separate subpath for the wrapped prefix.
+    let open = BezierPath::new(vec![MoveTo(p(0.0, 0.0)), LineTo(p(20.0, 0.0))])?;
+    let wrapped = StrokeStyle::default()
+        .with_trim(0.0, 0.25)
+        .with_trim_offset(0.9)
+        .trimmed_commands(&open)?;
+    let [MoveTo(a0), LineTo(a1), MoveTo(b0), LineTo(b1)] = wrapped.as_ref() else {
+        panic!("expected two wrapped open subpaths, got {wrapped:?}");
+    };
+    check_point(*a0, 18.0, 0.0);
+    check_point(*a1, 20.0, 0.0);
+    check_point(*b0, 0.0, 0.0);
+    check_point(*b1, 3.0, 0.0);
+    Ok(())
+}
+
+#[test]
+fn trim_offset_rejects_nonfinite_values() -> TestResult {
+    let path = BezierPath::new(vec![
+        MoveTo(Point::new(0.0, 0.0)),
+        LineTo(Point::new(10.0, 0.0)),
+    ])?;
+    for offset in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let style = StrokeStyle::default().with_trim_offset(offset);
+        assert_eq!(style.validate(), Err(Error::InvalidStrokeTrim));
+        assert_eq!(style.trimmed_commands(&path), Err(Error::InvalidStrokeTrim));
+    }
+    Ok(())
+}

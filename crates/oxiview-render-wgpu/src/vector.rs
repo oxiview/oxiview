@@ -36,6 +36,7 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
                 let brush = match primitive {
                     Primitive::Fill(_, _, brush) | Primitive::Stroke(_, _, _, brush) => brush,
                     Primitive::BackdropBlur { .. }
+                    | Primitive::MaskedBackdropBlur { .. }
                     | Primitive::Image(..)
                     | Primitive::ExternalTexture(..)
                     | Primitive::Glyph(_)
@@ -222,7 +223,11 @@ fn source_key(node: &EncodedNode) -> Option<crate::atlas::Key> {
         Primitive::Fill(_, _, Brush::Solid(color))
         | Primitive::FillPath(_, _, Brush::Solid(color))
         | Primitive::StrokePath(_, _, Brush::Solid(color))
-        | Primitive::Stroke(_, _, _, Brush::Solid(color)) => Source::Solid(linear(*color)),
+        | Primitive::Stroke(_, _, _, Brush::Solid(color))
+        | Primitive::MaskedBackdropBlur {
+            mask: Brush::Solid(color),
+            ..
+        } => Source::Solid(linear(*color)),
         Primitive::Glyph(glyph) if glyph.kind == GlyphKind::Outline => {
             Source::Solid(linear(glyph.color))
         }

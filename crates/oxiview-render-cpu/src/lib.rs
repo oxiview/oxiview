@@ -244,6 +244,24 @@ fn paint_scene<'a>(
             } => {
                 effects.begin_blur(context, sigma, *transform, clips);
             }
+            EncodedOperation::BeginAlphaMask {
+                rect,
+                radii,
+                brush,
+                transform,
+                clips,
+            } => {
+                effects.begin_alpha_mask(
+                    context,
+                    blur::MaskSpec {
+                        rect,
+                        radii,
+                        brush,
+                        transform: *transform,
+                    },
+                    clips,
+                );
+            }
             EncodedOperation::EndLayer => effects.end(context, images)?,
             EncodedOperation::Draw {
                 primitive,
@@ -295,6 +313,25 @@ impl ScenePaints {
                     path(*rect, *radii),
                     *sigma,
                     *transform,
+                    clips,
+                )?;
+            }
+            Primitive::MaskedBackdropBlur {
+                rect,
+                radii,
+                sigma,
+                mask,
+            } => {
+                blur::masked_backdrop(
+                    context,
+                    images,
+                    &blur::MaskSpec {
+                        rect: *rect,
+                        radii: *radii,
+                        brush: mask,
+                        transform: *transform,
+                    },
+                    *sigma,
                     clips,
                 )?;
             }

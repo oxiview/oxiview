@@ -63,6 +63,18 @@ pub enum Primitive {
         /// Gaussian standard deviation in local logical points. Zero passes through.
         sigma: f64,
     },
+    /// Filter previously painted pixels of the current target under a local rounded rectangle,
+    /// modulating blend coverage by the alpha channel of `mask` in local coordinates.
+    MaskedBackdropBlur {
+        /// Output mask in local logical points.
+        rect: Rect,
+        /// Circular corner radii of the output mask in local logical points.
+        radii: CornerRadii,
+        /// Gaussian standard deviation in local logical points. Zero passes through.
+        sigma: f64,
+        /// Brush whose rasterized alpha channel modulates blur coverage inside `rect`.
+        mask: Brush,
+    },
     /// Filled rounded rectangle.
     Fill(Rect, CornerRadii, Brush),
     /// Filled Bézier path. Any open contours are implicitly closed.
@@ -97,6 +109,15 @@ pub enum NodeKind {
     /// Blur the isolated subtree in premultiplied linear light before compositing it.
     /// The standard deviation is in local logical points. Zero passes through.
     LayerBlur(f64),
+    /// Isolate the subtree and modulate its composited alpha by a local rounded-rectangle brush mask.
+    AlphaMask {
+        /// Mask geometry in local logical points.
+        rect: Rect,
+        /// Circular corner radii of the mask in local logical points.
+        radii: CornerRadii,
+        /// Brush whose rasterized alpha channel masks the isolated subtree.
+        brush: Brush,
+    },
     /// Apply a retained transform and composite the subtree as a group.
     /// Normal blending at unit opacity passes through without an isolated layer.
     Composite {
@@ -511,6 +532,10 @@ impl Scene {
     fn validate_kind(&self, kind: &NodeKind) -> Result<(), Error> {
         match kind {
             NodeKind::LayerBlur(sigma) => blur::validate_sigma(*sigma)?,
+            NodeKind::AlphaMask { rect, radii, brush } => {
+                validate_mask_geometry(*rect, *radii)?;
+                brush.validate()?;
+            }
             NodeKind::Reference(id, _) => {
                 self.node(*id)?;
             }
@@ -528,15 +553,18 @@ impl Scene {
                 let brush = match primitive {
                     Primitive::BackdropBlur { rect, radii, sigma } => {
                         blur::validate_sigma(*sigma)?;
-                        if !rect.edges().into_iter().all(f64::is_finite)
-                            || !radii
-                                .values()
-                                .into_iter()
-                                .all(|r| r.is_finite() && r >= 0.0)
-                        {
-                            return Err(Error::InvalidBackdropMask);
-                        }
+                        validate_mask_geometry(*rect, *radii)?;
                         return Ok(());
+                    }
+                    Primitive::MaskedBackdropBlur {
+                        rect,
+                        radii,
+                        sigma,
+                        mask,
+                    } => {
+                        blur::validate_sigma(*sigma)?;
+                        validate_mask_geometry(*rect, *radii)?;
+                        mask
                     }
                     Primitive::Fill(_, _, brush) | Primitive::FillPath(_, _, brush) => brush,
                     Primitive::StrokePath(_, style, brush) => {
@@ -633,6 +661,18 @@ impl PartialEq for Scene {
     fn eq(&self, other: &Self) -> bool {
         self.canonical() == other.canonical()
     }
+}
+
+fn validate_mask_geometry(rect: Rect, radii: CornerRadii) -> Result<(), Error> {
+    if !rect.edges().into_iter().all(f64::is_finite)
+        || !radii
+            .values()
+            .into_iter()
+            .all(|r| r.is_finite() && r >= 0.0)
+    {
+        return Err(Error::InvalidBackdropMask);
+    }
+    Ok(())
 }
 
 fn validate_image(rect: Rect, image: Option<&RgbaImage>) -> Result<(), Error> {

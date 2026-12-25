@@ -46,6 +46,15 @@ impl Raster {
         kurbo::Rect::new(0.0, 0.0, self.width as f64, self.height as f64)
     }
 
+    pub(super) fn alpha_channel(&self) -> Vec<f32> {
+        self.bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| f32::from(p[3]) / 255.0)
+            .collect()
+    }
+
     pub(super) fn ink_bounds(&self) -> Option<kurbo::Rect> {
         let mut result = None::<kurbo::Rect>;
         for (y, row) in self

@@ -215,3 +215,103 @@ fn filters_inside_blend_groups_preserve_each_mode_and_group_opacity() -> TestRes
     }
     Ok(())
 }
+
+#[test]
+fn masked_backdrop_blur_fades_smoothly_across_linear_alpha_gradient() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    for x in 0..SIZE.width {
+        let v = if x % 2 == 0 { 255 } else { 0 };
+        scene.insert(
+            Some(root),
+            x as usize,
+            fill(
+                Rect::new(f64::from(x), 0., f64::from(x + 1), f64::from(SIZE.height)),
+                Color::from_rgba8(v, v, v, 255),
+            ),
+        )?;
+    }
+    let mask = Brush::LinearGradient(
+        Point::new(0.0, 0.0),
+        Point::new(64.0, 0.0),
+        vec![
+            ColorStop {
+                position: 0.0,
+                color: Color::from_rgba8(255, 255, 255, 255),
+            },
+            ColorStop {
+                position: 1.0,
+                color: Color::from_rgba8(255, 255, 255, 0),
+            },
+        ],
+    );
+    scene.insert(
+        Some(root),
+        SIZE.width as usize,
+        NodeKind::Draw(Primitive::MaskedBackdropBlur {
+            rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+            radii: CornerRadii::default(),
+            sigma: 6.0,
+            mask,
+        }),
+    )?;
+    let image = context.render(&scene, root, SIZE)?;
+    let contrast = |x: usize| pixel(&image, x, 32)[0].abs_diff(pixel(&image, x + 1, 32)[0]);
+    let left = contrast(2);
+    let mid = contrast(30);
+    let right = contrast(60);
+    assert!(left < 15, "left should be strongly blurred, got {left}");
+    assert!(
+        mid > left + 30 && mid < right - 30,
+        "middle contrast {mid} should lie strictly between left {left} and right {right}"
+    );
+    assert!(right > 200, "right should remain sharp, got {right}");
+    Ok(())
+}
+
+#[test]
+fn alpha_mask_fades_foreground_content_smoothly_to_transparent() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(Some(root), 0, fill(Rect::new(0.0, 0.0, 64.0, 64.0), blue()))?;
+    let rect = Rect::new(16.0, 16.0, 48.0, 48.0);
+    let mask = Brush::LinearGradient(
+        Point::new(16.0, 0.0),
+        Point::new(48.0, 0.0),
+        vec![
+            ColorStop {
+                position: 0.0,
+                color: Color::from_rgba8(255, 255, 255, 255),
+            },
+            ColorStop {
+                position: 1.0,
+                color: Color::from_rgba8(255, 255, 255, 0),
+            },
+        ],
+    );
+    let group = scene.insert(
+        Some(root),
+        1,
+        NodeKind::AlphaMask {
+            rect,
+            radii: CornerRadii::default(),
+            brush: mask,
+        },
+    )?;
+    scene.insert(Some(group), 0, fill(Rect::new(0.0, 0.0, 64.0, 64.0), red()))?;
+    let image = context.render(&scene, root, SIZE)?;
+    assert_eq!(pixel(&image, 8, 32), [0, 0, 255, 255]);
+    assert_eq!(pixel(&image, 56, 32), [0, 0, 255, 255]);
+    let p_left = pixel(&image, 16, 32);
+    let p_mid = pixel(&image, 32, 32);
+    let p_right = pixel(&image, 47, 32);
+    assert!(p_left[0] > 240 && p_left[2] < 60, "left {p_left:?}");
+    assert!(
+        (170..=195).contains(&p_mid[0]) && (170..=195).contains(&p_mid[2]),
+        "mid {p_mid:?}"
+    );
+    assert!(p_right[0] < 60 && p_right[2] > 240, "right {p_right:?}");
+    Ok(())
+}

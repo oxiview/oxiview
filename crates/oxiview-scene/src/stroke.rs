@@ -56,6 +56,9 @@ pub struct StrokeStyle {
     pub trim_start: f64,
     /// End of the visible interval as a fraction of each subpath's arc length.
     pub trim_end: f64,
+    /// Phase shift along each subpath's arc length before slicing the trimmed interval.
+    /// Wraps modulo `1.0` so a partial stroke can animate seamlessly around a closed contour.
+    pub trim_offset: f64,
 }
 
 impl StrokeDash {
@@ -117,6 +120,7 @@ impl StrokeStyle {
             dash: None,
             trim_start: 0.0,
             trim_end: 1.0,
+            trim_offset: 0.0,
         }
     }
 
@@ -165,6 +169,13 @@ impl StrokeStyle {
         self
     }
 
+    /// Shifts the trimmed interval along each subpath, wrapping modulo `1.0`.
+    /// Scene edits reject nonfinite offsets.
+    pub const fn with_trim_offset(mut self, offset: f64) -> Self {
+        self.trim_offset = offset;
+        self
+    }
+
     pub(super) fn validate(self) -> Result<(), Error> {
         if !self.width.is_finite() || self.width < 0.0 {
             return Err(Error::InvalidStrokeWidth);
@@ -182,6 +193,7 @@ impl StrokeStyle {
     pub(super) fn validate_trim(&self) -> Result<(), Error> {
         if !(0.0..=1.0).contains(&self.trim_start)
             || !(self.trim_start..=1.0).contains(&self.trim_end)
+            || !self.trim_offset.is_finite()
         {
             return Err(Error::InvalidStrokeTrim);
         }

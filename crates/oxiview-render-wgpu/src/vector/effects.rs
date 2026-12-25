@@ -79,7 +79,10 @@ impl EffectFrame<'_> {
                 transform,
                 clips,
             } = op
-                && !matches!(primitive, Primitive::BackdropBlur { .. })
+                && !matches!(
+                    primitive,
+                    Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. }
+                )
             {
                 let transform = affine(transform.coefficients())?;
                 if transform.determinant() != 0.0 {
@@ -98,53 +101,104 @@ impl EffectFrame<'_> {
                 pending = false;
                 active_clips = &[];
             }
-            match op {
-                EncodedOperation::BeginLayer {
-                    opacity,
-                    blend_mode,
-                } => {
-                    stack.push((canvas, Layer::Composite(blend_mode, opacity)));
-                    canvas = blur::canvas(self.device, self.size);
-                }
-                EncodedOperation::BeginLayerBlur {
-                    sigma,
-                    transform,
-                    clips,
-                } => {
-                    stack.push((
-                        canvas,
-                        Layer::Blur {
-                            sigma,
-                            transform: *transform,
-                            clips,
-                        },
-                    ));
-                    canvas = blur::canvas(self.device, self.size);
-                }
-                EncodedOperation::EndLayer => {
-                    let (parent, layer) = stack
-                        .pop()
-                        .ok_or_else(|| invalid("unbalanced filter layer"))?;
-                    self.finish_layer(&canvas, &parent, layer)?;
-                    canvas = parent;
-                }
-                EncodedOperation::Draw {
-                    primitive: Primitive::BackdropBlur { rect, radii, sigma },
-                    transform,
-                    clips,
-                } => {
-                    let panel = ResolvedClip {
-                        shape: Clip::RoundedRect(*rect, *radii),
-                        transform: *transform,
-                    };
-                    self.backdrop(&canvas, *sigma, &panel, clips)?;
-                }
-                EncodedOperation::Draw { .. } => return Err(invalid("expected filter operation")),
-            }
+            self.step_effect(op, &mut canvas, &mut stack)?;
         }
         if pending {
             self.paint().set_clips(active_clips, &[])?;
             self.flush(&canvas)?;
+        }
+        Ok(())
+    }
+
+    fn step_effect<'a>(
+        &mut self,
+        op: EncodedOperation<'a>,
+        canvas: &mut wgpu::Texture,
+        stack: &mut Vec<(wgpu::Texture, Layer<'a>)>,
+    ) -> Result<(), Error> {
+        match op {
+            EncodedOperation::BeginLayer {
+                opacity,
+                blend_mode,
+            } => {
+                let next = blur::canvas(self.device, self.size);
+                stack.push((
+                    std::mem::replace(canvas, next),
+                    Layer::Composite(blend_mode, opacity),
+                ));
+            }
+            EncodedOperation::BeginLayerBlur {
+                sigma,
+                transform,
+                clips,
+            } => {
+                let next = blur::canvas(self.device, self.size);
+                stack.push((
+                    std::mem::replace(canvas, next),
+                    Layer::Blur {
+                        sigma,
+                        transform: *transform,
+                        clips,
+                    },
+                ));
+            }
+            EncodedOperation::BeginAlphaMask {
+                rect,
+                radii,
+                brush,
+                transform,
+                clips,
+            } => {
+                let next = blur::canvas(self.device, self.size);
+                stack.push((
+                    std::mem::replace(canvas, next),
+                    Layer::AlphaMask {
+                        panel: ResolvedClip {
+                            shape: Clip::RoundedRect(rect, radii),
+                            transform: *transform,
+                        },
+                        brush,
+                        clips,
+                    },
+                ));
+            }
+            EncodedOperation::EndLayer => {
+                let (parent, layer) = stack
+                    .pop()
+                    .ok_or_else(|| invalid("unbalanced filter layer"))?;
+                self.finish_layer(canvas, &parent, layer)?;
+                *canvas = parent;
+            }
+            EncodedOperation::Draw {
+                primitive: Primitive::BackdropBlur { rect, radii, sigma },
+                transform,
+                clips,
+            } => {
+                let panel = ResolvedClip {
+                    shape: Clip::RoundedRect(*rect, *radii),
+                    transform: *transform,
+                };
+                let white = Brush::Solid(Color::from_rgba8(255, 255, 255, 255));
+                self.backdrop(canvas, *sigma, &panel, &white, clips)?;
+            }
+            EncodedOperation::Draw {
+                primitive:
+                    Primitive::MaskedBackdropBlur {
+                        rect,
+                        radii,
+                        sigma,
+                        mask,
+                    },
+                transform,
+                clips,
+            } => {
+                let panel = ResolvedClip {
+                    shape: Clip::RoundedRect(*rect, *radii),
+                    transform: *transform,
+                };
+                self.backdrop(canvas, *sigma, &panel, mask, clips)?;
+            }
+            EncodedOperation::Draw { .. } => return Err(invalid("expected filter operation")),
         }
         Ok(())
     }
@@ -155,6 +209,11 @@ enum Layer<'a> {
     Blur {
         sigma: f64,
         transform: Affine,
+        clips: &'a [ResolvedClip],
+    },
+    AlphaMask {
+        panel: ResolvedClip,
+        brush: &'a Brush,
         clips: &'a [ResolvedClip],
     },
 }
@@ -217,12 +276,13 @@ impl EffectFrame<'_> {
         canvas: &wgpu::Texture,
         sigma: f64,
         panel: &ResolvedClip,
+        brush: &Brush,
         clips: &[ResolvedClip],
     ) -> Result<(), Error> {
         let Some(region) = visible_region(self.size, clips.iter().chain([panel]))? else {
             return Ok(());
         };
-        let mask = self.coverage(region, Some(panel), clips)?;
+        let mask = self.coverage(region, Some(panel), brush, clips)?;
         let kernels = GaussianKernel::for_transform(sigma, panel.transform);
         let mut passes = self.passes();
         let filtered = passes.gaussian(canvas, region, &kernels);
@@ -258,7 +318,8 @@ impl EffectFrame<'_> {
                 let mask = if clips.is_empty() {
                     None
                 } else {
-                    Some(self.coverage(region, None, clips)?)
+                    let white = Brush::Solid(Color::from_rgba8(255, 255, 255, 255));
+                    Some(self.coverage(region, None, &white, clips)?)
                 };
                 let kernels = GaussianKernel::for_transform(sigma, transform);
                 let mut passes = self.passes();
@@ -268,6 +329,42 @@ impl EffectFrame<'_> {
                     &filtered,
                     region,
                     mask.as_ref(),
+                    Composite::Layer(BlendMode::Normal, 1.0),
+                );
+            }
+            Layer::AlphaMask {
+                panel,
+                brush,
+                clips,
+            } => {
+                let Some(region) = visible_region(self.size, clips.iter().chain([&panel]))? else {
+                    return Ok(());
+                };
+                let mask = self.coverage(region, Some(&panel), brush, clips)?;
+                let cropped;
+                let source = if region.x == 0 && region.y == 0 {
+                    child
+                } else {
+                    cropped = blur::canvas(self.device, region.size);
+                    self.encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            origin: wgpu::Origin3d {
+                                x: region.x,
+                                y: region.y,
+                                z: 0,
+                            },
+                            ..child.as_image_copy()
+                        },
+                        cropped.as_image_copy(),
+                        cropped.size(),
+                    );
+                    &cropped
+                };
+                self.passes().composite(
+                    parent,
+                    source,
+                    region,
+                    Some(&mask),
                     Composite::Layer(BlendMode::Normal, 1.0),
                 );
             }
@@ -286,6 +383,7 @@ impl EffectFrame<'_> {
         &mut self,
         region: Region,
         panel: Option<&ResolvedClip>,
+        brush: &Brush,
         clips: &[ResolvedClip],
     ) -> Result<wgpu::Texture, Error> {
         let size = region.size;
@@ -323,11 +421,7 @@ impl EffectFrame<'_> {
         let transform = affine(transform.coefficients())?;
         paint.scene.set_transform(transform);
         paint.draw(
-            &Primitive::Fill(
-                rect,
-                radii,
-                Brush::Solid(Color::from_rgba8(255, 255, 255, 255)),
-            ),
+            &Primitive::Fill(rect, radii, brush.clone()),
             transform,
             clips.is_empty(),
         )?;

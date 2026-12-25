@@ -1,11 +1,11 @@
 //! Resolves filters at painter-order boundaries. A backdrop samples the current
 //! isolated target, and ancestor clips mask the completed layer blur.
 
-use crate::{Error, PixelSize, blend, push_clips};
+use crate::{Error, PixelSize, blend, paint, path, push_clips};
 use kurbo::Shape;
-use oxiview_base::Affine;
+use oxiview_base::{Affine, CornerRadii, Rect};
 use oxiview_scene::{
-    BlendMode, Clip, EncodedOperation, EncodedScene, GaussianKernel, Primitive, ResolvedClip,
+    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, GaussianKernel, Primitive, ResolvedClip,
 };
 use std::collections::BTreeSet;
 use vello_cpu::{LinearImages, RenderContext, kurbo, peniko};
@@ -19,9 +19,17 @@ pub(super) struct Layers<'a> {
     isolated: Vec<(usize, RenderContext, Effect<'a>)>,
 }
 
+pub(super) struct MaskSpec<'a> {
+    pub(super) rect: Rect,
+    pub(super) radii: CornerRadii,
+    pub(super) brush: &'a Brush,
+    pub(super) transform: Affine,
+}
+
 enum Effect<'a> {
     Composite(f64, BlendMode),
     Gaussian(f64, Affine, &'a [ResolvedClip]),
+    AlphaMask(MaskSpec<'a>, &'a [ResolvedClip]),
 }
 
 impl<'a> Layers<'a> {
@@ -34,12 +42,14 @@ impl<'a> Layers<'a> {
             for (index, op) in scene.operations().enumerate() {
                 match op {
                     EncodedOperation::BeginLayer { .. }
-                    | EncodedOperation::BeginLayerBlur { .. } => groups.push(index),
+                    | EncodedOperation::BeginLayerBlur { .. }
+                    | EncodedOperation::BeginAlphaMask { .. } => groups.push(index),
                     EncodedOperation::EndLayer => {
                         groups.pop();
                     }
                     EncodedOperation::Draw {
-                        primitive: Primitive::BackdropBlur { .. },
+                        primitive:
+                            Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. },
                         ..
                     } => {
                         if let Some(group) = groups.last() {
@@ -81,6 +91,16 @@ impl<'a> Layers<'a> {
     ) {
         self.depth += 1;
         self.isolate(context, Effect::Gaussian(sigma, transform, clips));
+    }
+
+    pub(super) fn begin_alpha_mask(
+        &mut self,
+        context: &mut RenderContext,
+        spec: MaskSpec<'a>,
+        clips: &'a [ResolvedClip],
+    ) {
+        self.depth += 1;
+        self.isolate(context, Effect::AlphaMask(spec, clips));
     }
 
     fn isolate(&mut self, context: &mut RenderContext, effect: Effect<'a>) {
@@ -134,6 +154,30 @@ impl<'a> Layers<'a> {
                 context.restore_state(state);
                 context.pop_layer();
             }
+            Effect::AlphaMask(spec, clips) => {
+                let affine = kurbo::Affine::new(spec.transform.coefficients());
+                if affine.determinant() == 0.0 {
+                    return Ok(());
+                }
+                let shape_bounds = (affine * path(spec.rect, spec.radii)).bounding_box();
+                let bounds = clipped_bounds(content.intersect(shape_bounds), clips)
+                    .intersect(raster.bounds())
+                    .expand()
+                    .intersect(raster.bounds());
+                if bounds.is_zero_area() {
+                    return Ok(());
+                }
+                let mut tile = raster.tile(bounds);
+                let mask_alpha = rasterize_mask(bounds, &spec, clips)?;
+                for (pixel, alpha) in tile.pixels.iter_mut().zip(mask_alpha) {
+                    for channel in pixel {
+                        *channel *= alpha;
+                    }
+                }
+                let state = context.save_current_state();
+                paint_tile(context, images, tile, None)?;
+                context.restore_state(state);
+            }
         }
         Ok(())
     }
@@ -167,6 +211,76 @@ pub(super) fn backdrop(
         context.restore_state(state);
     }
     Ok(())
+}
+
+pub(super) fn masked_backdrop(
+    context: &mut RenderContext,
+    images: &mut LinearImages<'_>,
+    spec: &MaskSpec<'_>,
+    sigma: f64,
+    clips: &[ResolvedClip],
+) -> Result<(), Error> {
+    let affine = kurbo::Affine::new(spec.transform.coefficients());
+    if sigma == 0.0 || affine.determinant() == 0.0 {
+        return Ok(());
+    }
+    let shape = affine * path(spec.rect, spec.radii);
+    let viewport = kurbo::Rect::new(0.0, 0.0, context.width().into(), context.height().into());
+    let bounds = clipped_bounds(shape.bounding_box(), clips).intersect(viewport);
+    if bounds.is_zero_area() {
+        return Ok(());
+    }
+    let kernels = GaussianKernel::for_transform(sigma, spec.transform);
+    let raster = Raster::read(context, images)?;
+    let Some(mut blurred) = raster.filter(bounds, &kernels) else {
+        return Ok(());
+    };
+    let orig = raster.tile(blurred.bounds);
+    // Enclosing clips are already active on `context`, so omit them from `mask_ctx`
+    // to avoid squaring fractional clip coverage when compositing with Compose::Copy.
+    let mask_alpha = rasterize_mask(blurred.bounds, spec, &[])?;
+    for ((pixel, orig), alpha) in blurred.pixels.iter_mut().zip(orig.pixels).zip(mask_alpha) {
+        let inv = 1.0 - alpha;
+        for c in 0..4 {
+            pixel[c] = orig[c] * inv + pixel[c] * alpha;
+        }
+    }
+    let state = context.save_current_state();
+    context.set_blend_mode(peniko::Compose::Copy.into());
+    paint_tile(context, images, blurred, None)?;
+    context.restore_state(state);
+    Ok(())
+}
+
+fn rasterize_mask(
+    bounds: kurbo::Rect,
+    spec: &MaskSpec<'_>,
+    clips: &[ResolvedClip],
+) -> Result<Vec<f32>, Error> {
+    let width = bounds.width() as u16;
+    let height = bounds.height() as u16;
+    let mut mask_ctx = RenderContext::new(width, height);
+    let shift = Affine::new([1.0, 0.0, 0.0, 1.0, -bounds.x0, -bounds.y0]);
+    for clip in clips {
+        mask_ctx.set_transform(kurbo::Affine::new(
+            clip.transform.then(shift).coefficients(),
+        ));
+        let clip_path = match clip.shape {
+            Clip::Rect(clip_rect) => path(clip_rect, CornerRadii::default()),
+            Clip::RoundedRect(clip_rect, clip_radii) => path(clip_rect, clip_radii),
+        };
+        mask_ctx.push_clip_path(&clip_path);
+    }
+    mask_ctx.set_transform(kurbo::Affine::new(
+        spec.transform.then(shift).coefficients(),
+    ));
+    mask_ctx.reset_paint_transform();
+    paint(&mut mask_ctx, spec.brush)?;
+    mask_ctx.fill_path(&path(spec.rect, spec.radii));
+    for _ in clips {
+        mask_ctx.pop_clip();
+    }
+    Ok(Raster::read(&mask_ctx, &LinearImages::default())?.alpha_channel())
 }
 
 fn clipped_bounds(mut bounds: kurbo::Rect, clips: &[ResolvedClip]) -> kurbo::Rect {

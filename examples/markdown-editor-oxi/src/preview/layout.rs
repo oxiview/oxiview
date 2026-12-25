@@ -623,24 +623,14 @@ fn map_rect(rect: Rect, offset: Point, scale: f64) -> Rect {
     )
 }
 
-fn map_primitive(
-    primitive: &Primitive,
-    offset: Point,
-    scale: f64,
-    foreground: Option<Color>,
-) -> Result<Primitive, Error> {
+fn map_brush(brush: &Brush, offset: Point, scale: f64, foreground: Option<Color>) -> Brush {
     let point = |point: Point| {
         Point::new(
             point.x() * scale + offset.x(),
             point.y() * scale + offset.y(),
         )
     };
-    let rect = |rect| map_rect(rect, offset, scale);
-    let radii = |radii: CornerRadii| {
-        let [tl, tr, br, bl] = radii.values().map(|radius| radius * scale);
-        CornerRadii::new(tl, tr, br, bl)
-    };
-    let brush = |brush: &Brush| match brush {
+    match brush {
         Brush::Solid(color) => Brush::Solid(foreground.unwrap_or(*color)),
         Brush::LinearGradient(start, end, stops) => {
             Brush::LinearGradient(point(*start), point(*end), stops.clone())
@@ -669,7 +659,27 @@ fn map_primitive(
             end_angle: *end_angle,
             stops: stops.clone(),
         },
+    }
+}
+
+fn map_primitive(
+    primitive: &Primitive,
+    offset: Point,
+    scale: f64,
+    foreground: Option<Color>,
+) -> Result<Primitive, Error> {
+    let point = |point: Point| {
+        Point::new(
+            point.x() * scale + offset.x(),
+            point.y() * scale + offset.y(),
+        )
     };
+    let rect = |rect| map_rect(rect, offset, scale);
+    let radii = |radii: CornerRadii| {
+        let [tl, tr, br, bl] = radii.values().map(|radius| radius * scale);
+        CornerRadii::new(tl, tr, br, bl)
+    };
+    let brush = |brush: &Brush| map_brush(brush, offset, scale, foreground);
     let map_path = |path: &BezierPath| -> Result<BezierPath, Error> {
         let commands = path
             .commands()
@@ -693,6 +703,17 @@ fn map_primitive(
             rect: rect(*value),
             radii: radii(*corners),
             sigma: sigma * scale.abs(),
+        },
+        Primitive::MaskedBackdropBlur {
+            rect: value,
+            radii: corners,
+            sigma,
+            mask,
+        } => Primitive::MaskedBackdropBlur {
+            rect: rect(*value),
+            radii: radii(*corners),
+            sigma: sigma * scale.abs(),
+            mask: brush(mask),
         },
         Primitive::Fill(value, corners, color) => {
             Primitive::Fill(rect(*value), radii(*corners), brush(color))

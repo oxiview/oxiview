@@ -66,6 +66,7 @@ fn stroke_style_builders_preserve_independent_geometry_settings() {
             dash: None,
             trim_start: 0.0,
             trim_end: 1.0,
+            trim_offset: 0.0,
         }
     );
     assert_eq!(
@@ -80,7 +81,8 @@ fn stroke_style_builders_preserve_independent_geometry_settings() {
             .with_join(StrokeJoin::Bevel)
             .with_miter_limit(1.5)
             .dashed(2.0, 3.0)
-            .with_trim(0.25, 0.75),
+            .with_trim(0.25, 0.75)
+            .with_trim_offset(0.125),
         StrokeStyle {
             width: 3.0,
             cap: StrokeCap::Square,
@@ -89,6 +91,7 @@ fn stroke_style_builders_preserve_independent_geometry_settings() {
             dash: Some(StrokeDash::binary(2.0, 3.0)),
             trim_start: 0.25,
             trim_end: 0.75,
+            trim_offset: 0.125,
         }
     );
 }

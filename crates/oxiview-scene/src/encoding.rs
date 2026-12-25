@@ -1,7 +1,7 @@
 //! Encodes retained scenes into painter-order commands without mutating the source tree.
 
 use crate::{BlendMode, Brush, Clip, Error, LayerId, NodeId, NodeKind, Primitive, Scene};
-use oxiview_base::Affine;
+use oxiview_base::{Affine, CornerRadii, Rect};
 
 /// A clip with its complete local-to-scene transform.
 ///
@@ -65,6 +65,19 @@ pub enum EncodedOperation<'a> {
         /// Intersect these clips once when compositing the filtered result.
         clips: &'a [ResolvedClip],
     },
+    /// Begin an isolated subtree whose completed pixels are masked by a local brush alpha channel.
+    BeginAlphaMask {
+        /// Mask geometry in local logical points.
+        rect: Rect,
+        /// Circular corner radii of the mask in local logical points.
+        radii: CornerRadii,
+        /// Brush whose rasterized alpha channel modulates the isolated subtree.
+        brush: &'a Brush,
+        /// Fully composed transform at the mask declaration.
+        transform: &'a Affine,
+        /// Intersect these clips once when compositing the masked result.
+        clips: &'a [ResolvedClip],
+    },
     /// Composite the completed layer into the enclosing group.
     EndLayer,
 }
@@ -85,6 +98,7 @@ pub struct EncodedNodes {
     blends: Vec<(usize, BlendMode)>,
     // Filtered layers also appear as unit-opacity groups to structural readers.
     blurs: Vec<(usize, LayerBlur)>,
+    masks: Vec<(usize, AlphaMaskLayer)>,
     boundaries: Vec<EncodedLayerBoundary>,
     has_backdrop_blur: bool,
 }
@@ -115,6 +129,15 @@ struct LayerBlur {
     clips: Vec<ResolvedClip>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct AlphaMaskLayer {
+    rect: Rect,
+    radii: CornerRadii,
+    brush: Brush,
+    transform: Affine,
+    clips: Vec<ResolvedClip>,
+}
+
 impl EncodedNodes {
     /// Borrows the draw and opacity structure in paint order.
     pub fn as_slice(&self) -> &[EncodedNode] {
@@ -122,7 +145,10 @@ impl EncodedNodes {
     }
 
     fn draw(&mut self, primitive: &Primitive, transform: Affine, clips: &[ResolvedClip]) {
-        self.has_backdrop_blur |= matches!(primitive, Primitive::BackdropBlur { .. });
+        self.has_backdrop_blur |= matches!(
+            primitive,
+            Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. }
+        );
         self.items.push(EncodedNode::Draw {
             primitive: resolve_primitive(primitive),
             transform,
@@ -135,6 +161,29 @@ impl EncodedNodes {
             self.items.len(),
             LayerBlur {
                 sigma,
+                transform,
+                clips: clips.to_vec(),
+            },
+        ));
+        self.begin_layer(1.0, BlendMode::Normal);
+    }
+
+    fn begin_alpha_mask(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        brush: &Brush,
+        transform: Affine,
+        clips: &[ResolvedClip],
+    ) {
+        let mut resolved = brush.clone();
+        resolve_brush_in_place(&mut resolved);
+        self.masks.push((
+            self.items.len(),
+            AlphaMaskLayer {
+                rect,
+                radii,
+                brush: resolved,
                 transform,
                 clips: clips.to_vec(),
             },
@@ -219,9 +268,9 @@ impl EncodedScene {
         !self.nodes.boundaries.is_empty()
     }
 
-    /// Whether this stream requires sampling an isolated layer or backdrop for blur.
+    /// Whether this stream requires sampling an isolated layer or backdrop for blur or masking.
     pub fn has_blurs(&self) -> bool {
-        self.nodes.has_backdrop_blur || !self.nodes.blurs.is_empty()
+        self.nodes.has_backdrop_blur || !self.nodes.blurs.is_empty() || !self.nodes.masks.is_empty()
     }
 
     /// Whether any isolated layer blends its contents with the backdrop.
@@ -233,6 +282,7 @@ impl EncodedScene {
     pub fn operations(&self) -> impl ExactSizeIterator<Item = EncodedOperation<'_>> {
         let mut blends = self.nodes.blends.iter().copied().peekable();
         let mut blurs = self.nodes.blurs.iter().peekable();
+        let mut masks = self.nodes.masks.iter().peekable();
         self.nodes
             .iter()
             .enumerate()
@@ -253,6 +303,16 @@ impl EncodedScene {
                             sigma: blur.sigma,
                             transform: &blur.transform,
                             clips: &blur.clips,
+                        };
+                    }
+                    while masks.next_if(|(opening, _)| *opening < index).is_some() {}
+                    if let Some((_, mask)) = masks.next_if(|(opening, _)| *opening == index) {
+                        return EncodedOperation::BeginAlphaMask {
+                            rect: mask.rect,
+                            radii: mask.radii,
+                            brush: &mask.brush,
+                            transform: &mask.transform,
+                            clips: &mask.clips,
                         };
                     }
                     // nth/skip may have advanced the structural iterator past some openings.
@@ -285,7 +345,8 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
         Primitive::Fill(_, _, brush)
         | Primitive::Stroke(_, _, _, brush)
         | Primitive::StrokePath(_, _, brush)
-        | Primitive::FillPath(_, _, brush) => brush,
+        | Primitive::FillPath(_, _, brush)
+        | Primitive::MaskedBackdropBlur { mask: brush, .. } => brush,
         Primitive::Glyph(_)
         | Primitive::Image(..)
         | Primitive::ExternalTexture(..)
@@ -293,6 +354,11 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
             return resolved;
         }
     };
+    resolve_brush_in_place(brush);
+    resolved
+}
+
+fn resolve_brush_in_place(brush: &mut Brush) {
     let stops = match brush {
         Brush::LinearGradient(start, end, stops) if start == end => stops,
         Brush::RadialGradient {
@@ -302,7 +368,7 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
             end_radius,
             stops,
         } if start_center == end_center && start_radius == end_radius => stops,
-        _ => return resolved,
+        _ => return,
     };
     if let Some(stop) = stops
         .iter()
@@ -311,7 +377,6 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
     {
         *brush = Brush::Solid(stop.color);
     }
-    resolved
 }
 
 impl Scene {
@@ -340,104 +405,133 @@ impl Scene {
         mut skip: impl FnMut(&EncodedLayerBoundary) -> bool,
     ) -> Result<EncodedScene, Error> {
         let _span = tracing::debug_span!("scene.encode").entered();
-        let mut output = EncodedScene::default();
-        let mut transform = Affine::IDENTITY;
-        let mut clips = Vec::new();
-        let mut clip_start = 0;
-        let mut stack = vec![Work::Visit(root)];
-        while let Some(work) = stack.pop() {
-            let id = match work {
-                Work::Visit(id) => id,
-                Work::RestoreTransform(previous) => {
-                    transform = previous;
-                    continue;
-                }
+        let mut encoder = Encoder {
+            output: EncodedScene::default(),
+            transform: Affine::IDENTITY,
+            clips: Vec::new(),
+            clip_start: 0,
+            stack: vec![Work::Visit(root)],
+        };
+        while let Some(work) = encoder.stack.pop() {
+            match work {
+                Work::Visit(id) => encoder.visit(self, id, &mut skip)?,
+                Work::RestoreTransform(previous) => encoder.transform = previous,
                 Work::PopClip => {
-                    clips.pop();
-                    continue;
+                    encoder.clips.pop();
                 }
-                Work::EndOpacity => {
-                    output.nodes.items.push(EncodedNode::EndOpacity);
-                    continue;
-                }
+                Work::EndOpacity => encoder.output.nodes.items.push(EncodedNode::EndOpacity),
                 Work::EndBoundary(index) => {
-                    if let Some(boundary) = output.nodes.boundaries.get_mut(index) {
-                        boundary.closing = output.nodes.items.len();
+                    if let Some(boundary) = encoder.output.nodes.boundaries.get_mut(index) {
+                        boundary.closing = encoder.output.nodes.items.len();
                     }
-                    output.nodes.items.push(EncodedNode::EndOpacity);
-                    continue;
+                    encoder.output.nodes.items.push(EncodedNode::EndOpacity);
                 }
                 Work::EndBlur(previous) => {
-                    output.nodes.items.push(EncodedNode::EndOpacity);
-                    clip_start = previous;
-                    continue;
+                    encoder.output.nodes.items.push(EncodedNode::EndOpacity);
+                    encoder.clip_start = previous;
                 }
-            };
-            let entry = self.nodes.entry(id).ok_or(Error::MissingNode(id))?;
-            let node = &entry.node;
-            match &node.kind {
-                NodeKind::Draw(Primitive::BackdropBlur { sigma: 0.0, .. }) => {}
-                NodeKind::Draw(primitive) => {
-                    output
-                        .nodes
-                        .draw(primitive, transform, &clips[clip_start..]);
-                }
-                NodeKind::Transform(local) | NodeKind::Reference(_, local) => {
-                    stack.push(Work::RestoreTransform(transform));
-                    transform = local.then(transform);
-                }
-                NodeKind::Clip(shape) => {
-                    clips.push(ResolvedClip {
-                        shape: shape.clone(),
-                        transform,
-                    });
-                    stack.push(Work::PopClip);
-                }
-                NodeKind::Opacity(opacity) => {
-                    output.nodes.begin_layer(*opacity, BlendMode::Normal);
-                    stack.push(Work::EndOpacity);
-                }
-                NodeKind::Layer(id) => {
-                    let index = output.nodes.begin_boundary(
-                        *id,
-                        self.edits.resolve(entry.subtree_revision),
-                        transform,
-                        &clips,
-                        clip_start,
-                    );
-                    stack.push(Work::EndBoundary(index));
-                    if skip(&output.nodes.boundaries[index]) {
-                        continue;
-                    }
-                }
-                NodeKind::LayerBlur(0.0) => {}
-                NodeKind::LayerBlur(sigma) => {
-                    output
-                        .nodes
-                        .begin_blur(*sigma, transform, &clips[clip_start..]);
-                    stack.push(Work::EndBlur(clip_start));
-                    clip_start = clips.len();
-                }
-                NodeKind::Composite {
-                    transform: local,
-                    opacity,
-                    blend_mode,
-                } => {
-                    if *local != Affine::IDENTITY {
-                        stack.push(Work::RestoreTransform(transform));
-                        transform = local.then(transform);
-                    }
-                    if *blend_mode != BlendMode::Normal || *opacity != 1.0 {
-                        output.nodes.begin_layer(*opacity, *blend_mode);
-                        stack.push(Work::EndOpacity);
-                    }
-                }
-            }
-            stack.extend(node.children().iter().rev().copied().map(Work::Visit));
-            if let NodeKind::Reference(target, _) = node.kind {
-                stack.push(Work::Visit(target));
             }
         }
-        Ok(output)
+        Ok(encoder.output)
+    }
+}
+
+struct Encoder {
+    output: EncodedScene,
+    transform: Affine,
+    clips: Vec<ResolvedClip>,
+    clip_start: usize,
+    stack: Vec<Work>,
+}
+
+impl Encoder {
+    fn visit(
+        &mut self,
+        scene: &Scene,
+        id: NodeId,
+        skip: &mut impl FnMut(&EncodedLayerBoundary) -> bool,
+    ) -> Result<(), Error> {
+        let entry = scene.nodes.entry(id).ok_or(Error::MissingNode(id))?;
+        let node = &entry.node;
+        match &node.kind {
+            NodeKind::Draw(
+                Primitive::BackdropBlur { sigma: 0.0, .. }
+                | Primitive::MaskedBackdropBlur { sigma: 0.0, .. },
+            ) => {}
+            NodeKind::Draw(primitive) => {
+                self.output
+                    .nodes
+                    .draw(primitive, self.transform, &self.clips[self.clip_start..]);
+            }
+            NodeKind::Transform(local) | NodeKind::Reference(_, local) => {
+                self.stack.push(Work::RestoreTransform(self.transform));
+                self.transform = local.then(self.transform);
+            }
+            NodeKind::Clip(shape) => {
+                self.clips.push(ResolvedClip {
+                    shape: shape.clone(),
+                    transform: self.transform,
+                });
+                self.stack.push(Work::PopClip);
+            }
+            NodeKind::Opacity(opacity) => {
+                self.output.nodes.begin_layer(*opacity, BlendMode::Normal);
+                self.stack.push(Work::EndOpacity);
+            }
+            NodeKind::Layer(id) => {
+                let index = self.output.nodes.begin_boundary(
+                    *id,
+                    scene.edits.resolve(entry.subtree_revision),
+                    self.transform,
+                    &self.clips,
+                    self.clip_start,
+                );
+                self.stack.push(Work::EndBoundary(index));
+                if skip(&self.output.nodes.boundaries[index]) {
+                    return Ok(());
+                }
+            }
+            NodeKind::LayerBlur(0.0) => {}
+            NodeKind::LayerBlur(sigma) => {
+                self.output.nodes.begin_blur(
+                    *sigma,
+                    self.transform,
+                    &self.clips[self.clip_start..],
+                );
+                self.stack.push(Work::EndBlur(self.clip_start));
+                self.clip_start = self.clips.len();
+            }
+            NodeKind::AlphaMask { rect, radii, brush } => {
+                self.output.nodes.begin_alpha_mask(
+                    *rect,
+                    *radii,
+                    brush,
+                    self.transform,
+                    &self.clips[self.clip_start..],
+                );
+                self.stack.push(Work::EndBlur(self.clip_start));
+                self.clip_start = self.clips.len();
+            }
+            NodeKind::Composite {
+                transform: local,
+                opacity,
+                blend_mode,
+            } => {
+                if *local != Affine::IDENTITY {
+                    self.stack.push(Work::RestoreTransform(self.transform));
+                    self.transform = local.then(self.transform);
+                }
+                if *blend_mode != BlendMode::Normal || *opacity != 1.0 {
+                    self.output.nodes.begin_layer(*opacity, *blend_mode);
+                    self.stack.push(Work::EndOpacity);
+                }
+            }
+        }
+        self.stack
+            .extend(node.children().iter().rev().copied().map(Work::Visit));
+        if let NodeKind::Reference(target, _) = node.kind {
+            self.stack.push(Work::Visit(target));
+        }
+        Ok(())
     }
 }

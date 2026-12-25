@@ -40,7 +40,9 @@ impl Paint<'_> {
                 *active = &[];
                 self.scene.pop_layer();
             }
-            EncodedOperation::BeginLayerBlur { .. } => return Err(invalid("missing blur pass")),
+            EncodedOperation::BeginLayerBlur { .. } | EncodedOperation::BeginAlphaMask { .. } => {
+                return Err(invalid("missing blur pass"));
+            }
             EncodedOperation::Draw {
                 primitive,
                 transform,
@@ -198,7 +200,9 @@ impl Paint<'_> {
                     self.image(*rect, external.fallback_image())?;
                 }
             }
-            Primitive::BackdropBlur { .. } => return Err(invalid("missing backdrop pass")),
+            Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. } => {
+                return Err(invalid("missing backdrop pass"));
+            }
             Primitive::Glyph(glyph) => match glyph.kind {
                 GlyphKind::Outline => {
                     self.texture(Source::Solid(valid_color(glyph.color)?))?;

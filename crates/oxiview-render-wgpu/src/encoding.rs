@@ -106,6 +106,7 @@ impl Commands {
             Primitive::Fill(rect, radii, brush) => (*rect, *radii, None, brush),
             Primitive::Stroke(rect, radii, width, brush) => (*rect, *radii, Some(*width), brush),
             Primitive::BackdropBlur { .. }
+            | Primitive::MaskedBackdropBlur { .. }
             | Primitive::Image(..)
             | Primitive::ExternalTexture(..)
             | Primitive::Glyph(_)

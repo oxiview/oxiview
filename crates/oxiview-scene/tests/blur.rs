@@ -1,7 +1,9 @@
 //! Exercises filter scope, validation and device-space kernel resolution.
 
-use oxiview_base::{Affine, CornerRadii, Rect};
-use oxiview_scene::{Clip, EncodedOperation, Error, GaussianKernel, NodeKind, Primitive, Scene};
+use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
+use oxiview_scene::{
+    Brush, Clip, ColorStop, EncodedOperation, Error, GaussianKernel, NodeKind, Primitive, Scene,
+};
 
 fn backdrop(sigma: f64) -> NodeKind {
     NodeKind::Draw(Primitive::BackdropBlur {
@@ -98,4 +100,162 @@ fn gaussian_kernel_tracks_device_axes_and_limits_extreme_support() {
     for kernel in GaussianKernel::for_transform(0.0, transform) {
         assert_eq!(kernel.weights(), &[1.0]);
     }
+}
+
+fn gradient_mask() -> Brush {
+    Brush::LinearGradient(
+        Point::new(0.0, 0.0),
+        Point::new(20.0, 0.0),
+        vec![
+            ColorStop {
+                position: 0.0,
+                color: Color::from_rgba8(255, 255, 255, 255),
+            },
+            ColorStop {
+                position: 1.0,
+                color: Color::from_rgba8(255, 255, 255, 0),
+            },
+        ],
+    )
+}
+
+#[test]
+fn masked_backdrop_and_alpha_mask_validate_inputs() -> Result<(), Error> {
+    let valid_mask = gradient_mask();
+    let invalid_brush = Brush::LinearGradient(
+        Point::new(0.0, 0.0),
+        Point::new(20.0, 0.0),
+        vec![ColorStop {
+            position: 0.0,
+            color: Color::from_rgba8(255, 255, 255, 255),
+        }],
+    );
+    let rect = Rect::new(0.0, 0.0, 20.0, 30.0);
+    let radii = CornerRadii::uniform(4.0);
+
+    assert_eq!(
+        Scene::new().insert(
+            None,
+            0,
+            NodeKind::Draw(Primitive::MaskedBackdropBlur {
+                rect,
+                radii,
+                sigma: -1.0,
+                mask: valid_mask.clone(),
+            }),
+        ),
+        Err(Error::InvalidBlur)
+    );
+    assert_eq!(
+        Scene::new().insert(
+            None,
+            0,
+            NodeKind::Draw(Primitive::MaskedBackdropBlur {
+                rect: Rect::new(f64::NAN, 0.0, 1.0, 1.0),
+                radii,
+                sigma: 2.0,
+                mask: valid_mask.clone(),
+            }),
+        ),
+        Err(Error::InvalidBackdropMask)
+    );
+    assert_eq!(
+        Scene::new().insert(
+            None,
+            0,
+            NodeKind::Draw(Primitive::MaskedBackdropBlur {
+                rect,
+                radii,
+                sigma: 2.0,
+                mask: invalid_brush.clone(),
+            }),
+        ),
+        Err(Error::InvalidGradient)
+    );
+    assert_eq!(
+        Scene::new().insert(
+            None,
+            0,
+            NodeKind::AlphaMask {
+                rect,
+                radii: CornerRadii::uniform(-1.0),
+                brush: valid_mask.clone(),
+            },
+        ),
+        Err(Error::InvalidBackdropMask)
+    );
+    assert_eq!(
+        Scene::new().insert(
+            None,
+            0,
+            NodeKind::AlphaMask {
+                rect,
+                radii,
+                brush: invalid_brush,
+            },
+        ),
+        Err(Error::InvalidGradient)
+    );
+
+    // Zero sigma masked backdrop blur is elided.
+    let mut scene = Scene::new();
+    let root = scene.insert(
+        None,
+        0,
+        NodeKind::Draw(Primitive::MaskedBackdropBlur {
+            rect,
+            radii,
+            sigma: 0.0,
+            mask: valid_mask,
+        }),
+    )?;
+    assert!(!scene.encode(root)?.has_blurs());
+    Ok(())
+}
+
+#[test]
+fn alpha_mask_encodes_scope_and_restores_sibling_clips() -> Result<(), Error> {
+    let valid_mask = gradient_mask();
+    let rect = Rect::new(0.0, 0.0, 20.0, 30.0);
+    let radii = CornerRadii::uniform(4.0);
+    let mut masked = Scene::new();
+    let transform = Affine::new([1.0, 0.0, 0.0, 1.0, 5.0, 7.0]);
+    let clip = Clip::Rect(Rect::new(0.0, 0.0, 30.0, 30.0));
+    let t = masked.insert(None, 0, NodeKind::Transform(transform))?;
+    let c = masked.insert(Some(t), 0, NodeKind::Clip(clip.clone()))?;
+    let m = masked.insert(
+        Some(c),
+        0,
+        NodeKind::AlphaMask {
+            rect,
+            radii,
+            brush: valid_mask.clone(),
+        },
+    )?;
+    masked.insert(
+        Some(m),
+        0,
+        NodeKind::Draw(Primitive::Fill(
+            rect,
+            CornerRadii::default(),
+            Brush::Solid(Color::from_rgba8(255, 0, 0, 255)),
+        )),
+    )?;
+    masked.insert(Some(c), 1, backdrop(2.0))?;
+    let encoded = masked.encode(t)?;
+    assert!(encoded.has_blurs());
+    let ops: Vec<_> = encoded.operations().collect();
+    assert!(matches!(ops.as_slice(), [
+        EncodedOperation::BeginAlphaMask {
+            rect: r,
+            radii: rd,
+            brush,
+            transform: tr,
+            clips: [first],
+        },
+        EncodedOperation::Draw { clips: [], .. },
+        EncodedOperation::EndLayer,
+        EncodedOperation::Draw { clips: [last], .. },
+    ] if *r == rect && *rd == radii && *brush == &valid_mask && **tr == transform && first == last && first.shape == clip));
+    Ok(())
 }
