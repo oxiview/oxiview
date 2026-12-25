@@ -12,6 +12,7 @@ pub mod kinetic_text;
 pub mod oklch;
 pub mod oscilloscope;
 pub mod palette;
+pub mod primitives;
 pub mod rim_card;
 pub mod signal_dag;
 pub mod telemetry_chart;
@@ -36,6 +37,13 @@ pub use palette::{
     AURORA_LIGHT_FIELD_WGSL, AuroraLightFieldSpec, DEFAULT_ACCENT_HUE_DEG, LuminousAppearance,
     LuminousPalette, LuminousSprings, LuminousTypeRole, MAX_ACCENT_HUE_DEG, MIN_ACCENT_HUE_DEG,
     MONO_FONT_STACK, SANS_FONT_STACK, luminous_text_style, render_aurora_cpu,
+};
+pub use primitives::{
+    AnimatedBeamHandle, AnimatedBeamHub, BlurEdgeMode, BorderTrailLab, BorderTrailLabHandle,
+    CursorGlowingGrid, DynamicIslandHandle, DynamicStatusIsland, GlowingGridTile, IslandState,
+    LampTemperature, MultiPlaneParallaxCard, PrismLampHandle, PrismLampHeader,
+    ProgressiveBlurHandle, ProgressiveBlurScroll, TextScrambleHandle, TextScrambleLab,
+    TextTransitionMode,
 };
 pub use rim_card::ProximityRimCard;
 pub use signal_dag::{
