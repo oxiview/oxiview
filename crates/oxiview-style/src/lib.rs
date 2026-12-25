@@ -90,6 +90,8 @@ pub struct Style {
     pub box_shadow: Vec<BoxShadow>,
     /// Straight-sRGB border color, including alpha.
     pub border_color: Color,
+    /// Optional gradient painted along the border instead of `border_color`.
+    pub border_gradient: Option<BackgroundGradient>,
     /// Circular corner radii in clockwise order.
     pub border_radii: CornerRadii,
     /// Local affine applied after uniform scaling, about `transform_origin`.
@@ -126,6 +128,7 @@ impl Default for Style {
             background_gradient: None,
             box_shadow: Vec::new(),
             border_color: Color::from_rgba8(0, 0, 0, 255),
+            border_gradient: None,
             border_radii: CornerRadii::default(),
             transform: Affine::IDENTITY,
             transform_origin: TransformOrigin::TOP_LEFT,

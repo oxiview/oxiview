@@ -70,6 +70,8 @@ pub struct ThemeStyle {
     pub box_shadow: Option<Vec<BoxShadow>>,
     /// Solid border color.
     pub border_color: Option<Color>,
+    /// Gradient painted along the border. `Some(None)` clears a lower-priority gradient.
+    pub border_gradient: Option<Option<BackgroundGradient>>,
     /// Width of each border-box edge in logical points.
     pub border_width: Option<Edges<f64>>,
     /// Circular corner radii.
@@ -113,6 +115,9 @@ impl ThemeStyle {
             self.box_shadow = later.box_shadow;
         }
         self.border_color = later.border_color.or(self.border_color);
+        if later.border_gradient.is_some() {
+            self.border_gradient = later.border_gradient;
+        }
         self.border_width = later.border_width.or(self.border_width);
         self.border_radii = later.border_radii.or(self.border_radii);
         self.padding = later.padding.or(self.padding);
@@ -141,6 +146,9 @@ impl ThemeStyle {
             style.box_shadow.clone_from(shadows);
         }
         style.border_color = self.border_color.unwrap_or(style.border_color);
+        if let Some(gradient) = &self.border_gradient {
+            style.border_gradient.clone_from(gradient);
+        }
         style.layout.border_width = self.border_width.unwrap_or(style.layout.border_width);
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
         style.layout.padding = self.padding.unwrap_or(style.layout.padding);
@@ -308,6 +316,19 @@ impl Theme {
                     .collect()
             }),
             border_color: rule.border_color.as_ref().map(color),
+            border_gradient: rule.border_gradient.as_ref().map(|declaration| {
+                declaration.as_ref().map(|gradient| {
+                    let stops = gradient
+                        .stops
+                        .iter()
+                        .map(|(position, ink)| crate::GradientStop {
+                            position: *position,
+                            color: color(ink),
+                        })
+                        .collect();
+                    gradient.geometry.with_stops(stops)
+                })
+            }),
             border_width: rule.border_width.as_ref().map(|width| match width {
                 BorderWidths::Uniform(value) => Edges::all(spacing(value)),
                 BorderWidths::Individual(edges) => Edges {
@@ -481,6 +502,7 @@ struct Rule {
     background_gradient: Option<Option<GradientRule>>,
     box_shadow: Option<Vec<ShadowRule>>,
     border_color: Option<Value<Color>>,
+    border_gradient: Option<Option<GradientRule>>,
     border_width: Option<BorderWidths>,
     border_radii: Option<Value<f64>>,
     padding: Option<Value<f64>>,

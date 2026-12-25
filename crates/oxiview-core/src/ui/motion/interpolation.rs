@@ -39,9 +39,16 @@ pub(super) fn interpolate(
     let b = &to.style;
     if change.declared_spec().is_some() {
         mix.gradient(
+            0,
             &mut result.style.background_gradient,
             a.background_gradient.as_ref(),
             b.background_gradient.as_ref(),
+        );
+        mix.gradient(
+            1,
+            &mut result.style.border_gradient,
+            a.border_gradient.as_ref(),
+            b.border_gradient.as_ref(),
         );
     }
     result.style.background = mix.color("background", a.background, b.background);

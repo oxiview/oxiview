@@ -1,11 +1,13 @@
 //! Window-thread motion sampling and application to retained nodes.
 
+mod driver;
 mod flip;
 mod flip_sample;
 mod interpolation;
 mod repeating;
 mod transition;
 
+pub use driver::AnimationStatus;
 pub(super) use flip_sample::inverse_box;
 pub(super) use transition::validate_transition_spec;
 use transition::{Transition, TransitionKind};
@@ -50,6 +52,7 @@ pub(super) struct StyleMotion {
     event_time: Option<Duration>,
     transitions: HashMap<NodeId, Transition>,
     repeating: HashMap<NodeId, repeating::RepeatingRotation>,
+    drivers: HashMap<NodeId, driver::AnimationDriver>,
     layout: flip::LayoutMotion,
 }
 
@@ -85,6 +88,7 @@ impl StyleTarget {
             blend_mode,
             box_shadow,
             border_color,
+            border_gradient,
             border_radii,
             transform: _,
             scale: _,
@@ -105,6 +109,7 @@ impl StyleTarget {
             && *blend_mode == style.blend_mode
             && *box_shadow == style.box_shadow
             && *border_color == style.border_color
+            && *border_gradient == style.border_gradient
             && *border_radii == style.border_radii
             && *transform_origin == style.transform_origin
             && *z_index == style.z_index
@@ -249,8 +254,9 @@ impl UiTree {
             && self.sample_style_transitions(at)?;
         let rotated = self.advance_repeating_rotations(at)?;
         let layout_changed = self.advance_layout_motion(at)?;
+        let driven = self.advance_animation_drivers(at)?;
         self.visual.style_motion.prediction = Some(at);
-        Ok(transitioned || rotated || layout_changed)
+        Ok(transitioned || rotated || layout_changed || driven)
     }
 
     fn sample_style_transitions(&mut self, at: Duration) -> Result<bool, UiError> {
@@ -348,10 +354,15 @@ impl UiTree {
             .update(|demand| demand.style_animation = self.style_animation_active());
     }
 
+    pub(super) fn has_active_style_transition(&self, id: NodeId) -> bool {
+        self.visual.style_motion.transitions.contains_key(&id)
+    }
+
     fn style_animation_active(&self) -> bool {
         !self.visual.style_motion.transitions.is_empty()
             || self.visual.style_motion.layout.active()
             || self.repeating_rotation_active()
+            || self.animation_driver_active()
     }
 
     pub(super) fn finish_invisible_style_transitions(&mut self) -> Result<bool, UiError> {

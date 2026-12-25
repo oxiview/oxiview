@@ -229,6 +229,9 @@ fn rule(table: Table, prefix: &str, tokens: &Tokens) -> Result<Rule, ThemeError>
             "border_color" => {
                 rule.border_color = Some(reference(value, &key, &tokens.colors, "color", color)?);
             }
+            "border_gradient" => {
+                rule.border_gradient = Some(gradient::parse(value, &key, tokens)?);
+            }
             "border_width" => rule.border_width = Some(border_widths(value, &key, tokens)?),
             "border_radii" => {
                 rule.border_radii = Some(reference(value, &key, &tokens.radii, "radius", length)?);

@@ -362,6 +362,7 @@ impl UiTree {
             self.invalidate_focus_order();
             self.dirty_layout(id, true, false)?;
             self.refresh_repeating_rotations()?;
+            self.refresh_animation_drivers()?;
             self.sync_overlay_activations(handler, work)?;
         }
         Ok(())

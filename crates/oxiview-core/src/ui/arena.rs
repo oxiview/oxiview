@@ -481,6 +481,8 @@ impl UiTree {
             }
             self.untrack_node_styles(current)?;
             self.forget_repeating_rotation(current);
+            self.forget_animation_driver(current);
+            self.forget_subtree_references_targeting(current);
             let has_activation = self
                 .interaction
                 .node_interactions
@@ -534,6 +536,8 @@ impl UiTree {
         self.arena.texts.remove(slot);
         self.visual.node_styles.remove(slot);
         self.visual.composites.remove(slot);
+        self.visual.alpha_masks.remove(slot);
+        self.visual.subtree_references.remove(slot);
         self.visual.layers.remove(slot);
         self.visual.external.remove(slot);
         if self

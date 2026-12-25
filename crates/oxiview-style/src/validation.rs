@@ -183,6 +183,23 @@ fn valid_gradient(gradient: &BackgroundGradient) -> bool {
             .all(|pair| pair[0].position <= pair[1].position)
 }
 
+impl BackgroundGradient {
+    /// Validates gradient geometry and stop ordering without modifying this value.
+    ///
+    /// # Errors
+    /// Returns [`StyleError`] when geometry is nonfinite, radii are negative,
+    /// sweep angles are unordered, or stops are invalid.
+    pub fn validate(&self) -> Result<(), StyleError> {
+        if valid_gradient(self) {
+            Ok(())
+        } else {
+            Err(StyleError {
+                property: "gradient",
+            })
+        }
+    }
+}
+
 impl crate::Style {
     /// Validates layout, painting, and compositing properties without changing this style.
     ///
@@ -196,6 +213,13 @@ impl crate::Style {
         {
             return Err(StyleError {
                 property: "background_gradient",
+            });
+        }
+        if let Some(gradient) = &self.border_gradient
+            && !valid_gradient(gradient)
+        {
+            return Err(StyleError {
+                property: "border_gradient",
             });
         }
         if !self

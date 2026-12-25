@@ -18,11 +18,13 @@ mod keymap;
 mod layers;
 mod layout;
 mod mailbox;
+mod mask_and_ref;
 mod motion;
 mod native_views;
 mod overlay;
 mod paint;
 mod pointer;
+mod presence;
 mod scroll;
 mod semantics;
 mod sparse;
@@ -45,12 +47,13 @@ pub use inspect::{
 pub use keyboard::KEY_SEQUENCE_TIMEOUT;
 pub use keymap::{KeyBinding, KeyChord, Keymap, KeymapError, ShortcutKey};
 pub use mailbox::UiCommandSender;
-pub use motion::ReducedMotionPolicy;
+pub use motion::{AnimationStatus, ReducedMotionPolicy};
 pub use overlay::{
     AnchorPlacement, AnchoredPlacement, DismissReason, OverlayLayer, OverlayOptions,
     OverlayPlacement, PointPlacement, ViewportAlign, ViewportPlacement,
 };
 pub use pointer::{PointerEventKind, UiPointerEvent};
+pub use presence::{PresenceSpec, presence_show};
 pub use scroll::{ScrollAxes, ScrollState};
 pub use semantics::{CheckedState, NodeSemantics, NumericSemantics, SemanticRole};
 pub use text::{InlineView, rich_text, rich_text_inlines, text};
@@ -320,6 +323,8 @@ impl UiTree {
                 node_styles: sparse::SparseColumn::new(),
                 style_motion: motion::StyleMotion::new(options.state_transitions_enabled),
                 composites: sparse::SparseColumn::new(),
+                alpha_masks: sparse::SparseColumn::new(),
+                subtree_references: sparse::SparseColumn::new(),
                 layers: layers::Layers::default(),
                 external: Default::default(),
                 native_views: Default::default(),
@@ -438,7 +443,8 @@ impl UiTree {
         let rebuild = box_geometry || old.z_index != style.z_index;
         let background = old.background != style.background
             || old.background_gradient != style.background_gradient;
-        let border = old.border_color != style.border_color;
+        let border =
+            old.border_color != style.border_color || old.border_gradient != style.border_gradient;
         let shadow = old.box_shadow != style.box_shadow;
         let draws_changed = background || border || shadow;
         if !(layout || rebuild || draws_changed || composite) && old == &style {
@@ -461,6 +467,7 @@ impl UiTree {
             if suppression_changed {
                 self.invalidate_focus_order();
                 self.refresh_repeating_rotations()?;
+                self.refresh_animation_drivers()?;
                 if hiding {
                     self.capture_hidden_layout_motion()?;
                 }
@@ -623,6 +630,7 @@ impl UiTree {
             self.dirty_layout(old_parent, false, true)?;
             self.dirty_layout(id, false, false)?;
             self.refresh_repeating_rotations()?;
+            self.refresh_animation_drivers()?;
         } else {
             if now_in_base {
                 self.dirty_layout(parent, false, true)?;
@@ -634,6 +642,7 @@ impl UiTree {
             self.spatial.overlays.dirty = true;
             self.invalidate_paint_geometry();
             self.refresh_repeating_rotations()?;
+            self.refresh_animation_drivers()?;
         }
         Ok(())
     }

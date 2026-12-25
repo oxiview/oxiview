@@ -39,6 +39,19 @@ impl PaintCache {
                     tree.linear_palette().text_muted,
                 )?;
             }
+            if changes.reference
+                && let Some(&(target_id, affine)) = tree.visual.subtree_references.get(id.slot)
+                && let Some(ref_node) = self.groups.get(id.slot).and_then(|group| group.reference)
+                && let Some(target_scene_node) = self
+                    .groups
+                    .get(target_id.slot)
+                    .map(|group| group.placement.node)
+            {
+                let kind = NodeKind::Reference(target_scene_node, affine);
+                if self.scene.content(ref_node)? != &kind {
+                    self.scene.replace(ref_node, kind)?;
+                }
+            }
             // A suppressed node has no draws in the retained Scene.
             if let Some(group) = self.groups.get_mut(id.slot) {
                 let node = tree.node(id)?;
@@ -272,6 +285,20 @@ impl CompositeGroup {
             let kind = NodeKind::LayerBlur(node.style.blur);
             if scene.content(layer)? != &kind {
                 scene.replace(layer, kind)?;
+            }
+        }
+        if let Some(mask_layer) = self.alpha_mask_layer
+            && let Some(mask) = tree.visual.alpha_masks.get(node.id.slot)
+            && let Some(painting) = &node.painting
+        {
+            let radii = painting.background_radii.unwrap_or_default();
+            let kind = NodeKind::AlphaMask {
+                rect: painting.rect,
+                radii,
+                brush: super::background::gradient_brush(painting.rect, mask),
+            };
+            if scene.content(mask_layer)? != &kind {
+                scene.replace(mask_layer, kind)?;
             }
         }
         if (node.style.backdrop_blur > 0.0 || self.draws.backdrop.is_some())

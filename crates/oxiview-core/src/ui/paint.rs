@@ -66,8 +66,10 @@ struct PaintFrame {
 struct CompositeGroup {
     placement: Placement,
     blur_layer: Option<SceneNodeId>,
+    alpha_mask_layer: Option<SceneNodeId>,
     draw_scope: SceneNodeId,
     ring: Option<Box<Placement>>,
+    reference: Option<SceneNodeId>,
     draws: DrawHandles,
     origin: Point,
     own_linear: [f64; 4],
@@ -109,6 +111,7 @@ pub(super) struct DrawChanges {
     pub(super) focus_ring: bool,
     pub(super) custom: bool,
     pub(super) editor: bool,
+    pub(super) reference: bool,
 }
 
 pub(super) struct PaintCache {
@@ -169,7 +172,13 @@ impl DrawHandles {
             if changes.border
                 && let Some((id, border)) = self.border.zip(painting.border.as_ref())
             {
-                border.paint(scene, id, painting.rect, node.style.border_color)?;
+                border.paint(
+                    scene,
+                    id,
+                    painting.rect,
+                    node.style.border_color,
+                    node.style.border_gradient.as_ref(),
+                )?;
             }
             if changes.focus_ring
                 && let Some((id, primitive)) = ring.zip(painting.focus_ring(focus_ring))
@@ -426,12 +435,15 @@ impl UiTree {
 
     pub(super) fn dirty_composite(&mut self, id: NodeId) {
         let blur_layer = self.node(id).is_ok_and(|node| node.style.blur > 0.0);
+        let has_mask = self.visual.alpha_masks.contains(id.slot);
         let mut mark_dirty = false;
         if let Some(cache) = &mut self.visual.paint_cache
             && !cache.geometry_stale
             && let Some(group) = cache.groups.get_mut(id.slot)
         {
-            if group.blur_layer.is_some() != blur_layer {
+            if group.blur_layer.is_some() != blur_layer
+                || group.alpha_mask_layer.is_some() != has_mask
+            {
                 // Crossing zero changes the owner of every descendant draw and focus ring.
                 cache.geometry_stale = true;
             } else if !group.composite_dirty {
@@ -509,6 +521,7 @@ impl UiTree {
                 }
             }
         }
+        self.mount_subtree_references(&mut frame)?;
         let inspector_overlay = self.paint_inspector_highlight(&mut frame.scene, root, scale)?;
         let PaintFrame {
             frosted,

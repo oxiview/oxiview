@@ -305,6 +305,8 @@ pub struct StylePatch {
     pub box_shadow: Option<Vec<BoxShadow>>,
     /// Solid border color.
     pub border_color: Option<Color>,
+    /// Rounded border gradient. `Some(None)` clears an earlier gradient.
+    pub border_gradient: Option<Option<crate::BackgroundGradient>>,
     /// Circular corner radii.
     pub border_radii: Option<CornerRadii>,
     /// Local affine applied after uniform scaling, about the transform origin.
@@ -360,6 +362,12 @@ impl StylePatch {
         self
     }
 
+    /// Sets the border gradient painted along the rounded border box.
+    pub fn with_border_gradient(mut self, gradient: crate::BackgroundGradient) -> Self {
+        self.border_gradient = Some(Some(gradient));
+        self
+    }
+
     /// Sets the circular corner radii of the border box in logical points.
     pub fn with_radii(mut self, radii: CornerRadii) -> Self {
         self.border_radii = Some(radii);
@@ -389,6 +397,9 @@ impl StylePatch {
             self.box_shadow = later.box_shadow;
         }
         self.border_color = later.border_color.or(self.border_color);
+        if later.border_gradient.is_some() {
+            self.border_gradient = later.border_gradient;
+        }
         self.border_radii = later.border_radii.or(self.border_radii);
         self.transform = later.transform.or(self.transform);
         self.transform_origin = later.transform_origin.or(self.transform_origin);
@@ -420,6 +431,9 @@ impl StylePatch {
             style.box_shadow.clone_from(shadows);
         }
         style.border_color = self.border_color.unwrap_or(style.border_color);
+        if let Some(gradient) = &self.border_gradient {
+            style.border_gradient.clone_from(gradient);
+        }
         style.border_radii = self.border_radii.unwrap_or(style.border_radii);
         style.transform = self.transform.unwrap_or(style.transform);
         style.transform_origin = self.transform_origin.unwrap_or(style.transform_origin);

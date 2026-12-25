@@ -196,6 +196,7 @@ struct ThemeUsage {
     blend_mode: bool,
     box_shadow: bool,
     border_color: bool,
+    border_gradient: bool,
     border_width: bool,
     border_radii: bool,
     padding: bool,
@@ -264,6 +265,7 @@ impl Consumer {
             blend_mode: property!(blend_mode),
             box_shadow: property!(box_shadow),
             border_color: property!(border_color),
+            border_gradient: property!(border_gradient),
             border_width: property!(border_width),
             border_radii: property!(border_radii),
             padding: property!(padding),
@@ -298,6 +300,7 @@ impl NodeStyles {
             blend_mode: sparse,
             box_shadow: sparse,
             border_color: sparse,
+            border_gradient: sparse,
             border_width: sparse,
             border_radii: sparse,
             padding: sparse,
@@ -318,6 +321,7 @@ impl NodeStyles {
             usage.blend_mode &= local.blend_mode.is_none();
             usage.box_shadow &= local.box_shadow.is_none();
             usage.border_color &= local.border_color.is_none();
+            usage.border_gradient &= local.border_gradient.is_none();
             usage.border_width &= local.layout.border_width.is_none();
             usage.border_radii &= local.border_radii.is_none();
             usage.padding &= local.layout.padding.is_none();

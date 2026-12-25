@@ -290,6 +290,7 @@ impl UiTree {
         self.arena.closing = true;
         self.visual.frame_clock = Default::default();
         self.forget_repeating_rotations();
+        self.forget_animation_drivers();
         self.commands.mailbox.close()?;
         self.update_window_input(Some(false), Some(false))?;
         self.interrupt(handler, work)?;

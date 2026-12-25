@@ -160,7 +160,19 @@ impl UiTree {
         } else {
             None
         };
-        let group = blur_layer.unwrap_or(layer);
+        let mask_parent = blur_layer.unwrap_or(layer);
+        let alpha_mask_layer = if let Some(mask) = self.visual.alpha_masks.get(id.slot) {
+            let radii = normalized_radii(rect, node.style.border_radii);
+            let brush = super::background::gradient_brush(rect, mask);
+            Some(append(
+                &mut frame.scene,
+                mask_parent,
+                NodeKind::AlphaMask { rect, radii, brush },
+            )?)
+        } else {
+            None
+        };
+        let group = alpha_mask_layer.unwrap_or(mask_parent);
         let draws = self.mount_draws(frame, group, node, rect, text_scale)?;
         if !self.interaction.editors.is_empty()
             && let Some(editor) = self.interaction.editors.get(id.slot)
@@ -192,8 +204,10 @@ impl UiTree {
             CompositeGroup {
                 placement,
                 blur_layer,
+                alpha_mask_layer,
                 draw_scope: group,
                 ring: None,
+                reference: None,
                 draws,
                 origin,
                 own_linear,
@@ -276,6 +290,58 @@ impl UiTree {
         }
         Ok(())
     }
+    pub(super) fn mount_subtree_references(&self, frame: &mut PaintFrame) -> Result<(), UiError> {
+        if self.visual.subtree_references.is_empty() {
+            return Ok(());
+        }
+        let entries: Vec<(usize, NodeId, Affine)> = self
+            .visual
+            .subtree_references
+            .iter()
+            .map(|(slot, &(target, affine))| (slot, target, affine))
+            .collect();
+        for (referrer_slot, target_id, affine) in entries {
+            let Some(target_scene_node) = frame
+                .groups
+                .get(target_id.slot)
+                .map(|group| group.placement.node)
+            else {
+                continue;
+            };
+            let Some((draw_scope, insert_at)) = frame
+                .groups
+                .get(referrer_slot)
+                .map(|group| (group.draw_scope, group.own_draws))
+            else {
+                continue;
+            };
+            let Some(Some(referrer_node)) = self.arena.nodes.get(referrer_slot) else {
+                continue;
+            };
+            let referrer_id = referrer_node.id;
+            let mut scope = draw_scope;
+            let mut index = insert_at;
+            if self.clips_descendants(referrer_id)? {
+                for clip in self.padding_geometry(referrer_id)?.clips() {
+                    scope = frame
+                        .scene
+                        .insert(Some(scope), index, NodeKind::Clip(clip))?;
+                    index = 0;
+                }
+            }
+            let ref_node = frame.scene.insert(
+                Some(scope),
+                index,
+                NodeKind::Reference(target_scene_node, affine),
+            )?;
+            if let Some(group) = frame.groups.get_mut(referrer_slot) {
+                group.own_draws += 1;
+                group.reference = Some(ref_node);
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::ui) fn padding_clip(&self, id: NodeId) -> Result<(Rect, CornerRadii), UiError> {
         let padding = self.padding_geometry(id)?;
         Ok((padding.rect, padding.radii))
@@ -401,7 +467,13 @@ impl NodePainting {
                 parent,
                 border.scope(self.rect, self.background_radii.unwrap_or_default()),
             )?;
-            border.paint(scene, scope, self.rect, node.style.border_color)?;
+            border.paint(
+                scene,
+                scope,
+                self.rect,
+                node.style.border_color,
+                node.style.border_gradient.as_ref(),
+            )?;
             draws.border = Some(scope);
         }
         if let Some(content) = &self.content {

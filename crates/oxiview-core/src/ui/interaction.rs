@@ -292,6 +292,7 @@ impl UiTree {
         self.interaction.state.visible = visible;
         if visibility_changed {
             self.refresh_repeating_rotations()?;
+            self.refresh_animation_drivers()?;
         }
         if was_active == accepts_input {
             return Ok(());

@@ -161,6 +161,36 @@ impl View {
         }));
         self
     }
+    /// Installs a gradient alpha mask on this node when mounted.
+    pub fn alpha_mask(mut self, mask: oxiview_style::BackgroundGradient) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_alpha_mask(id, Some(mask)).map(|_| ())
+        }));
+        self
+    }
+    /// Mounts a zero-copy Scene subtree reference targeting `target` under `transform`.
+    pub fn subtree_reference(mut self, target: NodeId, transform: oxiview_base::Affine) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_subtree_reference(id, Some((target, transform)))
+                .map(|_| ())
+        }));
+        self
+    }
+    /// Installs an on-demand per-frame animation driver on this node when mounted.
+    pub fn on_animation_frame(
+        mut self,
+        driver: impl FnMut(
+            &mut UiTree,
+            NodeId,
+            std::time::Duration,
+        ) -> Result<super::AnimationStatus, UiError>
+        + 'static,
+    ) -> Self {
+        self.setup.push(Box::new(move |tree, id, _| {
+            tree.set_animation_driver(id, driver)
+        }));
+        self
+    }
     /// Runs once after this node and its children exist, before mount returns.
     ///
     /// Use this to update the tree from the mounted description. A failure removes
@@ -323,7 +353,7 @@ impl UiTree {
         }
         Ok(())
     }
-    fn mount_view(&mut self, parent: NodeId, view: View) -> Result<NodeId, UiError> {
+    pub(super) fn mount_view(&mut self, parent: NodeId, view: View) -> Result<NodeId, UiError> {
         self.mount_inner(parent, view, 0)
     }
     fn mount_inner(
@@ -649,12 +679,12 @@ where
     keyed_for(items, key, render)
 }
 
-fn as_ui(error: ReactiveError) -> UiError {
+pub(super) fn as_ui(error: ReactiveError) -> UiError {
     UiError::Reactive(error.to_string())
 }
 fn in_owner<T>(owner: Owner, action: impl FnOnce() -> Result<T, UiError>) -> Result<T, UiError> {
     owner.run(|| Ok(action())).map_err(as_ui)?
 }
-fn as_reactive(error: UiError) -> ReactiveError {
+pub(super) fn as_reactive(error: UiError) -> ReactiveError {
     ReactiveError::User(error.to_string())
 }

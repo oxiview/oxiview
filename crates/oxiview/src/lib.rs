@@ -56,10 +56,10 @@ pub use oxiview_base::{
     UnderlayContent,
 };
 pub use oxiview_core::{
-    AnchorPlacement, DismissReason, ImageFit, ImageView, InlineView, NodeId, OverlayLayer,
-    OverlayOptions, OverlayPlacement, ScrollAxes, TextOverflow, UiCommands, UiError, UiTree, View,
-    component, editable_text, for_each, image, image_mask, keyed_for, node, rich_text,
-    rich_text_inlines, show, text,
+    AnchorPlacement, AnimationStatus, DismissReason, ImageFit, ImageView, InlineView, NodeId,
+    OverlayLayer, OverlayOptions, OverlayPlacement, PresenceSpec, ScrollAxes, TextOverflow,
+    UiCommands, UiError, UiTree, View, component, editable_text, for_each, image, image_mask,
+    keyed_for, node, presence_show, rich_text, rich_text_inlines, show, text,
 };
 pub use oxiview_macros::Props;
 pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId, WindowAttributes};

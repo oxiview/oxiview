@@ -7,6 +7,7 @@ use oxiview_style::{BackgroundGradient, GradientStop};
 impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
     pub(super) fn gradient(
         &mut self,
+        slot: usize,
         result: &mut Option<BackgroundGradient>,
         from: Option<&BackgroundGradient>,
         to: Option<&BackgroundGradient>,
@@ -15,7 +16,7 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
             return;
         };
         let gradient = result.get_or_insert_with(|| a.clone());
-        let Some(stops) = self.gradient_geometry(gradient, a) else {
+        let Some(stops) = self.gradient_geometry(slot, gradient, a) else {
             return;
         };
         let (a, b) = (a.stops(), b.stops());
@@ -33,7 +34,7 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
             // Overshoot on a spring or live splice can bring adjacent stops together.
             stop.position = self
                 .number(
-                    Property("gradient_position", index, 0),
+                    Property("gradient_position", index, slot),
                     source.position,
                     target.position,
                     0.0,
@@ -51,7 +52,12 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
             } else {
                 transparent(target.color)
             };
-            stop.color = self.indexed_color("gradient_color", index, start_color, target_color);
+            let color_field = if slot == 0 {
+                "gradient_color"
+            } else {
+                "border_gradient_color"
+            };
+            stop.color = self.indexed_color(color_field, index, start_color, target_color);
             at_start &= stop == source;
             at_target &= stop == target;
         }
@@ -67,6 +73,7 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
 
     fn gradient_geometry<'a>(
         &mut self,
+        slot: usize,
         to: &'a mut BackgroundGradient,
         from: &BackgroundGradient,
     ) -> Option<&'a mut Vec<GradientStop>> {
@@ -79,7 +86,8 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
                     angle_deg: start, ..
                 },
             ) => {
-                *angle_deg = self.gradient_scalar("gradient_angle", *start, *angle_deg, f64::MIN);
+                *angle_deg =
+                    self.gradient_scalar("gradient_angle", slot, *start, *angle_deg, f64::MIN);
                 Some(stops)
             }
             (
@@ -98,16 +106,23 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
                     ..
                 },
             ) => {
-                *start_center = self.gradient_point("gradient_start_center", *inner, *start_center);
-                *end_center = self.gradient_point("gradient_end_center", *outer, *end_center);
+                *start_center =
+                    self.gradient_point("gradient_start_center", slot, *inner, *start_center);
+                *end_center = self.gradient_point("gradient_end_center", slot, *outer, *end_center);
                 *start_radius = self.gradient_scalar(
                     "gradient_start_radius",
+                    slot,
                     *inner_radius,
                     *start_radius,
                     0.0,
                 );
-                *end_radius =
-                    self.gradient_scalar("gradient_end_radius", *outer_radius, *end_radius, 0.0);
+                *end_radius = self.gradient_scalar(
+                    "gradient_end_radius",
+                    slot,
+                    *outer_radius,
+                    *end_radius,
+                    0.0,
+                );
                 Some(stops)
             }
             (
@@ -124,15 +139,16 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
                     ..
                 },
             ) => {
-                *center = self.gradient_point("gradient_center", *origin, *center);
+                *center = self.gradient_point("gradient_center", slot, *origin, *center);
                 *end_angle = self.gradient_scalar(
                     "gradient_end_angle",
+                    slot,
                     *end,
                     *end_angle,
                     f64::MIN.next_up(),
                 );
                 *start_angle = self
-                    .gradient_scalar("gradient_start_angle", *start, *start_angle, f64::MIN)
+                    .gradient_scalar("gradient_start_angle", slot, *start, *start_angle, f64::MIN)
                     .min(end_angle.next_down());
                 Some(stops)
             }
@@ -140,14 +156,39 @@ impl<F: FnMut(Property, f64, f64) -> f64> Mixer<F> {
         }
     }
 
-    fn gradient_scalar(&mut self, field: &'static str, from: f64, to: f64, min: f64) -> f64 {
-        self.number(Property(field, 0, 0), from, to, min, f64::MAX)
+    fn gradient_scalar(
+        &mut self,
+        field: &'static str,
+        slot: usize,
+        from: f64,
+        to: f64,
+        min: f64,
+    ) -> f64 {
+        self.number(Property(field, slot, 0), from, to, min, f64::MAX)
     }
 
-    fn gradient_point(&mut self, field: &'static str, from: Point, to: Point) -> Point {
+    fn gradient_point(
+        &mut self,
+        field: &'static str,
+        slot: usize,
+        from: Point,
+        to: Point,
+    ) -> Point {
         Point::new(
-            self.number(Property(field, 0, 0), from.x(), to.x(), f64::MIN, f64::MAX),
-            self.number(Property(field, 0, 1), from.y(), to.y(), f64::MIN, f64::MAX),
+            self.number(
+                Property(field, slot, 0),
+                from.x(),
+                to.x(),
+                f64::MIN,
+                f64::MAX,
+            ),
+            self.number(
+                Property(field, slot, 1),
+                from.y(),
+                to.y(),
+                f64::MIN,
+                f64::MAX,
+            ),
         )
     }
 }

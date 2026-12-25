@@ -95,6 +95,20 @@ impl<T> SparseColumn<T> {
             .enumerate()
             .filter_map(|(slot, entry)| entry.as_ref().map(|value| (slot, value)))
     }
+
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(usize, &T) -> bool) -> bool {
+        let mut removed = false;
+        for (slot, entry) in self.entries.iter_mut().enumerate() {
+            if let Some(value) = entry.as_ref()
+                && !keep(slot, value)
+            {
+                *entry = None;
+                self.len = self.len.saturating_sub(1);
+                removed = true;
+            }
+        }
+        removed
+    }
 }
 
 #[cfg(test)]

@@ -134,7 +134,7 @@ impl Background {
     }
 }
 
-fn gradient_brush(rect: Rect, gradient: &BackgroundGradient) -> Brush {
+pub(super) fn gradient_brush(rect: Rect, gradient: &BackgroundGradient) -> Brush {
     let origin = rect.origin();
     let point = |p: Point| Point::new(origin.x() + p.x(), origin.y() + p.y());
     let stops = gradient

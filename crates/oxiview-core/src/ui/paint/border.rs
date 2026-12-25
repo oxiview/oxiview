@@ -6,7 +6,7 @@ use super::{
 };
 use oxiview_base::{Affine, BezierPath, Color, CornerRadii, Rect};
 use oxiview_scene::{Brush, Clip, FillRule, NodeId, NodeKind, Primitive, Scene};
-use oxiview_style::Edges;
+use oxiview_style::{BackgroundGradient, Edges};
 
 pub(super) enum BorderPainting {
     Uniform {
@@ -80,15 +80,21 @@ impl BorderPainting {
         scope: NodeId,
         rect: Rect,
         color: Color,
+        gradient: Option<&BackgroundGradient>,
     ) -> Result<(), UiError> {
-        if color.to_srgb()[3] == 0.0 {
-            while let Some(&id) = scene.children(Some(scope))?.last() {
-                scene.remove(id)?;
+        let ink = if let Some(gradient) = gradient {
+            super::background::gradient_brush(rect, gradient)
+        } else {
+            if color.to_srgb()[3] == 0.0 {
+                while let Some(&id) = scene.children(Some(scope))?.last() {
+                    scene.remove(id)?;
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
-        // Geometry changes re-prepare this scope. A color edit only replaces existing draws,
-        // and a transition through transparency removes or restores its children in place.
+            Brush::Solid(color)
+        };
+        // Geometry changes re-prepare this scope. A color or gradient edit only replaces
+        // existing draws, and a transition through transparency removes or restores children.
         let mut index = 0;
         let mut draw = |primitive| -> Result<(), UiError> {
             let kind = NodeKind::Draw(primitive);
@@ -100,7 +106,6 @@ impl BorderPainting {
             index += 1;
             Ok(())
         };
-        let ink = Brush::Solid(color);
         match self {
             Self::Uniform {
                 center,
