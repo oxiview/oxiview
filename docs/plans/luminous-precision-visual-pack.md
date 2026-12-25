@@ -1,6 +1,6 @@
 # Luminous Precision visual pack delivery plan
 
-Deliver the opt-in **Luminous Precision** optical design system, its six supporting engine primitives, the `oxiview-luminous` component library, and a 1:1 native desktop showcase application (`examples/luminous-precision`) on a dedicated branch (`feat/luminous-precision`), with one verified commit per stage. [Design specification](../conventions/luminous-precision.md) · [ADR-0079](../adr/0079-luminous-precision-visual-pack.md)
+Deliver the opt-in **Luminous Precision** optical design system, its six supporting engine primitives, the [oxiview-luminous](../../crates/oxiview-luminous/src/lib.rs) component library, and a 1:1 native desktop showcase application ([luminous-precision](../../examples/luminous-precision/README.md)) on a dedicated branch (`feat/luminous-precision`), with one verified commit per stage. [Design specification](../conventions/luminous-precision.md) · [ADR-0079](../adr/0079-luminous-precision-visual-pack.md)
 
 ## Delivery plan
 

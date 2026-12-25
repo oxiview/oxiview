@@ -1587,6 +1587,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luminous-precision"
+version = "0.0.0"
+dependencies = [
+ "oxiview",
+ "oxiview-core",
+ "oxiview-testing",
+ "png",
+]
+
+[[package]]
 name = "lzxd"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
