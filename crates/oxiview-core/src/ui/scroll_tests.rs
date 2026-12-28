@@ -481,3 +481,49 @@ fn batch_mounts_virtual_children_with_one_layout_and_rolls_back_on_error() {
     tree.flush_updates(SIZE, |_, _, _| {}).unwrap();
     assert_eq!(tree.len(), count);
 }
+
+#[test]
+fn nested_scroll_keeps_layer_content_local_and_applies_both_clips() {
+    let (mut tree, outer, inner, leaf) = fixture(Size::new(500., 640.));
+    let panel = tree
+        .mount(
+            leaf,
+            node().style(absolute(0., 0., 40., 40.)).repaint_boundary(),
+        )
+        .unwrap();
+    let initial = tree.paint(SIZE, 2.).unwrap();
+    let first = initial.scene.encode(initial.root).unwrap();
+    let initial_layer = &first.repaint_boundaries()[0];
+    tree.set_scroll_offset(inner, Point::new(0., 10.)).unwrap();
+    tree.set_scroll_offset(outer, Point::new(17.5, 14.))
+        .unwrap();
+    let moved = tree.paint(SIZE, 2.).unwrap();
+    let encoded = moved.scene.encode(moved.root).unwrap();
+    let layer = &encoded.repaint_boundaries()[0];
+    assert_eq!(layer.subtree_revision, initial_layer.subtree_revision);
+    assert_eq!(layer.transform.coefficients(), [2., 0., 0., 2., -35., -48.]);
+    assert_eq!(layer.clips.len(), 2);
+    assert_eq!(
+        layer.clips[0].transform.coefficients(),
+        [2., 0., 0., 2., 0., 0.]
+    );
+    assert_eq!(
+        layer.clips[1].transform.coefficients(),
+        [2., 0., 0., 2., -35., -28.]
+    );
+    assert_eq!(tree.hit_test(Point::new(45., 45.)).unwrap(), Some(panel));
+    assert_eq!(
+        tree.painted_background_bounds(&moved, leaf),
+        Some(tree.bounds(leaf).unwrap())
+    );
+    // Retaining the old snapshot must not prevent a later content invalidation.
+    let mut changed = tree.style(panel).unwrap().clone();
+    changed.background = leaf_color();
+    tree.set_style(panel, changed).unwrap();
+    let edited = tree.paint(SIZE, 2.).unwrap();
+    let latest = edited.scene.encode(edited.root).unwrap();
+    assert_ne!(
+        latest.repaint_boundaries()[0].subtree_revision,
+        layer.subtree_revision
+    );
+}

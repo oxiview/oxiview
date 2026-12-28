@@ -1,6 +1,8 @@
 //! Deterministic headless replay (`--headless`) and offscreen PNG export (`--render <dir>`).
 
 mod checks;
+#[cfg(test)]
+mod scroll;
 
 use crate::Result;
 use crate::app::{Host, SIZE};

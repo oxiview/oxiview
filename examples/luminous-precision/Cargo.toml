@@ -15,4 +15,5 @@ oxiview-core.workspace = true
 png.workspace = true
 
 [dev-dependencies]
+oxiview-render-wgpu.workspace = true
 oxiview-testing.workspace = true

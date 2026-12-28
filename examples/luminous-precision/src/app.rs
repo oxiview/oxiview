@@ -589,7 +589,8 @@ impl Host {
             if self.shift_held {
                 self.sync_loupe(tree, now)?;
             }
-            if let Some(hero) = self.state.handles.hero.get()
+            if self.hero_visible(tree)
+                && let Some(hero) = self.state.handles.hero.get()
                 && let Ok(bounds) = tree.bounds(hero)
             {
                 let [x, y, right, bottom] = bounds.edges();

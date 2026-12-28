@@ -364,3 +364,130 @@ fn clipped_filter_skips_oversized_image_and_preserves_next_sibling() -> TestResu
     assert_eq!(before, after);
     Ok(())
 }
+
+#[test]
+fn invisible_mask_subtrees_do_not_upload_or_occlude_visible_siblings() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Opacity(1.0))?;
+    let image = RgbaImage::new(
+        PixelSize {
+            width: 1025,
+            height: 1,
+        },
+        [0, 255, 0, 255].repeat(1025),
+    )?;
+    let rect = Rect::new(0., 0., 48., 48.);
+    let clips = [
+        (Rect::new(0., 200., 48., 248.), Brush::Solid(red())),
+        (rect, Brush::Solid(Color::from_rgba8(0, 0, 0, 0))),
+    ];
+    for (index, (bounds, mask)) in clips.into_iter().enumerate() {
+        let group = scene.insert(
+            Some(root),
+            index,
+            NodeKind::AlphaMask {
+                rect: bounds,
+                radii: CornerRadii::uniform(8.),
+                brush: mask,
+            },
+        )?;
+        let filter = scene.insert(Some(group), 0, NodeKind::LayerBlur(2.))?;
+        scene.insert(
+            Some(filter),
+            0,
+            NodeKind::Draw(Primitive::Image(rect, image.clone())),
+        )?;
+    }
+    scene.insert(Some(root), 2, fill(Rect::new(5., 5., 20., 20.), red()))?;
+    let before = gpu
+        .vector
+        .as_ref()
+        .map_or(0, |v| v.atlas.counters.overflow_uploads);
+    let output = gpu
+        .render_scene(&scene.encode(root)?, SIZE, None, true)?
+        .ok_or("missing readback")?;
+    assert_eq!(pixel(&output, 10, 10), [255, 0, 0, 255]);
+    assert_eq!(pixel(&output, 25, 25), [0; 4]);
+    assert_eq!(
+        before,
+        gpu.vector
+            .as_ref()
+            .ok_or("missing Vello")?
+            .atlas
+            .counters
+            .overflow_uploads
+    );
+    Ok(())
+}
+
+#[test]
+fn aligned_glass_sidebars_match_opaque_coverage_at_viewport_edges() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(Some(root), 0, fill(Rect::new(0., 2., 65., 24.), blue()))?;
+    scene.insert(
+        Some(root),
+        1,
+        fill(
+            Rect::new(12., 4., 36., 62.),
+            Color::from_rgba8(255, 0, 0, 121),
+        ),
+    )?;
+    let clip = scene.insert(
+        Some(root),
+        2,
+        NodeKind::Clip(Clip::RoundedRect(
+            Rect::new(2., 8., 63., 89.),
+            CornerRadii::uniform(8.),
+        )),
+    )?;
+    // The icon rail touches a corner. The adjacent sidebar fits the inner
+    // strip. Both extend beyond the viewport and sample across their seam.
+    let mut panels = Vec::new();
+    for (index, rect) in [Rect::new(2., 8., 14., 89.), Rect::new(14., 8., 48., 89.)]
+        .into_iter()
+        .enumerate()
+    {
+        let id = scene.insert(
+            Some(clip),
+            index,
+            NodeKind::Draw(Primitive::BackdropBlur {
+                rect,
+                radii: CornerRadii::default(),
+                sigma: 30.,
+            }),
+        )?;
+        panels.push((id, rect));
+    }
+    let direct = context.render(&scene, root, SIZE)?;
+    let white = Color::from_rgba8(255, 255, 255, 255);
+    for (id, rect) in panels {
+        // Same coverage through the general gradient-mask path.
+        scene.replace(
+            id,
+            NodeKind::Draw(Primitive::MaskedBackdropBlur {
+                rect,
+                radii: CornerRadii::default(),
+                sigma: 30.,
+                mask: Brush::LinearGradient(
+                    Point::new(0., 0.),
+                    Point::new(0., 65.),
+                    [0., 1.]
+                        .map(|position| ColorStop {
+                            position,
+                            color: white,
+                        })
+                        .into(),
+                ),
+            }),
+        )?;
+    }
+    let masked = context.render(&scene, root, SIZE)?;
+    assert_eq!(direct.pixels(), masked.pixels());
+    Ok(())
+}

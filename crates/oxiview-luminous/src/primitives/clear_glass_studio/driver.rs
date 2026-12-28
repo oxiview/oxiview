@@ -7,7 +7,7 @@ use super::styles::{
     icon_rail_style, lerp, nav_row_style, porcelain_pill_fg, sidebar_style, sidebar_tint_alpha_for,
     thumb_card_style,
 };
-use oxiview_base::{Color, PixelSize, Point, Rect, Size};
+use oxiview_base::{Affine, Color, PixelSize, Point, Rect, Size};
 use oxiview_core::{AnimationStatus, NodeId, UiCommandSender, UiError, UiTree};
 use oxiview_reactive::{ReactiveError, effect};
 use oxiview_scene::Primitive;
@@ -259,8 +259,8 @@ pub(super) fn paint_scenic_surfaces(
     Ok(())
 }
 
-// Cache one overscanned wallpaper per studio. Dragging the pan slider only moves
-// its destination rectangle. The outer shell clips the unexposed margin.
+// Pan outside the repaint boundary. The overscan stays in layer space, so
+// moving the wallpaper cannot invalidate its pixels or the separate hero shot.
 fn paint_frame(
     tree: &mut UiTree,
     id: NodeId,
@@ -275,8 +275,10 @@ fn paint_frame(
     let placement = if let Some(p) = pan {
         let mx = bounds.width() * 0.14;
         let my = bounds.height() * 0.07;
+        let shift = Affine::new([1., 0., 0., 1., -mx * p.x(), -my * p.y()]);
+        tree.set_composite(id, shift, 1.)?;
         Rect::from_origin_size(
-            Point::new(-mx * (1.0 + p.x()), -my * (1.0 + p.y())),
+            Point::new(-mx, -my),
             Size::new(bounds.width() + 2.0 * mx, bounds.height() + 2.0 * my),
         )
     } else {

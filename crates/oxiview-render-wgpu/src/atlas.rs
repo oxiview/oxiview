@@ -1,4 +1,4 @@
-//! Packs and caches image pixels in device-owned GPU atlas pages.
+//! Packs small images in a device-owned atlas and retains large standalone textures.
 
 use crate::{Error, PixelSize, RgbaImage};
 use guillotiere::{AllocId, AtlasAllocator, size2};
@@ -12,6 +12,24 @@ use vello_gpu::{ImageSource, RectU16, TextureBindings, TextureId, TextureRegion}
 const SIDE: u16 = 1024;
 const MAX_ENTRIES: usize = 4096;
 const ATLAS_ID: TextureId = TextureId(0);
+const LARGE_IMAGE_BUDGET: usize = 64 << 20;
+const MAX_LARGE_IMAGES: usize = 64;
+
+/// Device-local activity for immutable images that exceed the 1,024-pixel atlas
+/// edge. Shared by all windows and offscreen targets. Resets on device replacement.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LargeImageCacheStats {
+    /// Standalone uploads, including those that exceeded the residency budget.
+    pub uploads: u64,
+    /// Bindings served from retained textures, counted once per encoding batch.
+    pub hits: u64,
+    /// Retained textures released to meet either cache limit.
+    pub evictions: u64,
+    /// Currently retained standalone textures, at most 64.
+    pub resident_images: usize,
+    /// Premultiplied linear RGBA16F texel bytes retained across batches, at most 64 MiB.
+    pub resident_bytes: usize,
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum Key {
@@ -57,15 +75,23 @@ impl Source<'_> {
             Self::Image(image) => {
                 let (pixels, _) = image.pixels().as_chunks::<4>();
                 let linear = srgb_to_linear();
-                pixels
+                // Opaque photos can use pre-rounded channels. A translucent
+                // pixel must be premultiplied at full precision before packing.
+                static OPAQUE: OnceLock<[[u8; 2]; 256]> = OnceLock::new();
+                let opaque = OPAQUE.get_or_init(|| linear.map(|v| f16::from_f32(v).to_le_bytes()));
+                let texels: Vec<_> = pixels
                     .iter()
-                    .flat_map(|&[r, g, b, a]| {
-                        let [r, g, b] = [r, g, b].map(|channel| linear[usize::from(channel)]);
-                        premul([r, g, b, f32::from(a) / 255.0])
-                            .into_iter()
-                            .flatten()
+                    .map(|&[r, g, b, a]| {
+                        if a == u8::MAX {
+                            let [r, g, b] = [r, g, b].map(|channel| opaque[usize::from(channel)]);
+                            [r, g, b, f16::ONE.to_le_bytes()]
+                        } else {
+                            let [r, g, b] = [r, g, b].map(|channel| linear[usize::from(channel)]);
+                            premul([r, g, b, f32::from(a) / 255.0])
+                        }
                     })
-                    .collect()
+                    .collect();
+                texels.into_flattened().into_flattened()
             }
             Self::Solid(rgba) => premul(*rgba).into_iter().flatten().collect(),
         }
@@ -98,12 +124,13 @@ pub(crate) struct Counters {
     pub(crate) overflow_uploads: u64,
 }
 
-/// One fixed-size GPU texture per device generation. Overflow views live only for
-/// the submission that uses them. Vello samples the atlas directly via TextureBindings.
+/// Each generation owns its own textures. Small images that cannot be packed
+/// alongside pinned entries still use a temporary texture for this submission.
 pub(crate) struct Atlas {
     texture: wgpu::Texture,
     allocator: AtlasAllocator,
     entries: HashMap<Key, Entry>,
+    large: LargeImages,
     clock: u64,
     pub(crate) counters: Counters,
 }
@@ -125,6 +152,12 @@ struct BoundTexture {
 impl Frame {
     pub(crate) fn bind_view(&mut self, view: wgpu::TextureView) -> TextureId {
         bind(&mut self.bindings, &mut self.next_id, view)
+    }
+
+    fn bind_standalone(&mut self, key: Key, view: wgpu::TextureView) -> ImageSource {
+        let id = self.bind_view(view);
+        self.overflow.insert(key, id);
+        ImageSource::external_texture(id, TextureRegion::Full, true)
     }
 
     /// Resolve once across all painter-order batches. Promoting twice could
@@ -170,6 +203,7 @@ impl Atlas {
             ),
             allocator: AtlasAllocator::new(size2(edge, edge)),
             entries: HashMap::new(),
+            large: LargeImages::new(LARGE_IMAGE_BUDGET),
             clock: 0,
             counters: Counters::default(),
         }
@@ -189,6 +223,10 @@ impl Atlas {
 
     pub(crate) fn resident_count(&self) -> usize {
         self.entries.len()
+    }
+
+    pub(crate) fn large_image_cache_stats(&self) -> LargeImageCacheStats {
+        self.large.stats
     }
 
     pub(crate) fn image(
@@ -217,7 +255,12 @@ impl Atlas {
         if size.width == 0 || size.height == 0 {
             return Err(Error::SceneEncoding("empty image source".into()));
         }
-        if size.width <= u32::from(SIDE) && size.height <= u32::from(SIDE) {
+        let oversized = size.width > u32::from(SIDE) || size.height > u32::from(SIDE);
+        if oversized {
+            if let Some(view) = self.large.lookup(key, self.clock) {
+                return Ok(frame.bind_standalone(key, view));
+            }
+        } else {
             let dimensions = size2(size.width as i32, size.height as i32);
             loop {
                 if self.entries.len() < MAX_ENTRIES
@@ -276,14 +319,85 @@ impl Atlas {
         }
         let texture = texture(device, size.width, size.height, "oxiview standalone image");
         upload(queue, &texture, 0, 0, size, &source.pixels());
-        let id = bind(
-            &mut frame.bindings,
-            &mut frame.next_id,
-            texture.create_view(&Default::default()),
-        );
-        frame.overflow.insert(key, id);
+        let view = texture.create_view(&Default::default());
         self.counters.overflow_uploads += 1;
-        Ok(ImageSource::external_texture(id, TextureRegion::Full, true))
+        if oversized && let Source::Image(image) = source {
+            self.large
+                .store(key, image, &view, self.clock, &frame.required);
+        }
+        Ok(frame.bind_standalone(key, view))
+    }
+}
+
+struct LargeImage {
+    // Hold the immutable backing allocation for as long as its pointer is a key.
+    image: RgbaImage,
+    view: wgpu::TextureView,
+    last_used: u64,
+}
+
+struct LargeImages {
+    budget: usize,
+    entries: HashMap<Key, LargeImage>,
+    stats: LargeImageCacheStats,
+}
+
+impl LargeImages {
+    fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            entries: HashMap::new(),
+            stats: LargeImageCacheStats::default(),
+        }
+    }
+
+    fn lookup(&mut self, key: Key, clock: u64) -> Option<wgpu::TextureView> {
+        let entry = self.entries.get_mut(&key)?;
+        entry.last_used = clock;
+        self.stats.hits += 1;
+        Some(entry.view.clone())
+    }
+
+    fn store(
+        &mut self,
+        key: Key,
+        image: &RgbaImage,
+        view: &wgpu::TextureView,
+        clock: u64,
+        required: &HashSet<Key>,
+    ) {
+        self.stats.uploads += 1;
+        // The source is straight RGBA8, the standalone texture is RGBA16F.
+        let bytes = image.pixels().len().saturating_mul(2);
+        if bytes > self.budget {
+            return;
+        }
+        while self.entries.len() >= MAX_LARGE_IMAGES
+            || self.stats.resident_bytes > self.budget - bytes
+        {
+            let victim = self
+                .entries
+                .iter()
+                .filter(|(key, _)| !required.contains(key))
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(&key, _)| key);
+            let Some(entry) = victim.and_then(|key| self.entries.remove(&key)) else {
+                return;
+            };
+            self.stats.resident_bytes -= entry.image.pixels().len() * 2;
+            self.stats.resident_images -= 1;
+            self.stats.evictions += 1;
+        }
+        self.entries.insert(
+            key,
+            LargeImage {
+                image: image.clone(),
+                view: view.clone(),
+                last_used: clock,
+            },
+        );
+        self.stats.resident_images += 1;
+        self.stats.resident_bytes += bytes;
     }
 }
 
@@ -336,3 +450,6 @@ fn upload(
         },
     );
 }
+
+#[cfg(test)]
+mod tests;

@@ -81,9 +81,9 @@ impl UiTree {
         &self,
         scene: &mut Scene,
         mut parent: SceneNodeId,
-        mut index: usize,
         id: NodeId,
         clip_from: Option<NodeId>,
+        scrolls: &mut Vec<(NodeId, SceneNodeId)>,
     ) -> Result<(SceneNodeId, Option<SceneNodeId>), UiError> {
         let Some(clip_from) = clip_from.filter(|&from| from != id) else {
             return Ok((parent, None));
@@ -100,10 +100,18 @@ impl UiTree {
         }
         let mut clip_root = None;
         for ancestor in ancestors.into_iter().rev() {
-            for clip in self.padding_geometry(ancestor)?.clips() {
-                parent = scene.insert(Some(parent), index, NodeKind::Clip(clip))?;
+            for clip in self
+                .padding_geometry(ancestor, self.paint_bounds(ancestor)?)?
+                .clips()
+            {
+                parent = append(scene, parent, NodeKind::Clip(clip))?;
                 clip_root.get_or_insert(parent);
-                index = 0;
+            }
+            // Clip the fixed viewport first, then translate its descendants.
+            // This keeps nested clips, transforms and z-order in the same order.
+            if self.retains_scroll() && self.spatial.viewports.contains(ancestor.slot) {
+                parent = append(scene, parent, self.scroll_transform(ancestor)?)?;
+                scrolls.push((ancestor, parent));
             }
         }
         Ok((parent, clip_root))
@@ -117,13 +125,34 @@ impl UiTree {
         context: Option<NodeId>,
         kind: NodeKind,
     ) -> Result<Placement, UiError> {
-        let index = scene.children(Some(parent))?.len();
-        let (scope, clip_root) = self.ancestor_clips(scene, parent, index, id, context)?;
+        let mut scrolls = Vec::new();
+        let (scope, clip_root) = self.ancestor_clips(scene, parent, id, context, &mut scrolls)?;
         Ok(Placement {
+            scrolls: scrolls.into_boxed_slice(),
             node: append(scene, scope, kind)?,
             clip_root,
             scope: parent,
         })
+    }
+
+    fn paint_bounds(&self, id: NodeId) -> Result<Rect, UiError> {
+        if self.retains_scroll() {
+            self.layout_bounds(id)
+        } else {
+            self.bounds(id)
+        }
+    }
+
+    pub(super) fn scroll_transform(&self, id: NodeId) -> Result<NodeKind, UiError> {
+        let offset = self.scroll_offset(id)?;
+        Ok(NodeKind::Transform(Affine::new([
+            1.,
+            0.,
+            0.,
+            1.,
+            -offset.x(),
+            -offset.y(),
+        ])))
     }
 
     fn paint_node(
@@ -134,7 +163,7 @@ impl UiTree {
         focus_rings: &mut Vec<NodeId>,
     ) -> Result<(SceneNodeId, [f64; 4]), UiError> {
         let node = self.node(id)?;
-        let rect = self.bounds(id)?;
+        let rect = self.paint_bounds(id)?;
         let origin = rect.origin();
         let composite = self.composite(node);
         let own_linear = linear_of(composite.transform);
@@ -177,7 +206,7 @@ impl UiTree {
         if !self.interaction.editors.is_empty()
             && let Some(editor) = self.interaction.editors.get(id.slot)
         {
-            let viewport = self.editor_viewport(id)?;
+            let viewport = self.editor_viewport_at(id, origin)?;
             frame.editors.insert(
                 id,
                 EditorDraws::mount(
@@ -269,7 +298,7 @@ impl UiTree {
         context: NodeId,
     ) -> Result<(), UiError> {
         let node = self.node(id)?;
-        let rect = self.bounds(id)?;
+        let rect = self.paint_bounds(id)?;
         let radii = normalized_radii(rect, node.style.border_radii);
         if let Some(ring) = self
             .visual
@@ -316,7 +345,10 @@ impl UiTree {
             let mut scope = draw_scope;
             let mut index = insert_at;
             if self.clips_descendants(referrer_id)? {
-                for clip in self.padding_geometry(referrer_id)?.clips() {
+                for clip in self
+                    .padding_geometry(referrer_id, self.paint_bounds(referrer_id)?)?
+                    .clips()
+                {
                     scope = frame
                         .scene
                         .insert(Some(scope), index, NodeKind::Clip(clip))?;
@@ -337,13 +369,12 @@ impl UiTree {
     }
 
     pub(in crate::ui) fn padding_clip(&self, id: NodeId) -> Result<(Rect, CornerRadii), UiError> {
-        let padding = self.padding_geometry(id)?;
+        let padding = self.padding_geometry(id, self.bounds(id)?)?;
         Ok((padding.rect, padding.radii))
     }
 
-    fn padding_geometry(&self, id: NodeId) -> Result<PaddingBox, UiError> {
+    fn padding_geometry(&self, id: NodeId, rect: Rect) -> Result<PaddingBox, UiError> {
         let node = self.node(id)?;
-        let rect = self.bounds(id)?;
         let radii = normalized_radii(rect, node.style.border_radii);
         Ok(padding_box(rect, radii, node.style.layout.border_width))
     }

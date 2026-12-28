@@ -30,3 +30,24 @@ The replay exercises real pointer drag, keyboard input, layout, overlays and idl
 ## Native review
 
 After confirming desktop readiness under the [repository rules](../../AGENTS.md), launch the workbench with `cargo run --release -p luminous-precision`. Set `OXIVIEW_FRAME_STATS=1` for diagnostic submission rates printed to stderr. The sample window spans at least two seconds and can include pauses. Submission counts do not confirm scanout or input latency.
+
+## Case 09 scroll regression
+
+Run the following test with an available GPU. It does not open a window.
+
+```sh
+cargo test --release -p luminous-precision --lib scrolling_glass -- --nocapture
+```
+
+The test warms the embedded Clear Glass Studio, then sends 24 wheel events
+in both directions on a 2880 × 1840 offscreen target. Each step must move the
+viewport. Both scenic layers must hit on every aligned step, with no new
+rasterizations or large image uploads. A separate half-device-pixel check
+requires direct drawing with the resident images and a cache hit on return
+to an aligned position.
+
+The report includes p50 and p95 wall time from wheel input through GPU
+completion. To enforce a machine-specific p95 ceiling, set
+`OXIVIEW_SCROLL_09_P95_MS` to a positive number of milliseconds. Without a
+ceiling the test enforces the deterministic cache checks and reports timing
+for comparison. See [ADR-0080](../../docs/adr/0080-scroll-placement-and-large-image-residency.md).

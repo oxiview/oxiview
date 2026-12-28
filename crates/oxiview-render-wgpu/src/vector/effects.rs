@@ -61,11 +61,24 @@ impl EffectFrame<'_> {
         let mut stack = Vec::new();
         let mut active_clips: &[ResolvedClip] = &[];
         let mut pending = false;
-        let mut culled_depth = 0usize;
+        let mut visibility = Visibility::default();
         for item in tiles.items(input, 0) {
+            if visibility.omit(self.size, &item)? {
+                continue;
+            }
+            if !visibility.deferred.is_empty() {
+                if pending {
+                    self.paint().set_clips(active_clips, &[])?;
+                    self.flush(&canvas)?;
+                    pending = false;
+                    active_clips = &[];
+                }
+                for opening in visibility.deferred.drain(..) {
+                    self.step_effect(opening, &mut canvas, &mut stack)?;
+                }
+            }
             let op = match item {
                 Item::Operation(op) => op,
-                Item::Cached(_, _) if culled_depth != 0 => continue,
                 Item::Cached(tile, boundary) => {
                     let clips = &boundary.clips[boundary.filter_clip_count..];
                     let mut paint = self.paint();
@@ -76,9 +89,6 @@ impl EffectFrame<'_> {
                     continue;
                 }
             };
-            if skip_invisible(self.size, op, &mut culled_depth)? {
-                continue;
-            }
             if let EncodedOperation::Draw {
                 primitive,
                 transform,
@@ -287,11 +297,26 @@ impl EffectFrame<'_> {
         let Some(region) = visible_region(self.size, clips.iter().chain([panel]))? else {
             return Ok(());
         };
-        let mask = self.coverage(region, Some(panel), brush, clips)?;
+        let mask = if matches!(brush, Brush::Solid(color) if color.to_srgb()[3] == 1.0)
+            && clips
+                .iter()
+                .chain([panel])
+                .all(|clip| covers_region(clip, region))
+        {
+            None
+        } else {
+            Some(self.coverage(region, Some(panel), brush, clips)?)
+        };
         let kernels = GaussianKernel::for_transform(sigma, panel.transform);
         let mut passes = self.passes();
         let filtered = passes.gaussian(canvas, region, &kernels);
-        passes.composite(canvas, &filtered, region, Some(&mask), Composite::Backdrop);
+        passes.composite(
+            canvas,
+            &filtered,
+            region,
+            mask.as_ref(),
+            Composite::Backdrop,
+        );
         Ok(())
     }
 
@@ -320,7 +345,7 @@ impl EffectFrame<'_> {
                 let Some(region) = visible_region(self.size, clips.iter())? else {
                     return Ok(());
                 };
-                let mask = if clips.is_empty() {
+                let mask = if clips.iter().all(|clip| covers_region(clip, region)) {
                     None
                 } else {
                     let white = Brush::Solid(Color::from_rgba8(255, 255, 255, 255));
@@ -443,6 +468,37 @@ pub(super) fn geometry(clip: &Clip) -> (Rect, CornerRadii) {
     }
 }
 
+// Start isolated layers only after finding their first visible draw. Clipped
+// descendants of a screen-blended lamp can otherwise allocate a full canvas,
+// trigger Vello submissions and composite an entirely transparent surface.
+#[derive(Default)]
+struct Visibility<'a> {
+    culled_depth: usize,
+    deferred: Vec<EncodedOperation<'a>>,
+}
+
+impl<'a> Visibility<'a> {
+    fn omit(&mut self, size: PixelSize, item: &Item<'a>) -> Result<bool, Error> {
+        let op = match *item {
+            Item::Cached(tile, _) => return Ok(self.culled_depth != 0 || tile.view.is_none()),
+            Item::Operation(op) => op,
+        };
+        if skip_invisible(size, op, &mut self.culled_depth)? {
+            return Ok(true);
+        }
+        match op {
+            EncodedOperation::BeginLayer { .. }
+            | EncodedOperation::BeginLayerBlur { .. }
+            | EncodedOperation::BeginAlphaMask { .. } => {
+                self.deferred.push(op);
+                Ok(true)
+            }
+            EncodedOperation::EndLayer => Ok(self.deferred.pop().is_some()),
+            EncodedOperation::Draw { .. } => Ok(false),
+        }
+    }
+}
+
 // A scroll clip outside the target cannot contribute pixels. Reject it before
 // uploading images, opening temporary canvases or flushing the current batch.
 // For layer filters only the final composite clip is safe to discard as a group.
@@ -466,6 +522,27 @@ fn skip_invisible(
             *depth = 1;
             Ok(true)
         }
+        EncodedOperation::BeginAlphaMask {
+            rect,
+            radii,
+            brush,
+            transform,
+            clips,
+        } => {
+            let panel = ResolvedClip {
+                shape: Clip::RoundedRect(rect, radii),
+                transform: *transform,
+            };
+            if transparent(brush) || visible_region(size, clips.iter().chain([&panel]))?.is_none() {
+                *depth = 1;
+                return Ok(true);
+            }
+            Ok(false)
+        }
+        EncodedOperation::Draw {
+            primitive: Primitive::MaskedBackdropBlur { mask, .. },
+            ..
+        } if transparent(mask) => Ok(true),
         EncodedOperation::Draw {
             primitive:
                 Primitive::BackdropBlur { rect, radii, .. }
@@ -483,7 +560,6 @@ fn skip_invisible(
             Ok(visible_region(size, clips.iter())?.is_none())
         }
         EncodedOperation::BeginLayerBlur { clips, .. }
-        | EncodedOperation::BeginAlphaMask { clips, .. }
             if !clips.is_empty() && visible_region(size, clips.iter())?.is_none() =>
         {
             *depth = 1;
@@ -491,6 +567,38 @@ fn skip_invisible(
         }
         _ => Ok(false),
     }
+}
+
+fn transparent(brush: &Brush) -> bool {
+    match brush {
+        Brush::Solid(color) => color.to_srgb()[3] == 0.,
+        Brush::LinearGradient(_, _, stops)
+        | Brush::RadialGradient { stops, .. }
+        | Brush::SweepGradient { stops, .. } => {
+            stops.iter().all(|stop| stop.color.to_srgb()[3] == 0.)
+        }
+    }
+}
+
+// The interior horizontal and vertical strips exclude every rounded corner.
+// For fractional edges and sheared geometry keep Vello's exact antialiasing.
+fn covers_region(clip: &ResolvedClip, region: Region) -> bool {
+    let (rect, radii) = geometry(&clip.shape);
+    let transform = kurbo::Affine::new(clip.transform.coefficients());
+    if !super::pixel_aligned(rect, transform) {
+        return false;
+    }
+    let [x0, y0, x1, y1] = rect.edges();
+    let outer = transform.transform_rect_bbox(kurbo::Rect::new(x0, y0, x1, y1).abs());
+    let left = f64::from(region.x) - outer.x0;
+    let top = f64::from(region.y) - outer.y0;
+    let right = outer.x1 - f64::from(region.x + region.size.width);
+    let bottom = outer.y1 - f64::from(region.y + region.size.height);
+    let dx = left.min(right);
+    let dy = top.min(bottom);
+    let [sx, _, _, sy, _, _] = transform.as_coeffs();
+    let radius = radii.values().into_iter().map(f64::abs).fold(0., f64::max);
+    dx >= 0. && dy >= 0. && (dx >= radius * sx.abs() || dy >= radius * sy.abs())
 }
 
 pub(super) fn visible_region<'a>(
@@ -519,4 +627,82 @@ pub(super) fn visible_region<'a>(
             height: bounds.height() as u32,
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aligned_sidebar_skips_only_fully_covered_masks() {
+        let region = Region {
+            x: 124,
+            y: 64,
+            size: PixelSize {
+                width: 448,
+                height: 512,
+            },
+        };
+        let panel = ResolvedClip {
+            shape: Clip::Rect(Rect::new(62., 32., 286., 480.)),
+            transform: Affine::new([2., 0., 0., 2., 0., 0.]),
+        };
+        assert!(covers_region(&panel, region));
+        let frame = ResolvedClip {
+            shape: Clip::RoundedRect(Rect::new(10., 32., 640., 480.), CornerRadii::uniform(16.)),
+            transform: panel.transform,
+        };
+        assert!(covers_region(&frame, region));
+        assert!(!covers_region(&frame, Region { x: 20, ..region }));
+        assert!(!covers_region(
+            &ResolvedClip {
+                transform: Affine::new([2., 0., 0., 2., 0., 0.25]),
+                ..panel
+            },
+            region
+        ));
+    }
+
+    #[test]
+    fn invisible_nested_layers_never_allocate_or_split_batches() -> Result<(), Error> {
+        let size = PixelSize {
+            width: 256,
+            height: 256,
+        };
+        let mut state = Visibility::default();
+        let offscreen = [ResolvedClip {
+            shape: Clip::Rect(Rect::new(0., 290., 100., 512.)),
+            transform: Affine::IDENTITY,
+        }];
+        let brush = Brush::Solid(Color::from_rgba8(255, 255, 255, 0));
+        let backdrop = Primitive::MaskedBackdropBlur {
+            rect: Rect::new(4., 4., 100., 240.),
+            radii: CornerRadii::default(),
+            sigma: 30.,
+            mask: brush,
+        };
+        for op in [
+            EncodedOperation::BeginLayer {
+                opacity: 1.,
+                blend_mode: BlendMode::Screen,
+            },
+            EncodedOperation::BeginLayerBlur {
+                sigma: 22.,
+                transform: &Affine::IDENTITY,
+                clips: &offscreen,
+            },
+            EncodedOperation::EndLayer,
+            EncodedOperation::Draw {
+                primitive: &backdrop,
+                transform: &Affine::IDENTITY,
+                clips: &[],
+            },
+            EncodedOperation::EndLayer,
+        ] {
+            assert!(state.omit(size, &Item::Operation(op))?);
+        }
+        assert!(state.deferred.is_empty());
+        assert_eq!(state.culled_depth, 0);
+        Ok(())
+    }
 }

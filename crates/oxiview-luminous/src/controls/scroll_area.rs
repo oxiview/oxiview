@@ -1,7 +1,7 @@
 //! Floating `10pt` optical capsule scroll area wrapping [`oxiview_widgets::ScrollViewport`].
 
 use crate::palette::LuminousPalette;
-use oxiview_base::{Color, CornerRadii, PointerCursor};
+use oxiview_base::{Affine, Color, CornerRadii, PointerCursor};
 use oxiview_core::{
     NodeId, NodeSemantics, PointerEventKind, ScrollAxes, SemanticRole, UiError, UiTree, View, node,
 };
@@ -275,6 +275,7 @@ fn thumb_style(color: Color, top: f64, height: f64) -> Style {
     Style {
         hit_test: false,
         background: color,
+        transform: Affine::new([1., 0., 0., 1., 0., top]),
         border_color: Color::from_rgba8(0, 0, 0, 0),
         border_radii: CornerRadii::uniform(OPTICAL_THUMB_WIDTH * 0.5),
         layout: LayoutStyle {
@@ -283,7 +284,7 @@ fn thumb_style(color: Color, top: f64, height: f64) -> Style {
             height: Length::Points(height.max(0.0)),
             inset: Edges {
                 left: Length::Points(OPTICAL_THUMB_INSET),
-                top: Length::Points(OPTICAL_THUMB_INSET + top),
+                top: Length::Points(OPTICAL_THUMB_INSET),
                 right: Length::Auto,
                 bottom: Length::Auto,
             },

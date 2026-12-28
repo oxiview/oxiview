@@ -389,13 +389,22 @@ fn ui_integer_placement_scroll_reuses_rows_inside_overflow_clip() -> Result {
         }
         last_image = Some(image);
     }
-    // The viewport API currently rebuilds draw coordinates when its offset changes.
-    // Its freshly encoded scene must remain correct under the same rounded clip.
+    // An actual viewport offset must have the same cache behavior as a translation.
     tree.set_style(panel, area(0., 0., 60., 110.))?;
-    tree.set_scroll_offset(viewport, Point::new(0., 18.))?;
-    let frame = tree.paint(Size::new(120., 90.), 1.)?;
-    let (_, scrolled) = compare(&ctx, &frame.scene, frame.root, 1)?;
-    assert_ne!(Some(scrolled), last_image);
+    for offset in [18., 11., 11.25, 0.] {
+        tree.set_scroll_offset(viewport, Point::new(0., offset))?;
+        let frame = tree.paint(Size::new(120., 90.), 1.)?;
+        let before = ctx.layer_cache_stats()?;
+        let (stats, scrolled) = compare(&ctx, &frame.scene, frame.root, 1)?;
+        assert_ne!(Some(&scrolled), last_image.as_ref());
+        last_image = Some(scrolled);
+        assert_eq!(stats.misses, before.misses, "offset {offset}");
+        if offset.fract() == 0. {
+            assert_eq!(stats.hits - before.hits, 1);
+        } else {
+            assert_eq!(stats.bypasses - before.bypasses, 1);
+        }
+    }
     Ok(())
 }
 

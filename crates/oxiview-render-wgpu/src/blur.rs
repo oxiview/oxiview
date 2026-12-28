@@ -146,6 +146,12 @@ impl Passes<'_> {
         mask: Option<&wgpu::Texture>,
         composition: Composite,
     ) {
+        // Fully covered backdrop pixels replace the original RGBA, including
+        // alpha. The second Gaussian pass already produced that exact texture.
+        if mask.is_none() && matches!(composition, Composite::Backdrop) {
+            self.copy_region(target, source, region);
+            return;
+        }
         let output = work_texture(self.device, region.size);
         let (mode, opacity) = composition.parameters();
         let params = [
@@ -163,6 +169,10 @@ impl Passes<'_> {
             params,
             &[target, mask.unwrap_or(source)],
         );
+        self.copy_region(target, &output, region);
+    }
+
+    fn copy_region(&mut self, target: &wgpu::Texture, output: &wgpu::Texture, region: Region) {
         self.encoder.copy_texture_to_texture(
             output.as_image_copy(),
             wgpu::TexelCopyTextureInfo {

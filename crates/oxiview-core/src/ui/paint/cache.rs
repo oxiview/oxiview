@@ -23,6 +23,10 @@ impl PaintCache {
     }
 
     pub(super) fn update(&mut self, tree: &UiTree) -> Result<(), UiError> {
+        if self.scroll_dirty {
+            self.update_scroll_placements(tree)?;
+            self.scroll_dirty = false;
+        }
         if !self.composites.is_empty() {
             self.update_composites(tree)?;
         }
@@ -34,7 +38,10 @@ impl PaintCache {
                 draws.update(
                     &mut self.scene,
                     editor,
-                    tree.editor_viewport(id)?,
+                    tree.editor_viewport_at(
+                        id,
+                        self.groups.get(id.slot).ok_or(UiError::StaleNode)?.origin,
+                    )?,
                     TextScale::new(self.scale, tree.effective_linear(id)?),
                     tree.linear_palette().text_muted,
                 )?;
@@ -96,6 +103,20 @@ impl PaintCache {
             self.inspector_overlay =
                 tree.paint_inspector_highlight(&mut self.scene, self.root, self.scale)?;
             self.inspector_dirty = false;
+        }
+        Ok(())
+    }
+
+    fn update_scroll_placements(&mut self, tree: &UiTree) -> Result<(), UiError> {
+        for (_, group) in self.groups.iter() {
+            for placement in std::iter::once(&group.placement).chain(group.ring.as_deref()) {
+                for &(viewport, transform) in &placement.scrolls {
+                    let next = tree.scroll_transform(viewport)?;
+                    if self.scene.content(transform)? != &next {
+                        self.scene.replace(transform, next)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -214,7 +235,7 @@ impl PaintCache {
                     draws.update(
                         &mut self.scene,
                         editor,
-                        tree.editor_viewport(id)?,
+                        tree.editor_viewport_at(id, origin)?,
                         text_scale,
                         tree.linear_palette().text_muted,
                     )?;

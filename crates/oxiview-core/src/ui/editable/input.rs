@@ -411,8 +411,11 @@ impl UiTree {
     }
 
     pub(in crate::ui) fn editor_viewport(&self, id: NodeId) -> Result<Rect, UiError> {
+        self.editor_viewport_at(id, self.bounds(id)?.origin())
+    }
+
+    pub(in crate::ui) fn editor_viewport_at(&self, id: NodeId, at: Point) -> Result<Rect, UiError> {
         let layout = self.node(id)?.layout;
-        let at = self.bounds(id)?.origin();
         let left = layout.border.left + layout.padding.left;
         let top = layout.border.top + layout.padding.top;
         let width =

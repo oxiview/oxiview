@@ -83,3 +83,4 @@ Language: **English**
 | [0077](0077-win32-presentation-ownership.md) | Win32 surface creation, exclusive presentation and retirement (amends 0048) | 2 Platform abstraction / 11 Rendering |
 | [0078](0078-native-windows-installer.md) | Independent Rust Windows installer and early distribution work (amends 0069) | 16 Native integration |
 | [0079](0079-luminous-precision-visual-pack.md) | Opt-in Luminous Precision visual pack (`oxiview-luminous`) and optical rendering primitives | 5 Components and API / 7 Styling and themes / 11 Rendering |
+| [0080](0080-scroll-placement-and-large-image-residency.md) | Retain scroll placement and bound large image residency (amends 0038) | 6 Retained tree / 11 Rendering / 12 Compositing and external content |

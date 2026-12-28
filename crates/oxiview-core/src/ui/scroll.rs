@@ -529,7 +529,7 @@ impl UiTree {
             }
         };
         if changed {
-            self.scroll_geometry_changed();
+            self.scroll_offset_changed();
             if self.has_scroll_observers(id.slot) {
                 self.notify_scroll_viewport(id)?;
             }
@@ -538,10 +538,19 @@ impl UiTree {
     }
 
     fn scroll_geometry_changed(&mut self) {
+        self.dirty_paint();
+        self.reconcile_scroll();
+    }
+
+    fn scroll_offset_changed(&mut self) {
+        self.dirty_scroll_placement();
+        self.reconcile_scroll();
+    }
+
+    fn reconcile_scroll(&mut self) {
         if !self.spatial.overlays.is_empty() && !self.spatial.layout_dirty {
             let _ = self.reposition_active_overlays();
         }
-        self.dirty_paint();
         self.spatial.scroll_input.hover_pending = true;
     }
 }

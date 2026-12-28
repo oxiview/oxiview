@@ -167,20 +167,36 @@ fn studio_preserves_panorama_across_tint_pan_and_scale_changes() {
     tree.layout(VIEWPORT).unwrap();
     let textures = |tree: &mut UiTree, scale| {
         let painted = tree.paint(VIEWPORT, scale).unwrap();
-        let mut stack = vec![painted.root];
         let mut frames = Vec::new();
-        while let Some(id) = stack.pop() {
-            if let NodeKind::Draw(Primitive::Image(rect, image)) =
-                painted.scene.content(id).unwrap()
-                && rect.size().height() >= 65.0
-                && image.width() >= 180
-            {
-                let size = rect.size();
-                assert!((size.width() * 2.0 - f64::from(image.width())).abs() < 1.0);
-                assert!((size.height() * 2.0 - f64::from(image.height())).abs() < 1.0);
-                frames.push((rect.origin(), image.clone()));
+        let mut stack = vec![(painted.root, oxiview_base::Affine::IDENTITY)];
+        while let Some((id, mut world)) = stack.pop() {
+            match painted.scene.content(id).unwrap() {
+                NodeKind::Transform(matrix)
+                | NodeKind::Composite {
+                    transform: matrix, ..
+                } => world = matrix.then(world),
+                NodeKind::Draw(Primitive::Image(rect, image))
+                    if rect.size().height() >= 65. && image.width() >= 180 =>
+                {
+                    let size = rect.size();
+                    assert!((size.width() * 2. - f64::from(image.width())).abs() < 1.);
+                    assert!((size.height() * 2. - f64::from(image.height())).abs() < 1.);
+                    let origin = world.transform_point(rect.origin());
+                    frames.push((
+                        Point::new(origin.x() / scale, origin.y() / scale),
+                        image.clone(),
+                    ));
+                }
+                _ => {}
             }
-            stack.extend(painted.scene.children(Some(id)).unwrap());
+            stack.extend(
+                painted
+                    .scene
+                    .children(Some(id))
+                    .unwrap()
+                    .iter()
+                    .map(|child| (*child, world)),
+            );
         }
         frames.sort_by_key(|(_, img)| img.width());
         frames
@@ -192,13 +208,35 @@ fn studio_preserves_panorama_across_tint_pan_and_scale_changes() {
         .unwrap();
     step_clock(&mut tree, 1000, 2000, 50);
     let clear = textures(&mut tree, 2.0);
-    handle.set_backdrop_pan(&mut tree, 1.0, -1.0).unwrap();
-    let pan = textures(&mut tree, 1.0);
+    let layers = |tree: &mut UiTree| {
+        let frame = tree.paint(VIEWPORT, 2.).unwrap();
+        frame
+            .scene
+            .encode(frame.root)
+            .unwrap()
+            .repaint_boundaries()
+            .iter()
+            .map(|b| (b.id, b.subtree_revision))
+            .collect::<Vec<_>>()
+    };
+    let stable = layers(&mut tree);
+    assert_eq!(stable.len(), 2);
+    handle.set_backdrop_pan(&mut tree, 1., -1.).unwrap();
+    let pan = textures(&mut tree, 2.);
+    assert_eq!(layers(&mut tree), stable);
     for (index, (origin, image)) in frosted.iter().enumerate() {
         assert_eq!(*origin, clear[index].0);
         assert_eq!(image.pixels().as_ptr(), clear[index].1.pixels().as_ptr());
         assert_eq!(image.pixels().as_ptr(), pan[index].1.pixels().as_ptr());
         assert_eq!(*origin != pan[index].0, index == 5);
+    }
+    handle
+        .set_preset(&mut tree, ScenicBackdropPreset::SunsetDolomites)
+        .unwrap();
+    let updated = layers(&mut tree);
+    for (previous, next) in stable.iter().zip(&updated) {
+        assert_eq!(previous.0, next.0);
+        assert_ne!(previous.1, next.1);
     }
 }
 

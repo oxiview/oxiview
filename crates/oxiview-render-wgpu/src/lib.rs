@@ -30,6 +30,7 @@ mod surface;
 mod texture;
 mod vector;
 
+pub use atlas::LargeImageCacheStats;
 pub use gpu::{GpuContext, GpuListenerGuard};
 pub use offscreen::OffscreenTarget;
 pub use process::{gpu_required, prepare_gpu};
@@ -154,6 +155,23 @@ impl RenderContext {
     /// Returns an error if the shared device is unavailable.
     pub fn set_layer_cache_budget(&self, max_bytes: usize) -> Result<(), Error> {
         self.with_cache(|cache| cache.set_budget(max_bytes))
+    }
+
+    /// Returns large image texture uploads and residency for the shared device.
+    ///
+    /// # Errors
+    /// Returns an error if the shared device is unavailable.
+    pub fn large_image_cache_stats(&self) -> Result<LargeImageCacheStats, Error> {
+        let process = process::active(&self.process, None).map_err(Error::initialization)?;
+        let gpu = process
+            .live_gpu()
+            .ok_or_else(|| Error::DeviceLost("missing device".into()))?;
+        Ok(gpu
+            .vector
+            .as_ref()
+            .map_or_else(LargeImageCacheStats::default, |backend| {
+                backend.atlas.large_image_cache_stats()
+            }))
     }
 
     /// Returns placement counts and texture residency for this device generation.

@@ -368,8 +368,16 @@ fn scroll_area_tracks_programmatic_offsets_wheel_and_overflow_changes() -> TestR
     assert!((first.size().height() - 148.5).abs() < 0.1, "{first:?}");
     tree.set_scroll_offset(vp, Point::new(0.0, 760.0))?;
     tree.layout(VIEWPORT)?;
-    let next = tree.bounds(thumb)?;
-    assert!(next.origin().y() > first.origin().y() + 100.0);
+    let presented_y = |tree: &UiTree| -> TestResult<f64> {
+        Ok(tree
+            .style(thumb)?
+            .transform
+            .transform_point(tree.bounds(thumb)?.origin())
+            .y())
+    };
+    let next = presented_y(&tree)?;
+    assert!(next > first.origin().y() + 100.0);
+    assert_eq!(tree.bounds(thumb)?, first);
     dispatch(
         &mut tree,
         WindowEvent::Wheel {
@@ -379,7 +387,7 @@ fn scroll_area_tracks_programmatic_offsets_wheel_and_overflow_changes() -> TestR
             timestamp: Duration::from_millis(10),
         },
     )?;
-    assert!(tree.bounds(thumb)?.origin().y() > next.origin().y());
+    assert!(presented_y(&tree)? > next);
     tree.layout(Size::new(800.0, 3000.0))?;
     assert_eq!(tree.style(thumb)?.layout.height, Length::Points(0.0));
     tree.layout(VIEWPORT)?;

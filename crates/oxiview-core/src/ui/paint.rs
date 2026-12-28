@@ -80,6 +80,8 @@ struct CompositeGroup {
 
 /// The payload keeps its Scene identity when it changes stacking context.
 struct Placement {
+    // Owned by the clip chain, outside the node's own compositing layer.
+    scrolls: Box<[(NodeId, SceneNodeId)]>,
     node: SceneNodeId,
     clip_root: Option<SceneNodeId>,
     scope: SceneNodeId,
@@ -120,6 +122,7 @@ pub(super) struct PaintCache {
     root: SceneNodeId,
     scale: f64,
     geometry_stale: bool,
+    scroll_dirty: bool,
     editors: HashMap<NodeId, EditorDraws>,
     groups: SparseColumn<CompositeGroup>,
     changes: HashMap<NodeId, DrawChanges>,
@@ -140,8 +143,10 @@ impl Placement {
         if self.scope == parent {
             return Ok(self.clip_root.unwrap_or(self.node));
         }
-        let index = scene.children(Some(parent))?.len();
-        let (scope, clip_root) = tree.ancestor_clips(scene, parent, index, id, Some(context))?;
+        let mut scrolls = Vec::new();
+        let (scope, clip_root) =
+            tree.ancestor_clips(scene, parent, id, Some(context), &mut scrolls)?;
+        self.scrolls = scrolls.into_boxed_slice();
         let index = scene.children(Some(scope))?.len();
         scene.reparent(self.node, Some(scope), index)?;
         if let Some(old_clip) = self.clip_root {
@@ -270,6 +275,9 @@ impl UiTree {
             .draws
             .background?;
         match snapshot.scene.content(draw).ok()? {
+            NodeKind::Draw(Primitive::Fill(rect, _, _)) if self.retains_scroll() => Some(
+                Rect::from_origin_size(self.bounds(id).ok()?.origin(), rect.size()),
+            ),
             NodeKind::Draw(Primitive::Fill(rect, _, _)) => Some(*rect),
             _ => None,
         }
@@ -297,6 +305,7 @@ impl UiTree {
             && cache.scale == scale
             && cache.changes.is_empty()
             && cache.composites.is_empty()
+            && !cache.scroll_dirty
             && !cache.inspector_dirty
         {
             let scene = cache.snapshot();
@@ -388,6 +397,7 @@ impl UiTree {
             && cache.scale == scale
             && cache.changes.is_empty()
             && cache.composites.is_empty()
+            && !cache.scroll_dirty
             && !cache.inspector_dirty
         {
             let scene = cache.snapshot();
@@ -422,6 +432,28 @@ impl UiTree {
         }
         self.set_paint_dirty(true);
         self.build_scene(scale)
+    }
+
+    // A reference can project geometry across two distinct viewport paths.
+    // Keep its window-space contract and the underlay's overlap checks intact.
+    fn retains_scroll(&self) -> bool {
+        !self.visual.layers.is_empty()
+            && self.visual.subtree_references.is_empty()
+            && self.visual.underlay.is_none()
+    }
+
+    pub(super) fn dirty_scroll_placement(&mut self) {
+        if self.retains_scroll()
+            && self.pending_mask.is_none()
+            && let Some(cache) = &mut self.visual.paint_cache
+            && !cache.geometry_stale
+        {
+            cache.scroll_dirty = true;
+            cache.inspector_dirty |= cache.inspector_overlay.is_some();
+            self.set_paint_dirty(true);
+        } else {
+            self.dirty_paint();
+        }
     }
 
     pub(super) fn dirty_draws(&mut self, id: NodeId) -> Option<&mut DrawChanges> {
@@ -549,6 +581,7 @@ impl UiTree {
             root,
             scale,
             geometry_stale: false,
+            scroll_dirty: false,
             editors,
             groups,
             changes: HashMap::new(),
