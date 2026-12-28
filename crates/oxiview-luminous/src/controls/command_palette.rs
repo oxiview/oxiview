@@ -4,15 +4,18 @@
 
 mod styles;
 
-use crate::comet::{CometMode, CometTrailOptions, comet_primitives};
+use crate::comet::{
+    CometMode, CometTrailOptions, HALATION_DIAMETER, comet_primitives, halation_style,
+    point_on_rounded_rect,
+};
 use crate::controls::primitives::LuminousKeycap;
 use crate::error::Error;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Point, Rect};
 use oxiview_core::{
     Action, AnimationStatus, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, NodeSemantics,
-    OverlayOptions, OverlayPlacement, PointerEventKind, SemanticRole, UiError, UiTree, View,
-    ViewportPlacement, component, node, text,
+    OverlayOptions, OverlayPlacement, PointerEventKind, ScrollAxes, SemanticRole, UiError, UiTree,
+    View, ViewportPlacement, component, node, text,
 };
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
 use oxiview_reactive::{ReactiveError, Signal, effect, signal};
@@ -28,7 +31,7 @@ use std::{
     time::Duration,
 };
 use styles::{
-    ROW_HEIGHT, ROW_RADIUS, active_pill_style, backdrop_style, comet_layer_style,
+    FIELD_HEIGHT, ROW_HEIGHT, ROW_RADIUS, active_pill_style, backdrop_style, comet_layer_style,
     edge_fade_alpha_mask, list_style, panel_glass_style, row_style, rows_stack_style,
 };
 
@@ -169,6 +172,7 @@ impl OpticalCommandPalette {
                 revision,
                 pill_node: Cell::new(None),
                 comet_node: Cell::new(None),
+                glow_node: Cell::new(None),
                 list_node: Cell::new(None),
                 pill_motion: RefCell::new(PillMotion::new()),
             });
@@ -180,8 +184,6 @@ impl OpticalCommandPalette {
 struct PillMotion {
     y_motion: Option<Motion>,
     current_y: f64,
-    pending_instant: bool,
-    pending_at: Duration,
     comet_start: Option<Duration>,
 }
 
@@ -190,8 +192,6 @@ impl PillMotion {
         Self {
             y_motion: Motion::new(0.0).ok(),
             current_y: 0.0,
-            pending_instant: true,
-            pending_at: Duration::ZERO,
             comet_start: None,
         }
     }
@@ -208,6 +208,7 @@ struct PaletteState {
     revision: Signal<u64>,
     pill_node: Cell<Option<NodeId>>,
     comet_node: Cell<Option<NodeId>>,
+    glow_node: Cell<Option<NodeId>>,
     list_node: Cell<Option<NodeId>>,
     pill_motion: RefCell<PillMotion>,
 }
@@ -236,7 +237,6 @@ impl PaletteState {
         self.selected.set(0);
         self.last_instant.set(true);
         if let Ok(mut motion) = self.pill_motion.try_borrow_mut() {
-            motion.pending_instant = true;
             motion.y_motion = Motion::new(0.0).ok();
             motion.current_y = 0.0;
         }
@@ -259,11 +259,9 @@ impl PaletteState {
         self.last_instant.set(true);
         if let Ok(mut motion) = self.pill_motion.try_borrow_mut() {
             let target_y = (next as f64) * ROW_HEIGHT;
-            motion.pending_instant = true;
             motion.y_motion = Motion::new(target_y).ok();
             motion.current_y = target_y;
         }
-        self.bump_revision();
     }
 
     fn hover_row(&self, index: usize, timestamp: Duration) {
@@ -274,15 +272,12 @@ impl PaletteState {
         self.selected.set(index);
         self.last_instant.set(false);
         if let Ok(mut motion) = self.pill_motion.try_borrow_mut() {
-            motion.pending_instant = false;
-            motion.pending_at = timestamp;
             let target_y = (index as f64) * ROW_HEIGHT;
             let spec = MotionSpec::Spring(LuminousSprings::SEGMENTED_PILL);
             if let Some(ym) = &mut motion.y_motion {
                 let _ = ym.retarget(target_y, spec, timestamp);
             }
         }
-        self.bump_revision();
     }
 
     fn execute_selected(&self) {
@@ -310,8 +305,15 @@ fn build_palette_modal(
     let open = state.open;
     let (field, search_view) = build_search_field(&state);
     let list_view = build_palette_list(&state);
+    let panel_state = Rc::clone(&state);
     let panel = node()
-        .style(panel_glass_style(palette))
+        .bind_style(move || {
+            panel_state.revision.get()?;
+            Ok(panel_glass_style(
+                palette,
+                panel_state.filtered.borrow().len(),
+            ))
+        })
         .child(search_view)
         .child(list_view);
 
@@ -327,7 +329,7 @@ fn build_palette_modal(
     let bind_state = Rc::clone(&state);
 
     Ok(node()
-        .style(backdrop_style(palette.scrim))
+        .style(backdrop_style())
         .semantics(NodeSemantics::new(SemanticRole::Dialog, "Command palette"))
         .overlay(options)
         .focusable(FocusPolicy::None)
@@ -364,7 +366,7 @@ fn build_search_field(state: &Rc<PaletteState>) -> (TextField, View) {
         )
         .style_patch(StylePatch {
             layout: LayoutPatch {
-                height: Some(Length::Points(42.0)),
+                height: Some(Length::Points(FIELD_HEIGHT)),
                 flex_grow: Some(0.0),
                 flex_shrink: Some(0.0),
                 ..Default::default()
@@ -376,7 +378,10 @@ fn build_search_field(state: &Rc<PaletteState>) -> (TextField, View) {
         filter_state.apply_query(query);
         if let Some(list_id) = filter_state.list_node.get() {
             let sync_state = Rc::clone(&filter_state);
-            commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync_state));
+            commands.update(list_id, move |tree| {
+                sync_pill_and_rows(tree, &sync_state)?;
+                tree.wake_animation_driver(list_id)
+            });
         }
     });
     (field, wired)
@@ -385,9 +390,18 @@ fn build_search_field(state: &Rc<PaletteState>) -> (TextField, View) {
 fn build_palette_list(state: &Rc<PaletteState>) -> View {
     let pill_state = Rc::clone(state);
     let comet_state = Rc::clone(state);
+    let glow_state = Rc::clone(state);
     let active_pill = node()
         .style(active_pill_style(state.palette, 0.0, true))
         .on_mount(move |id| pill_state.pill_node.set(Some(id)))
+        .child(
+            node()
+                .style(halation_style(
+                    state.palette,
+                    Point::new(-HALATION_DIAMETER, -HALATION_DIAMETER),
+                ))
+                .on_mount(move |id| glow_state.glow_node.set(Some(id))),
+        )
         .child(
             node()
                 .style(comet_layer_style())
@@ -399,7 +413,15 @@ fn build_palette_list(state: &Rc<PaletteState>) -> View {
     let rows_container = build_rows_view(Rc::clone(state));
     node()
         .style(list_style())
-        .alpha_mask(edge_fade_alpha_mask())
+        .auto_scroll(ScrollAxes::VERTICAL)
+        .on_setup(|tree, id| {
+            tree.add_scroll_listener(id, move |scroll, tree| {
+                let top = scroll.offset.y() > 0.0;
+                let bottom = scroll.offset.y() < scroll.max_offset.y();
+                let mask = (top || bottom).then(|| edge_fade_alpha_mask(top, bottom));
+                tree.set_alpha_mask(id, mask).map(|_| ())
+            })
+        })
         .on_mount(move |id| list_mount_state.list_node.set(Some(id)))
         .on_animation_frame(move |tree, _id, at| step_palette_driver(tree, at, &driver_state))
         .child(active_pill)
@@ -424,7 +446,7 @@ fn setup_palette_overlay(
                 "Search commands",
             )),
         )?;
-        install_palette_navigation(tree, editor_id, state)?;
+        install_palette_navigation(tree, editor_id, state, field)?;
         if initially_open {
             tree.focus(editor_id)?;
         }
@@ -459,6 +481,7 @@ fn bind_palette_visibility(
                     if let Some(list_id) = st.list_node.get()
                         && tree.contains(list_id)
                     {
+                        sync_pill_and_rows(tree, &st)?;
                         tree.wake_animation_driver(list_id)?;
                     }
                 } else {
@@ -479,6 +502,21 @@ fn bind_palette_visibility(
 
 fn build_rows_view(state: Rc<PaletteState>) -> View {
     let palette = state.palette;
+    let empty_state = Rc::clone(&state);
+    let empty = text(
+        "No matching commands",
+        luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
+    )
+    .on_binding(move |id, sender| {
+        effect(move || {
+            empty_state.revision.get()?;
+            sender
+                .set_visible(id, empty_state.filtered.borrow().is_empty())
+                .map_err(|error| ReactiveError::User(error.to_string()))
+        })
+        .map(|_| ())
+        .map_err(|error| UiError::Reactive(error.to_string()))
+    });
     let mut container = node().style(rows_stack_style());
     for (item_idx, item) in state.items.iter().enumerate() {
         let row_state = Rc::clone(&state);
@@ -534,13 +572,14 @@ fn build_rows_view(state: Rc<PaletteState>) -> View {
         }
         container = container.child(row);
     }
-    container
+    container.child(empty)
 }
 
 fn install_palette_navigation(
     tree: &mut UiTree,
     editor: NodeId,
     state: Rc<PaletteState>,
+    field: &TextField,
 ) -> Result<(), UiError> {
     let mut shortcuts = Vec::new();
     for (key, action_id, desc) in [
@@ -573,29 +612,38 @@ fn install_palette_navigation(
             binding
         });
         let st = Rc::clone(&state);
+        let input = field.editor();
         tree.register_action(
             editor,
             Action::new(action_id, desc),
-            move |_, _, commands| match key {
-                KeyCode::ArrowDown => {
-                    st.navigate_keyboard(1);
-                    if let Some(list_id) = st.list_node.get() {
-                        let sync = Rc::clone(&st);
-                        commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync));
+            move |_, _, commands| {
+                if input
+                    .try_borrow()
+                    .is_ok_and(|e| e.presentation().marked.is_some())
+                {
+                    return;
+                }
+                match key {
+                    KeyCode::ArrowDown => {
+                        st.navigate_keyboard(1);
+                        if let Some(list_id) = st.list_node.get() {
+                            let sync = Rc::clone(&st);
+                            commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync));
+                        }
                     }
-                }
-                KeyCode::ArrowUp => {
-                    st.navigate_keyboard(-1);
-                    if let Some(list_id) = st.list_node.get() {
-                        let sync = Rc::clone(&st);
-                        commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync));
+                    KeyCode::ArrowUp => {
+                        st.navigate_keyboard(-1);
+                        if let Some(list_id) = st.list_node.get() {
+                            let sync = Rc::clone(&st);
+                            commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync));
+                        }
                     }
+                    KeyCode::Enter => st.execute_selected(),
+                    KeyCode::Escape => {
+                        let _ = st.open.set_if_changed(false);
+                    }
+                    _ => {}
                 }
-                KeyCode::Enter => st.execute_selected(),
-                KeyCode::Escape => {
-                    let _ = st.open.set_if_changed(false);
-                }
-                _ => {}
             },
         )?;
     }
@@ -623,6 +671,17 @@ fn sync_pill_and_rows(tree: &mut UiTree, state: &PaletteState) -> Result<(), UiE
     {
         tree.set_style(pill_id, active_pill_style(state.palette, y, has_rows))?;
     }
+    if let Some(list_id) = state.list_node.get() {
+        let scroll = tree.scroll_state(list_id)?;
+        let offset = scroll.offset.y();
+        let bottom = y + ROW_HEIGHT - scroll.viewport.height();
+        if y < offset || bottom > offset {
+            tree.set_scroll_offset(
+                list_id,
+                Point::new(0.0, if y < offset { y } else { bottom }),
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -640,6 +699,11 @@ fn step_palette_driver(
         .pill_motion
         .try_borrow_mut()
         .map_err(|_| UiError::HandlerBusy)?;
+    if reduced {
+        let target = state.selected.get() as f64 * ROW_HEIGHT;
+        motion.y_motion = Motion::new(target).ok();
+        motion.current_y = target;
+    }
     let sample = motion.y_motion.as_ref().map(|m| m.sample(at));
     let y = sample.map_or(motion.current_y, |s| s.value);
     motion.current_y = y;
@@ -670,6 +734,12 @@ fn step_palette_driver(
                     .radius(ROW_RADIUS);
                 if let Ok(prims) = comet_primitives(rect, phase, &opts, &state.palette) {
                     tree.set_content(comet_id, prims)?;
+                    if let Some(glow) = state.glow_node.get() {
+                        let head = point_on_rounded_rect(rect, ROW_RADIUS, phase);
+                        let half = HALATION_DIAMETER * 0.5;
+                        let origin = Point::new(head.x() - half, head.y() - half);
+                        tree.set_style(glow, halation_style(state.palette, origin))?;
+                    }
                 }
             }
         }

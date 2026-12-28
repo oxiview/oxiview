@@ -294,13 +294,7 @@ impl UiTree {
         if self.visual.subtree_references.is_empty() {
             return Ok(());
         }
-        let entries: Vec<(usize, NodeId, Affine)> = self
-            .visual
-            .subtree_references
-            .iter()
-            .map(|(slot, &(target, affine))| (slot, target, affine))
-            .collect();
-        for (referrer_slot, target_id, affine) in entries {
+        for (referrer_slot, &(target_id, affine)) in self.visual.subtree_references.iter() {
             let Some(target_scene_node) = frame
                 .groups
                 .get(target_id.slot)

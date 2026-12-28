@@ -10,7 +10,7 @@ use oxiview_style::{
 };
 use std::collections::VecDeque;
 
-pub(super) const CANVAS_HEIGHT: f64 = 136.0;
+pub(super) const CANVAS_HEIGHT: f64 = 180.0;
 pub(super) const MAX_DISPLACEMENT_PX: f64 = 240.0;
 
 pub(super) fn build_trace_primitives(
@@ -18,6 +18,7 @@ pub(super) fn build_trace_primitives(
     samples: &VecDeque<f64>,
     target_px: f64,
     palette: LuminousPalette,
+    guides: bool,
 ) -> Vec<Primitive> {
     let w = size.width().max(1.0);
     let h = size.height().max(1.0);
@@ -33,14 +34,31 @@ pub(super) fn build_trace_primitives(
 
     let mut prims = Vec::with_capacity(6);
     let target_y = map_y(target_px);
-    if let Ok(ref_line) = BezierPath::new(vec![
-        PathCommand::MoveTo(Point::new(pad_x, target_y)),
-        PathCommand::LineTo(Point::new(pad_x + plot_w, target_y)),
-    ]) {
+    if guides {
+        for index in 1..8 {
+            let x = pad_x + plot_w * f64::from(index) / 8.;
+            if let Ok(axis) = BezierPath::new(vec![
+                PathCommand::MoveTo(Point::new(x, pad_y)),
+                PathCommand::LineTo(Point::new(x, baseline_y)),
+            ]) {
+                prims.push(Primitive::StrokePath(
+                    axis,
+                    StrokeStyle::new(1.),
+                    Brush::Solid(palette.border_hairline),
+                ));
+            }
+        }
+    }
+    if guides
+        && let Ok(ref_line) = BezierPath::new(vec![
+            PathCommand::MoveTo(Point::new(pad_x, target_y)),
+            PathCommand::LineTo(Point::new(pad_x + plot_w, target_y)),
+        ])
+    {
         prims.push(Primitive::StrokePath(
             ref_line,
             StrokeStyle::new(1.0).with_dash(StrokeDash::binary(4.0, 4.0)),
-            Brush::Solid(with_alpha(palette.border_strong, 0.8)),
+            Brush::Solid(with_alpha(palette.border_strong, 0.3)),
         ));
     }
 
@@ -104,13 +122,9 @@ pub(super) fn build_trace_primitives(
 pub(super) fn root_style(palette: LuminousPalette) -> Style {
     Style {
         background: palette.plate,
-        border_color: palette.border_hairline,
-        border_radii: CornerRadii::uniform(14.0),
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
             row_gap: Length::Points(10.0),
-            padding: Edges::all(Length::Points(14.0)),
-            border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },
         ..Style::default()
@@ -153,6 +167,8 @@ pub(super) fn controls_row_style() -> Style {
             flex_direction: FlexDirection::Row,
             align_items: Alignment::Center,
             column_gap: Length::Points(14.0),
+            flex_wrap: oxiview_style::FlexWrap::Wrap,
+            row_gap: Length::Points(8.0),
             ..LayoutStyle::default()
         },
         ..Style::default()

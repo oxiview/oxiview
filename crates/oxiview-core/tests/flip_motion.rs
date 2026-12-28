@@ -386,3 +386,40 @@ fn reduced_motion_and_disabled_state_transitions_snap_active_and_new_layout_chan
     }
     Ok(())
 }
+
+#[test]
+fn shared_layout_explicit_capture_projects_a_visible_source_into_an_overlay() -> TestResult {
+    let mut tree = window_tree()?;
+    let source = tree.mount(
+        tree.root(),
+        node().style(sized(40.0, 30.0)).layout_id("inspect"),
+    )?;
+    assert!(!tree.capture_shared_layout(tree.root())?);
+    tree.layout(VIEWPORT)?;
+    assert!(tree.capture_shared_layout(source)?);
+    let source_box = tree.bounds(source)?;
+    let overlay = tree.mount(
+        tree.root(),
+        node()
+            .style(marker(120.0, 80.0))
+            .overlay(oxiview_core::OverlayOptions::modal())
+            .shared_layout("inspect", TIMED),
+    )?;
+    assert_eq!(painted_marker(&mut tree)?, source_box);
+    let target = tree.bounds(overlay)?;
+    assert_ne!(target, source_box);
+    tick(&mut tree, 0)?;
+    tick(&mut tree, 50)?;
+    let middle = painted_marker(&mut tree)?;
+    assert_eq!(middle.size(), Size::new(80.0, 55.0));
+    assert_eq!(middle.origin().x(), target.origin().x() * 0.5);
+    tick(&mut tree, 100)?;
+    assert_eq!(painted_marker(&mut tree)?, target);
+    assert_eq!(tree.bounds(source)?, source_box);
+    assert!(!tree.frame_demand().style_animation);
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)?;
+    assert!(!tree.capture_shared_layout(source)?);
+    tree.remove(source)?;
+    assert!(tree.capture_shared_layout(source).is_err());
+    Ok(())
+}

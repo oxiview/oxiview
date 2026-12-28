@@ -899,7 +899,26 @@ impl RenderContext {
         resources: &mut Resources,
         images: &LinearImages<'_>,
     ) -> bool {
-        let Some(target) = PixmapMut::new(self.width, self.height, target) else {
+        self.render_linear_region(target, [0, 0, self.width, self.height], resources, images)
+    }
+
+    /// Renders a scene-space pixel rectangle with the same linear compositing
+    /// and straight-sRGB output as [`Self::render_linear`]. Returns false for
+    /// out-of-bounds regions or a mismatched output slice.
+    #[cfg(feature = "f32_pipeline")]
+    pub fn render_linear_region(
+        &self,
+        target: &mut [u8],
+        [x, y, width, height]: [u16; 4],
+        resources: &mut Resources,
+        images: &LinearImages<'_>,
+    ) -> bool {
+        if x.checked_add(width).is_none_or(|end| end > self.width)
+            || y.checked_add(height).is_none_or(|end| end > self.height)
+        {
+            return false;
+        }
+        let Some(target) = PixmapMut::new(width, height, target) else {
             return false;
         };
         self.render_impl(
@@ -907,6 +926,7 @@ impl RenderContext {
             resources,
             RasterizerSettings {
                 render_mode: RenderMode::OptimizeQuality,
+                offset: (-i32::from(x), -i32::from(y)),
                 ..Default::default()
             },
             Some(images),

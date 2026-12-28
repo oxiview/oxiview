@@ -4,14 +4,13 @@ use crate::oklch::with_alpha;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Affine, Color, CornerRadii, Point, PointerCursor};
 use oxiview_core::{
-    Action, AnimationStatus, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, NodeSemantics,
-    PointerEventKind, SemanticRole, UiError, UiTree, View, node, text,
+    Action, AnimationStatus, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole,
+    UiCommands, UiError, UiTree, View, node, text,
 };
-use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
 use oxiview_reactive::{ReactiveError, Signal, effect};
 use oxiview_style::{
-    Alignment, BackgroundGradient, BoxShadow, ContentAlignment, Edges, FlexDirection, GradientStop,
-    LayoutStyle, Length, Overflow, Style, TransformOrigin,
+    Alignment, BackgroundGradient, BoxShadow, ContentAlignment, Edges, FlexDirection, FocusRing,
+    GradientStop, LayoutStyle, Length, Overflow, StateVariant, Style, StylePatch, TransformOrigin,
     motion::{Easing, Motion, MotionSpec},
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -38,6 +37,8 @@ enum LabelSource {
     Reactive(Signal<String>),
 }
 
+type ButtonActivation = Rc<dyn Fn(NodeId, Duration, &mut UiCommands)>;
+
 /// Interactive Luminous Precision action button supporting magnetic spring pull
 /// and blur-bridged reactive label state morphing.
 #[must_use]
@@ -46,7 +47,7 @@ pub struct LuminousButton {
     variant: ButtonVariant,
     label: LabelSource,
     magnetic: bool,
-    on_click: Option<Rc<dyn Fn()>>,
+    on_click: Option<ButtonActivation>,
 }
 
 impl LuminousButton {
@@ -87,7 +88,21 @@ impl LuminousButton {
 
     /// Installs the activation callback shared by pointer click and `Enter` / `Space`.
     pub fn on_click(mut self, callback: impl Fn() + 'static) -> Self {
-        self.on_click = Some(Rc::new(callback));
+        self.on_click = Some(Rc::new(move |_, _, _| callback()));
+        self
+    }
+
+    /// Queues a tree change with the input's monotonic capture time on the window thread.
+    /// Programmatic activations pass zero when the action has no input timestamp.
+    pub fn on_activate(
+        mut self,
+        callback: impl Fn(&mut UiTree, Duration) -> Result<(), UiError> + 'static,
+    ) -> Self {
+        let callback = Rc::new(callback);
+        self.on_click = Some(Rc::new(move |id, at, commands| {
+            let apply = Rc::clone(&callback);
+            commands.update(id, move |tree| apply(tree, at));
+        }));
         self
     }
 
@@ -112,21 +127,28 @@ impl LuminousButton {
         let state = Rc::new(RefCell::new(ButtonMotionState::new()));
         let pointer_state = Rc::clone(&state);
         let driver_state = Rc::clone(&state);
-        let pointer_click = on_click.clone();
-        let key_click = on_click;
+        const ACTIVATE: &str = "oxiview.luminous.button.activate";
 
         let pointer_ctx = ButtonPointerCtx {
             state: pointer_state,
             palette,
             variant,
             magnetic,
-            on_click: pointer_click,
         };
         node()
             .style(button_style(palette, variant, None, Affine::IDENTITY))
+            .style_variant(StateVariant::Focused, focus_ring(palette))
             .focusable(FocusPolicy::Tab)
             .semantics(NodeSemantics::new(SemanticRole::Button, accessible_name))
-            .on_setup(move |tree, id| install_keyboard_activation(tree, id, key_click))
+            .on_action(
+                Action::new(ACTIVATE, "Activate button"),
+                move |event, _, commands| {
+                    if let Some(callback) = &on_click {
+                        callback(event.target, event.timestamp.unwrap_or_default(), commands);
+                    }
+                },
+            )
+            .activate_with(ACTIVATE)
             .on_pointer(move |event, tree, commands| {
                 pointer_ctx.handle(event, tree, commands);
             })
@@ -139,6 +161,16 @@ impl LuminousButton {
                 step_button_motion(tree, id, at, &driver_state, spec)
             })
             .child(label_view)
+    }
+}
+
+pub(crate) fn focus_ring(palette: LuminousPalette) -> StylePatch {
+    StylePatch {
+        focus_ring: Some(FocusRing {
+            color: palette.iris,
+            width: 2.0,
+        }),
+        ..StylePatch::default()
     }
 }
 
@@ -203,37 +235,11 @@ fn build_label_view(source: LabelSource, color: Color) -> View {
     }
 }
 
-fn install_keyboard_activation(
-    tree: &mut UiTree,
-    id: NodeId,
-    on_click: Option<Rc<dyn Fn()>>,
-) -> Result<(), UiError> {
-    let action_id = "oxiview.luminous.button.activate";
-    tree.register_action(
-        id,
-        Action::new(action_id, "Activate button"),
-        move |_, _, _| {
-            if let Some(callback) = &on_click {
-                callback();
-            }
-        },
-    )?;
-    let enter = KeyChord::logical(LogicalKey::Named(KeyCode::Enter), KeyModifiers::default());
-    let space = KeyChord::logical(LogicalKey::Named(KeyCode::Space), KeyModifiers::default());
-    let keymap = Keymap::new([
-        KeyBinding::new(action_id, [enter]),
-        KeyBinding::new(action_id, [space]),
-    ])
-    .map_err(|error| UiError::View(error.to_string()))?;
-    tree.set_keymap(id, keymap)
-}
-
 struct ButtonPointerCtx {
     state: Rc<RefCell<ButtonMotionState>>,
     palette: LuminousPalette,
     variant: ButtonVariant,
     magnetic: bool,
-    on_click: Option<Rc<dyn Fn()>>,
 }
 
 impl ButtonPointerCtx {
@@ -301,11 +307,6 @@ impl ButtonPointerCtx {
                 );
                 if self.magnetic && !tree.reduced_motion() {
                     commands.update(target, move |tree| tree.wake_animation_driver(target));
-                }
-            }
-            PointerEventKind::Up if event.button == Some(PointerButton::Primary) => {
-                if let Some(callback) = &self.on_click {
-                    callback();
                 }
             }
             PointerEventKind::Down | PointerEventKind::Up => {}

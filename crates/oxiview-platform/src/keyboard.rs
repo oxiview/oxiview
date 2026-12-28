@@ -35,6 +35,8 @@ macro_rules! define_key_codes {
 }
 
 define_key_codes! {
+    /// Shift modifier transition.
+    Shift => "Shift",
     /// Escape key.
     Escape => "Escape",
     /// Enter or Return, including keypad Enter.

@@ -26,9 +26,29 @@ impl Backend {
         cache: &mut super::LayerCache,
         input: &EncodedScene,
         external: &Registry,
+        target: PixelSize,
     ) -> Result<Tiles, Error> {
         let mut tiles = cache.hits(input, external);
         for (index, boundary) in input.repaint_boundaries().iter().enumerate() {
+            // Avoid rasterizing a whole scrolled-out boundary before its draws
+            // can be culled by the effect pass. Parent filter clips apply later.
+            if input.has_blurs()
+                && super::effects::visible_region(
+                    target,
+                    boundary.clips[boundary.filter_clip_count..].iter(),
+                )?
+                .is_none()
+            {
+                tiles.0.insert(
+                    boundary.opening,
+                    Tile {
+                        mode: RasterMode::Filtered,
+                        bounds: kurbo::Rect::ZERO,
+                        view: None,
+                    },
+                );
+                continue;
+            }
             if tiles.0.contains_key(&boundary.opening) {
                 continue;
             }

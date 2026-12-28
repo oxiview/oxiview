@@ -356,22 +356,15 @@ impl TextScrambleLab {
 }
 
 fn build_mode_toggle(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInner>>) -> View {
+    let handle = TextScrambleHandle { inner };
     LuminousButton::new(palette, "Toggle Mode")
         .variant(ButtonVariant::Ghost)
-        .on_click(move || {
-            if let Ok(mut guard) = inner.try_borrow_mut() {
-                guard.mode = match guard.mode {
-                    TextTransitionMode::CryptographicScramble => {
-                        TextTransitionMode::GraphemeBlurMorph
-                    }
-                    TextTransitionMode::GraphemeBlurMorph => {
-                        TextTransitionMode::CryptographicScramble
-                    }
-                };
-                let target = guard.target_text.clone();
-                let at = guard.last_tick;
-                guard.start_transition(target, at, false);
-            }
+        .on_activate(move |tree, at| {
+            let mode = match handle.mode() {
+                TextTransitionMode::CryptographicScramble => TextTransitionMode::GraphemeBlurMorph,
+                TextTransitionMode::GraphemeBlurMorph => TextTransitionMode::CryptographicScramble,
+            };
+            handle.set_mode(tree, mode, at)
         })
         .view()
 }
@@ -380,16 +373,13 @@ fn build_preset_buttons(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInne
     let buttons: Vec<View> = PRESET_READOUTS
         .iter()
         .enumerate()
-        .map(|(idx, &preset)| {
-            let state_ref = Rc::clone(&inner);
+        .map(|(idx, _)| {
+            let handle = TextScrambleHandle {
+                inner: Rc::clone(&inner),
+            };
             LuminousButton::new(palette, format!("Preset {}", idx + 1))
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
-                    if let Ok(mut guard) = state_ref.try_borrow_mut() {
-                        let at = guard.last_tick;
-                        guard.start_transition(preset.to_owned(), at, false);
-                    }
-                })
+                .on_activate(move |tree, at| handle.trigger_preset(tree, idx, at))
                 .view()
         })
         .collect();

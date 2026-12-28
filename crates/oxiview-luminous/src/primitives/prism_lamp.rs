@@ -319,15 +319,12 @@ fn build_temperature_controls(palette: LuminousPalette, inner: Rc<RefCell<LampIn
     let buttons: Vec<View> = presets
         .into_iter()
         .map(|(temp, label)| {
-            let state_ref = Rc::clone(&inner);
+            let handle = PrismLampHandle {
+                inner: Rc::clone(&inner),
+            };
             LuminousButton::new(palette, label)
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
-                    if let Ok(mut guard) = state_ref.try_borrow_mut() {
-                        guard.temperature = temp;
-                        guard.settled = false;
-                    }
-                })
+                .on_activate(move |tree, _| handle.set_temperature(tree, temp))
                 .view()
         })
         .collect();

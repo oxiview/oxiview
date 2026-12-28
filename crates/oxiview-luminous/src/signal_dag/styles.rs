@@ -17,7 +17,9 @@ pub(super) fn dag_root_style(palette: LuminousPalette) -> Style {
         overflow: Overflow::Clip,
         layout: LayoutStyle {
             position: Position::Relative,
+            width: Length::Percent(1.0),
             height: Length::Points(STAGE_HEIGHT),
+            flex_shrink: 0.0,
             border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },

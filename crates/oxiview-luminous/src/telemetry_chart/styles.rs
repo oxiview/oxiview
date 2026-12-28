@@ -3,23 +3,19 @@
 use crate::palette::LuminousPalette;
 use oxiview_base::{CornerRadii, PointerCursor};
 use oxiview_style::{
-    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow,
-    Position, Style,
+    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
+    Overflow, Position, Style,
 };
 
 pub(super) const CHART_HEIGHT: f64 = 200.0;
 pub(super) const SCRUBBER_HEIGHT: f64 = 42.0;
 
-pub(super) fn root_style(palette: LuminousPalette) -> Style {
+pub(super) fn root_style() -> Style {
     Style {
-        background: palette.plate,
-        border_color: palette.border_hairline,
-        border_radii: CornerRadii::uniform(14.0),
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
             row_gap: Length::Points(10.0),
-            padding: Edges::all(Length::Points(14.0)),
-            border_width: Edges::all(1.0),
+            width: Length::Percent(1.0),
             ..LayoutStyle::default()
         },
         ..Style::default()
@@ -79,13 +75,14 @@ pub(super) fn hud_glass_style(palette: LuminousPalette) -> Style {
             flex_direction: FlexDirection::Row,
             align_items: Alignment::Center,
             justify_content: ContentAlignment::Start,
+            flex_wrap: FlexWrap::Wrap,
             column_gap: Length::Points(12.0),
             padding: Edges::symmetric(Length::Points(10.0), Length::Points(6.0)),
             border_width: Edges::all(1.0),
             inset: Edges {
                 top: Length::Points(10.0),
                 left: Length::Points(12.0),
-                right: Length::Auto,
+                right: Length::Points(12.0),
                 bottom: Length::Auto,
             },
             ..LayoutStyle::default()

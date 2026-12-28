@@ -298,3 +298,117 @@ fn signal_pulse_dag_drags_nodes_settles_pulses_and_toggles_optical_loupe_referen
     assert!(!handle.is_loupe_active());
     assert_eq!(tree.subtree_reference(ref_node).expect("ref after"), None);
 }
+
+#[test]
+fn telemetry_hud_reports_original_frame_pair_at_cursor_and_dragged_endpoints() {
+    let mut tree = UiTree::new().expect("tree");
+    let chart = LuminousTelemetryChart::new(LuminousPalette::default(), signal(false).unwrap());
+    let handle = chart.handle();
+    tree.mount(tree.root(), chart.view()).unwrap();
+    tree.layout(VIEWPORT).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    let canvas = handle.canvas_node().unwrap();
+    let [x0, y0, x1, y1] = tree.bounds(canvas).unwrap().edges();
+    let (gpu, encode) =
+        oxiview_luminous::generate_telemetry_series(TelemetryMode::Live, DEFAULT_SAMPLE_COUNT);
+    let point_at = |tree: &mut UiTree, frame: usize, ratio: f64, t: u64| {
+        let point = Point::new(x0 + 12.0 + (x1 - x0 - 24.0) * ratio, (y0 + y1) * 0.5);
+        tree.dispatch(
+            &WindowEvent::PointerMoved {
+                position: point,
+                timestamp: Duration::from_millis(t),
+            },
+            VIEWPORT,
+            |_, _, _| {},
+        )
+        .unwrap();
+        let hud = handle.hud_readout();
+        assert_eq!(hud.frame, frame);
+        assert_eq!(hud.gpu_ms, gpu[frame].y);
+        assert_eq!(hud.encode_ms, encode[frame].y);
+    };
+    point_at(&mut tree, 0, 0.0, 10);
+    point_at(&mut tree, 17087, 17087.0 / 24999.0, 20);
+    assert!((handle.hud_readout().encode_ms - 1.09825463).abs() < 0.000001);
+    point_at(&mut tree, 24999, 1.0, 30);
+    let [a, b, c, d] = tree
+        .bounds(handle.scrubber_node().unwrap())
+        .unwrap()
+        .edges();
+    let position = Point::new(a + (c - a) * 0.625, (b + d) * 0.5);
+    for pressed in [true, false] {
+        tree.dispatch(
+            &WindowEvent::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+                position,
+                timestamp: Duration::from_millis(40),
+            },
+            VIEWPORT,
+            |_, _, _| {},
+        )
+        .unwrap();
+    }
+    assert_eq!(handle.window(), (0.5, 0.25));
+    point_at(&mut tree, 50000, 0.0, 50);
+    point_at(&mut tree, 74999, 1.0, 60);
+    tree.advance_style_transitions(Duration::from_secs(1))
+        .unwrap();
+    assert!(!tree.frame_demand().style_animation);
+}
+
+#[test]
+fn graph_reflows_cards_and_loupe_uses_scrolled_window_coordinates() {
+    let mut tree = UiTree::new().unwrap();
+    let dag = SignalPulseDag::with_initial_query(LuminousPalette::default(), "filter").unwrap();
+    let handle = dag.handle();
+    tree.mount(tree.root(), dag.view()).unwrap();
+    let stage = handle.stage_content_node().unwrap();
+    for width in [960.0, 525.0, 258.0, 1190.0] {
+        tree.layout(Size::new(width, 640.0)).unwrap();
+        let [left, top, right, bottom] = tree.bounds(stage).unwrap().edges();
+        let mut cards = 0;
+        for &child in tree.children(stage).unwrap() {
+            if child == handle.wires_node().unwrap() {
+                continue;
+            }
+            let [x, y, x1, y1] = tree.bounds(child).unwrap().edges();
+            assert!(
+                x >= left && x1 <= right && y >= top && y1 <= bottom,
+                "{width} / {left},{top}–{right},{bottom}, card {x},{y}–{x1},{y1}"
+            );
+            cards += 1;
+        }
+        assert_eq!(cards, 4);
+    }
+    tree.set_scroll_content_extent(tree.root(), Size::new(1190.0, 1400.0))
+        .unwrap();
+    assert!(
+        tree.set_scroll_offset(tree.root(), Point::new(0.0, 80.0))
+            .unwrap()
+    );
+    let origin = tree.bounds(stage).unwrap().origin();
+    let focus = Point::new(365.0, 165.0);
+    let point = Point::new(origin.x() + focus.x(), origin.y() + focus.y());
+    handle
+        .set_loupe_in_viewport(&mut tree, true, point, Duration::from_secs(1))
+        .unwrap();
+    let (target, transform) = tree
+        .subtree_reference(handle.loupe_reference_node().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(target, stage);
+    assert_eq!(
+        transform,
+        OpticalLoupe::default().magnification_affine(focus)
+    );
+    handle
+        .set_loupe_in_viewport(
+            &mut tree,
+            true,
+            Point::new(5.0, 610.0),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    assert!(!handle.is_loupe_active());
+}

@@ -2,6 +2,7 @@
 //! and strict `0 ms` instant snap on `ArrowLeft` / `ArrowRight` keyboard navigation.
 
 use crate::comet::{CometMode, CometTrailOptions, comet_primitives};
+use crate::controls::button::focus_ring;
 use crate::error::Error;
 use crate::oklch::with_alpha;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
@@ -14,7 +15,7 @@ use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
 use oxiview_reactive::{ReactiveError, Signal, effect};
 use oxiview_style::{
     Alignment, BackgroundGradient, ContentAlignment, Edges, FlexDirection, GradientStop,
-    LayoutStyle, Length, Overflow, Position, Style,
+    LayoutStyle, Length, Overflow, Position, StateVariant, Style,
     motion::{Motion, MotionSpec},
 };
 use std::{
@@ -146,7 +147,23 @@ impl DualSpeedSegmented {
 
         node()
             .style(track_style(palette))
+            .style_variant(StateVariant::Focused, focus_ring(palette))
             .focusable(FocusPolicy::Tab)
+            .on_layout_change(move |tree, track, bounds| {
+                if bounds.size().width() <= 0.0 {
+                    return Ok(());
+                }
+                let selected = nav_ctx
+                    .selected
+                    .get()
+                    .map_err(|e| UiError::Reactive(e.to_string()))?;
+                nav_ctx
+                    .state
+                    .try_borrow_mut()
+                    .map_err(|_| UiError::HandlerBusy)?
+                    .pending_instant = true;
+                sync_thumb_target(tree, track, selected.min(nav_ctx.count - 1), &nav_ctx)
+            })
             .semantics(NodeSemantics::new(SemanticRole::RadioGroup, self.name))
             .child(thumb_view)
             .children(option_views)
@@ -367,7 +384,11 @@ fn sync_thumb_target(
     let opt_bounds = tree.bounds(opt_id)?;
     let [ox0, _, _, _] = opt_bounds.edges();
     let [tx0, _, _, _] = track_bounds.edges();
-    let target_x = (ox0 - tx0 - TRACK_PADDING).max(0.0);
+    if opt_bounds.size().width() <= 0.0 {
+        return Ok(());
+    }
+    let border = tree.style(track_id)?.layout.border_width.left;
+    let target_x = (ox0 - tx0 - border - TRACK_PADDING).max(0.0);
     let target_w = opt_bounds.size().width().max(0.0);
 
     let mut guard = nav
@@ -484,6 +505,7 @@ fn step_thumb_driver(
 
 fn track_style(palette: LuminousPalette) -> Style {
     Style {
+        z_index: Some(0),
         background: palette.well,
         border_color: palette.border_hairline,
         border_radii: CornerRadii::uniform(TRACK_RADIUS),
@@ -501,6 +523,7 @@ fn track_style(palette: LuminousPalette) -> Style {
 
 fn option_style() -> Style {
     Style {
+        z_index: Some(1),
         border_color: Color::from_rgba8(0, 0, 0, 0),
         cursor: Some(PointerCursor::Hand),
         layout: LayoutStyle {
@@ -538,6 +561,7 @@ fn thumb_style(palette: LuminousPalette, x: f64, width: f64, pointer: Option<Poi
     });
     Style {
         hit_test: false,
+        z_index: Some(0),
         background: palette.obsidian_core,
         border_color: palette.border_strong,
         border_gradient,

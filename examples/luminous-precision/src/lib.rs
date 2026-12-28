@@ -1,10 +1,11 @@
-//! 1:1 native desktop showcase and deterministic headless verification for Luminous Precision.
+//! Native desktop showcase and deterministic headless verification for Luminous Precision.
 
 mod app;
 mod aurora_gpu;
 mod compare_view;
 mod gallery_view;
 mod replay;
+mod retained;
 mod stage_view;
 
 pub use replay::{exercise, render};

@@ -1,18 +1,19 @@
-//! Bento card with fluid cursor-steered proximity rim, subsurface glow, and 2D affine spring tilt.
+//! Bento card with fluid cursor-steered proximity rim, subsurface glow, and optional spring tilt.
 
+use crate::controls::button::focus_ring;
 use crate::oklch::with_alpha;
-use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
+use crate::palette::{LuminousPalette, LuminousSprings};
 use oxiview_base::{Affine, Color, CornerRadii, Point, PointerCursor};
 use oxiview_core::{
-    AnimationStatus, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole, UiError,
-    UiTree, View, node, text,
+    Action, AnimationStatus, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole,
+    UiError, UiTree, View, node,
 };
-use oxiview_platform::PointerButton;
 use oxiview_style::{
     Alignment, BackgroundGradient, BoxShadow, ContentAlignment, Edges, FlexDirection, GradientStop,
-    LayoutStyle, Length, Overflow, Position, Style, TransformOrigin,
+    LayoutStyle, Length, Overflow, Position, StateVariant, Style, TransformOrigin,
     motion::{Motion, MotionSpec},
 };
+use oxiview_widgets::{Icon, IconName};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const PROXIMITY_RADIUS: f64 = 180.0;
@@ -21,7 +22,7 @@ const MAX_TILT_SKEW: f64 = 0.014;
 const MAX_TILT_SHIFT: f64 = 3.0;
 
 /// Bento card featuring a cursor-steered fluid radial border gradient, subtle subsurface
-/// radial tint, 2D affine spring tilt, and an optional `⤢` FLIP inspect trigger.
+/// radial tint, opt-in spring tilt, and an optional `⤢` FLIP inspect trigger.
 #[must_use]
 pub struct ProximityRimCard {
     palette: LuminousPalette,
@@ -40,7 +41,7 @@ impl ProximityRimCard {
             palette,
             radius: 14.0,
             padding: 18.0,
-            tilt_enabled: true,
+            tilt_enabled: false,
             shared_layout_key: None,
             on_inspect: None,
             child,
@@ -59,7 +60,8 @@ impl ProximityRimCard {
         self
     }
 
-    /// Enables or disables 2D affine spring tilt on pointer movement.
+    /// Enables spring tilt for a dedicated motion sample. By default only the rim and
+    /// interior tint follow the pointer, keeping content and hit targets stationary.
     pub const fn tilt(mut self, enabled: bool) -> Self {
         self.tilt_enabled = enabled;
         self
@@ -82,75 +84,45 @@ impl ProximityRimCard {
         let palette = self.palette;
         let radius = self.radius;
         let padding = self.padding;
-        let tilt_enabled = self.tilt_enabled;
-
-        let state = Rc::new(RefCell::new(RimTiltState::new()));
-        let pointer_state = Rc::clone(&state);
-        let driver_state = Rc::clone(&state);
+        let tilt = self
+            .tilt_enabled
+            .then(|| Rc::new(RefCell::new(RimTiltState::new())));
+        let pointer_tilt = tilt.clone();
 
         let mut root = node()
             .style(resting_card_style(palette, radius, padding))
             .on_pointer(move |event, tree, commands| {
-                let Ok(mut guard) = pointer_state.try_borrow_mut() else {
-                    return;
-                };
                 let target = event.current_target;
-                match event.kind {
-                    PointerEventKind::Enter | PointerEventKind::Move => {
-                        guard.pointer = Some(event.local_position);
-                        let bounds = tree.bounds(target).ok();
-                        if tilt_enabled
-                            && !tree.reduced_motion()
-                            && let Some(rect) = bounds
-                            && rect.size().width() > 1.0
-                            && rect.size().height() > 1.0
-                        {
-                            let nx = ((event.local_position.x() / rect.size().width()) - 0.5) * 2.0;
-                            let ny =
-                                ((event.local_position.y() / rect.size().height()) - 0.5) * 2.0;
-                            let spec = MotionSpec::Spring(LuminousSprings::PARALLAX_TILT);
-                            if let Some(tx) = &mut guard.tilt_x {
-                                let _ = tx.retarget(nx.clamp(-1.0, 1.0), spec, event.timestamp);
-                            }
-                            if let Some(ty) = &mut guard.tilt_y {
-                                let _ = ty.retarget(ny.clamp(-1.0, 1.0), spec, event.timestamp);
-                            }
-                        }
-                        let local = event.local_position;
-                        let style =
-                            active_card_style(palette, radius, padding, local, Affine::IDENTITY);
-                        commands.set_style(target, style);
-                        if tilt_enabled && !tree.reduced_motion() {
-                            commands.update(target, move |tree| tree.wake_animation_driver(target));
-                        }
-                    }
-                    PointerEventKind::Leave | PointerEventKind::Cancel => {
-                        guard.pointer = None;
-                        let spec = MotionSpec::Spring(LuminousSprings::PARALLAX_TILT);
-                        if let Some(tx) = &mut guard.tilt_x {
-                            let _ = tx.retarget(0.0, spec, event.timestamp);
-                        }
-                        if let Some(ty) = &mut guard.tilt_y {
-                            let _ = ty.retarget(0.0, spec, event.timestamp);
-                        }
-                        commands.set_style(target, resting_card_style(palette, radius, padding));
-                        if tilt_enabled && !tree.reduced_motion() {
-                            commands.update(target, move |tree| tree.wake_animation_driver(target));
-                        }
-                    }
-                    PointerEventKind::Down | PointerEventKind::Up => {}
-                }
-            })
-            .on_animation_frame(move |tree, id, at| {
-                let appearance = RimAppearance {
-                    palette,
-                    radius,
-                    padding,
-                    tilt_enabled,
+                let pointer = match event.kind {
+                    PointerEventKind::Enter | PointerEventKind::Move => Some(event.local_position),
+                    PointerEventKind::Leave | PointerEventKind::Cancel => None,
+                    PointerEventKind::Down | PointerEventKind::Up => return,
                 };
-                step_rim_tilt(tree, id, at, &driver_state, appearance)
+                let mut style = match pointer {
+                    Some(local) => active_card_style(palette, radius, padding, local),
+                    None => resting_card_style(palette, radius, padding),
+                };
+                if let Some(tilt) = &pointer_tilt
+                    && let Ok(mut state) = tilt.try_borrow_mut()
+                {
+                    if tree.reduced_motion() {
+                        *state = RimTiltState::new();
+                    } else {
+                        state.retarget(tree, target, pointer, event.timestamp);
+                        // Preserve the last sample between pointer events and the next frame.
+                        if let Ok(current) = tree.style(target) {
+                            style.transform = current.transform;
+                        }
+                        commands.wake_animation_driver(target);
+                    }
+                }
+                commands.set_style(target, style);
             })
             .child(self.child);
+
+        if let Some(tilt) = tilt {
+            root = root.on_animation_frame(move |tree, id, at| step_rim_tilt(tree, id, at, &tilt));
+        }
 
         if let Some(callback) = self.on_inspect {
             root = root.child(inspect_trigger(palette, callback));
@@ -163,16 +135,7 @@ impl ProximityRimCard {
     }
 }
 
-#[derive(Clone, Copy)]
-struct RimAppearance {
-    palette: LuminousPalette,
-    radius: f64,
-    padding: f64,
-    tilt_enabled: bool,
-}
-
 struct RimTiltState {
-    pointer: Option<Point>,
     tilt_x: Option<Motion>,
     tilt_y: Option<Motion>,
 }
@@ -180,9 +143,25 @@ struct RimTiltState {
 impl RimTiltState {
     fn new() -> Self {
         Self {
-            pointer: None,
             tilt_x: Motion::new(0.0).ok(),
             tilt_y: Motion::new(0.0).ok(),
+        }
+    }
+
+    fn retarget(&mut self, tree: &UiTree, target: NodeId, pointer: Option<Point>, at: Duration) {
+        let (nx, ny) = match (pointer, tree.bounds(target)) {
+            (Some(local), Ok(rect)) if rect.size().width() > 1.0 && rect.size().height() > 1.0 => (
+                2.0 * local.x() / rect.size().width() - 1.0,
+                2.0 * local.y() / rect.size().height() - 1.0,
+            ),
+            _ => (0.0, 0.0),
+        };
+        let spec = MotionSpec::Spring(LuminousSprings::PARALLAX_TILT);
+        if let Some(tx) = &mut self.tilt_x {
+            let _ = tx.retarget(nx.clamp(-1.0, 1.0), spec, at);
+        }
+        if let Some(ty) = &mut self.tilt_y {
+            let _ = ty.retarget(ny.clamp(-1.0, 1.0), spec, at);
         }
     }
 }
@@ -191,13 +170,12 @@ fn step_rim_tilt(
     tree: &mut UiTree,
     id: NodeId,
     at: Duration,
-    state: &Rc<RefCell<RimTiltState>>,
-    appearance: RimAppearance,
+    state: &RefCell<RimTiltState>,
 ) -> Result<AnimationStatus, UiError> {
-    if !appearance.tilt_enabled || tree.reduced_motion() {
-        return Ok(AnimationStatus::Settled);
+    let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
+    if tree.reduced_motion() {
+        *guard = RimTiltState::new();
     }
-    let guard = state.try_borrow().map_err(|_| UiError::HandlerBusy)?;
     let sx = guard.tilt_x.as_ref().map(|m| m.sample(at));
     let sy = guard.tilt_y.as_ref().map(|m| m.sample(at));
     let vx = sx.map_or(0.0, |s| s.value);
@@ -215,23 +193,13 @@ fn step_rim_tilt(
             vy * MAX_TILT_SHIFT,
         ])
     };
-    let style = match guard.pointer {
-        Some(local) => active_card_style(
-            appearance.palette,
-            appearance.radius,
-            appearance.padding,
-            local,
-            transform,
-        ),
-        None => {
-            let mut s =
-                resting_card_style(appearance.palette, appearance.radius, appearance.padding);
-            s.transform = transform;
-            s
-        }
-    };
     drop(guard);
-    tree.set_style(id, style)?;
+    let current = tree.style(id)?;
+    if current.transform != transform {
+        let mut style = current.clone();
+        style.transform = transform;
+        tree.set_style(id, style)?;
+    }
     Ok(if active {
         AnimationStatus::Active
     } else {
@@ -265,15 +233,8 @@ fn resting_card_style(palette: LuminousPalette, radius: f64, padding: f64) -> St
     }
 }
 
-fn active_card_style(
-    palette: LuminousPalette,
-    radius: f64,
-    padding: f64,
-    local: Point,
-    transform: Affine,
-) -> Style {
+fn active_card_style(palette: LuminousPalette, radius: f64, padding: f64, local: Point) -> Style {
     let mut style = resting_card_style(palette, radius, padding);
-    style.transform = transform;
     style.border_gradient = Some(BackgroundGradient::Radial {
         start_center: local,
         start_radius: 0.0,
@@ -342,16 +303,18 @@ fn inspect_trigger(palette: LuminousPalette, on_inspect: Rc<dyn Fn()>) -> View {
     };
     node()
         .style(style)
+        .style_variant(StateVariant::Focused, focus_ring(palette))
         .focusable(FocusPolicy::Tab)
         .semantics(NodeSemantics::new(SemanticRole::Button, "Inspect card"))
-        .on_pointer(move |event, _, commands| {
-            if event.kind == PointerEventKind::Up && event.button == Some(PointerButton::Primary) {
-                commands.stop_propagation();
-                on_inspect();
-            }
-        })
-        .child(text(
-            "⤢",
-            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
-        ))
+        .on_action(
+            Action::new("luminous.inspect", "Inspect card"),
+            move |_, _, _| on_inspect(),
+        )
+        .activate_with("luminous.inspect")
+        .child(
+            Icon::new(IconName::ExternalLink)
+                .size(14.0)
+                .color(palette.text_primary)
+                .view(),
+        )
 }

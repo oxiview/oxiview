@@ -69,6 +69,7 @@ struct OscilloscopeState {
     samples: VecDeque<f64>,
     last_tick: Duration,
     initialized: bool,
+    pending_selection: Option<usize>,
     settled: bool,
     root_node: Option<NodeId>,
     canvas_node: Option<NodeId>,
@@ -88,8 +89,18 @@ impl OscilloscopeState {
         let initial_idx = selected.get().unwrap_or(0).min(SEGMENT_POSITIONS.len() - 1);
         let initial_px = SEGMENT_POSITIONS[initial_idx];
         let mut samples = VecDeque::with_capacity(TRACE_CAPACITY);
-        for _ in 0..TRACE_CAPACITY {
-            samples.push_back(initial_px);
+        // Seed the plot with the same step response used by pointer input.
+        let mut preview = Motion::new(0.0).ok();
+        if let Some(motion) = &mut preview {
+            let _ = motion.retarget(
+                initial_px,
+                MotionSpec::Spring(LuminousSprings::SEGMENTED_PILL),
+                Duration::ZERO,
+            );
+        }
+        for index in 0..TRACE_CAPACITY {
+            let at = Duration::from_secs_f64(index.saturating_sub(14) as f64 / 240.0);
+            samples.push_back(preview.as_ref().map_or(initial_px, |m| m.sample(at).value));
         }
         Self {
             palette,
@@ -105,6 +116,7 @@ impl OscilloscopeState {
             samples,
             last_tick: Duration::ZERO,
             initialized: false,
+            pending_selection: None,
             settled: true,
             root_node: None,
             canvas_node: None,
@@ -133,6 +145,7 @@ impl OscilloscopeState {
         let now = at.max(self.last_tick);
         self.last_tick = now;
         self.target_px = target;
+        self.pending_selection = None;
 
         if !self.initialized {
             self.initialized = true;
@@ -152,12 +165,12 @@ impl OscilloscopeState {
             return false;
         }
         self.mode = OscilloscopeMode::PointerSpring;
+        let mut spring = LuminousSprings::SEGMENTED_PILL;
+        if !self.squish_vsync.get().unwrap_or(true) {
+            spring.damping = 9.0;
+        }
         if let Some(m) = &mut self.motion {
-            let _ = m.retarget(
-                target,
-                MotionSpec::Spring(LuminousSprings::SEGMENTED_PILL),
-                now,
-            );
+            let _ = m.retarget(target, MotionSpec::Spring(spring), now);
         }
         self.settled = false;
         true
@@ -382,8 +395,10 @@ impl SpringOscilloscope {
                 }),
             );
 
+        let layout_state = Rc::clone(&self.state);
         let canvas_view = node()
             .style(canvas_style(palette))
+            .on_layout_change(move |tree, _, _| paint_oscilloscope(tree, &layout_state))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
                 "Spring displacement oscilloscope",
@@ -403,8 +418,8 @@ impl SpringOscilloscope {
         let switches_row = node()
             .style(controls_row_style())
             .child(segmented_view)
-            .child(labeled_switch(palette, "Squish VSync", squish_vsync))
-            .child(labeled_switch(palette, "Optical Rim", optical_rim));
+            .child(labeled_switch(palette, "Damping", squish_vsync))
+            .child(labeled_switch(palette, "Guides", optical_rim));
 
         node()
             .style(root_style(palette))
@@ -416,17 +431,11 @@ impl SpringOscilloscope {
             .on_binding(move |root_id, sender| {
                 effect(move || {
                     let idx = selected.get()?;
+                    let _ = optical_rim.get()?;
                     let st = Rc::clone(&bind_state);
                     sender
                         .update(root_id, move |tree| {
-                            let reduced = tree.reduced_motion();
-                            let wake = {
-                                let mut guard =
-                                    st.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
-                                let instant = guard.instant_flag.get();
-                                let at = guard.last_tick;
-                                guard.retarget_for_index(idx, instant, at, reduced)
-                            };
+                            let wake = bind_selection(&st, idx, tree.reduced_motion())?;
                             paint_oscilloscope(tree, &st)?;
                             if wake {
                                 tree.wake_animation_driver(root_id)?;
@@ -445,6 +454,22 @@ impl SpringOscilloscope {
             .child(canvas_view)
             .child(switches_row)
     }
+}
+
+fn bind_selection(
+    state: &RefCell<OscilloscopeState>,
+    idx: usize,
+    reduced: bool,
+) -> Result<bool, UiError> {
+    let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
+    let instant = guard.instant_flag.get();
+    if !guard.initialized || instant || reduced {
+        let at = guard.last_tick;
+        return Ok(guard.retarget_for_index(idx, instant, at, reduced));
+    }
+    // Start at the next presentation, even after a long idle gap.
+    guard.pending_selection = (guard.target_px != SEGMENT_POSITIONS[idx.min(2)]).then_some(idx);
+    Ok(guard.pending_selection.is_some())
 }
 
 fn labeled_switch(palette: LuminousPalette, label: &str, checked: Signal<bool>) -> View {
@@ -466,6 +491,9 @@ fn step_oscilloscope_driver(
     let active = {
         let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
         guard.last_tick = at;
+        if let Some(idx) = guard.pending_selection.take() {
+            guard.retarget_for_index(idx, false, at, reduced);
+        }
         if reduced {
             let target = guard.target_px;
             guard.current_px = target;
@@ -502,7 +530,13 @@ fn paint_oscilloscope(
             .canvas_node
             .and_then(|id| tree.bounds(id).ok())
             .map_or(Size::new(480.0, CANVAS_HEIGHT), |r| r.size());
-        let prims = build_trace_primitives(size, &guard.samples, guard.target_px, guard.palette);
+        let prims = build_trace_primitives(
+            size,
+            &guard.samples,
+            guard.target_px,
+            guard.palette,
+            guard.optical_rim.get().unwrap_or(true),
+        );
         let vel_text = format!("v = {:.1} px/s", guard.velocity_px_s);
         (
             guard.canvas_node,

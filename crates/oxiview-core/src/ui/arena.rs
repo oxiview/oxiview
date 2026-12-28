@@ -420,6 +420,9 @@ impl UiTree {
                 }
             }
         }
+        if old_parent != parent && !self.visual.subtree_references.is_empty() {
+            self.validate_reference_reparent(id, parent)?;
+        }
         if old_parent != parent && parent_depth > self.depth(old_parent)? {
             let mut stack = vec![(id, parent_depth + 1)];
             while let Some((current, depth)) = stack.pop() {
@@ -537,7 +540,8 @@ impl UiTree {
         self.visual.node_styles.remove(slot);
         self.visual.composites.remove(slot);
         self.visual.alpha_masks.remove(slot);
-        self.visual.subtree_references.remove(slot);
+        self.unlink_subtree_reference(slot);
+        self.visual.reference_counts.remove(slot);
         self.visual.layers.remove(slot);
         self.visual.external.remove(slot);
         if self
@@ -548,6 +552,7 @@ impl UiTree {
         {
             self.visual.underlay = None;
         }
+        self.spatial.layout_observers.remove(&slot);
         self.spatial.viewports.remove(slot);
         match self.spatial.scroll_signals.try_borrow_mut() {
             Ok(mut signals) => {

@@ -45,4 +45,4 @@ cargo run --release -p luminous-precision
 
 ## Acceptance record
 
-Pending owner desktop review after Stage 7 completion.
+The [review and repair record](luminous-precision-review.md) tracks the eight-stage findings, regression checks and native frame submission samples. Final visual approval and sustained 120 Hz presentation remain open.

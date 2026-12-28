@@ -1,338 +1,403 @@
-//! View ③: Interactive Before / After Split Curtain Comparison (Linear vs Luminous Precision).
+//! Two full-width renderings share a logical coordinate system. Dragging only moves their clips.
 
-use crate::app::{StudioState, reactive_col};
-use oxiview::input::{NodeSemantics, SemanticRole};
+use crate::app::StudioState;
+use oxiview::desktop::PointerButton;
+use oxiview::input::{NodeSemantics, PointerEventKind, SemanticRole};
 use oxiview::luminous::{
-    ButtonVariant, CometBorderTrail, CometMode, CometTrailOptions, LuminousAppearance,
-    LuminousButton, LuminousKeycap, LuminousPalette, LuminousScrollArea, LuminousTypeRole,
-    ProximityRimCard, StatusCapsule, StatusTone, luminous_text_style,
+    CometBorderTrail, CometMode, CometTrailOptions, LuminousAppearance, LuminousPalette,
+    LuminousScrollArea, LuminousTypeRole, luminous_text_style,
 };
 use oxiview::style::{
-    Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow, Style,
+    Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow, Position,
+    Style, linear::LinearPalette,
 };
-use oxiview::{Color, CornerRadii, Slider, UiError, View, node, text};
+use oxiview::{CornerRadii, PointerCursor, Signal, Slider, UiError, View, node, text};
 
-/// Renders View ③ with an interactive `5%..95%` split-curtain slider and cyan divider.
 pub(crate) fn view(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
-    let ratio_signal = state.split_ratio;
+    let ratio = state.split_ratio;
     let controls = node()
         .style(Style {
             layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
                 align_items: Alignment::Center,
                 justify_content: ContentAlignment::SpaceBetween,
-                width: Length::Percent(1.0),
-                column_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
+                ..Default::default()
             },
-            ..Style::default()
+            ..Default::default()
         })
         .child(text(
-            "Before / After Split Comparison · Linear Precision vs Luminous Precision",
+            "Material comparison",
             luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
         ))
         .child(
             node()
                 .style(Style {
                     layout: LayoutStyle {
-                        width: Length::Points(280.0),
+                        width: Length::Points(268.0),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Length::Points(4.0),
-                        ..LayoutStyle::default()
+                        ..Default::default()
                     },
-                    ..Style::default()
+                    ..Default::default()
                 })
-                .child(text(
-                    "SPLIT CURTAIN (5% – 95%)",
-                    luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_secondary),
-                ))
                 .child(
-                    Slider::new(ratio_signal, 5.0..=95.0)
+                    text(
+                        "",
+                        luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
+                    )
+                    .bind_text(move || Ok(format!("Drag the divider    {:.0}%", ratio.get()?))),
+                )
+                .child(
+                    Slider::new(ratio, 5.0..=95.0)
                         .step(1.0)
                         .label("Before After Split Curtain")
                         .view(),
                 ),
         );
-
-    let stage = reactive_col(
-        false,
-        move || Ok(ratio_signal.get()?.clamp(5.0, 95.0).round() as i32),
-        move |ratio| split_stage(palette, f64::from(ratio)),
-    );
-
+    let stage = node()
+        .semantics(NodeSemantics::new(SemanticRole::Region, "Comparison stage"))
+        .style(Style {
+            overflow: Overflow::Clip,
+            border_radii: CornerRadii::uniform(16.),
+            layout: LayoutStyle {
+                position: Position::Relative,
+                width: Length::Percent(1.),
+                height: Length::Points(488.),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(pane(palette, ratio, Side::Before))
+        .child(pane(palette, ratio, Side::After))
+        .child(divider(palette, ratio));
     let stack = node()
         .style(Style {
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                padding: Edges {
-                    left: Length::Points(24.0),
-                    right: Length::Points(24.0),
-                    top: Length::Points(20.0),
-                    bottom: Length::Points(96.0),
-                },
-                row_gap: Length::Points(18.0),
-                ..LayoutStyle::default()
+                width: Length::Percent(1.),
+                padding: Edges::all(Length::Points(24.)),
+                row_gap: Length::Points(16.),
+                ..Default::default()
             },
-            ..Style::default()
+            ..Default::default()
         })
         .child(controls)
         .child(stage);
-
-    Ok(node()
-        .semantics(NodeSemantics::new(
-            SemanticRole::Region,
-            "Before and after comparison",
-        ))
-        .style(Style {
-            layout: LayoutStyle {
-                flex_grow: 1.0,
-                width: Length::Percent(1.0),
-                height: Length::Percent(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(LuminousScrollArea::new(palette).vertical("Compare scroll", stack)))
+    Ok(LuminousScrollArea::new(palette).vertical("Compare scroll", stack))
 }
 
-fn split_stage(palette: LuminousPalette, ratio: f64) -> Result<View, UiError> {
-    let left_pct = ratio / 100.0;
-    let right_pct = (100.0 - ratio) / 100.0;
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Before,
+    After,
+}
 
-    let left_pane = node()
-        .style(Style {
-            overflow: Overflow::Clip,
-            layout: LayoutStyle {
-                width: Length::Percent(left_pct),
-                min_height: Length::Points(540.0),
-                ..LayoutStyle::default()
+fn pane(palette: LuminousPalette, ratio: Signal<f64>, side: Side) -> View {
+    let before = side == Side::Before;
+    let linear = LinearPalette::for_dark(palette.appearance == LuminousAppearance::ObsidianDark);
+    let anchor = |side: Side| {
+        let zero = Length::Points(0.);
+        Edges {
+            top: zero,
+            bottom: zero,
+            left: if side == Side::Before {
+                zero
+            } else {
+                Length::Auto
             },
-            ..Style::default()
+            right: if side == Side::Before {
+                Length::Auto
+            } else {
+                zero
+            },
+        }
+    };
+    let fraction = move || {
+        let t = ratio.get()?.clamp(5., 95.) / 100.;
+        Ok::<_, oxiview::ReactiveError>(if before { t } else { 1. - t })
+    };
+    let canvas = node()
+        .semantics(NodeSemantics::new(
+            SemanticRole::Region,
+            if before {
+                "Linear sample"
+            } else {
+                "Luminous sample"
+            },
+        ))
+        .bind_style(move || {
+            Ok(Style {
+                background: if before {
+                    linear.container
+                } else {
+                    palette.plate
+                },
+                layout: LayoutStyle {
+                    position: Position::Absolute,
+                    inset: anchor(side),
+                    width: Length::Percent(1. / fraction()?),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: ContentAlignment::Center,
+                    align_items: Alignment::Center,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
         })
-        .child(linear_baseline_panel(palette.appearance));
+        .child(
+            node()
+                .style(Style {
+                    layout: LayoutStyle {
+                        position: Position::Absolute,
+                        inset: Edges {
+                            top: Length::Points(22.),
+                            left: if before {
+                                Length::Points(24.)
+                            } else {
+                                Length::Auto
+                            },
+                            right: if before {
+                                Length::Auto
+                            } else {
+                                Length::Points(24.)
+                            },
+                            bottom: Length::Auto,
+                        },
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(text(
+                    if before {
+                        "01   Linear Precision"
+                    } else {
+                        "02   Luminous Precision"
+                    },
+                    luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+                )),
+        )
+        .child(sample(palette, linear, side));
+    node()
+        .bind_style(move || {
+            Ok(Style {
+                overflow: Overflow::Clip,
+                layout: LayoutStyle {
+                    position: Position::Absolute,
+                    inset: anchor(side),
+                    width: Length::Percent(fraction()?),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        })
+        .child(canvas)
+}
 
-    let divider = node()
+fn sample(p: LuminousPalette, l: LinearPalette, side: Side) -> View {
+    let before = side == Side::Before;
+    let mut card = node()
+        .style(Style {
+            background: if before { l.elevated } else { p.glass_fill },
+            border_radii: CornerRadii::uniform(if before { 8. } else { 16. }),
+            border_color: if before {
+                l.border_subtle
+            } else {
+                p.border_strong
+            },
+            layout: LayoutStyle {
+                width: Length::Percent(0.72),
+                max_width: Length::Points(880.),
+                flex_direction: FlexDirection::Column,
+                padding: Edges::all(Length::Points(24.)),
+                border_width: Edges::all(1.),
+                row_gap: Length::Points(8.),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(text(
+            "Frame pipeline",
+            luminous_text_style(
+                LuminousTypeRole::SectionTitle,
+                if before {
+                    l.text_primary
+                } else {
+                    p.text_primary
+                },
+            ),
+        ))
+        .child(text(
+            "Render passes    /    Simulated durations",
+            luminous_text_style(
+                LuminousTypeRole::Body,
+                if before {
+                    l.text_secondary
+                } else {
+                    p.text_secondary
+                },
+            ),
+        ));
+    for (idx, (label, duration)) in [
+        ("Prepare geometry", "0.23 ms"),
+        ("Composite optical layers", "0.54 ms"),
+        ("Encode scene", "0.72 ms"),
+        ("Present frame", "0.18 ms"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        card = card.child(pass_row(p, l, before, idx == 1, label, duration));
+    }
+    card
+}
+
+fn pass_row(
+    p: LuminousPalette,
+    l: LinearPalette,
+    before: bool,
+    selected: bool,
+    label: &str,
+    duration: &str,
+) -> View {
+    let ink = match (before, selected) {
+        (true, true) => l.on_accent,
+        (true, false) => l.text_primary,
+        (false, _) => p.text_primary,
+    };
+    let content = node()
+        .style(Style {
+            layout: LayoutStyle {
+                width: Length::Percent(1.),
+                height: Length::Points(22.),
+                justify_content: ContentAlignment::SpaceBetween,
+                align_items: Alignment::Center,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(text(
+            label,
+            luminous_text_style(LuminousTypeRole::Body, ink),
+        ))
+        .child(text(
+            duration,
+            luminous_text_style(
+                LuminousTypeRole::MonoMeta,
+                if selected && !before { p.cyan } else { ink },
+            ),
+        ));
+    if selected && !before {
+        CometBorderTrail::new(p, content)
+            .options(CometTrailOptions::default().mode(CometMode::DualFiber))
+            .active(false)
+            .padding(12.)
+            .view()
+    } else {
+        node()
+            .style(Style {
+                background: if selected {
+                    l.accent
+                } else if before {
+                    l.container
+                } else {
+                    p.plate
+                },
+                border_radii: CornerRadii::uniform(if before { 8. } else { 12. }),
+                layout: LayoutStyle {
+                    padding: Edges::all(Length::Points(12.)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .child(content)
+    }
+}
+
+fn divider(p: LuminousPalette, ratio: Signal<f64>) -> View {
+    let mut dragging = false;
+    node()
         .semantics(NodeSemantics::new(
             SemanticRole::Generic,
             "Split curtain divider",
         ))
-        .style(Style {
-            background: palette.cyan,
-            layout: LayoutStyle {
-                width: Length::Points(2.0),
-                min_height: Length::Points(540.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        });
-
-    let right_pane = node()
-        .style(Style {
-            overflow: Overflow::Clip,
-            layout: LayoutStyle {
-                width: Length::Percent(right_pct),
-                min_height: Length::Points(540.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
+        .bind_style(move || {
+            Ok(Style {
+                cursor: Some(PointerCursor::ColResize),
+                z_index: Some(1),
+                layout: LayoutStyle {
+                    position: Position::Absolute,
+                    inset: Edges {
+                        top: Length::Points(0.),
+                        bottom: Length::Points(0.),
+                        left: Length::Percent(ratio.get()?.clamp(5., 95.) / 100.),
+                        right: Length::Auto,
+                    },
+                    margin: Edges {
+                        left: Length::Points(-14.),
+                        ..Edges::all(Length::Points(0.))
+                    },
+                    width: Length::Points(28.),
+                    justify_content: ContentAlignment::Center,
+                    align_items: Alignment::Center,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
         })
-        .child(luminous_optical_panel(palette));
-
-    Ok(node()
-        .style(Style {
-            border_color: palette.border_strong,
-            border_radii: CornerRadii::uniform(16.0),
-            overflow: Overflow::Clip,
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Stretch,
-                width: Length::Percent(1.0),
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
+        .on_pointer(move |event, tree, commands| {
+            let id = event.current_target;
+            match event.kind {
+                PointerEventKind::Down if event.button == Some(PointerButton::Primary) => {
+                    dragging = true;
+                    commands.capture(id);
+                }
+                PointerEventKind::Move if dragging => {
+                    if let Ok(Some(stage)) = tree.parent(id)
+                        && let Ok(rect) = tree.bounds(stage)
+                        && rect.size().width() > 0.
+                    {
+                        let next =
+                            100. * (event.position.x() - rect.origin().x()) / rect.size().width();
+                        let _ = ratio.set_if_changed(next.clamp(5., 95.).round());
+                    }
+                }
+                PointerEventKind::Up | PointerEventKind::Cancel if dragging => {
+                    dragging = false;
+                    commands.release_capture(id);
+                }
+                _ => return,
+            }
+            commands.stop_propagation();
         })
-        .child(left_pane)
-        .child(divider)
-        .child(right_pane))
-}
-
-fn linear_baseline_panel(appearance: LuminousAppearance) -> View {
-    let (bg, card_bg, border, text_hi, text_lo, accent) = match appearance {
-        LuminousAppearance::ObsidianDark => (
-            Color::from_rgba8(0x16, 0x17, 0x1A, 255),
-            Color::from_rgba8(0x1E, 0x20, 0x25, 255),
-            Color::from_rgba8(0x32, 0x35, 0x3E, 255),
-            Color::from_rgba8(0xEC, 0xEE, 0xF2, 255),
-            Color::from_rgba8(0x9A, 0xA0, 0xAE, 255),
-            Color::from_rgba8(0x4F, 0x6B, 0xED, 255),
-        ),
-        LuminousAppearance::PorcelainLight => (
-            Color::from_rgba8(0xF5, 0xF6, 0xF8, 255),
-            Color::from_rgba8(0xFF, 0xFF, 0xFF, 255),
-            Color::from_rgba8(0xDC, 0xE0, 0xE8, 255),
-            Color::from_rgba8(0x1A, 0x1D, 0x24, 255),
-            Color::from_rgba8(0x5E, 0x66, 0x76, 255),
-            Color::from_rgba8(0x3B, 0x56, 0xD9, 255),
-        ),
-    };
-
-    let flat_card = node()
-        .style(Style {
-            background: card_bg,
-            border_color: border,
-            border_radii: CornerRadii::uniform(8.0),
+        .child(node().style(Style {
+            hit_test: false,
+            background: p.cyan,
             layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                padding: Edges::all(Length::Points(16.0)),
-                row_gap: Length::Points(10.0),
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
+                width: Length::Points(2.),
+                height: Length::Percent(1.),
+                ..Default::default()
             },
-            ..Style::default()
-        })
-        .child(text(
-            "Command Row · Flat Fill Selection",
-            luminous_text_style(LuminousTypeRole::CardTitle, text_hi),
-        ))
+            ..Default::default()
+        }))
         .child(
             node()
                 .style(Style {
-                    background: accent,
-                    border_radii: CornerRadii::uniform(6.0),
+                    hit_test: false,
+                    background: p.plate,
+                    border_color: p.cyan,
+                    border_radii: CornerRadii::uniform(14.),
                     layout: LayoutStyle {
-                        width: Length::Percent(1.0),
-                        padding: Edges::symmetric(Length::Points(12.0), Length::Points(9.0)),
-                        ..LayoutStyle::default()
+                        position: Position::Absolute,
+                        width: Length::Points(28.),
+                        height: Length::Points(44.),
+                        border_width: Edges::all(1.),
+                        align_items: Alignment::Center,
+                        justify_content: ContentAlignment::Center,
+                        ..Default::default()
                     },
-                    ..Style::default()
+                    ..Default::default()
                 })
                 .child(text(
-                    "Compile Frame Pipeline",
-                    luminous_text_style(
-                        LuminousTypeRole::Body,
-                        Color::from_rgba8(255, 255, 255, 255),
-                    ),
+                    "II",
+                    luminous_text_style(LuminousTypeRole::CardTitle, p.cyan),
                 )),
         )
-        .child(text(
-            "Flat hairline cards, static focus outline, no radial specular rim or comet arc.",
-            luminous_text_style(LuminousTypeRole::Body, text_lo),
-        ));
-
-    node()
-        .style(Style {
-            background: bg,
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                height: Length::Percent(1.0),
-                padding: Edges::all(Length::Points(24.0)),
-                row_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(text(
-            "BEFORE · LINEAR PRECISION BASELINE",
-            luminous_text_style(LuminousTypeRole::MonoMeta, text_lo),
-        ))
-        .child(text(
-            "Default House Style",
-            luminous_text_style(LuminousTypeRole::SectionTitle, text_hi),
-        ))
-        .child(flat_card)
-}
-
-fn luminous_optical_panel(palette: LuminousPalette) -> View {
-    let comet_row = CometBorderTrail::new(
-        palette,
-        node()
-            .style(Style {
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Row,
-                    align_items: Alignment::Center,
-                    justify_content: ContentAlignment::SpaceBetween,
-                    width: Length::Percent(1.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(text(
-                "Compile Frame Pipeline",
-                luminous_text_style(LuminousTypeRole::Body, palette.text_primary),
-            ))
-            .child(LuminousKeycap::new(palette, "⌘K").view()),
-    )
-    .options(CometTrailOptions::default().mode(CometMode::OneShot))
-    .padding(12.0)
-    .view();
-
-    let optical_card = ProximityRimCard::new(
-        palette,
-        node()
-            .style(Style {
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Column,
-                    width: Length::Percent(1.0),
-                    row_gap: Length::Points(12.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(text(
-                "Command Row · Obsidian Core + Incandescent Comet",
-                luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-            ))
-            .child(comet_row)
-            .child(
-                node()
-                    .style(Style {
-                        layout: LayoutStyle {
-                            flex_direction: FlexDirection::Row,
-                            align_items: Alignment::Center,
-                            column_gap: Length::Points(10.0),
-                            ..LayoutStyle::default()
-                        },
-                        ..Style::default()
-                    })
-                    .child(
-                        LuminousButton::new(palette, "⚡ Commit Frame")
-                            .variant(ButtonVariant::Primary)
-                            .view(),
-                    )
-                    .child(
-                        StatusCapsule::new(palette, "12:1 CONTRAST FLOOR")
-                            .tone(StatusTone::Verified)
-                            .pulsing(false)
-                            .view(),
-                    ),
-            ),
-    )
-    .view();
-
-    node()
-        .style(Style {
-            background: palette.base,
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                height: Length::Percent(1.0),
-                padding: Edges::all(Length::Points(24.0)),
-                row_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(text(
-            "AFTER · LUMINOUS PRECISION OPTICAL",
-            luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
-        ))
-        .child(text(
-            "Opt-In Optical Pack",
-            luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
-        ))
-        .child(optical_card)
 }

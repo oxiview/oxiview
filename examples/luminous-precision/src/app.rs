@@ -1,14 +1,15 @@
 //! Window-owned reactive state, action routing, power policy, and host lifecycle.
 
 use crate::aurora_gpu::{AuroraSurface, SharedAurora};
+use crate::retained::{Location, Playback};
 use crate::stage_view;
 use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey, WindowEvent};
 use oxiview::input::{Action, KeyBinding, KeyChord, Keymap, ReducedMotionPolicy, SemanticRole};
 use oxiview::luminous::{
     AnimatedBeamHandle, AuroraLightFieldSpec, BlurTextHandle, BorderTrailLabHandle,
-    ClearGlassStudioHandle, CometMode, DEFAULT_ACCENT_HUE_DEG, DynamicIslandHandle,
-    LuminousAppearance, LuminousPalette, OdometerHandle, OscilloscopeHandle, PrismLampHandle,
-    ProgressiveBlurHandle, SignalDagHandle, TelemetryChartHandle, TextScrambleHandle,
+    ClearGlassStudioHandle, DEFAULT_ACCENT_HUE_DEG, DynamicIslandHandle, LuminousAppearance,
+    LuminousPalette, OdometerHandle, OscilloscopeHandle, PrismLampHandle, ProgressiveBlurHandle,
+    SignalDagHandle, TelemetryChartHandle, TextScrambleHandle,
 };
 use oxiview::style::{AppearanceMode, FlexDirection, LayoutStyle, Length, Style};
 use oxiview::text::TextSystem;
@@ -21,7 +22,17 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Default logical viewport for the Luminous Precision native showcase (`1440 x 920`).
+pub(crate) const THEME_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "Shift Cmd L"
+} else {
+    "Shift Ctrl L"
+};
+pub(crate) const POWER_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "Shift Cmd P"
+} else {
+    "Shift Ctrl P"
+};
+
 pub(crate) const SIZE: Size = Size::new(1440.0, 920.0);
 
 pub(crate) fn failure(err: impl std::fmt::Display) -> Error {
@@ -43,24 +54,28 @@ pub(crate) fn reactive_slot<K: PartialEq + 'static>(
     node().style(style).on_binding(move |id, sender| {
         let build = Rc::clone(&build);
         let last = Rc::clone(&last);
-        let _ = effect(move || {
+        effect(move || {
             let key = read()?;
             let mut prev = last.borrow_mut();
             if prev.as_ref() == Some(&key) {
                 return Ok(());
             }
             let build = Rc::clone(&build);
-            let _ = sender.update(id, move |tree| {
-                while let Some(&child) = tree.children(id)?.last() {
-                    tree.remove(child)?;
-                }
-                let view = build(key)?;
-                tree.mount(id, view)?;
-                Ok(())
-            });
+            sender
+                .update(id, move |tree| {
+                    let location = Location::capture(tree, id)?;
+                    while let Some(&child) = tree.children(id)?.last() {
+                        tree.remove(child)?;
+                    }
+                    let view = build(key)?;
+                    tree.mount(id, location.restore(view))?;
+                    Ok(())
+                })
+                .map_err(|e| ReactiveError::User(e.to_string()))?;
             *prev = Some(read()?);
             Ok(())
-        });
+        })
+        .map_err(to_ui_err)?;
         Ok(())
     })
 }
@@ -100,6 +115,8 @@ pub(crate) struct StageHandles {
     pub encode_odometer: Rc<RefCell<Option<OdometerHandle>>>,
     pub telemetry: Rc<RefCell<Option<TelemetryChartHandle>>>,
     pub oscilloscope: Rc<RefCell<Option<OscilloscopeHandle>>>,
+    pub hero: Rc<Cell<Option<oxiview::NodeId>>>,
+    pub inspector_dag: Rc<RefCell<Option<SignalDagHandle>>>,
     pub dag: Rc<RefCell<Option<SignalDagHandle>>>,
     pub border_lab: Rc<RefCell<Option<BorderTrailLabHandle>>>,
     pub island: Rc<RefCell<Option<DynamicIslandHandle>>>,
@@ -117,6 +134,9 @@ pub(crate) struct StudioState {
     pub appearance: Signal<LuminousAppearance>,
     pub accent_hue: Signal<f64>,
     pub live_stream: Signal<bool>,
+    pub chart_playback: Playback,
+    pub border_playback: Playback,
+    pub beam_playback: Playback,
     pub reduced_motion: Signal<bool>,
     pub palette_open: Signal<bool>,
     pub flip_open: Signal<bool>,
@@ -127,6 +147,10 @@ pub(crate) struct StudioState {
     pub split_ratio: Signal<f64>,
     pub commit_label: Signal<String>,
     pub commit_phase: Signal<u8>,
+    pub profile: Signal<usize>,
+    pub damping: Signal<bool>,
+    pub guides: Signal<bool>,
+    pub tour_label: Signal<String>,
     pub tour_active: Signal<bool>,
     pub frame_time_text: Signal<String>,
     pub rows_text: Signal<String>,
@@ -151,6 +175,9 @@ impl StudioState {
             appearance: signal(LuminousAppearance::ObsidianDark)?,
             accent_hue: signal(DEFAULT_ACCENT_HUE_DEG)?,
             live_stream: signal(true)?,
+            chart_playback: Playback::new()?,
+            border_playback: Playback::new()?,
+            beam_playback: Playback::new()?,
             reduced_motion: signal(false)?,
             palette_open: signal(false)?,
             flip_open: signal(false)?,
@@ -159,8 +186,12 @@ impl StudioState {
             matrix_filter: signal(0)?,
             gallery_screen: signal(0)?,
             split_ratio: signal(52.0)?,
-            commit_label: signal("⚡ Commit Frame".into())?,
+            commit_label: signal("Commit frame".into())?,
             commit_phase: signal(0)?,
+            profile: signal(1)?,
+            damping: signal(true)?,
+            guides: signal(true)?,
+            tour_label: signal("Start tour".to_owned())?,
             tour_active: signal(false)?,
             frame_time_text: signal("3.42".into())?,
             rows_text: signal("100000".into())?,
@@ -230,7 +261,7 @@ impl StudioState {
             let _ = self.commit_label.set("Compiling WGSL…".to_owned());
         } else {
             let _ = self.commit_phase.set(0);
-            let _ = self.commit_label.set("⚡ Commit Frame".to_owned());
+            let _ = self.commit_label.set("Commit frame".to_owned());
         }
     }
 
@@ -245,7 +276,9 @@ impl StudioState {
 pub(crate) struct Host {
     pub state: StudioState,
     _scope: Scope,
-    last_live_stream: bool,
+    shift_held: bool,
+    last_hue: f64,
+    measured: Option<FrameStats>,
     last_replay_nonce: u64,
     last_jitter_step: u64,
     commit_deadline: Option<Duration>,
@@ -291,6 +324,18 @@ impl Host {
                 let _ = palette_toggle.set(!open);
             },
         )?;
+        let theme = state.clone();
+        tree.register_action(
+            tree.root(),
+            Action::new("luminous.theme", "Change appearance"),
+            move |_, _, _| theme.toggle_appearance(),
+        )?;
+        let power = state.clone();
+        tree.register_action(
+            tree.root(),
+            Action::new("luminous.stream", "Pause or resume stream"),
+            move |_, _, _| power.toggle_live_stream(),
+        )?;
         let view_state = state.clone();
         tree.mount(
             tree.root(),
@@ -299,7 +344,10 @@ impl Host {
         Ok(Self {
             state,
             _scope: scope,
-            last_live_stream: true,
+            shift_held: false,
+            last_hue: DEFAULT_ACCENT_HUE_DEG,
+            measured: (gpu_enabled && std::env::var_os("OXIVIEW_FRAME_STATS").is_some())
+                .then(FrameStats::default),
             last_replay_nonce: 0,
             last_jitter_step: 0,
             commit_deadline: None,
@@ -316,6 +364,7 @@ impl Host {
         tree: &mut UiTree,
         now: Duration,
         is_frame: bool,
+        viewport: Size,
     ) -> Result<(), Error> {
         let appearance = self.state.appearance.get().map_err(failure)?;
         let mode = match appearance {
@@ -337,7 +386,21 @@ impl Host {
         }
 
         let live = self.state.live_stream.get().map_err(failure)?;
-        let frame_policy = if live && !tree.reduced_motion() {
+        let playing = live
+            && !tree.reduced_motion()
+            && !self.state.flip_open.get().map_err(failure)?
+            && !self.state.palette_open.get().map_err(failure)?;
+        for playback in [
+            &self.state.chart_playback,
+            &self.state.border_playback,
+            &self.state.beam_playback,
+        ] {
+            playback
+                .update(tree, playing, viewport.height() - 80.)
+                .map_err(failure)?;
+        }
+        let animate = playing && self.hero_visible(tree);
+        let frame_policy = if animate {
             FramePolicy::ContinuousWindow
         } else {
             FramePolicy::OnDemand
@@ -346,32 +409,27 @@ impl Host {
             tree.set_frame_policy(frame_policy);
         }
 
-        if live != self.last_live_stream {
-            self.last_live_stream = live;
-            self.sync_live_widgets(tree, live)?;
+        let hue = self.state.accent_hue.get().map_err(failure)?;
+        if (hue - self.last_hue).abs() > f64::EPSILON {
+            self.last_hue = hue;
+            if let Some(chart) = self.state.handles.telemetry.borrow().as_ref()
+                && chart.canvas_node().is_some_and(|id| tree.contains(id))
+            {
+                chart.set_iris(tree, self.state.palette().iris)?;
+            }
         }
-
         self.sync_choreography(tree, now)?;
-        self.update_aurora_spec(appearance, live && !tree.reduced_motion(), now, is_frame)?;
+        self.update_aurora_spec(appearance, animate, now, is_frame)?;
         Ok(())
     }
 
-    fn sync_live_widgets(&self, tree: &mut UiTree, live: bool) -> Result<(), Error> {
-        if let Some(telemetry) = self.state.handles.telemetry.borrow().as_ref() {
-            let _ = telemetry.set_live_stream(tree, live);
-        }
-        if let Some(beam) = self.state.handles.beam_hub.borrow().as_ref() {
-            let _ = beam.set_live_stream(tree, live);
-        }
-        if let Some(lab) = self.state.handles.border_lab.borrow().as_ref() {
-            let target_mode = if live {
-                CometMode::SingleComet
-            } else {
-                CometMode::OneShot
-            };
-            let _ = lab.set_mode(tree, target_mode);
-        }
-        Ok(())
+    fn hero_visible(&self, tree: &UiTree) -> bool {
+        self.state
+            .handles
+            .hero
+            .get()
+            .and_then(|id| tree.bounds(id).ok())
+            .is_some_and(|bounds| bounds.edges()[3] > 56.0)
     }
 
     fn sync_choreography(&mut self, tree: &mut UiTree, now: Duration) -> Result<(), Error> {
@@ -404,13 +462,13 @@ impl Host {
                 .get_or_insert(now + Duration::from_millis(620));
             if now >= *deadline {
                 let _ = self.state.commit_phase.set(2);
-                let _ = self.state.commit_label.set("✓ Frame Committed".to_owned());
+                let _ = self.state.commit_label.set("Frame committed".to_owned());
                 self.commit_deadline = Some(now + Duration::from_millis(1200));
             }
         } else if commit_phase == 2 {
             if self.commit_deadline.is_some_and(|d| now >= d) {
                 let _ = self.state.commit_phase.set(0);
-                let _ = self.state.commit_label.set("⚡ Commit Frame".to_owned());
+                let _ = self.state.commit_label.set("Commit frame".to_owned());
                 self.commit_deadline = None;
             }
         } else {
@@ -490,8 +548,9 @@ impl Host {
             ..
         } = event
         {
-            if let Some(dag) = self.state.handles.dag.borrow().as_ref() {
-                let _ = dag.set_loupe_active(tree, modifiers.shift, self.last_pointer, now);
+            if *code == KeyCode::Shift {
+                self.shift_held = *pressed;
+                self.sync_loupe(tree, now)?;
             }
             if !pressed {
                 return Ok(());
@@ -501,7 +560,12 @@ impl Host {
                 .and_then(|id| tree.semantics(id).ok().flatten())
                 .is_some_and(|s| matches!(s.role, SemanticRole::TextBox | SemanticRole::SearchBox));
             let palette_open = self.state.palette_open.get().map_err(failure)?;
-            if !editing && !palette_open && !modifiers.meta && !modifiers.control && !modifiers.alt
+            if !editing
+                && !palette_open
+                && !self.state.flip_open.get().map_err(failure)?
+                && !modifiers.meta
+                && !modifiers.control
+                && !modifiers.alt
             {
                 match code {
                     KeyCode::Digit1 => {
@@ -522,15 +586,58 @@ impl Host {
         }
         if let WindowEvent::PointerMoved { position, .. } = event {
             self.last_pointer = *position;
-            let mut spec = self.state.aurora_spec.get();
-            spec.pointer = (
-                (position.x() / SIZE.width()).clamp(0.0, 1.0),
-                (position.y() / 360.0).clamp(0.0, 1.0),
-            );
-            self.state.aurora_spec.set(spec);
+            if self.shift_held {
+                self.sync_loupe(tree, now)?;
+            }
+            if let Some(hero) = self.state.handles.hero.get()
+                && let Ok(bounds) = tree.bounds(hero)
+            {
+                let [x, y, right, bottom] = bounds.edges();
+                if right > x && bottom > y {
+                    let mut spec = self.state.aurora_spec.get();
+                    spec.pointer = (
+                        ((position.x() - x) / (right - x)).clamp(0., 1.),
+                        ((position.y() - y) / (bottom - y)).clamp(0., 1.),
+                    );
+                    self.state.aurora_spec.set(spec);
+                }
+            }
+        }
+        if matches!(
+            event,
+            WindowEvent::PointerLeft { .. } | WindowEvent::ActivationChanged { active: false, .. }
+        ) && self.shift_held
+        {
+            self.shift_held = false;
+            self.sync_loupe(tree, now)?;
         }
         Ok(())
     }
+
+    fn sync_loupe(&self, tree: &mut UiTree, now: Duration) -> Result<(), Error> {
+        let handles = &self.state.handles;
+        let inspector = self.state.flip_open.get().map_err(failure)?;
+        let dag = if inspector {
+            &handles.inspector_dag
+        } else {
+            &handles.dag
+        };
+        if let Some(dag) = dag.borrow().as_ref() {
+            dag.set_loupe_in_viewport(
+                tree,
+                self.shift_held && !self.state.palette_open.get().map_err(failure)?,
+                self.last_pointer,
+                now,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FrameStats {
+    start: Option<Duration>,
+    count: usize,
 }
 
 impl WindowHost for Host {
@@ -543,7 +650,12 @@ impl WindowHost for Host {
         let old_deadline = self.next_deadline();
         check_dispatch(turn.dispatch)?;
         self.handle_shortcuts(event, tree, turn.now)?;
-        self.sync_state(tree, turn.now, matches!(event, WindowEvent::Frame { .. }))?;
+        self.sync_state(
+            tree,
+            turn.now,
+            matches!(event, WindowEvent::Frame { .. }),
+            turn.viewport,
+        )?;
         check_dispatch(&tree.flush_updates(turn.viewport, |_, _, _| {})?)?;
         turn.scheduler.set_frame_policy(tree.frame_policy());
         if old_deadline != self.next_deadline() {
@@ -554,13 +666,44 @@ impl WindowHost for Host {
 
     fn before_paint(
         &mut self,
-        _tree: &mut UiTree,
+        tree: &mut UiTree,
         _viewport: Size,
         _reduced_motion: bool,
         _timing: FrameTiming,
     ) -> Result<(), Error> {
-        let _ = self.state.aurora.borrow_mut().render_if_needed();
+        if self.hero_visible(tree) {
+            self.state
+                .aurora
+                .borrow_mut()
+                .render_if_needed()
+                .map_err(failure)?;
+        }
         Ok(())
+    }
+
+    #[expect(
+        clippy::print_stderr,
+        reason = "explicitly requested diagnostic sample of submitted frames"
+    )]
+    fn frame_submitted(&mut self, tree: &UiTree, frame: oxiview::window::FrameSubmission) {
+        if let Some(stats) = &mut self.measured {
+            let now = frame.submission_timestamp;
+            let start = *stats.start.get_or_insert(now);
+            let elapsed = now.saturating_sub(start).as_secs_f64();
+            if elapsed >= 2.0 {
+                eprintln!(
+                    "View {} · {:.1} submitted frames/s over {:.2}s · {:.2}ms refresh · {:?}",
+                    self.state.active_view.get().unwrap_or_default() + 1,
+                    stats.count as f64 / elapsed,
+                    elapsed,
+                    frame.timing.refresh_interval.as_secs_f64() * 1000.,
+                    tree.frame_policy()
+                );
+                stats.start = Some(now);
+                stats.count = 0;
+            }
+            stats.count += 1;
+        }
     }
 
     fn destroyed(&mut self, tree: &mut UiTree) {
@@ -578,14 +721,25 @@ impl WindowHost for Host {
 }
 
 fn install_root_keymap(tree: &mut UiTree) -> Result<(), Error> {
-    let bindings = [true, false].map(|meta| {
+    let bindings = [
+        ("k", "luminous.command_palette.toggle"),
+        ("l", "luminous.theme"),
+        ("p", "luminous.stream"),
+    ]
+    .map(|(key, action)| {
         let modifiers = KeyModifiers {
-            meta,
-            control: !meta,
+            meta: cfg!(target_os = "macos"),
+            control: !cfg!(target_os = "macos"),
+            shift: key != "k",
             ..Default::default()
         };
-        let chord = KeyChord::logical(LogicalKey::Character("k".into()), modifiers);
-        KeyBinding::new("luminous.command_palette.toggle", [chord])
+        KeyBinding::new(
+            action,
+            [KeyChord::logical(
+                LogicalKey::Character(key.into()),
+                modifiers,
+            )],
+        )
     });
     tree.set_keymap(tree.root(), Keymap::new(bindings).map_err(failure)?)?;
     Ok(())

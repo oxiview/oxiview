@@ -14,6 +14,35 @@ use oxiview_core::{
 use oxiview_style::motion::MotionSpec;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+pub(super) fn layout_graph(
+    tree: &mut UiTree,
+    state: &Rc<RefCell<DagState>>,
+    size: Size,
+) -> Result<(), UiError> {
+    if size.width() < 1.0 {
+        return Ok(());
+    }
+    let (root, at, narrow) = {
+        let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
+        if guard.stage_width != size.width() {
+            guard.stage_width = size.width();
+            guard.positions = super::render::initial_positions(size.width());
+        }
+        (
+            guard.root_node,
+            guard.last_tick,
+            size.width() < super::render::TWO_COLUMN_WIDTH,
+        )
+    };
+    if let Some(id) = root {
+        let mut style = tree.style(id)?.clone();
+        style.layout.height =
+            oxiview_style::Length::Points(if narrow { 464.0 } else { STAGE_HEIGHT });
+        tree.set_style(id, style)?;
+    }
+    paint_dag(tree, state, at)
+}
+
 pub(super) fn handle_stage_pointer(
     event: &UiPointerEvent,
     tree: &UiTree,
@@ -42,6 +71,13 @@ pub(super) fn handle_stage_pointer(
                 if guard.loupe_active {
                     let at = event.timestamp.max(guard.last_tick);
                     guard.last_tick = at;
+                    if tree.reduced_motion() {
+                        guard.loupe_pos = event.local_position;
+                        guard.loupe_x =
+                            oxiview_style::motion::Motion::new(event.local_position.x()).ok();
+                        guard.loupe_y =
+                            oxiview_style::motion::Motion::new(event.local_position.y()).ok();
+                    }
                     let spec = MotionSpec::Spring(LuminousSprings::LOUPE_FOLLOW);
                     if let Some(mx) = &mut guard.loupe_x {
                         let _ = mx.retarget(event.local_position.x(), spec, at);

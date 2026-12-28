@@ -23,7 +23,7 @@ const QUARTER_CIRCLE_KAPPA: f64 = 0.552_284_749_830_793_6;
 pub const REDUCED_MOTION_PHASE: f64 = 0.08;
 
 /// Diameter of the coupled localized edge halation orb in logical points.
-const HALATION_DIAMETER: f64 = 54.0;
+pub(crate) const HALATION_DIAMETER: f64 = 54.0;
 
 /// Gaussian blur sigma of the coupled localized edge halation orb in logical points.
 const HALATION_BLUR_SIGMA: f64 = 8.0;
@@ -229,13 +229,25 @@ impl CometTrailOptions {
 /// Generates the 4-pass constant-arc-length comet stroke primitives for `rect` at `phase`.
 ///
 /// # Errors
-/// Returns [`Error::InvalidGeometry`] if `rect` or `options.radius` is invalid.
+/// Returns [`Error::InvalidGeometry`] for invalid bounds, radius, phase or non-finite arc fractions.
 pub fn comet_primitives(
     rect: Rect,
     phase: f64,
     options: &CometTrailOptions,
     palette: &LuminousPalette,
 ) -> Result<Vec<Primitive>, Error> {
+    validate_rounded_rect(rect, options.radius)?;
+    if ![
+        phase,
+        options.tail_fraction,
+        options.body_fraction,
+        options.core_fraction,
+    ]
+    .into_iter()
+    .all(f64::is_finite)
+    {
+        return Err(Error::InvalidGeometry);
+    }
     let [rx0, ry0, _, _] = rect.edges();
     let rsize = rect.size();
     let inset_rect = Rect::from_origin_size(
@@ -252,41 +264,12 @@ pub fn comet_primitives(
     let core_color = options.core_color.unwrap_or(palette.incandescent);
 
     if options.mode == CometMode::LegacyPolarCompare {
-        let angle = phase.rem_euclid(1.0) * TAU;
-        let [ix0, iy0, ix1, iy1] = inset_rect.edges();
-        let center = Point::new((ix0 + ix1) * 0.5, (iy0 + iy1) * 0.5);
-        let sweep = Brush::SweepGradient {
-            center,
-            start_angle: angle,
-            end_angle: angle + TAU,
-            stops: vec![
-                ColorStop {
-                    position: 0.0,
-                    color: with_alpha(tail_color, 0.0),
-                },
-                ColorStop {
-                    position: 0.78,
-                    color: with_alpha(tail_color, 0.44),
-                },
-                ColorStop {
-                    position: 0.94,
-                    color: with_alpha(body_color, 0.90),
-                },
-                ColorStop {
-                    position: 1.0,
-                    color: core_color,
-                },
-            ],
-        };
-        return Ok(vec![
-            Primitive::Stroke(
-                inset_rect,
-                CornerRadii::uniform(r),
-                1.0,
-                Brush::Solid(hairline),
-            ),
-            Primitive::Stroke(inset_rect, CornerRadii::uniform(r), 1.4, sweep),
-        ]);
+        return Ok(legacy_strokes(
+            inset_rect,
+            r,
+            phase,
+            [hairline, tail_color, body_color, core_color],
+        ));
     }
 
     let path = rounded_rect_path(inset_rect, r)?;
@@ -299,7 +282,7 @@ pub fn comet_primitives(
         CometMode::SingleComet | CometMode::OneShot | CometMode::LegacyPolarCompare => &[phase],
     };
 
-    let mut primitives = Vec::with_capacity(1 + heads.len() * 3);
+    let mut primitives = Vec::with_capacity(1 + heads.len() * 13);
     primitives.push(Primitive::StrokePath(
         path.clone(),
         StrokeStyle::new(1.0),
@@ -307,35 +290,87 @@ pub fn comet_primitives(
     ));
 
     for &head in heads {
-        let h = if head.is_finite() {
-            head.rem_euclid(1.0)
-        } else {
-            0.0
-        };
-        primitives.push(Primitive::StrokePath(
-            path.clone(),
-            StrokeStyle::round(1.2)
-                .with_trim(0.0, tail_span)
-                .with_trim_offset((h - tail_span).rem_euclid(1.0)),
-            Brush::Solid(with_alpha(tail_color, 0.44)),
-        ));
-        primitives.push(Primitive::StrokePath(
-            path.clone(),
-            StrokeStyle::round(1.4)
-                .with_trim(0.0, body_span)
-                .with_trim_offset((h - body_span).rem_euclid(1.0)),
-            Brush::Solid(with_alpha(body_color, 0.90)),
-        ));
+        // Short tangent gradients follow corners without projecting the whole tail
+        // onto a single chord. Arc trims keep the speed uniform through the seam.
+        for (span, width, color, peak, pieces) in [
+            (tail_span, 1.2, tail_color, 0.44, 8),
+            (body_span, 1.4, body_color, 0.90, 4),
+        ] {
+            let step = span / f64::from(pieces);
+            for i in 0..pieces {
+                let start = head - span + f64::from(i) * step;
+                let alpha =
+                    |t: f64| (peak * ((3.0 * t).exp() - 1.0) / (3.0_f64.exp() - 1.0)) as f32;
+                let stops = [0.0, 1.0].map(|position| ColorStop {
+                    position,
+                    color: with_alpha(color, alpha((f64::from(i) + position) / f64::from(pieces))),
+                });
+                primitives.push(Primitive::StrokePath(
+                    path.clone(),
+                    StrokeStyle::new(width)
+                        .with_trim(0.0, step)
+                        .with_trim_offset(start.rem_euclid(1.0)),
+                    Brush::LinearGradient(
+                        point_on_rounded_rect(inset_rect, r, start),
+                        point_on_rounded_rect(inset_rect, r, start + step),
+                        stops.into(),
+                    ),
+                ));
+            }
+        }
         primitives.push(Primitive::StrokePath(
             path.clone(),
             StrokeStyle::round(1.65)
                 .with_trim(0.0, core_span)
-                .with_trim_offset((h - core_span).rem_euclid(1.0)),
+                .with_trim_offset((head - core_span).rem_euclid(1.0)),
             Brush::Solid(core_color),
         ));
     }
 
     Ok(primitives)
+}
+
+fn legacy_strokes(
+    inset_rect: Rect,
+    r: f64,
+    phase: f64,
+    [hairline, tail_color, body_color, core_color]: [Color; 4],
+) -> Vec<Primitive> {
+    let angle = phase.rem_euclid(1.0) * TAU;
+    let [ix0, iy0, ix1, iy1] = inset_rect.edges();
+    let center = Point::new((ix0 + ix1) * 0.5, (iy0 + iy1) * 0.5);
+    let sweep = Brush::SweepGradient {
+        center,
+        start_angle: angle,
+        end_angle: angle + TAU,
+        stops: vec![
+            ColorStop {
+                position: 0.0,
+                color: with_alpha(tail_color, 0.0),
+            },
+            ColorStop {
+                position: 0.78,
+                color: with_alpha(tail_color, 0.44),
+            },
+            ColorStop {
+                position: 0.94,
+                color: with_alpha(body_color, 0.90),
+            },
+            ColorStop {
+                position: 1.0,
+                color: core_color,
+            },
+        ],
+    };
+    vec![
+        Primitive::Stroke(
+            inset_rect,
+            CornerRadii::uniform(r),
+            1.0,
+            Brush::Solid(hairline),
+        ),
+        Primitive::Stroke(inset_rect, CornerRadii::uniform(r), 1.4, sweep),
+    ]
 }
 
 /// Retained view wrapper emitting the 4-pass constant-arc-length comet border
@@ -422,6 +457,7 @@ impl CometBorderTrail {
         };
         node()
             .style(root_style)
+            .on_layout_change(|tree, id, _| tree.wake_animation_driver(id))
             .child(halation_orb)
             .child(self.child)
             .child(stroke_layer)
@@ -499,7 +535,7 @@ fn overlay_fill_style() -> Style {
     }
 }
 
-fn halation_style(palette: LuminousPalette, origin: Point) -> Style {
+pub(crate) fn halation_style(palette: LuminousPalette, origin: Point) -> Style {
     let half = HALATION_DIAMETER * 0.5;
     let center = Point::new(half, half);
     Style {
@@ -555,7 +591,7 @@ fn validate_rounded_rect(rect: Rect, radius: f64) -> Result<(f64, f64, f64, f64,
     }
     let w = x1 - x0;
     let h = y1 - y0;
-    if w <= 0.0 || h <= 0.0 {
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return Err(Error::InvalidGeometry);
     }
     let r = radius.min(w * 0.5).min(h * 0.5);

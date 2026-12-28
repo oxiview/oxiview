@@ -156,3 +156,151 @@ fn focus_mode_hover_pill_preset_sync_and_reduced_motion_settle() {
     assert!(!tree.frame_demand().style_animation);
     assert!((handle.sidebar_blur_sigma() - 16.0).abs() < 0.05);
 }
+
+#[test]
+fn studio_preserves_panorama_across_tint_pan_and_scale_changes() {
+    use oxiview_scene::{NodeKind, Primitive};
+    let mut tree = UiTree::new().unwrap();
+    let studio = ClearGlassStudio::new(LuminousPalette::default()).unwrap();
+    let handle = studio.handle();
+    tree.mount(tree.root(), studio.view()).unwrap();
+    tree.layout(VIEWPORT).unwrap();
+    let textures = |tree: &mut UiTree, scale| {
+        let painted = tree.paint(VIEWPORT, scale).unwrap();
+        let mut stack = vec![painted.root];
+        let mut frames = Vec::new();
+        while let Some(id) = stack.pop() {
+            if let NodeKind::Draw(Primitive::Image(rect, image)) =
+                painted.scene.content(id).unwrap()
+                && rect.size().height() >= 65.0
+                && image.width() >= 180
+            {
+                let size = rect.size();
+                assert!((size.width() * 2.0 - f64::from(image.width())).abs() < 1.0);
+                assert!((size.height() * 2.0 - f64::from(image.height())).abs() < 1.0);
+                frames.push((rect.origin(), image.clone()));
+            }
+            stack.extend(painted.scene.children(Some(id)).unwrap());
+        }
+        frames.sort_by_key(|(_, img)| img.width());
+        frames
+    };
+    let frosted = textures(&mut tree, 1.0);
+    assert_eq!(frosted.len(), 6);
+    handle
+        .set_clear_glass(&mut tree, true, Duration::from_secs(1))
+        .unwrap();
+    step_clock(&mut tree, 1000, 2000, 50);
+    let clear = textures(&mut tree, 2.0);
+    handle.set_backdrop_pan(&mut tree, 1.0, -1.0).unwrap();
+    let pan = textures(&mut tree, 1.0);
+    for (index, (origin, image)) in frosted.iter().enumerate() {
+        assert_eq!(*origin, clear[index].0);
+        assert_eq!(image.pixels().as_ptr(), clear[index].1.pixels().as_ptr());
+        assert_eq!(image.pixels().as_ptr(), pan[index].1.pixels().as_ptr());
+        assert_eq!(*origin != pan[index].0, index == 5);
+    }
+}
+
+#[test]
+fn studio_navigation_and_switches_respond_to_input_after_idle() {
+    use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
+    let mut tree = UiTree::new().unwrap();
+    let studio = ClearGlassStudio::new(LuminousPalette::default()).unwrap();
+    let handle = studio.handle();
+    tree.mount(tree.root(), studio.view()).unwrap();
+    tree.layout(VIEWPORT).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    let mut stack = vec![tree.root()];
+    let mut targets = Vec::new();
+    let mut toggle = None;
+    while let Some(id) = stack.pop() {
+        if let Some(sem) = tree.semantics(id).unwrap() {
+            if sem.label == "Inbox" {
+                targets.push(id);
+            }
+            if sem.label == "Clear glass" {
+                toggle = Some(id);
+            }
+        }
+        stack.extend_from_slice(tree.children(id).unwrap());
+    }
+    let row = handle.nav_node(2).unwrap();
+    let rail = targets.into_iter().find(|id| *id != row).unwrap();
+    tree.focus(rail).unwrap();
+    tree.dispatch(
+        &WindowEvent::Key {
+            code: KeyCode::Enter,
+            logical: LogicalKey::Named(KeyCode::Enter),
+            modifiers: KeyModifiers::default(),
+            pressed: true,
+            repeat: false,
+            timestamp: Duration::from_secs(4),
+        },
+        VIEWPORT,
+        |_, _, _| {},
+    )
+    .unwrap();
+    assert_eq!(handle.active_nav(), 2);
+    assert_eq!(tree.semantics(row).unwrap().unwrap().selected, Some(true));
+    let [a, b, c, d] = tree.bounds(toggle.unwrap()).unwrap().edges();
+    for pressed in [true, false] {
+        let event = WindowEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed,
+            position: Point::new((a + c) * 0.5, (b + d) * 0.5),
+            timestamp: Duration::from_secs(8),
+        };
+        tree.dispatch(&event, VIEWPORT, |_, _, _| {}).unwrap();
+    }
+    assert!(handle.is_clear_glass());
+    step_clock(&mut tree, 8000, 8064, 16);
+    assert!((16.1..29.9).contains(&handle.sidebar_blur_sigma()));
+    step_clock(&mut tree, 8080, 9600, 80);
+    assert!((handle.sidebar_blur_sigma() - 16.0).abs() < 0.05);
+    assert!(!tree.frame_demand().style_animation);
+}
+
+#[test]
+fn navigation_shade_preserves_contrast_even_over_white_wallpaper() {
+    use oxiview_base::Color;
+    use oxiview_luminous::contrast_ratio;
+    use oxiview_style::BackgroundGradient;
+    let mut tree = UiTree::new().unwrap();
+    let studio = ClearGlassStudio::new(LuminousPalette::default()).unwrap();
+    let handle = studio.handle();
+    tree.mount(tree.root(), studio.view()).unwrap();
+    tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    let sidebar = handle.sidebar_node().unwrap();
+    let shade = tree.children(sidebar).unwrap()[0];
+    let color = match tree
+        .style(shade)
+        .unwrap()
+        .background_gradient
+        .as_ref()
+        .unwrap()
+    {
+        BackgroundGradient::Linear { stops, .. } => stops[1].color,
+        _ => panic!("expected a horizontal reading shade"),
+    };
+    // Use full white as the upper bound after wallpaper, focus tint and reflections.
+    // Linear blending with white gives a stricter bound than straight sRGB blending.
+    let over = |fg: Color, bg: Color| {
+        let f = fg.to_linear();
+        let b = bg.to_linear();
+        let c = |i: usize| f[i] * f[3] + b[i] * (1.0 - f[3]);
+        Color::from_linear([c(0), c(1), c(2), 1.0])
+    };
+    let white = Color::from_rgba8(255, 255, 255, 255);
+    let bg = over(color, white);
+    for hover in [None, Some(0)] {
+        handle.set_hovered_nav(&mut tree, hover).unwrap();
+        let row = handle.nav_node(0).unwrap();
+        let label = tree.children(row).unwrap()[0];
+        let text = tree.rich_text_source(label).unwrap();
+        let fg = text.spans()[0].style.color.unwrap();
+        let under = over(tree.style(row).unwrap().background, bg);
+        let ratio = contrast_ratio(fg, under);
+        assert!(ratio >= 4.5, "{hover:?} {ratio}");
+    }
+}

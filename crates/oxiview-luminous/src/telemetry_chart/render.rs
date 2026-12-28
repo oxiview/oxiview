@@ -134,55 +134,31 @@ pub fn decimate_window(
     decimate_lttb(&series[start_idx..end_idx], threshold)
 }
 
-/// Blends two decimated point slices by interpolation factor `t` in `0.0..=1.0`.
-#[must_use]
-pub(super) fn blend_decimated(from: &[DataPoint], to: &[DataPoint], t: f64) -> Vec<DataPoint> {
-    let alpha = t.clamp(0.0, 1.0);
-    if from.len() != to.len() || alpha >= 0.999 {
-        return to.to_vec();
-    }
-    from.iter()
-        .zip(to.iter())
-        .map(|(a, b)| DataPoint::new(b.x, a.y + (b.y - a.y) * alpha))
-        .collect()
-}
+pub(super) const PLOT_INSET: f64 = 12.0;
 
 pub(super) struct ChartRenderInput<'a> {
     pub size: Size,
     pub gpu: &'a [DataPoint],
     pub encode: &'a [DataPoint],
-    pub hover_ratio: Option<f64>,
+    pub cursor: Option<TelemetryHudReadout>,
     pub pulse_phase: f64,
-    pub stream_phase: f64,
     pub palette: LuminousPalette,
 }
 
-pub(super) struct ChartRenderOutput {
-    pub primitives: Vec<Primitive>,
-    pub hud: TelemetryHudReadout,
-}
-
-pub(super) fn render_chart(input: &ChartRenderInput<'_>) -> ChartRenderOutput {
+pub(super) fn render_chart(input: &ChartRenderInput<'_>) -> Vec<Primitive> {
     let w = input.size.width().max(1.0);
     let h = input.size.height().max(1.0);
-    let pad_x = 12.0;
-    let pad_y = 14.0;
+    let pad_x = PLOT_INSET;
+    let pad_y = 52.0;
     let plot_w = (w - pad_x * 2.0).max(1.0);
-    let plot_h = (h - pad_y * 2.0).max(1.0);
+    let plot_h = (h - pad_y - 14.0).max(1.0);
     let baseline_y = pad_y + plot_h;
 
     let mut primitives = Vec::with_capacity(14);
     push_reference_lines(&mut primitives, pad_x, pad_y, plot_w, plot_h, input.palette);
 
-    let gpu_pts = map_points(input.gpu, pad_x, pad_y, plot_w, plot_h, input.stream_phase);
-    let enc_pts = map_points(
-        input.encode,
-        pad_x,
-        pad_y,
-        plot_w,
-        plot_h,
-        input.stream_phase * 0.6,
-    );
+    let gpu_pts = map_points(input.gpu, pad_x, pad_y, plot_w, plot_h);
+    let enc_pts = map_points(input.encode, pad_x, pad_y, plot_w, plot_h);
 
     if let Some(area) = build_area_path(&gpu_pts, baseline_y) {
         let gradient = Brush::LinearGradient(
@@ -220,9 +196,8 @@ pub(super) fn render_chart(input: &ChartRenderInput<'_>) -> ChartRenderOutput {
         ));
     }
 
-    let hud = resolve_hud_and_crosshair(&mut primitives, input, &gpu_pts, pad_y, baseline_y);
-
-    ChartRenderOutput { primitives, hud }
+    draw_crosshair(&mut primitives, input, pad_y, baseline_y);
+    primitives
 }
 
 fn push_reference_lines(
@@ -247,29 +222,18 @@ fn push_reference_lines(
     }
 }
 
-fn resolve_hud_and_crosshair(
+fn draw_crosshair(
     primitives: &mut Vec<Primitive>,
     input: &ChartRenderInput<'_>,
-    gpu_pts: &[Point],
     pad_y: f64,
     baseline_y: f64,
-) -> TelemetryHudReadout {
-    let ratio = input.hover_ratio.unwrap_or(0.68).clamp(0.0, 1.0);
-    let idx = if input.gpu.is_empty() {
-        0
-    } else {
-        ((ratio * (input.gpu.len() - 1) as f64).round() as usize).min(input.gpu.len() - 1)
-    };
-    let gpu_sample = input.gpu.get(idx).copied().unwrap_or_default();
-    let enc_sample = input.encode.get(idx).copied().unwrap_or_default();
-    let hud = TelemetryHudReadout {
-        frame: gpu_sample.x.max(0.0).round() as usize,
-        refresh_hz: 120.0,
-        gpu_ms: gpu_sample.y,
-        encode_ms: enc_sample.y,
-    };
-
-    if let (Some(_), Some(&lock_pt)) = (input.hover_ratio, gpu_pts.get(idx)) {
+) {
+    if let Some(cursor) = input.cursor {
+        let (start, span) = domain(input.gpu);
+        let x = PLOT_INSET
+            + (cursor.frame as f64 - start) / span * (input.size.width() - 2.0 * PLOT_INSET);
+        let y = baseline_y - cursor.gpu_ms / MAX_Y_MS * (baseline_y - pad_y);
+        let lock_pt = Point::new(x, y);
         if let Ok(crosshair) = BezierPath::new(vec![
             PathCommand::MoveTo(Point::new(lock_pt.x(), pad_y)),
             PathCommand::LineTo(Point::new(lock_pt.x(), baseline_y)),
@@ -308,7 +272,6 @@ fn resolve_hud_and_crosshair(
             ));
         }
     }
-    hud
 }
 
 /// Builds primitives for the interactive [`super::RangeScrubber`] mini-waveform track.
@@ -327,7 +290,7 @@ pub(super) fn render_scrubber(
     let plot_h = (h - pad_y * 2.0).max(1.0);
 
     let mut primitives = Vec::with_capacity(5);
-    let pts = map_points(mini_series, pad_x, pad_y, plot_w, plot_h, 0.0);
+    let pts = map_points(mini_series, pad_x, pad_y, plot_w, plot_h);
     if let Some(wave) = build_quadratic_spline(&pts) {
         primitives.push(Primitive::StrokePath(
             wave,
@@ -368,31 +331,25 @@ pub(super) fn render_scrubber(
     primitives
 }
 
+pub(super) fn domain(series: &[DataPoint]) -> (f64, f64) {
+    let start = series.first().map_or(0.0, |p| p.x);
+    let end = series.last().map_or(start, |p| p.x);
+    (start, (end - start).max(1.0))
+}
+
 fn map_points(
     series: &[DataPoint],
     pad_x: f64,
     pad_y: f64,
     plot_w: f64,
     plot_h: f64,
-    ripple_phase: f64,
 ) -> Vec<Point> {
-    if series.is_empty() {
-        return Vec::new();
-    }
-    let denom = (series.len().saturating_sub(1)).max(1) as f64;
+    let (start, span) = domain(series);
     series
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let u = i as f64 / denom;
-            let ripple = if ripple_phase.abs() > 1e-6 {
-                0.18 * (u * TAU * 3.0 + ripple_phase).sin()
-            } else {
-                0.0
-            };
-            let y_ms = (p.y + ripple).clamp(0.0, MAX_Y_MS);
-            let x = pad_x + u * plot_w;
-            let y = pad_y + plot_h * (1.0 - y_ms / MAX_Y_MS);
+        .map(|p| {
+            let x = pad_x + (p.x - start) / span * plot_w;
+            let y = pad_y + plot_h * (1.0 - p.y / MAX_Y_MS);
             Point::new(x, y)
         })
         .collect()

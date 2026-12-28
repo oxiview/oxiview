@@ -108,14 +108,67 @@ pub(super) struct ActivePacketSegment {
     pub progress: f64,
 }
 
-/// Builds the cubic Bézier wire connecting node `from` (right port) to node `to` (left port).
+pub(super) const TWO_COLUMN_WIDTH: f64 = 2.0 * CARD_WIDTH + 48.0;
+
+pub(super) fn initial_positions(width: f64) -> [Point; 4] {
+    let inset = 16.0;
+    if width < TWO_COLUMN_WIDTH {
+        let x = ((width - CARD_WIDTH) * 0.5).max(0.0);
+        return [16.0, 130.0, 244.0, 358.0].map(|y| Point::new(x, y));
+    }
+    let right = width - CARD_WIDTH - inset;
+    if width < 4.0 * CARD_WIDTH + 112.0 {
+        return [
+            Point::new(inset, 24.0),
+            Point::new(right, 24.0),
+            Point::new(right, 162.0),
+            Point::new(inset, 162.0),
+        ];
+    }
+    let stride = (right - inset) / 3.0;
+    [
+        Point::new(inset, 92.0),
+        Point::new(inset + stride, 44.0),
+        Point::new(inset + 2.0 * stride, 128.0),
+        Point::new(right, 76.0),
+    ]
+}
+
+/// Connects the facing edges of two DAG cards given their stage-local top-left
+/// positions in logical points. Vertically stacked cards use top and bottom ports.
 #[must_use]
 pub fn edge_bezier_path(from: Point, to: Point) -> Option<BezierPath> {
-    let p0 = Point::new(from.x() + CARD_WIDTH, from.y() + CARD_HEIGHT * 0.5);
-    let p1 = Point::new(to.x(), to.y() + CARD_HEIGHT * 0.5);
-    let dx = ((p1.x() - p0.x()).abs() * 0.5).max(40.0);
-    let c1 = Point::new(p0.x() + dx, p0.y());
-    let c2 = Point::new(p1.x() - dx, p1.y());
+    if (to.x() - from.x()).abs() < CARD_WIDTH && (to.y() - from.y()).abs() >= CARD_HEIGHT {
+        let down = to.y() > from.y();
+        let p0 = Point::new(
+            from.x() + CARD_WIDTH * 0.5,
+            from.y() + if down { CARD_HEIGHT } else { 0.0 },
+        );
+        let p1 = Point::new(
+            to.x() + CARD_WIDTH * 0.5,
+            to.y() + if down { 0.0 } else { CARD_HEIGHT },
+        );
+        let y = (p0.y() + p1.y()) * 0.5;
+        return curve(p0, Point::new(p0.x(), y), Point::new(p1.x(), y), p1);
+    }
+    let right = to.x() >= from.x();
+    let p0 = Point::new(
+        from.x() + if right { CARD_WIDTH } else { 0.0 },
+        from.y() + CARD_HEIGHT * 0.5,
+    );
+    let p1 = Point::new(
+        to.x() + if right { 0.0 } else { CARD_WIDTH },
+        to.y() + CARD_HEIGHT * 0.5,
+    );
+    port_curve(p0, p1)
+}
+
+pub(crate) fn port_curve(p0: Point, p1: Point) -> Option<BezierPath> {
+    let x = (p0.x() + p1.x()) * 0.5;
+    curve(p0, Point::new(x, p0.y()), Point::new(x, p1.y()), p1)
+}
+
+fn curve(p0: Point, c1: Point, c2: Point, p1: Point) -> Option<BezierPath> {
     BezierPath::new(vec![
         PathCommand::MoveTo(p0),
         PathCommand::CubicTo(c1, c2, p1),

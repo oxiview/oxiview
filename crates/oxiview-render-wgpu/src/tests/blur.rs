@@ -315,3 +315,52 @@ fn alpha_mask_fades_foreground_content_smoothly_to_transparent() -> TestResult {
     assert!(p_right[0] < 60 && p_right[2] > 240, "right {p_right:?}");
     Ok(())
 }
+
+#[test]
+fn clipped_filter_skips_oversized_image_and_preserves_next_sibling() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Opacity(1.0))?;
+    let clip = scene.insert(
+        Some(root),
+        0,
+        NodeKind::Clip(Clip::Rect(Rect::new(0., 100., 60., 160.))),
+    )?;
+    let blur = scene.insert(Some(clip), 0, NodeKind::LayerBlur(3.0))?;
+    let image = RgbaImage::new(
+        PixelSize {
+            width: 1025,
+            height: 1,
+        },
+        [0, 255, 0, 255].repeat(1025),
+    )?;
+    let transparent = scene.insert(Some(root), 1, NodeKind::Opacity(0.))?;
+    for parent in [clip, blur, transparent] {
+        scene.insert(
+            Some(parent),
+            0,
+            NodeKind::Draw(Primitive::Image(Rect::new(0., 0., 48., 48.), image.clone())),
+        )?;
+    }
+    scene.insert(Some(root), 1, fill(Rect::new(5., 5., 20., 20.), red()))?;
+    let before = gpu
+        .vector
+        .as_ref()
+        .map_or(0, |v| v.atlas.counters.overflow_uploads);
+    let output = gpu
+        .render_scene(&scene.encode(root)?, SIZE, None, true)?
+        .ok_or("no readback")?;
+    assert_eq!(pixel(&output, 10, 10), [255, 0, 0, 255]);
+    let after = gpu
+        .vector
+        .as_ref()
+        .ok_or("missing Vello")?
+        .atlas
+        .counters
+        .overflow_uploads;
+    assert_eq!(before, after);
+    Ok(())
+}

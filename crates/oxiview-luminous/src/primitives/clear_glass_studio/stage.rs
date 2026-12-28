@@ -2,11 +2,11 @@
 
 use super::StudioState;
 use super::backdrop::ScenicBackdropPreset;
-use super::styles::{avatar_badge_style, project_stage_style, share_pill_style, thumb_card_style};
+use super::styles::{avatar_badge_style, project_stage_style, thumb_card_style};
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii};
-use oxiview_core::{NodeSemantics, PointerEventKind, SemanticRole, View, node, text};
-use oxiview_platform::PointerButton;
+use oxiview_core::{NodeSemantics, SemanticRole, View, node, text};
+
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow, Position,
     Style,
@@ -17,7 +17,7 @@ pub(super) fn build_project_stage(
     palette: LuminousPalette,
     state: Rc<RefCell<StudioState>>,
 ) -> View {
-    let top_bar = build_stage_top_bar();
+    let top_bar = build_stage_top_bar(Rc::clone(&state));
 
     let heading = node()
         .style(Style {
@@ -64,11 +64,16 @@ pub(super) fn build_project_stage(
             },
             ..Style::default()
         })
-        .on_mount(move |id| {
-            if let Ok(mut guard) = hero_mount.try_borrow_mut() {
-                guard.hero_shot_node = Some(id);
-            }
-        });
+        .child(
+            node()
+                .repaint_boundary()
+                .style(super::styles::backdrop_layer_style())
+                .on_mount(move |id| {
+                    if let Ok(mut guard) = hero_mount.try_borrow_mut() {
+                        guard.hero_shot_node = Some(id);
+                    }
+                }),
+        );
 
     node()
         .semantics(NodeSemantics::new(
@@ -83,7 +88,7 @@ pub(super) fn build_project_stage(
         .child(build_shots_strip(palette, state))
 }
 
-fn build_stage_top_bar() -> View {
+fn build_stage_top_bar(state: Rc<RefCell<StudioState>>) -> View {
     let avatars = node()
         .style(Style {
             border_color: Color::from_rgba8(0, 0, 0, 0),
@@ -110,31 +115,6 @@ fn build_stage_top_bar() -> View {
             true,
         ));
 
-    let share = node()
-        .semantics(NodeSemantics::new(SemanticRole::Button, "Share project"))
-        .style(share_pill_style())
-        .child(text(
-            "Share project",
-            luminous_text_style(
-                LuminousTypeRole::ControlLabel,
-                Color::from_rgba8(0xF3, 0xF4, 0xF6, 0xFF),
-            ),
-        ));
-
-    let right = node()
-        .style(Style {
-            border_color: Color::from_rgba8(0, 0, 0, 0),
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Center,
-                column_gap: Length::Points(12.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(avatars)
-        .child(share);
-
     node()
         .style(Style {
             border_color: Color::from_rgba8(0, 0, 0, 0),
@@ -147,14 +127,21 @@ fn build_stage_top_bar() -> View {
             },
             ..Style::default()
         })
-        .child(text(
-            "Projects  /  Spring launch",
-            luminous_text_style(
-                LuminousTypeRole::ControlLabel,
-                Color::from_rgba8(0x9C, 0xA3, 0xAF, 0xFF),
-            ),
-        ))
-        .child(right)
+        .child(
+            text(
+                "Projects  /  Spring launch",
+                luminous_text_style(
+                    LuminousTypeRole::ControlLabel,
+                    Color::from_rgba8(0x9C, 0xA3, 0xAF, 0xFF),
+                ),
+            )
+            .on_mount(move |id| {
+                if let Ok(mut g) = state.try_borrow_mut() {
+                    g.breadcrumb_node = Some(id);
+                }
+            }),
+        )
+        .child(avatars)
 }
 
 fn avatar_badge(letter: &'static str, bg: Color, overlap: bool) -> View {
@@ -252,7 +239,7 @@ fn build_shots_strip(palette: LuminousPalette, state: Rc<RefCell<StudioState>>) 
     for preset in ScenicBackdropPreset::ALL {
         let idx = preset.index();
         let mount_ref = Rc::clone(&state);
-        let click_ref = Rc::clone(&state);
+
         let thumb = node()
             .semantics(NodeSemantics::new(
                 SemanticRole::Button,
@@ -263,20 +250,8 @@ fn build_shots_strip(palette: LuminousPalette, state: Rc<RefCell<StudioState>>) 
                 if let Ok(mut guard) = mount_ref.try_borrow_mut() {
                     guard.thumb_nodes[idx] = Some(id);
                 }
-            })
-            .on_pointer(move |ev, _tree, cmds| {
-                if matches!(ev.kind, PointerEventKind::Down)
-                    && ev.button == Some(PointerButton::Primary)
-                    && let Ok(mut guard) = click_ref.try_borrow_mut()
-                {
-                    guard.preset = preset;
-                    guard.backdrop_dirty = true;
-                    if let Some(root) = guard.root_node {
-                        cmds.update(root, move |tree| tree.wake_animation_driver(root));
-                    }
-                }
             });
-        strip = strip.child(thumb);
+        strip = strip.child(super::preset_action(thumb, &state, preset));
     }
 
     node()

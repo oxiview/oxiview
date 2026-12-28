@@ -28,6 +28,7 @@ pub(super) fn physical(scan: u8, extended: bool) -> KeyCode {
     }
     match scan {
         0x01 => Escape,
+        0x2a | 0x36 => Shift,
         0x02 => Digit1,
         0x03 => Digit2,
         0x04 => Digit3,

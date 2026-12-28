@@ -1,8 +1,8 @@
 //! Pointer interaction, animation driver, and canvas repainting for [`super::LuminousTelemetryChart`].
 
-use super::TelemetryState;
-use super::render::{ChartRenderInput, blend_decimated, render_chart, render_scrubber};
+use super::render::{ChartRenderInput, PLOT_INSET, domain, render_chart, render_scrubber};
 use super::styles::{CHART_HEIGHT, SCRUBBER_HEIGHT};
+use super::{DataPoint, TelemetryState};
 use oxiview_base::Size;
 use oxiview_core::{
     AnimationStatus, PointerEventKind, UiCommands, UiError, UiPointerEvent, UiTree,
@@ -26,9 +26,10 @@ pub(super) fn handle_canvas_pointer(
             return;
         };
         let next = match event.kind {
-            PointerEventKind::Enter | PointerEventKind::Move => {
-                Some((event.local_position.x() / w).clamp(0.0, 1.0))
-            }
+            PointerEventKind::Enter | PointerEventKind::Move => Some(
+                ((event.local_position.x() - PLOT_INSET) / (w - 2.0 * PLOT_INSET).max(1.0))
+                    .clamp(0.0, 1.0),
+            ),
             PointerEventKind::Leave | PointerEventKind::Cancel => None,
             PointerEventKind::Down | PointerEventKind::Up => guard.hover_ratio,
         };
@@ -68,6 +69,7 @@ pub(super) fn handle_scrubber_pointer(
         };
         match event.kind {
             PointerEventKind::Down if event.button == Some(PointerButton::Primary) => {
+                commands.capture(target);
                 guard.dragging_scrubber = true;
                 if ratio >= guard.scrub_start && ratio <= guard.scrub_start + guard.scrub_width {
                     guard.drag_anchor_offset = ratio - guard.scrub_start;
@@ -90,7 +92,8 @@ pub(super) fn handle_scrubber_pointer(
                     false
                 }
             }
-            PointerEventKind::Up | PointerEventKind::Leave | PointerEventKind::Cancel => {
+            PointerEventKind::Up | PointerEventKind::Cancel if guard.dragging_scrubber => {
+                commands.release_capture(target);
                 guard.dragging_scrubber = false;
                 false
             }
@@ -119,11 +122,13 @@ pub(super) fn step_telemetry_driver(
                 .as_ref()
                 .is_some_and(|m| m.sample(at).active);
         let live = !reduced && guard.live_stream.get().unwrap_or(false);
-        let hovering = !reduced && guard.hover_ratio.is_some();
+        if !morph_active {
+            guard.previous = None;
+        }
         if live {
             guard.stream_origin.get_or_insert(at);
         }
-        morph_active || live || hovering
+        morph_active || live
     };
     paint_telemetry(tree, state, at)?;
     Ok(if active {
@@ -164,35 +169,34 @@ pub(super) fn paint_telemetry(
             .morph_motion
             .as_ref()
             .map_or(1.0, |m| m.sample(at).value);
-        let gpu = blend_decimated(
-            &guard.prev_gpu_decimated,
-            &guard.target_gpu_decimated,
-            morph_t,
-        );
-        let enc = blend_decimated(
-            &guard.prev_encode_decimated,
-            &guard.target_encode_decimated,
-            morph_t,
-        );
         let live = !tree.reduced_motion() && guard.live_stream.get().unwrap_or(false);
-        let stream_phase = if live {
+        let (start, span) = domain(&guard.target_gpu_decimated);
+        let mut ratio = 0.68;
+        if live {
             let origin = *guard.stream_origin.get_or_insert(at);
-            at.saturating_sub(origin).as_secs_f64() * 2.2
+            ratio = (ratio + at.saturating_sub(origin).as_secs_f64() * 120.0 / span).fract();
         } else {
-            0.0
-        };
-        let pulse_phase = if tree.reduced_motion() {
-            0.0
-        } else {
-            at.as_secs_f64() * 1.4
-        };
-        let out = render_chart(&ChartRenderInput {
+            guard.stream_origin = None;
+        }
+        let frame = (start + guard.hover_ratio.unwrap_or(ratio) * span).round() as usize;
+        let hud = guard.sample(frame, morph_t);
+        let (gpu, enc): (Vec<_>, Vec<_>) = guard
+            .target_gpu_decimated
+            .iter()
+            .map(|point| {
+                let sample = guard.sample(point.x as usize, morph_t);
+                (
+                    DataPoint::new(point.x, sample.gpu_ms),
+                    DataPoint::new(point.x, sample.encode_ms),
+                )
+            })
+            .unzip();
+        let chart = render_chart(&ChartRenderInput {
             size: canvas_size,
             gpu: &gpu,
             encode: &enc,
-            hover_ratio: guard.hover_ratio,
-            pulse_phase,
-            stream_phase,
+            cursor: (live || guard.hover_ratio.is_some()).then_some(hud),
+            pulse_phase: if live { at.as_secs_f64() * 1.4 } else { 0.0 },
             palette,
         });
         let scrub = render_scrubber(
@@ -202,8 +206,8 @@ pub(super) fn paint_telemetry(
             guard.scrub_width,
             palette,
         );
-        guard.hud = out.hud;
-        (out.primitives, scrub, out.hud)
+        guard.hud = hud;
+        (chart, scrub, hud)
     };
 
     if let Some(id) = canvas_id
@@ -221,18 +225,18 @@ pub(super) fn paint_telemetry(
     {
         tree.set_text(
             id,
-            format!("Frame #{} · {:.1} Hz", hud.frame, hud.refresh_hz),
+            format!("Sim · {:.0} Hz · #{}", hud.refresh_hz, hud.frame),
         )?;
     }
     if let Some(id) = hud_nodes.1
         && tree.contains(id)
     {
-        tree.set_text(id, format!("GPU Frame {:.2} ms", hud.gpu_ms))?;
+        tree.set_text(id, format!("GPU {:.2} ms", hud.gpu_ms))?;
     }
     if let Some(id) = hud_nodes.2
         && tree.contains(id)
     {
-        tree.set_text(id, format!("Scene Encode {:.2} ms", hud.encode_ms))?;
+        tree.set_text(id, format!("Encode {:.2} ms", hud.encode_ms))?;
     }
     Ok(())
 }

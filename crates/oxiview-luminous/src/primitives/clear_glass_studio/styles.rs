@@ -41,15 +41,6 @@ pub(super) const SIDEBAR_WIDTH: f64 = 224.0;
 /// Workspace navigation items rendered inside Tier 2.
 pub(super) const NAV_ITEMS: [&str; 5] = ["Overview", "Projects", "Inbox", "Files", "Calendar"];
 
-/// Tier 1 smoked-glass icon rail entries `(glyph, aria_label, has_alert_dot)`.
-pub(super) const RAIL_ICONS: [(&str, &str, bool); 5] = [
-    ("⌂", "Home", false),
-    ("✦", "Studio", false),
-    ("◎", "Chat", false),
-    ("◷", "History", false),
-    ("◈", "Alerts", true),
-];
-
 /// Linearly interpolates `a` to `b` by `t` clamped to `0.0..=1.0`.
 pub(super) fn lerp(a: f64, b: f64, t: f64) -> f64 {
     let k = t.clamp(0.0, 1.0);
@@ -153,7 +144,7 @@ pub(super) fn floating_window_style(clear_t: f64) -> Style {
 }
 
 pub(super) fn icon_rail_style(blur_sigma: f64, clear_t: f64, focus_t: f64) -> Style {
-    let base_alpha = lerp(0.68, 0.24, clear_t) + focus_t.clamp(0.0, 1.0) * 0.14;
+    let base_alpha = lerp(0.78, 0.62, clear_t) + focus_t.clamp(0.0, 1.0) * 0.14;
     let tint_a = (base_alpha.clamp(0.0, 0.92) * 255.0).round() as u8;
     let r = lerp(22.0, 34.0, clear_t).round() as u8;
     let g = lerp(25.0, 40.0, clear_t).round() as u8;
@@ -239,6 +230,7 @@ pub(super) fn sidebar_style(blur_sigma: f64, tint_alpha: f64, clear_t: f64, focu
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
             justify_content: ContentAlignment::SpaceBetween,
+            position: Position::Relative,
             width: Length::Points(SIDEBAR_WIDTH),
             flex_shrink: 0.0,
             padding: Edges::all(Length::Points(14.0)),
@@ -299,19 +291,32 @@ pub(super) fn rail_icon_style(active: bool) -> Style {
     }
 }
 
-pub(super) fn search_pill_style() -> Style {
+// Only the text-bearing side needs a contrast floor. Keep the pane transparent
+// toward the seam so the wallpaper still reads through it.
+pub(super) fn reading_shade() -> Style {
+    let shade = Color::from_rgba8(6, 16, 27, 0xD8);
     Style {
-        background: Color::from_rgba8(0x0F, 0x12, 0x18, 0x52),
-        border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x1E),
-        border_radii: CornerRadii::uniform(8.0),
+        hit_test: false,
+        background_gradient: Some(BackgroundGradient::Linear {
+            angle_deg: 90.0,
+            stops: vec![
+                GradientStop {
+                    position: 0.0,
+                    color: shade,
+                },
+                GradientStop {
+                    position: 0.43,
+                    color: shade,
+                },
+                GradientStop {
+                    position: 1.0,
+                    color: Color::from_rgba8(6, 16, 27, 0x08),
+                },
+            ],
+        }),
         layout: LayoutStyle {
-            flex_direction: FlexDirection::Row,
-            align_items: Alignment::Center,
-            justify_content: ContentAlignment::SpaceBetween,
-            width: Length::Percent(1.0),
-            height: Length::Points(30.0),
-            padding: Edges::symmetric(Length::Points(10.0), Length::Points(4.0)),
-            border_width: Edges::all(1.0),
+            position: Position::Absolute,
+            inset: Edges::all(Length::Points(0.0)),
             ..LayoutStyle::default()
         },
         ..Style::default()
@@ -349,7 +354,7 @@ pub(super) fn nav_row_style(active: bool, hovered: bool) -> Style {
     if hovered {
         // Translucent liquid-glass hover pill with 1pt top specular catchlight.
         return Style {
-            background: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x29),
+            background: Color::from_rgba8(0x45, 0x64, 0x8A, 0x4C),
             border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x36),
             border_radii: CornerRadii::uniform(8.0),
             cursor: Some(PointerCursor::Hand),
@@ -424,23 +429,6 @@ pub(super) fn avatar_badge_style(bg: Color, overlap: bool) -> Style {
             align_items: Alignment::Center,
             justify_content: ContentAlignment::Center,
             border_width: Edges::all(2.0),
-            ..LayoutStyle::default()
-        },
-        ..Style::default()
-    }
-}
-
-pub(super) fn share_pill_style() -> Style {
-    Style {
-        background: Color::from_rgba8(0x18, 0x1B, 0x24, 0xE6),
-        border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x24),
-        border_radii: CornerRadii::uniform(999.0),
-        cursor: Some(PointerCursor::Hand),
-        layout: LayoutStyle {
-            padding: Edges::symmetric(Length::Points(12.0), Length::Points(5.0)),
-            align_items: Alignment::Center,
-            justify_content: ContentAlignment::Center,
-            border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },
         ..Style::default()

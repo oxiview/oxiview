@@ -359,15 +359,12 @@ fn build_trigger_buttons(palette: LuminousPalette, inner: Rc<RefCell<IslandInner
     let buttons: Vec<View> = entries
         .into_iter()
         .map(|(target, label)| {
-            let state_ref = Rc::clone(&inner);
+            let handle = DynamicIslandHandle {
+                inner: Rc::clone(&inner),
+            };
             LuminousButton::new(palette, label)
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
-                    if let Ok(mut guard) = state_ref.try_borrow_mut() {
-                        let at = guard.last_tick;
-                        guard.retarget(target, at, false);
-                    }
-                })
+                .on_activate(move |tree, at| handle.set_state(tree, target, at))
                 .view()
         })
         .collect();

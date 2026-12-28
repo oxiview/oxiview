@@ -7,7 +7,7 @@ use oxiview_luminous::{
     controls::dock::dock_gaussian_scale, oklch_to_srgb, point_on_rounded_rect, render_aurora_cpu,
     rounded_rect_path,
 };
-use oxiview_scene::Primitive;
+use oxiview_scene::{Brush, Primitive};
 
 #[test]
 fn contrast_ratios_meet_wcag_and_luminous_floor_in_both_appearances() {
@@ -98,7 +98,18 @@ fn comet_primitives_emit_expected_passes_and_validate_geometry() {
 
     let single = comet_primitives(rect, 0.25, &CometTrailOptions::default(), &palette)
         .expect("single comet primitives");
-    assert_eq!(single.len(), 4);
+    let opacity: Vec<_> = single
+        .iter()
+        .filter_map(|p| match p {
+            Primitive::StrokePath(_, _, Brush::LinearGradient(_, _, stops)) => {
+                stops.last().map(|stop| stop.color.to_srgb()[3])
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(opacity.len() >= 8);
+    assert!(opacity[..8].windows(2).all(|p| p[0] < p[1]));
+    assert!(opacity[3] < opacity[7] / 3.0);
     assert!(matches!(single[0], Primitive::StrokePath(_, _, _)));
 
     let dual = comet_primitives(
@@ -108,7 +119,7 @@ fn comet_primitives_emit_expected_passes_and_validate_geometry() {
         &palette,
     )
     .expect("dual fiber primitives");
-    assert_eq!(dual.len(), 7);
+    assert_eq!(dual.len(), single.len() * 2 - 1);
 
     let legacy = comet_primitives(
         rect,
@@ -162,4 +173,58 @@ fn dock_gaussian_magnification_matches_formula() {
     let expected = 1.0 + 0.46 * (-0.5_f64).exp();
     assert!((at_sigma - expected).abs() < 1e-9);
     assert!(dock_gaussian_scale(400.0) < 1.001);
+}
+
+#[test]
+fn comet_invalid_fractions_return_errors_before_clamping() {
+    let palette = LuminousPalette::default();
+    let rect = Rect::new(0., 0., 100., 50.);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for options in [
+            CometTrailOptions::default().tail_fraction(bad),
+            CometTrailOptions {
+                body_fraction: bad,
+                ..Default::default()
+            },
+            CometTrailOptions {
+                core_fraction: bad,
+                ..Default::default()
+            },
+        ] {
+            assert!(comet_primitives(rect, 0.1, &options, &palette).is_err());
+        }
+    }
+    for span in [-1., 0., 0.02, 0.5, 2.] {
+        assert!(
+            comet_primitives(
+                rect,
+                1.,
+                &CometTrailOptions::default().tail_fraction(span),
+                &palette
+            )
+            .is_ok()
+        );
+    }
+}
+
+#[test]
+fn iris_default_hue_is_continuous_in_both_appearances() {
+    for appearance in [
+        LuminousAppearance::ObsidianDark,
+        LuminousAppearance::PorcelainLight,
+    ] {
+        let iris = |hue| {
+            LuminousPalette::for_appearance(appearance, hue)
+                .iris
+                .to_linear()
+        };
+        for hue in [237., 239.] {
+            assert!(
+                iris(hue)
+                    .iter()
+                    .zip(iris(238.))
+                    .all(|(a, b)| (a - b).abs() < 0.03)
+            );
+        }
+    }
 }

@@ -1,26 +1,26 @@
-//! Top frosted studio bar, View ① Main Stage, 8-Case Matrix, and floating overlays.
+//! Top frosted studio bar, View ① Main Stage, 9-Case Matrix, and floating overlays.
 
 use crate::app::{StudioState, reactive_col, reactive_slot, to_ui_err};
 use crate::{compare_view, gallery_view};
-use oxiview::input::{NodeSemantics, PointerEventKind, SemanticRole};
+use oxiview::input::{NodeSemantics, SemanticRole};
 use oxiview::luminous::{
     AnimatedBeamHub, BlurTextHeadline, BorderTrailLab, ButtonVariant, ClearGlassStudio,
     CursorGlowingGrid, DockItem, DualSpeedSegmented, DynamicStatusIsland, FlipMorphDialog,
-    LuminousAppearance, LuminousButton, LuminousCommandItem, LuminousKeycap, LuminousPalette,
-    LuminousScrollArea, LuminousSegmentOption, LuminousTelemetryChart, LuminousTypeRole,
-    MultiPlaneParallaxCard, OpticalCommandPalette, OpticalDock, PrismLampHeader,
-    ProgressiveBlurScroll, ProximityRimCard, RangeScrubber, RollingOdometer, SignalPulseDag,
-    SpringOscilloscope, StatusCapsule, StatusTone, TextScrambleLab, luminous_text_style,
+    LuminousAppearance, LuminousButton, LuminousCommandItem, LuminousPalette, LuminousScrollArea,
+    LuminousSegmentOption, LuminousTelemetryChart, LuminousTypeRole, MultiPlaneParallaxCard,
+    OpticalCommandPalette, OpticalDock, PrismLampHeader, ProgressiveBlurScroll, ProximityRimCard,
+    RollingOdometer, SignalPulseDag, SpringOscilloscope, StatusCapsule, StatusTone,
+    TextScrambleLab, luminous_text_style,
 };
 use oxiview::style::{
     Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
     Overflow, Position, Style,
 };
-use oxiview::{Color, CornerRadii, PointerCursor, Slider, UiError, View, node, text};
+use oxiview::widgets::{Icon, IconName};
+use oxiview::{CornerRadii, Slider, UiError, View, node, text};
 
 /// Builds the complete root view: top studio bar, active view switcher, and overlays.
 pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
-    let palette = state.palette();
     let app_signal = state.appearance;
     let hue_signal = state.accent_hue;
     let view_signal = state.active_view;
@@ -32,28 +32,15 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
     let bar_state = state.clone();
     let header = reactive_col(
         false,
-        move || {
-            Ok((
-                app_signal.get()?,
-                hue_signal.get()?.round() as i32,
-                live_signal.get()?,
-                rm_signal.get()?,
-            ))
-        },
+        move || Ok((app_signal.get()?, live_signal.get()?, rm_signal.get()?)),
         move |_| top_studio_bar(&bar_state),
     );
 
     let body_state = state.clone();
     let body = reactive_col(
         true,
-        move || {
-            Ok((
-                app_signal.get()?,
-                hue_signal.get()?.round() as i32,
-                view_signal.get()?,
-            ))
-        },
-        move |(_, _, active)| {
+        move || Ok((app_signal.get()?, view_signal.get()?)),
+        move |(_, active)| {
             let pal = body_state.palette();
             match active {
                 1 => gallery_view::view(&body_state, pal),
@@ -78,7 +65,6 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
         move || {
             Ok((
                 app_signal.get()?,
-                hue_signal.get()?.round() as i32,
                 flip_title_sig.get()?,
                 flip_key_sig.get()?,
             ))
@@ -87,16 +73,23 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
     );
 
     let root = node()
-        .style(Style {
-            background: palette.canvas,
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                height: Length::Percent(1.0),
-                position: Position::Relative,
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
+        .bind_style(move || {
+            Ok(Style {
+                background: LuminousPalette::for_appearance(app_signal.get()?, hue_signal.get()?)
+                    .canvas,
+                layout: LayoutStyle {
+                    flex_direction: FlexDirection::Column,
+                    width: Length::Percent(1.0),
+                    height: Length::Percent(1.0),
+                    position: Position::Relative,
+                    padding: Edges {
+                        bottom: Length::Points(80.0),
+                        ..Edges::all(Length::Points(0.0))
+                    },
+                    ..LayoutStyle::default()
+                },
+                ..Style::default()
+            })
         })
         .child(header)
         .child(body)
@@ -113,10 +106,10 @@ fn top_studio_bar(state: &StudioState) -> Result<View, UiError> {
         "Studio view switcher",
         state.active_view,
         vec![
-            LuminousSegmentOption::new("stage", "① 动态交互主舞台 (WGSL + Spring + FLIP)"),
-            LuminousSegmentOption::new("gallery", "② 3 屏桌面工作台画廊"),
-            LuminousSegmentOption::new("compare", "③ Before / After 对比"),
-            LuminousSegmentOption::new("glass", "④ 毛玻璃工作台专场 (Clear Glass Studio)"),
+            LuminousSegmentOption::new("stage", "Stage"),
+            LuminousSegmentOption::new("gallery", "Gallery"),
+            LuminousSegmentOption::new("compare", "Compare"),
+            LuminousSegmentOption::new("glass", "Glass"),
         ],
     )
     .map_err(to_ui_err)?
@@ -142,7 +135,9 @@ fn top_studio_bar(state: &StudioState) -> Result<View, UiError> {
                 align_items: Alignment::Center,
                 justify_content: ContentAlignment::SpaceBetween,
                 width: Length::Percent(1.0),
-                min_height: Length::Points(54.0),
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: Length::Points(8.0),
+                min_height: Length::Points(56.0),
                 padding: Edges::symmetric(Length::Points(16.0), Length::Points(8.0)),
                 border_width: Edges {
                     bottom: 1.0,
@@ -164,64 +159,41 @@ fn top_bar_actions(state: &StudioState, palette: LuminousPalette) -> View {
     let is_light = palette.appearance == LuminousAppearance::PorcelainLight;
 
     let power_state = state.clone();
-    let power_label = if live {
-        "120.0 FPS · LIVE STREAM"
-    } else {
-        "0.0 FPS · SETTLED"
-    };
-    let power_tone = if live {
-        StatusTone::Verified
-    } else {
-        StatusTone::Telemetry
-    };
-    let power_capsule = node()
-        .semantics(NodeSemantics::new(
-            SemanticRole::Button,
-            "Power mode toggle",
-        ))
-        .style(Style {
-            cursor: Some(PointerCursor::Hand),
-            layout: LayoutStyle {
-                align_items: Alignment::Center,
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .on_pointer(move |ev, _tree, _commands| {
-            if matches!(ev.kind, PointerEventKind::Down) {
-                power_state.toggle_live_stream();
-            }
-        })
-        .child(
-            StatusCapsule::new(palette, power_label)
-                .tone(power_tone)
-                .pulsing(live && !reduced)
-                .view(),
-        );
+    let power_capsule = LuminousButton::new(palette, if live { "Pause" } else { "Resume" })
+        .variant(ButtonVariant::Ghost)
+        .on_click(move || power_state.toggle_live_stream())
+        .view();
 
     let replay_state = state.clone();
-    let replay_btn = LuminousButton::new(palette, "↻ 重播入场")
+    let replay_btn = LuminousButton::new(palette, "Replay")
         .variant(ButtonVariant::Ghost)
         .on_click(move || replay_state.request_replay())
         .view();
 
     let cmd_state = state.clone();
-    let cmd_btn = LuminousButton::new(palette, "⌘K")
-        .variant(ButtonVariant::Secondary)
-        .on_click(move || {
-            let open = cmd_state.palette_open.get().unwrap_or(false);
-            let _ = cmd_state.palette_open.set(!open);
-        })
-        .view();
+    let cmd_btn = LuminousButton::new(
+        palette,
+        if cfg!(target_os = "macos") {
+            "Cmd K"
+        } else {
+            "Ctrl K"
+        },
+    )
+    .variant(ButtonVariant::Secondary)
+    .on_click(move || {
+        let open = cmd_state.palette_open.get().unwrap_or(false);
+        let _ = cmd_state.palette_open.set(!open);
+    })
+    .view();
 
     let theme_state = state.clone();
-    let theme_btn = LuminousButton::new(palette, if is_light { "深色" } else { "浅色" })
+    let theme_btn = LuminousButton::new(palette, if is_light { "Dark" } else { "Light" })
         .variant(ButtonVariant::Secondary)
         .on_click(move || theme_state.toggle_appearance())
         .view();
 
     let rm_state = state.clone();
-    let rm_btn = LuminousButton::new(palette, if reduced { "RM: 开" } else { "RM: 关" })
+    let rm_btn = LuminousButton::new(palette, if reduced { "Motion off" } else { "Motion on" })
         .variant(ButtonVariant::Ghost)
         .on_click(move || rm_state.toggle_reduced_motion())
         .view();
@@ -244,54 +216,23 @@ fn top_bar_actions(state: &StudioState, palette: LuminousPalette) -> View {
 }
 
 fn studio_brand(palette: LuminousPalette) -> View {
-    let dot = |color: Color| {
-        node().style(Style {
-            background: color,
-            border_radii: CornerRadii::uniform(5.0),
-            layout: LayoutStyle {
-                width: Length::Points(10.0),
-                height: Length::Points(10.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-    };
-    let badge = node()
-        .style(Style {
-            background: palette.obsidian_core,
-            border_color: palette.iris,
-            border_radii: CornerRadii::uniform(6.0),
-            layout: LayoutStyle {
-                width: Length::Points(22.0),
-                height: Length::Points(22.0),
-                align_items: Alignment::Center,
-                justify_content: ContentAlignment::Center,
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(text(
-            "O",
-            luminous_text_style(LuminousTypeRole::ControlLabel, palette.incandescent),
-        ));
-
     node()
         .style(Style {
             layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
                 align_items: Alignment::Center,
                 column_gap: Length::Points(8.0),
                 ..LayoutStyle::default()
             },
             ..Style::default()
         })
-        .child(dot(palette.rose))
-        .child(dot(palette.amber))
-        .child(dot(palette.emerald))
-        .child(badge)
+        .child(
+            Icon::new(IconName::Sparkles)
+                .size(22.0)
+                .color(palette.iris)
+                .view(),
+        )
         .child(text(
-            "oxiview · Luminous Precision",
+            "oxiview",
             luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
         ))
 }
@@ -310,7 +251,7 @@ fn main_stage_view(state: &StudioState, palette: LuminousPalette) -> Result<View
                     left: Length::Points(24.0),
                     right: Length::Points(24.0),
                     top: Length::Points(20.0),
-                    bottom: Length::Points(96.0),
+                    bottom: Length::Points(24.0),
                 },
                 row_gap: Length::Points(20.0),
                 ..LayoutStyle::default()
@@ -352,56 +293,24 @@ fn hero_shell(state: &StudioState, palette: LuminousPalette) -> Result<View, UiE
         Style::default(),
         move || Ok((live_sig.get()?, rm_sig.get()?)),
         move |(live, reduced)| {
-            Ok(
-                StatusCapsule::new(palette, "WGSL OKLCH AURORA · 240Hz SPRING · 0.0 FPS IDLE")
-                    .tone(StatusTone::Telemetry)
-                    .pulsing(live && !reduced)
-                    .view(),
+            Ok(StatusCapsule::new(
+                palette,
+                if live && !reduced {
+                    "LIVE  /  SIMULATED DATA"
+                } else {
+                    "PAUSED  /  SIMULATED DATA"
+                },
             )
+            .tone(StatusTone::Telemetry)
+            .pulsing(false)
+            .view())
         },
     );
 
-    let headline = BlurTextHeadline::new(palette, "Native Desktop UI with Optical Precision");
+    let headline = BlurTextHeadline::new(palette, "Luminous Precision");
     *state.handles.blur_headline.borrow_mut() = Some(headline.handle());
 
-    let commit_state = state.clone();
-    let commit_btn = LuminousButton::reactive(palette, state.commit_label)
-        .variant(ButtonVariant::Primary)
-        .magnetic(true)
-        .on_click(move || commit_state.trigger_commit())
-        .view();
-
-    let tour_state = state.clone();
-    let tour_btn = LuminousButton::new(palette, "▶ 自动编排巡礼")
-        .variant(ButtonVariant::Secondary)
-        .on_click(move || {
-            let active = tour_state.tour_active.get().unwrap_or(false);
-            let _ = tour_state.tour_active.set(!active);
-        })
-        .view();
-
-    let jitter_state = state.clone();
-    let jitter_btn = LuminousButton::new(palette, "🎲 波动滚轮数字")
-        .variant(ButtonVariant::Secondary)
-        .on_click(move || jitter_state.jitter_odometers())
-        .view();
-
-    let action_row = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Center,
-                column_gap: Length::Points(10.0),
-                flex_wrap: FlexWrap::Wrap,
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(commit_btn)
-        .child(tour_btn)
-        .child(jitter_btn)
-        .child(LuminousKeycap::new(palette, "⌘K").view());
-
+    let action_row = hero_actions(state, palette);
     let metrics_strip = hero_metrics_strip(state, palette)?;
 
     let content = node()
@@ -423,6 +332,10 @@ fn hero_shell(state: &StudioState, palette: LuminousPalette) -> Result<View, UiE
 
     Ok(node()
         .semantics(NodeSemantics::new(SemanticRole::Region, "Hero stage"))
+        .on_mount({
+            let id = state.handles.hero.clone();
+            move |hero| id.set(Some(hero))
+        })
         .style(Style {
             background: palette.base,
             border_color: palette.border_strong,
@@ -438,6 +351,49 @@ fn hero_shell(state: &StudioState, palette: LuminousPalette) -> Result<View, UiE
         })
         .child(aurora_bg)
         .child(content))
+}
+
+fn hero_actions(state: &StudioState, palette: LuminousPalette) -> View {
+    let commit_state = state.clone();
+    let commit_btn = LuminousButton::reactive(palette, state.commit_label)
+        .variant(ButtonVariant::Primary)
+        .on_click(move || commit_state.trigger_commit())
+        .view();
+
+    let tour_state = state.clone();
+    let tour_btn = LuminousButton::reactive(palette, state.tour_label)
+        .variant(ButtonVariant::Secondary)
+        .on_click(move || {
+            let active = tour_state.tour_active.get().unwrap_or(false);
+            let _ = tour_state.tour_active.set(!active);
+            let _ = tour_state.tour_label.set(if active {
+                "Start tour".into()
+            } else {
+                "Stop tour".into()
+            });
+        })
+        .view();
+
+    let jitter_state = state.clone();
+    let jitter_btn = LuminousButton::new(palette, "Shuffle metrics")
+        .variant(ButtonVariant::Secondary)
+        .on_click(move || jitter_state.jitter_odometers())
+        .view();
+
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Row,
+                align_items: Alignment::Center,
+                column_gap: Length::Points(10.0),
+                flex_wrap: FlexWrap::Wrap,
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(commit_btn)
+        .child(tour_btn)
+        .child(jitter_btn)
 }
 
 fn hero_metrics_strip(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
@@ -456,7 +412,23 @@ fn hero_metrics_strip(state: &StudioState, palette: LuminousPalette) -> Result<V
         .unit("µs");
     *state.handles.encode_odometer.borrow_mut() = Some(odo_encode.handle());
 
-    let hue_val = state.accent_hue.get().unwrap_or(238.0).round() as i32;
+    let hue = state.accent_hue;
+    let metric = |label: &str, value: View| {
+        node()
+            .style(Style {
+                layout: LayoutStyle {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Length::Points(4.0),
+                    ..LayoutStyle::default()
+                },
+                ..Style::default()
+            })
+            .child(text(
+                label,
+                luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
+            ))
+            .child(value)
+    };
     let hue_card = node()
         .style(Style {
             background: palette.glass_fill,
@@ -464,8 +436,7 @@ fn hero_metrics_strip(state: &StudioState, palette: LuminousPalette) -> Result<V
             border_radii: CornerRadii::uniform(12.0),
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                min_width: Length::Points(220.0),
+                width: Length::Points(256.0),
                 padding: Edges::symmetric(Length::Points(14.0), Length::Points(10.0)),
                 row_gap: Length::Points(6.0),
                 border_width: Edges::all(1.0),
@@ -473,10 +444,13 @@ fn hero_metrics_strip(state: &StudioState, palette: LuminousPalette) -> Result<V
             },
             ..Style::default()
         })
-        .child(text(
-            format!("OKLCH ACCENT HUE · {hue_val}°"),
-            luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_secondary),
-        ))
+        .child(
+            text(
+                "",
+                luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_primary),
+            )
+            .bind_text(move || Ok(format!("Accent hue   {:.0}°", hue.get()?))),
+        )
         .child(
             Slider::new(state.accent_hue, 175.0..=320.0)
                 .step(1.0)
@@ -497,116 +471,154 @@ fn hero_metrics_strip(state: &StudioState, palette: LuminousPalette) -> Result<V
             },
             ..Style::default()
         })
-        .child(odo_frame.view())
-        .child(odo_rows.view())
-        .child(odo_encode.view())
+        .child(metric("Frame time · p95", odo_frame.view()))
+        .child(metric("Virtual rows", odo_rows.view()))
+        .child(metric("Scene encode", odo_encode.view()))
+        .child(node().style(Style {
+            layout: LayoutStyle {
+                flex_grow: 1.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
         .child(hue_card))
 }
 
 fn primary_bento_row(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
-    let chart = LuminousTelemetryChart::new(palette, state.live_stream);
-    let chart_handle = chart.handle();
-    *state.handles.telemetry.borrow_mut() = Some(chart_handle.clone());
-    let telemetry_body = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                row_gap: Length::Points(10.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(text(
-            "100k LTTB Frame Telemetry & Scrubber",
-            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-        ))
-        .child(chart.view())
-        .child(RangeScrubber::new(&chart_handle).view());
-
-    let s1 = state.clone();
-    let tile_telemetry = ProximityRimCard::new(palette, telemetry_body)
-        .shared_layout_key("bento-telemetry")
-        .on_inspect(move || s1.open_flip("bento-telemetry", "100k LTTB Telemetry Inspector"))
-        .view();
-
-    let scope = SpringOscilloscope::new(palette).map_err(to_ui_err)?;
+    let chart = LuminousTelemetryChart::new(palette, state.chart_playback.enabled);
+    *state.handles.telemetry.borrow_mut() = Some(chart.handle());
+    let scope =
+        SpringOscilloscope::with_signals(palette, state.profile, state.damping, state.guides)
+            .map_err(to_ui_err)?;
     *state.handles.oscilloscope.borrow_mut() = Some(scope.handle());
-    let osc_body = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                row_gap: Length::Points(10.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(text(
-            "240Hz Spring Oscilloscope & 0ms Lock",
-            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-        ))
-        .child(scope.view());
-
-    let s2 = state.clone();
-    let tile_osc = ProximityRimCard::new(palette, osc_body)
-        .shared_layout_key("bento-oscilloscope")
-        .on_inspect(move || s2.open_flip("bento-oscilloscope", "Spring Oscilloscope Inspector"))
-        .view();
-
     let dag = SignalPulseDag::new(palette, state.dag_query);
     *state.handles.dag.borrow_mut() = Some(dag.handle());
-    let dag_body = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                row_gap: Length::Points(10.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(text(
-            "Signal Pulse DAG & Shift 2.5× Optical Loupe",
-            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-        ))
-        .child(dag.view());
 
-    let s3 = state.clone();
-    let tile_dag = ProximityRimCard::new(palette, dag_body)
-        .shared_layout_key("bento-dag")
-        .on_inspect(move || s3.open_flip("bento-dag", "Signal Pulse DAG Inspector"))
-        .view();
-
-    let wrap_tile = |tile: View| {
-        node()
-            .style(Style {
-                layout: LayoutStyle {
-                    flex_grow: 1.0,
-                    min_width: Length::Points(420.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(tile)
-    };
-
-    Ok(node()
+    let pair = node()
         .style(Style {
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Row,
-                align_items: Alignment::Stretch,
-                width: Length::Percent(1.0),
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Length::Points(16.0),
                 row_gap: Length::Points(16.0),
-                flex_wrap: FlexWrap::Wrap,
-                ..LayoutStyle::default()
+                ..Default::default()
             },
-            ..Style::default()
+            ..Default::default()
         })
-        .child(wrap_tile(tile_telemetry))
-        .child(wrap_tile(tile_osc))
-        .child(wrap_tile(tile_dag)))
+        .child(inspectable_tile(
+            state,
+            palette,
+            "bento-telemetry",
+            "Frame telemetry   /   100k samples",
+            state.chart_playback.track(chart.view()),
+            670.0,
+        ))
+        .child(inspectable_tile(
+            state,
+            palette,
+            "bento-oscilloscope",
+            "Spring response",
+            scope.view(),
+            520.0,
+        ));
+    Ok(node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                row_gap: Length::Points(16.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(pair)
+        .child(
+            node()
+                .style(Style {
+                    layout: LayoutStyle {
+                        flex_direction: FlexDirection::Row,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(inspectable_tile(
+                    state,
+                    palette,
+                    "bento-dag",
+                    "Signal flow   /   Drag nodes or hold Shift for a 2.5× loupe",
+                    dag.view(),
+                    800.0,
+                )),
+        ))
+}
+
+fn inspectable_tile(
+    state: &StudioState,
+    palette: LuminousPalette,
+    key: &'static str,
+    title: &'static str,
+    child: View,
+    basis: f64,
+) -> View {
+    let owner = state.clone();
+    let open = state.flip_open;
+    let source = state.flip_key;
+    let body = node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                row_gap: Length::Points(16.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(
+            node()
+                .style(Style {
+                    layout: LayoutStyle {
+                        padding: Edges {
+                            right: Length::Points(36.0),
+                            ..Edges::all(Length::Points(0.0))
+                        },
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(text(
+                    title,
+                    luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+                )),
+        )
+        .child(child);
+    let card = ProximityRimCard::new(palette, body)
+        .shared_layout_key(key)
+        .on_inspect(move || owner.open_flip(key, title))
+        .view()
+        .semantics(NodeSemantics::new(SemanticRole::Region, key))
+        .on_binding(move |id, sender| {
+            oxiview::effect(move || {
+                if open.get()? && source.get()? == key {
+                    sender
+                        .update(id, move |tree| tree.capture_shared_layout(id).map(|_| ()))
+                        .map_err(|e| oxiview::ReactiveError::User(e.to_string()))?;
+                }
+                Ok(())
+            })
+            .map_err(to_ui_err)?;
+            Ok(())
+        });
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                align_items: Alignment::Stretch,
+                flex_grow: 1.0,
+                flex_basis: Length::Points(basis),
+                min_width: Length::Points(0.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(card)
 }
 
 fn primitives_matrix_section(
@@ -618,10 +630,10 @@ fn primitives_matrix_section(
         "Primitive category filter",
         state.matrix_filter,
         vec![
-            LuminousSegmentOption::new("all", "全部 (9)"),
-            LuminousSegmentOption::new("rim", "光学边框 & 聚光"),
-            LuminousSegmentOption::new("morph", "毛玻璃 & 灵动形态"),
-            LuminousSegmentOption::new("beam", "拓扑光束 & 字符"),
+            LuminousSegmentOption::new("all", "All 9"),
+            LuminousSegmentOption::new("rim", "Light"),
+            LuminousSegmentOption::new("morph", "Materials"),
+            LuminousSegmentOption::new("beam", "Signals"),
         ],
     )
     .map_err(to_ui_err)?
@@ -641,7 +653,7 @@ fn primitives_matrix_section(
             ..Style::default()
         })
         .child(text(
-            "9-Case Advanced Optical & Kinetic Primitive Matrix",
+            "Optics and motion",
             luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
         ))
         .child(filter_bar);
@@ -677,65 +689,65 @@ fn primitives_grid(
     palette: LuminousPalette,
     category: usize,
 ) -> Result<View, UiError> {
-    let mut cards: Vec<View> = Vec::with_capacity(8);
+    let mut cards: Vec<View> = Vec::with_capacity(9);
     if category == 0 || category == 1 {
-        let border_lab = BorderTrailLab::new(palette).map_err(to_ui_err)?;
+        let border_lab = BorderTrailLab::new(palette)
+            .map_err(to_ui_err)?
+            .live_stream(state.border_playback.enabled);
         *state.handles.border_lab.borrow_mut() = Some(border_lab.handle());
         cards.push(matrix_card(
             palette,
-            "01 · BorderTrailLab",
-            border_lab.view(),
+            "01 · Comet border",
+            state.border_playback.track(border_lab.view()),
         ));
         cards.push(matrix_card(
             palette,
-            "02 · CursorGlowingGrid",
+            "02 · Shared cursor glow",
             CursorGlowingGrid::new(palette).view(),
         ));
-        let lamp = PrismLampHeader::new(palette);
-        *state.handles.prism_lamp.borrow_mut() = Some(lamp.handle());
-        cards.push(matrix_card(palette, "05 · PrismLampHeader", lamp.view()));
     }
     if category == 0 || category == 2 {
         let island = DynamicStatusIsland::new(palette);
         *state.handles.island.borrow_mut() = Some(island.handle());
-        cards.push(matrix_card(
-            palette,
-            "03 · DynamicStatusIsland",
-            island.view(),
-        ));
+        cards.push(matrix_card(palette, "03 · Dynamic status", island.view()));
         let blur = ProgressiveBlurScroll::new(palette);
         *state.handles.progressive_blur.borrow_mut() = Some(blur.handle());
-        cards.push(matrix_card(
-            palette,
-            "04 · ProgressiveBlurScroll",
-            blur.view(),
-        ));
-        cards.push(matrix_card(
-            palette,
-            "08 · MultiPlaneParallaxCard",
-            MultiPlaneParallaxCard::new(palette).view(),
-        ));
+        cards.push(matrix_card(palette, "04 · Progressive blur", blur.view()));
+    }
+    if category == 0 || category == 1 {
+        let lamp = PrismLampHeader::new(palette);
+        *state.handles.prism_lamp.borrow_mut() = Some(lamp.handle());
+        cards.push(matrix_card(palette, "05 · Prism lamp", lamp.view()));
     }
     if category == 0 || category == 3 {
-        let beam = AnimatedBeamHub::new(palette, state.live_stream);
+        let beam = AnimatedBeamHub::new(palette, state.beam_playback.enabled);
         *state.handles.beam_hub.borrow_mut() = Some(beam.handle());
-        cards.push(matrix_card(palette, "06 · AnimatedBeamHub", beam.view()));
+        cards.push(matrix_card(
+            palette,
+            "06 · Signal routing",
+            state.beam_playback.track(beam.view()),
+        ));
         let scramble = TextScrambleLab::new(palette);
         *state.handles.scramble_lab.borrow_mut() = Some(scramble.handle());
         cards.push(matrix_card(
             palette,
-            "07 · TextScrambleLab",
+            "07 · Text transitions",
             scramble.view(),
         ));
     }
     if category == 0 || category == 2 {
+        cards.push(matrix_card(
+            palette,
+            "08 · Hover tilt and multi-plane parallax",
+            motion_samples(palette),
+        ));
         let studio = ClearGlassStudio::new(palette)
             .map_err(to_ui_err)?
             .min_height(560.0);
         *state.handles.clear_glass.borrow_mut() = Some(studio.handle());
         cards.push(matrix_full_width_card(
             palette,
-            "09 · ClearGlassStudio",
+            "09 · Clear Glass Studio",
             studio.view(),
         ));
     }
@@ -758,13 +770,64 @@ fn primitives_grid(
     Ok(row)
 }
 
+fn motion_samples(palette: LuminousPalette) -> View {
+    let content = node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                justify_content: ContentAlignment::Center,
+                width: Length::Points(160.0),
+                height: Length::Points(100.0),
+                row_gap: Length::Points(8.0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(text(
+            "TILT",
+            luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
+        ))
+        .child(text(
+            "Hover near a corner",
+            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+        ))
+        .child(text(
+            "Move away to reset.",
+            luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
+        ));
+    let sample = ProximityRimCard::new(palette, content)
+        .tilt(true)
+        .view()
+        .semantics(NodeSemantics::new(
+            SemanticRole::Region,
+            "Hover tilt sample",
+        ));
+
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Row,
+                align_items: Alignment::Center,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Length::Points(16.0),
+                row_gap: Length::Points(16.0),
+                padding: Edges::all(Length::Points(8.0)),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(sample)
+        .child(MultiPlaneParallaxCard::new(palette).view())
+}
+
 fn matrix_card(palette: LuminousPalette, title: &str, child: View) -> View {
     let body = node()
         .style(Style {
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
                 width: Length::Percent(1.0),
-                row_gap: Length::Points(10.0),
+                flex_grow: 1.0,
+                row_gap: Length::Points(16.0),
                 ..LayoutStyle::default()
             },
             ..Style::default()
@@ -773,18 +836,40 @@ fn matrix_card(palette: LuminousPalette, title: &str, child: View) -> View {
             title,
             luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
         ))
-        .child(child);
+        .child(
+            node()
+                .style(Style {
+                    layout: LayoutStyle {
+                        flex_grow: 1.,
+                        flex_direction: FlexDirection::Column,
+                        justify_content: ContentAlignment::Center,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(child),
+        );
 
     node()
         .style(Style {
             layout: LayoutStyle {
                 flex_grow: 1.0,
-                min_width: Length::Points(640.0),
+                flex_direction: FlexDirection::Column,
+                flex_basis: Length::Points(680.0),
+                min_width: Length::Points(0.0),
                 ..LayoutStyle::default()
             },
             ..Style::default()
         })
-        .child(ProximityRimCard::new(palette, body).view())
+        .child(ProximityRimCard::new(palette, body).view().style_patch(
+            oxiview::style::StylePatch {
+                layout: oxiview::style::LayoutPatch {
+                    flex_grow: Some(1.),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ))
 }
 
 fn matrix_full_width_card(palette: LuminousPalette, title: &str, child: View) -> View {
@@ -807,6 +892,7 @@ fn matrix_full_width_card(palette: LuminousPalette, title: &str, child: View) ->
     node()
         .style(Style {
             layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
                 width: Length::Percent(1.0),
                 ..LayoutStyle::default()
             },
@@ -830,7 +916,7 @@ fn clear_glass_studio_view(state: &StudioState, palette: LuminousPalette) -> Res
                     left: Length::Points(24.0),
                     right: Length::Points(24.0),
                     top: Length::Points(18.0),
-                    bottom: Length::Points(88.0),
+                    bottom: Length::Points(20.0),
                 },
                 row_gap: Length::Points(14.0),
                 ..LayoutStyle::default()
@@ -850,11 +936,11 @@ fn clear_glass_studio_view(state: &StudioState, palette: LuminousPalette) -> Res
                     ..Style::default()
                 })
                 .child(text(
-                    "④ Clear Glass Studio · Dual-Rail Frosted Matte vs. Clear Liquid Glass",
+                    "Clear Glass Studio",
                     luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
                 ))
                 .child(
-                    StatusCapsule::new(palette, "σ 30pt FROSTED ↔ σ 16pt CLEAR LIQUID GLASS")
+                    StatusCapsule::new(palette, "Frosted and clear materials")
                         .tone(StatusTone::Telemetry)
                         .pulsing(false)
                         .view(),
@@ -885,30 +971,44 @@ fn stage_overlays(state: &StudioState, palette: LuminousPalette) -> Result<View,
         .get()
         .unwrap_or_else(|_| "bento-telemetry".into());
 
-    let flip_dialog = FlipMorphDialog::new(palette, state.flip_open, flip_title, move || {
-        Ok(node()
-            .style(Style {
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Length::Points(10.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(text(
-                "Shared-layout FLIP morph with Presence delayed exit and ESC focus restore.",
-                luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
-            ))
-            .child(
-                StatusCapsule::new(palette, "FLIP MORPH · SHARED LAYOUT ACTIVE")
-                    .tone(StatusTone::Telemetry)
-                    .pulsing(false)
-                    .view(),
-            ))
-    })
-    .shared_layout_key(flip_key)
-    .width(560.0)
-    .view();
+    let model = state.clone();
+    let selected = flip_key.clone();
+    let flip_dialog =
+        FlipMorphDialog::new(
+            palette,
+            state.flip_open,
+            flip_title,
+            move || match selected.as_str() {
+                "bento-dag" => {
+                    let dag = SignalPulseDag::new(palette, model.dag_query);
+                    *model.handles.inspector_dag.borrow_mut() = Some(dag.handle());
+                    Ok(dag.view())
+                }
+                "bento-oscilloscope" => Ok(SpringOscilloscope::with_signals(
+                    palette,
+                    model.profile,
+                    model.damping,
+                    model.guides,
+                )
+                .map_err(to_ui_err)?
+                .view()),
+                _ => {
+                    let chart = LuminousTelemetryChart::new(palette, model.live_stream);
+                    let inspector = chart.handle();
+                    let source = model.handles.telemetry.borrow().clone();
+                    Ok(chart.view().on_setup(move |tree, _| {
+                        if let Some(chart) = source {
+                            let (start, width) = chart.window();
+                            inspector.set_window(tree, start, width)?;
+                        }
+                        Ok(())
+                    }))
+                }
+            },
+        )
+        .shared_layout_key(flip_key)
+        .width(920.0)
+        .view();
 
     let dock = bottom_optical_dock(state, palette);
     let palette_modal = command_palette_modal(state, palette)?;
@@ -939,26 +1039,33 @@ fn bottom_optical_dock(state: &StudioState, palette: LuminousPalette) -> View {
     let items = vec![
         DockItem::new("stage", "①", "Main Stage", move || {
             let _ = s1.active_view.set_if_changed(0);
-        }),
+        })
+        .icon(IconName::Sparkles),
         DockItem::new("gallery", "②", "3-Screen Gallery", move || {
             let _ = s2.active_view.set_if_changed(1);
-        }),
+        })
+        .icon(IconName::Folder),
         DockItem::new("compare", "③", "Before / After", move || {
             let _ = s3.active_view.set_if_changed(2);
-        }),
+        })
+        .icon(IconName::Copy),
         DockItem::new("glass", "🫧", "Clear Glass Studio", move || {
             let _ = s4.active_view.set_if_changed(3);
-        }),
+        })
+        .icon(IconName::Eye),
         DockItem::new("odometer", "🎲", "Jitter Metrics", move || {
             s5.jitter_odometers();
-        }),
+        })
+        .icon(IconName::Sliders),
         DockItem::new("theme", "◐", "Toggle Dark/Light", move || {
             s6.toggle_appearance();
-        }),
+        })
+        .icon(IconName::MoreHorizontal),
         DockItem::new("palette", "⌘K", "Command Palette", move || {
             let open = s7.palette_open.get().unwrap_or(false);
             let _ = s7.palette_open.set(!open);
-        }),
+        })
+        .icon(IconName::Command),
     ];
 
     node()
@@ -991,32 +1098,24 @@ fn command_palette_modal(state: &StudioState, palette: LuminousPalette) -> Resul
     let s7 = state.clone();
     let s8 = state.clone();
     let items = vec![
-        LuminousCommandItem::new("view-stage", "Switch to View ① Main Stage", move || {
+        LuminousCommandItem::new("view-stage", "Switch to View 1 · Main Stage", move || {
             let _ = s1.active_view.set_if_changed(0);
         })
         .group("Views")
         .shortcut("1"),
-        LuminousCommandItem::new(
-            "view-gallery",
-            "Switch to View ② 3-Screen Workbench Gallery",
-            move || {
-                let _ = s2.active_view.set_if_changed(1);
-            },
-        )
+        LuminousCommandItem::new("view-gallery", "Switch to View 2 · Gallery", move || {
+            let _ = s2.active_view.set_if_changed(1);
+        })
         .group("Views")
         .shortcut("2"),
-        LuminousCommandItem::new(
-            "view-compare",
-            "Switch to View ③ Before / After Split Comparison",
-            move || {
-                let _ = s3.active_view.set_if_changed(2);
-            },
-        )
+        LuminousCommandItem::new("view-compare", "Switch to View 3 · Compare", move || {
+            let _ = s3.active_view.set_if_changed(2);
+        })
         .group("Views")
         .shortcut("3"),
         LuminousCommandItem::new(
             "view-clear-glass",
-            "🫧 打开 Clear Glass 液态毛玻璃双轨工作台",
+            "Switch to View 4 · Clear Glass Studio",
             move || {
                 let _ = s8.active_view.set_if_changed(3);
             },
@@ -1031,16 +1130,16 @@ fn command_palette_modal(state: &StudioState, palette: LuminousPalette) -> Resul
             },
         )
         .group("Appearance")
-        .shortcut("⇧⌘L"),
+        .shortcut(crate::app::THEME_SHORTCUT),
         LuminousCommandItem::new(
             "toggle-power",
-            "Toggle 120.0 FPS Live Stream / 0.0 FPS Settled",
+            "Pause or resume simulated stream",
             move || {
                 s5.toggle_live_stream();
             },
         )
         .group("Power")
-        .shortcut("⇧⌘P"),
+        .shortcut(crate::app::POWER_SHORTCUT),
         LuminousCommandItem::new("toggle-rm", "Toggle Reduce Motion Policy", move || {
             s6.toggle_reduced_motion();
         })
@@ -1052,8 +1151,7 @@ fn command_palette_modal(state: &StudioState, palette: LuminousPalette) -> Resul
                 s7.open_flip("bento-telemetry", "100k LTTB Telemetry Inspector");
             },
         )
-        .group("Inspector")
-        .shortcut("⤢"),
+        .group("Inspector"),
     ];
 
     Ok(

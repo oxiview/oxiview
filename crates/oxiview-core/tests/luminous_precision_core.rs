@@ -435,3 +435,95 @@ fn presence_holds_exiting_child_until_settled_and_unmounts_immediately_under_red
     );
     assert!(!tree.frame_demand().style_animation);
 }
+
+#[test]
+fn reparent_with_direct_or_transitive_subtree_reference_rejects_cycles_atomically()
+-> Result<(), UiError> {
+    let mut tree = UiTree::new()?;
+    let root = tree.root();
+    let a = tree.append(root, Style::default())?;
+    let b = tree.append(root, Style::default())?;
+    let c = tree.append(root, Style::default())?;
+    let nested = tree.append(c, Style::default())?;
+    let reference = Some((b, Affine::IDENTITY));
+    tree.set_subtree_reference(a, reference)?;
+    tree.set_subtree_reference(b, Some((c, Affine::IDENTITY)))?;
+    for (child, parent) in [(a, b), (a, nested), (b, a)] {
+        assert_eq!(tree.reparent(child, parent, 0), Err(UiError::Cycle));
+        assert_eq!(tree.children(root)?, &[a, b, c]);
+        assert_eq!(tree.parent(a)?, Some(root));
+        assert_eq!(tree.subtree_reference(a)?, reference);
+        tree.paint(Size::new(200.0, 100.0), 1.0)?;
+    }
+    tree.set_subtree_reference(a, None)?;
+    tree.reparent(a, nested, 0)?;
+    assert_eq!(tree.parent(a)?, Some(nested));
+    Ok(())
+}
+
+#[test]
+fn layout_observer_resize_commits_child_geometry_and_skips_unchanged_frames() -> Result<(), UiError>
+{
+    let mut tree = UiTree::new()?;
+    tree.layout(Size::new(160.0, 80.0))?;
+    let notifications = Rc::new(Cell::new(0));
+    let count = Rc::clone(&notifications);
+    let mut fill = Style::default();
+    fill.layout.width = Length::Percent(1.0);
+    let parent = tree.mount(
+        tree.root(),
+        node()
+            .style(fill)
+            .child(node())
+            .on_layout_change(move |tree, id, bounds| {
+                assert_eq!(bounds, tree.layout_bounds(id)?);
+                count.set(count.get() + 1);
+                let child = tree.children(id)?[0];
+                let mut style = tree.style(child)?.clone();
+                style.layout.width = Length::Points(bounds.size().width() / 2.0);
+                tree.set_style(child, style)?;
+                Ok(())
+            }),
+    )?;
+    let child = tree.children(parent)?[0];
+    assert_eq!(tree.bounds(child)?.size().width(), 80.0);
+    assert_eq!(notifications.get(), 1);
+    let viewport = Size::new(240.0, 80.0);
+    tree.paint(viewport, 1.0)?;
+    assert_eq!(tree.bounds(child)?.size().width(), 120.0);
+    tree.paint(viewport, 1.0)?;
+    assert_eq!(notifications.get(), 2);
+    assert!(!tree.frame_demand().needs_frame());
+    tree.set_visible(parent, false)?;
+    tree.layout(viewport)?;
+    tree.set_visible(parent, true)?;
+    tree.layout(viewport)?;
+    assert_eq!(notifications.get(), 3);
+    tree.remove(parent)?;
+    tree.mount(tree.root(), node())?;
+    tree.layout(Size::new(300.0, 80.0))?;
+    assert_eq!(notifications.get(), 3);
+    Ok(())
+}
+
+#[test]
+fn layout_observer_unstable_feedback_fails_with_a_bounded_error() -> Result<(), UiError> {
+    let mut tree = UiTree::new()?;
+    tree.layout(Size::new(120.0, 80.0))?;
+    let result = tree.mount(
+        tree.root(),
+        node().on_layout_change(|tree, id, rect| {
+            let mut style = tree.style(id)?.clone();
+            style.layout.width = Length::Points(if rect.size().width() == 32.0 {
+                48.0
+            } else {
+                32.0
+            });
+            tree.set_style(id, style)?;
+            Ok(())
+        }),
+    );
+    assert_eq!(result, Err(UiError::BudgetExceeded));
+    assert!(tree.children(tree.root())?.is_empty());
+    Ok(())
+}

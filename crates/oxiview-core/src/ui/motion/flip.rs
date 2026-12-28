@@ -5,7 +5,7 @@ use super::{
     flip_sample::{FlipFlight, FlipSource},
     validate_transition_spec,
 };
-use crate::ui::View;
+use crate::ui::{UiCommands, View};
 use oxiview_base::Rect;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -69,7 +69,46 @@ impl View {
     }
 }
 
+impl UiCommands {
+    /// Saves this visible node's window-space border box for the next owner of its layout key.
+    pub fn capture_shared_layout(&mut self, id: NodeId) {
+        self.update(id, move |tree| tree.capture_shared_layout(id).map(|_| ()));
+    }
+}
+
 impl UiTree {
+    /// Shares the displayed border box in logical window points while leaving the
+    /// source mounted and visible. A newly laid out owner of the same key can
+    /// consume this snapshot once, in the same or next frame.
+    ///
+    /// Returns false if the source has no shared key or visible layout, or motion is disabled.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid node, a closed tree or unavailable layout geometry.
+    pub fn capture_shared_layout(&mut self, id: NodeId) -> Result<bool, UiError> {
+        self.ensure_motion_open()?;
+        self.node(id)?;
+        if !self.layout_motion_allowed() || self.suppressed(id)? {
+            return Ok(false);
+        }
+        let layout = &self.visual.style_motion.layout;
+        let Some(key) = layout
+            .nodes
+            .get(&id)
+            .filter(|entry| entry.previous.is_some())
+            .and_then(|entry| entry.key.clone())
+        else {
+            return Ok(false);
+        };
+        let source = FlipSource::resting(self.layout_motion_bounds(id, true)?);
+        self.visual
+            .style_motion
+            .layout
+            .shared
+            .insert(key, Handoff::new(source));
+        Ok(true)
+    }
+
     /// Animates changes to a live node's layout border box in logical window points.
     /// Clearing the spec settles its current motion. Returns whether registration changed.
     ///

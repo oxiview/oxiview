@@ -61,7 +61,8 @@ impl UiTree {
     /// Installs or clears a zero-copy subtree reference on a live node.
     ///
     /// During painting, `id` mounts a retained `NodeKind::Reference` to `target`'s
-    /// Scene subtree under `affine` without duplicating geometry or state.
+    /// Scene subtree under `affine` without duplicating geometry or state. The affine maps
+    /// logical window coordinates from the target into the referrer's paint scope.
     /// Returns whether the reference changed.
     ///
     /// # Errors
@@ -75,7 +76,7 @@ impl UiTree {
     ) -> Result<bool, UiError> {
         self.node(id)?;
         let Some((target_id, affine)) = target else {
-            let removed = self.visual.subtree_references.remove(id.slot).is_some();
+            let removed = self.unlink_subtree_reference(id.slot);
             if removed {
                 self.invalidate_paint_geometry();
             }
@@ -87,62 +88,93 @@ impl UiTree {
                 "subtree reference transform coefficients must be finite".into(),
             ));
         }
-        self.validate_subtree_reference_acyclic(id, target_id)?;
-        let previous = self.visual.subtree_references.get(id.slot).copied();
-        if previous == Some((target_id, affine)) {
-            return Ok(false);
-        }
-        self.visual
-            .subtree_references
-            .insert(id.slot, (target_id, affine));
-        if previous.is_some_and(|(prev_target, _)| prev_target == target_id) {
+        if let Some((old, transform)) = self.subtree_reference(id)?
+            && old == target_id
+        {
+            if transform == affine {
+                return Ok(false);
+            }
+            // Moving a lens changes no edges in the already validated graph.
+            self.visual
+                .subtree_references
+                .insert(id.slot, (target_id, affine));
             if let Some(draws) = self.dirty_draws(id) {
                 draws.reference = true;
             }
-        } else {
-            self.invalidate_paint_geometry();
+            return Ok(true);
         }
+        if self.descendant(target_id, id)? {
+            return Err(UiError::Cycle);
+        }
+        self.validate_reference_edge(id, target_id)?;
+        let count = self
+            .visual
+            .reference_counts
+            .get_or_insert_with(target_id.slot, || 0)?;
+        *count += 1;
+        self.unlink_subtree_reference(id.slot);
+        self.visual
+            .subtree_references
+            .insert(id.slot, (target_id, affine));
+        self.invalidate_paint_geometry();
         Ok(true)
     }
 
+    pub(super) fn unlink_subtree_reference(&mut self, slot: usize) -> bool {
+        let Some((target, _)) = self.visual.subtree_references.remove(slot) else {
+            return false;
+        };
+        if let Some(count) = self.visual.reference_counts.get_mut(target.slot) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.visual.reference_counts.remove(target.slot);
+            }
+        }
+        true
+    }
+
     pub(super) fn forget_subtree_references_targeting(&mut self, target: NodeId) {
-        if self
-            .visual
-            .subtree_references
-            .retain(|_, &(ref_target, _)| ref_target != target)
+        if self.visual.reference_counts.remove(target.slot).is_some()
+            && self
+                .visual
+                .subtree_references
+                .retain(|_, &(ref_target, _)| ref_target != target)
         {
             self.invalidate_paint_geometry();
         }
     }
 
-    fn validate_subtree_reference_acyclic(
+    pub(super) fn validate_reference_reparent(
         &self,
-        referrer: NodeId,
-        target: NodeId,
+        id: NodeId,
+        parent: NodeId,
     ) -> Result<(), UiError> {
-        if referrer == target || self.descendant(target, referrer)? {
-            return Err(UiError::Cycle);
+        // A reference may not point into the owner's own subtree, even when
+        // that edge alone would not close a cycle.
+        for ancestor in self.ancestors(parent) {
+            if let Some(&(target, _)) = self.visual.subtree_references.get(ancestor?.id.slot)
+                && self.descendant(target, id)?
+            {
+                return Err(UiError::Cycle);
+            }
         }
-        let mut forbidden = HashSet::new();
-        for ancestor in self.ancestors(referrer) {
-            forbidden.insert(ancestor?.id);
-        }
+        self.validate_reference_edge(parent, id)
+    }
+
+    fn validate_reference_edge(&self, source: NodeId, target: NodeId) -> Result<(), UiError> {
+        // Both reference installation and reparenting insert one directed edge.
+        // The old incoming edge of a moved node cannot affect reachability from it.
         let mut visited = HashSet::new();
         let mut stack = vec![target];
         while let Some(current) = stack.pop() {
-            if forbidden.contains(&current) {
+            if current == source {
                 return Err(UiError::Cycle);
             }
-            if !visited.insert(current) {
-                continue;
-            }
-            if let Ok(node) = self.node(current) {
-                for &child in &node.children {
-                    stack.push(child);
+            if visited.insert(current) {
+                stack.extend(self.node(current)?.children.iter().copied());
+                if let Some(&(next, _)) = self.visual.subtree_references.get(current.slot) {
+                    stack.push(next);
                 }
-            }
-            if let Some(&(next_target, _)) = self.visual.subtree_references.get(current.slot) {
-                stack.push(next_target);
             }
         }
         Ok(())

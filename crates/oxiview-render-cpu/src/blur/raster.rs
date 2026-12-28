@@ -15,7 +15,7 @@ static DECODE_SRGB: LazyLock<[f32; 256]> =
 
 pub(super) struct Raster {
     width: usize,
-    height: usize,
+    bounds: kurbo::Rect,
     bytes: Vec<u8>,
 }
 
@@ -26,24 +26,51 @@ pub(super) struct Tile {
 
 impl Raster {
     pub(super) fn read(context: &RenderContext, images: &LinearImages<'_>) -> Result<Self, Error> {
-        let width = usize::from(context.width());
-        let height = usize::from(context.height());
-        let mut bytes = vec![0; width * height * 4];
-        if !context.render_linear(&mut bytes, &mut Resources::new(), images) {
-            return Err(Error::InvalidSize(PixelSize {
-                width: context.width().into(),
-                height: context.height().into(),
-            }));
+        Self::read_region(context, images, viewport(context))
+    }
+
+    pub(super) fn read_backdrop(
+        context: &RenderContext,
+        images: &LinearImages<'_>,
+        output: kurbo::Rect,
+        kernels: &[GaussianKernel; 2],
+    ) -> Result<Self, Error> {
+        // Include both convolution halos before cropping. Each band still reads
+        // the result of all earlier bands in painter order.
+        let bounds = filter_input(output.expand(), kernels, viewport(context));
+        Self::read_region(context, images, bounds)
+    }
+
+    fn read_region(
+        context: &RenderContext,
+        images: &LinearImages<'_>,
+        bounds: kurbo::Rect,
+    ) -> Result<Self, Error> {
+        let width = bounds.width() as u16;
+        let height = bounds.height() as u16;
+        let size = PixelSize {
+            width: width.into(),
+            height: height.into(),
+        };
+        let len = usize::from(width)
+            .checked_mul(usize::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|&n| n > 0)
+            .ok_or(Error::InvalidSize(size))?;
+        let mut bytes = vec![0; len];
+        let region = [bounds.x0 as u16, bounds.y0 as u16, width, height];
+        if !context.render_linear_region(&mut bytes, region, &mut Resources::new(), images) {
+            return Err(Error::InvalidSize(size));
         }
         Ok(Self {
-            width,
-            height,
+            width: usize::from(width),
+            bounds,
             bytes,
         })
     }
 
     pub(super) fn bounds(&self) -> kurbo::Rect {
-        kurbo::Rect::new(0.0, 0.0, self.width as f64, self.height as f64)
+        self.bounds
     }
 
     pub(super) fn alpha_channel(&self) -> Vec<f32> {
@@ -73,15 +100,16 @@ impl Raster {
                 result = Some(result.map_or(ink, |r| r.union(ink)));
             }
         }
-        result
+        result.map(|r| r + self.bounds.origin().to_vec2())
     }
 
     pub(super) fn tile(&self, bounds: kurbo::Rect) -> Tile {
         let decode = &*DECODE_SRGB;
         let mut pixels = Vec::with_capacity(bounds.width() as usize * bounds.height() as usize);
-        for y in bounds.y0 as usize..bounds.y1 as usize {
+        let local = bounds - self.bounds.origin().to_vec2();
+        for y in local.y0 as usize..local.y1 as usize {
             let row = &self.bytes.as_chunks::<4>().0[y * self.width..];
-            for &[r, g, b, alpha] in &row[bounds.x0 as usize..bounds.x1 as usize] {
+            for &[r, g, b, alpha] in &row[local.x0 as usize..local.x1 as usize] {
                 let a = f32::from(alpha) / 255.0;
                 pixels.push([
                     decode[usize::from(r)] * a,
@@ -104,11 +132,7 @@ impl Raster {
         }
         let bounds = bounds.expand();
         let [horizontal, vertical] = kernels;
-        let source = self.tile(
-            bounds
-                .inflate(horizontal.radius() as f64, vertical.radius() as f64)
-                .intersect(self.bounds()),
-        );
+        let source = self.tile(filter_input(bounds, kernels, self.bounds()));
         let row_width = source.bounds.width() as usize;
         let start_x = (bounds.x0 - source.bounds.x0) as usize;
         let start_y = (bounds.y0 - source.bounds.y0) as usize;
@@ -131,6 +155,20 @@ impl Raster {
     }
 }
 
+fn viewport(context: &RenderContext) -> kurbo::Rect {
+    kurbo::Rect::new(0.0, 0.0, context.width().into(), context.height().into())
+}
+
+fn filter_input(
+    bounds: kurbo::Rect,
+    kernels: &[GaussianKernel; 2],
+    viewport: kurbo::Rect,
+) -> kurbo::Rect {
+    bounds
+        .inflate(kernels[0].radius() as f64, kernels[1].radius() as f64)
+        .intersect(viewport)
+}
+
 fn convolve(
     kernel: &GaussianKernel,
     index: usize,
@@ -147,4 +185,41 @@ fn convolve(
         }
     }
     sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxiview_base::{Affine, Color};
+
+    #[test]
+    fn backdrop_unaligned_region_matches_full_raster_with_smaller_readback() -> Result<(), Error> {
+        let mut context = RenderContext::new(257, 129);
+        let images = LinearImages::default();
+        for y in (0..129).step_by(5) {
+            let color = Color::from_rgba8(20, 210, 120, 145);
+            context.set_paint(crate::solid(color));
+            let y = f64::from(y);
+            context.fill_rect(&kurbo::Rect::new(19.0 + y, y, 245.0, y + 3.0));
+        }
+        let full = Raster::read(&context, &images)?;
+        let kernels = GaussianKernel::for_transform(2.5, Affine::IDENTITY);
+        for bounds in [
+            kurbo::Rect::new(44.25, 37.5, 90.5, 60.75),
+            kurbo::Rect::new(4.25, 0.0, 38.5, 20.0),
+            kurbo::Rect::new(230.0, 108.5, 257.0, 129.0),
+        ] {
+            let cropped = Raster::read_backdrop(&context, &images, bounds, &kernels)?;
+            assert!(cropped.bytes.len() < full.bytes.len() / 10);
+            assert_eq!(
+                cropped.tile(bounds.expand()).pixels,
+                full.tile(bounds.expand()).pixels
+            );
+            let local = cropped.filter(bounds, &kernels).expect("visible region");
+            let global = full.filter(bounds, &kernels).expect("visible region");
+            assert_eq!(local.bounds, global.bounds);
+            assert_eq!(local.pixels, global.pixels);
+        }
+        Ok(())
+    }
 }

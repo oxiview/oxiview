@@ -79,3 +79,73 @@ fn frosted_panel_samples_across_its_edge_before_painting_tint_and_content()
     }
     Ok(())
 }
+
+#[test]
+fn progressive_masked_bands_match_across_backends_at_two_scales()
+-> Result<(), Box<dyn std::error::Error>> {
+    use oxiview_base::{Point, Rect};
+    use oxiview_scene::{Brush, ColorStop, Primitive};
+
+    let gpu = RenderContext::new()?;
+    let mut tree = UiTree::new()?;
+    let base = Color::from_rgba8(20, 40, 60, 255);
+    let bright = Color::from_rgba8(230, 205, 175, 255);
+    tree.append(tree.root(), box_style([0.0, 0.0], [192.0, 144.0], base))?;
+    tree.append(tree.root(), box_style([96.0, 0.0], [96.0, 144.0], bright))?;
+    let panel = tree.append(
+        tree.root(),
+        box_style([71.0, 53.0], [56.0, 48.0], Color::from_rgba8(0, 0, 0, 0)),
+    )?;
+    let bands = [1.5, 4.0, 9.0, 16.0]
+        .into_iter()
+        .enumerate()
+        .map(|(index, sigma)| Primitive::MaskedBackdropBlur {
+            rect: Rect::new(0.0, 0.0, 56.0, 48.0),
+            radii: CornerRadii::default(),
+            sigma,
+            mask: Brush::LinearGradient(
+                Point::new(0.0, 0.0),
+                Point::new(0.0, 48.0),
+                vec![
+                    ColorStop {
+                        position: 0.0,
+                        color: Color::from_rgba8(255, 255, 255, 255),
+                    },
+                    ColorStop {
+                        position: 1.0 - index as f64 * 0.18,
+                        color: Color::from_rgba8(255, 255, 255, 0),
+                    },
+                ],
+            ),
+        })
+        .collect();
+    tree.set_content(panel, bands)?;
+    for scale in [1, 2] {
+        let frame = tree.paint(Size::new(192.0, 144.0), f64::from(scale))?;
+        let size = PixelSize {
+            width: 192 * scale,
+            height: 144 * scale,
+        };
+        let cpu = CpuRenderer.render(&frame.scene, frame.root, size)?;
+        let device = gpu.render(&frame.scene, frame.root, size)?;
+        for y in 52..102 {
+            for x in 70..128 {
+                let actual = pixel(&cpu, scale, x, y);
+                let expected = pixel(&device, scale, x, y);
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.abs_diff(*b) <= 3),
+                    "at {x},{y} scale {scale}: CPU {actual:?} GPU {expected:?}"
+                );
+            }
+        }
+        for image in [&cpu, &device] {
+            assert_eq!(pixel(image, scale, 95, 52), [20, 40, 60, 255]);
+            assert!(pixel(image, scale, 95, 54)[0] > 130);
+            assert!(pixel(image, scale, 95, 100)[0] < 45);
+        }
+    }
+    Ok(())
+}

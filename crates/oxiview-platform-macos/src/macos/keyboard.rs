@@ -34,6 +34,27 @@ pub(super) fn transition(event: &NSEvent, pressed: bool) -> WindowEvent {
     }
 }
 
+pub(super) fn shift_transition(event: &NSEvent) -> Option<WindowEvent> {
+    if !matches!(event.keyCode(), 0x38 | 0x3C) {
+        return None;
+    }
+    let flags = event.modifierFlags();
+    let pressed = flags.contains(NSEventModifierFlags::Shift);
+    Some(WindowEvent::Key {
+        code: KeyCode::Shift,
+        logical: LogicalKey::Named(KeyCode::Shift),
+        modifiers: KeyModifiers {
+            shift: pressed,
+            control: flags.contains(NSEventModifierFlags::Control),
+            alt: flags.contains(NSEventModifierFlags::Option),
+            meta: flags.contains(NSEventModifierFlags::Command),
+        },
+        pressed,
+        repeat: false,
+        timestamp: seconds(event.timestamp()),
+    })
+}
+
 fn physical_key(code: u16) -> KeyCode {
     // HIToolbox/Events.h defines these virtual positions independently of the
     // active input source. Keep the existing Return and keypad Enter identity.

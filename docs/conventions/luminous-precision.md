@@ -1,6 +1,6 @@
 # Luminous Precision
 
-Luminous Precision is the opt-in optical visual design system and kinetic component pack for `oxiview`. It coexists independently alongside the baseline [Linear Precision](ui-design.md) house style: applications that do not enable the `luminous` facade feature incur zero compile-time, binary, or visual changes. Applications adopt Luminous Precision through [oxiview-luminous](../../crates/oxiview-luminous/src/lib.rs) (re-exported via `oxiview::luminous` when `features = ["luminous"]` is enabled) and can inspect the full 1:1 native showcase in [luminous-precision](../../examples/luminous-precision/README.md). [Design decision](../adr/0079-luminous-precision-visual-pack.md)
+Luminous Precision is the opt-in optical visual design system and kinetic component pack for `oxiview`. It coexists independently alongside the baseline [Linear Precision](ui-design.md) house style: applications that do not enable the `luminous` facade feature incur zero compile-time, binary, or visual changes. Applications adopt Luminous Precision through [oxiview-luminous](../../crates/oxiview-luminous/src/lib.rs) (re-exported via `oxiview::luminous` when `features = ["luminous"]` is enabled) and can inspect the native showcase in [luminous-precision](../../examples/luminous-precision/README.md). [Design decision](../adr/0079-luminous-precision-visual-pack.md)
 
 Luminous Precision is designed exclusively for native macOS, Windows, and Linux desktop applications rendered directly by `oxiview-scene` (`oxiview-render-wgpu` and `oxiview-render-cpu`). Every control must remain legible, keyboard-operable, IME-safe, and deterministic in both `ObsidianDark` and `PorcelainLight` appearances and under system Reduce Motion.
 
@@ -99,6 +99,7 @@ Supported modes: `SingleComet` (default focal orbit, `3600–4200 ms`), `DualFib
 
 - **Resting state**: Quiet `1pt` `border_hairline` and `0.0 FPS` idle cost.
 - **Hover / proximity state**: Set `Style.border_gradient` to a radial gradient centered at the pointer's local coordinates (`incandescent` `0%` -> `iris` `26%` -> `cyan` `52%` -> transparent `76%`), paired with a subtle interior subsurface radial tint (`iris` `0.11` -> transparent).
+- **Stable geometry**. Ordinary cards keep an identity transform on hover. Reserve `ProximityRimCard::tilt(true)` for the small labeled sample in case 08. Its container and neighboring controls stay fixed. Reduce Motion suppresses tilt.
 - In `CursorGlowingGrid`, an enclosing container translates pointer coordinates into every child tile's local frame simultaneously so adjacent corners across `6pt` seams illuminate in unison.
 - Secondary buttons (`LuminousButton`) anchor a tight `92pt` incandescent radial border gradient at the cursor with a `48pt` `0.13`-alpha edge glow and zero continuous spinning.
 
@@ -142,7 +143,7 @@ All pointer-initiated transitions use analytical closed-form damped springs from
 4. **`DualSpeedSegmented`**: Recessed `well` track, `obsidian_core` spring thumb with cursor catchlight and `680 ms` one-shot switch comet, plus `0 ms` arrow-key navigation.
 5. **`SquishSwitch`, `StatusCapsule`, `LuminousKeycap`**: Tactile pill switch with press knob elongation (`16pt -> 20pt`), pulsing telemetry capsule, and bottom-lipped monospace keycap.
 6. **`LuminousScrollArea`**: `ScrollViewport` paired with the `10pt` floating optical capsule scrollbar.
-7. **`ProximityRimCard` & `FlipMorphDialog`**: Bento card with colorful fluid radial `border_gradient`, 2D affine spring response, and `⤢` trigger opening a `shared_layout` FLIP modal with `Presence` exit and `ESC` focus restoration.
+7. **`ProximityRimCard` & `FlipMorphDialog`**: Bento card with colorful fluid radial `border_gradient`, stationary content by default, and `⤢` trigger opening a `shared_layout` FLIP modal with `Presence` exit and `ESC` focus restoration.
 8. **`OpticalDock`**: Bottom-centered `OpticalGlass` dock applying Gaussian magnification `1 + 0.46 * exp(-d^2 / (2 * 56^2))` and tooltip popovers.
 9. **`OpticalCommandPalette` (`⌘K`)**: `580pt` `OpticalGlass` modal with search `TextField`, `AlphaMask` edge-faded list, 240 Hz spring-gliding `obsidian_core` `CometBorderTrail` active pill, and `0 ms` `↑/↓` navigation.
 10. **`LuminousTelemetryChart` & `RangeScrubber`**: 100k-point LTTB streaming spline chart (`Live` / `Burst` / `Calm` interpolation), gradient area fade, `8.33 ms` dashed budget line, pulsing 3-ring cursor halo, `OpticalGlass` HUD, and draggable mini-waveform scrubber.

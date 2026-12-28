@@ -45,6 +45,7 @@ struct SpecimenNodes {
 struct LabState {
     palette: LuminousPalette,
     mode_signal: Signal<usize>,
+    live: Option<Signal<bool>>,
     tail_signal: Signal<f64>,
     period_signal: Signal<f64>,
     root_node: Option<NodeId>,
@@ -207,6 +208,7 @@ impl BorderTrailLab {
         let state = LabState {
             palette,
             mode_signal,
+            live: None,
             tail_signal,
             period_signal,
             root_node: None,
@@ -232,6 +234,13 @@ impl BorderTrailLab {
         })
     }
 
+    /// Binds continuous orbits to the host's live playback switch. Explicit one-shot
+    /// pulses still run to completion while paused.
+    pub fn live_stream(self, live: Signal<bool>) -> Self {
+        self.state.borrow_mut().live = Some(live);
+        self
+    }
+
     /// Returns a cloneable handle for controlling and inspecting the lab.
     pub fn handle(&self) -> BorderTrailLabHandle {
         BorderTrailLabHandle {
@@ -241,13 +250,14 @@ impl BorderTrailLab {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
-        let (palette, mode_signal, tail_signal, period_signal) = {
+        let (palette, mode_signal, tail_signal, period_signal, live_stream) = {
             let guard = self.state.borrow();
             (
                 guard.palette,
                 guard.mode_signal,
                 guard.tail_signal,
                 guard.period_signal,
+                guard.live,
             )
         };
 
@@ -272,6 +282,9 @@ impl BorderTrailLab {
                 let state = Rc::clone(&eff_state);
                 effect(move || {
                     let _ = mode_signal.get()?;
+                    if let Some(live) = live_stream {
+                        let _ = live.get()?;
+                    }
                     let _ = tail_signal.get()?;
                     let _ = period_signal.get()?;
                     if let Ok(mut guard) = state.try_borrow_mut() {
@@ -302,8 +315,8 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
             width: 480.0,
             height: 40.0,
             radius: CAPSULE_RADIUS,
-            title: "Toggle Optical Loupe · ⇧⌘L",
-            subtitle: "12:1 Command Capsule · ds/dt = const",
+            title: "Command row",
+            subtitle: "12:1  /  Constant speed",
         },
     );
     let card = build_specimen_view(
@@ -315,7 +328,7 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
             height: 160.0,
             radius: CARD_RADIUS,
             title: "Corner Catchlight",
-            subtitle: "3:2 Obsidian Card · 4-Pass Rim",
+            subtitle: "3:2  /  Four passes",
         },
     );
 
@@ -456,16 +469,10 @@ fn build_controls_row(
     period_signal: Signal<f64>,
     state: Rc<RefCell<LabState>>,
 ) -> View {
-    let pulse_button = LuminousButton::new(palette, "Trigger One-Shot Pulse")
+    let handle = BorderTrailLabHandle { state };
+    let pulse_button = LuminousButton::new(palette, "Send pulse")
         .variant(ButtonVariant::Secondary)
-        .on_click(move || {
-            if let Ok(mut guard) = state.try_borrow_mut() {
-                let _ = guard.mode_signal.set(mode_to_index(CometMode::OneShot));
-                guard.origin = Some(guard.last_tick);
-                guard.one_shot_finished = false;
-                guard.settled = false;
-            }
-        })
+        .on_activate(move |tree, at| handle.trigger_one_shot(tree, at))
         .view();
     build_sliders_row(palette, tail_signal, period_signal, pulse_button)
 }
@@ -484,7 +491,8 @@ fn step_lab_driver(
         let card_opts = guard.comet_options(guard.card.radius);
         let period_secs = (capsule_opts.period_ms.max(1) as f64) / 1000.0;
 
-        let (phase, status) = if reduced {
+        let paused = guard.live.is_some_and(|live| !live.get().unwrap_or(false));
+        let (phase, status) = if reduced || (paused && mode != CometMode::OneShot) {
             guard.settled = true;
             (REDUCED_MOTION_PHASE, AnimationStatus::Settled)
         } else {

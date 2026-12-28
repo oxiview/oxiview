@@ -3,7 +3,10 @@
 use super::{NodeId, overlay, scroll, sparse};
 use oxiview_base::Size;
 use oxiview_layout::{IncrementalTaffyLayout, LayoutChange};
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 /// Layout engine projection and per-node scroll viewports.
 pub(super) struct SpatialState {
@@ -11,6 +14,7 @@ pub(super) struct SpatialState {
     pub(super) viewport: Size,
     pub(super) layout_dirty: bool,
     pub(super) layout_changes: HashMap<NodeId, LayoutChange<NodeId>>,
+    pub(super) layout_observers: BTreeMap<usize, Vec<Rc<super::layout::LayoutObserver>>>,
     pub(super) viewports: sparse::SparseColumn<scroll::Viewport>,
     pub(super) scroll_signals:
         std::cell::RefCell<sparse::SparseColumn<oxiview_reactive::Signal<scroll::ScrollState>>>,

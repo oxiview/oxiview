@@ -15,6 +15,7 @@ pub(super) struct VisualState {
     pub(super) composites: sparse::SparseColumn<composition::Overrides>,
     pub(super) alpha_masks: sparse::SparseColumn<oxiview_style::BackgroundGradient>,
     pub(super) subtree_references: sparse::SparseColumn<(super::NodeId, oxiview_base::Affine)>,
+    pub(super) reference_counts: sparse::SparseColumn<usize>,
     pub(super) native_views: super::native_views::Mounts,
     pub(super) underlay: Option<super::underlay::Mount>,
     pub(super) external: super::external_texture::ExternalSources,

@@ -203,6 +203,16 @@ define_class!(
         fn other_down(&self, event: &NSEvent) { boundary(|| self.pointer(event, Some(true))); }
         #[unsafe(method(otherMouseUp:))]
         fn other_up(&self, event: &NSEvent) { boundary(|| self.pointer(event, Some(false))); }
+        // Shift has no keyDown event. A flagsChanged event carries no character data.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            boundary(|| {
+                if let Some(w) = self.ivars().id.get().and_then(find)
+                    && let Some(input) = super::keyboard::shift_transition(event) {
+                    w.route_input(input);
+                }
+            });
+        }
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) { boundary(|| self.key(event, true)); }
         #[unsafe(method(keyUp:))]

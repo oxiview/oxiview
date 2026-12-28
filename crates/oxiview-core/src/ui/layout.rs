@@ -1,5 +1,8 @@
 //! Layout projection and spatial invalidation.
 
+mod observers;
+pub(super) use observers::LayoutObserver;
+
 use super::{NodeId, UiError, UiTree, commands, pointer, validate_viewport};
 use oxiview_base::{Point, Rect, Size};
 use oxiview_layout::{
@@ -46,24 +49,44 @@ impl UiTree {
             return Ok(());
         }
         self.prepare_layout_motion()?;
-        self.run_base_and_overlay_layout(viewport, handler, work)?;
-        if self.spatial.scroll_input.auto_viewports != 0 {
-            self.sync_auto_scroll_extents()?;
-        }
-        self.notify_changed_scroll_viewports()?;
-        if self.visual.theme.has_pending_styles() {
-            self.settle_interaction_styles(handler, work)?;
-        }
-        if self.spatial.layout_dirty || self.spatial.overlays.dirty {
-            self.run_base_and_overlay_layout(viewport, handler, work)?;
+        self.settle_layout(viewport, handler, work, |tree, handler, work| {
+            tree.run_base_and_overlay_layout(viewport, handler, work)
+        })?;
+        self.commit_layout_motion()?;
+        self.invalidate_paint_geometry();
+        Ok(())
+    }
+
+    fn settle_layout(
+        &mut self,
+        viewport: Size,
+        handler: &mut pointer::Handler<'_>,
+        work: &mut commands::Work,
+        mut layout: impl FnMut(
+            &mut Self,
+            &mut pointer::Handler<'_>,
+            &mut commands::Work,
+        ) -> Result<(), UiError>,
+    ) -> Result<(), UiError> {
+        // Callbacks can change child sizes. Bound the feedback loop and never
+        // publish mismatched layout and paint geometry to the same frame.
+        for _ in 0..8 {
+            layout(self, handler, work)?;
             if self.spatial.scroll_input.auto_viewports != 0 {
                 self.sync_auto_scroll_extents()?;
             }
             self.notify_changed_scroll_viewports()?;
+            if !self.spatial.layout_observers.is_empty() {
+                self.notify_layout_observers()?;
+            }
+            if self.visual.theme.has_pending_styles() {
+                self.settle_interaction_styles(handler, work)?;
+            }
+            if self.layout_is_current(viewport) {
+                return Ok(());
+            }
         }
-        self.commit_layout_motion()?;
-        self.invalidate_paint_geometry();
-        Ok(())
+        Err(UiError::BudgetExceeded)
     }
 
     fn run_base_and_overlay_layout(
@@ -131,36 +154,28 @@ impl UiTree {
             self.settle_interaction_styles(&mut |_, _, _| {}, &mut commands::Work::default())?;
         }
         self.prepare_layout_motion()?;
-        let stats = self.run_external_layout(engine, viewport)?;
-        if self.spatial.scroll_input.auto_viewports != 0 {
-            self.sync_auto_scroll_extents()?;
-        }
-        self.notify_changed_scroll_viewports()?;
-        if self.visual.theme.has_pending_styles() {
-            self.settle_interaction_styles(&mut |_, _, _| {}, &mut commands::Work::default())?;
-        }
-        if self.spatial.layout_dirty || self.spatial.overlays.dirty {
-            if self.spatial.layout_dirty {
-                self.run_external_layout(engine, viewport)?;
-            } else if !self.spatial.overlays.is_empty() {
-                let inlines = self.measure_inline_paragraphs(viewport)?;
-                self.layout_active_overlays(viewport)?;
-                self.place_inline_paragraphs(
-                    inlines,
-                    &mut |_, _, _| {},
-                    &mut commands::Work::default(),
-                )?;
-            } else {
-                self.spatial.overlays.dirty = false;
-            }
-            if self.spatial.scroll_input.auto_viewports != 0 {
-                self.sync_auto_scroll_extents()?;
-            }
-            self.notify_changed_scroll_viewports()?;
-        }
+        let mut stats = None;
+        self.settle_layout(
+            viewport,
+            &mut |_, _, _| {},
+            &mut commands::Work::default(),
+            |tree, handler, work| {
+                if stats.is_none() || tree.spatial.layout_dirty {
+                    let latest = tree.run_external_layout(engine, viewport)?;
+                    stats.get_or_insert(latest);
+                } else if !tree.spatial.overlays.is_empty() {
+                    let inlines = tree.measure_inline_paragraphs(viewport)?;
+                    tree.layout_active_overlays(viewport)?;
+                    tree.place_inline_paragraphs(inlines, handler, work)?;
+                } else {
+                    tree.spatial.overlays.dirty = false;
+                }
+                Ok(())
+            },
+        )?;
         self.commit_layout_motion()?;
         self.invalidate_paint_geometry();
-        Ok(stats)
+        stats.ok_or(UiError::BudgetExceeded)
     }
 
     fn run_external_layout(

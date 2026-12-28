@@ -53,7 +53,7 @@ metadata, the changelog, the upstream lockfile, and four examples.
 | `src/fine/mod.rs` | Selects the linear image sampler and packs composited strips as straight-sRGB RGBA8. |
 | `src/lib.rs` | Registers the linear module and exports `LinearImages`. |
 | `src/linear.rs` (added) | Defines `LinearImages::insert_srgb`, `LinearImages::insert_tile`, and the `pack_srgb` conversion. |
-| `src/render.rs` | Adds the `RenderContext::render_linear` entry point for float compositing and straight-sRGB output. |
+| `src/render.rs` | Adds `RenderContext::render_linear` and `render_linear_region` for float compositing and straight-sRGB output over full frames or bounded filter regions. |
 
 ### Upstream upgrade and patch removal checklist
 

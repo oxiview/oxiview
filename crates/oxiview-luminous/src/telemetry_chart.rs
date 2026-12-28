@@ -8,11 +8,12 @@ use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
 use driver::{
     handle_canvas_pointer, handle_scrubber_pointer, paint_telemetry, step_telemetry_driver,
 };
+use oxiview_base::Color;
 use oxiview_core::{NodeId, NodeSemantics, SemanticRole, UiError, UiTree, View, node, text};
 use oxiview_reactive::{ReactiveError, Signal, effect};
 use oxiview_style::motion::{Easing, Motion, MotionSpec};
 use oxiview_widgets_extra::DataPoint;
-use render::{CHART_DECIMATE_POINTS, SCRUBBER_DECIMATE_POINTS, blend_decimated};
+use render::{CHART_DECIMATE_POINTS, SCRUBBER_DECIMATE_POINTS};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use styles::{canvas_style, hud_glass_style, root_style, scrubber_style};
 
@@ -31,10 +32,8 @@ pub(super) struct TelemetryState {
     pub(super) sample_count: usize,
     pub(super) gpu_series: Vec<DataPoint>,
     pub(super) encode_series: Vec<DataPoint>,
-    pub(super) prev_gpu_decimated: Vec<DataPoint>,
-    pub(super) prev_encode_decimated: Vec<DataPoint>,
+    previous: Option<(Vec<DataPoint>, Vec<DataPoint>)>,
     pub(super) target_gpu_decimated: Vec<DataPoint>,
-    pub(super) target_encode_decimated: Vec<DataPoint>,
     pub(super) mini_waveform: Vec<DataPoint>,
     pub(super) morph_motion: Option<Motion>,
     pub(super) scrub_start: f64,
@@ -60,12 +59,6 @@ impl TelemetryState {
         let (scrub_start, scrub_width) = (0.0, 0.25);
         let target_gpu_decimated =
             decimate_window(&gpu_series, scrub_start, scrub_width, CHART_DECIMATE_POINTS);
-        let target_encode_decimated = decimate_window(
-            &encode_series,
-            scrub_start,
-            scrub_width,
-            CHART_DECIMATE_POINTS,
-        );
         let mini_waveform = decimate_window(&gpu_series, 0.0, 1.0, SCRUBBER_DECIMATE_POINTS);
         Self {
             palette,
@@ -74,10 +67,8 @@ impl TelemetryState {
             sample_count: count,
             gpu_series,
             encode_series,
-            prev_gpu_decimated: target_gpu_decimated.clone(),
-            prev_encode_decimated: target_encode_decimated.clone(),
+            previous: None,
             target_gpu_decimated,
-            target_encode_decimated,
             mini_waveform,
             morph_motion: Motion::new(1.0).ok(),
             scrub_start,
@@ -104,16 +95,43 @@ impl TelemetryState {
             self.scrub_width,
             CHART_DECIMATE_POINTS,
         );
-        self.target_encode_decimated = decimate_window(
-            &self.encode_series,
-            self.scrub_start,
-            self.scrub_width,
-            CHART_DECIMATE_POINTS,
-        );
-        self.prev_gpu_decimated
-            .clone_from(&self.target_gpu_decimated);
-        self.prev_encode_decimated
-            .clone_from(&self.target_encode_decimated);
+    }
+
+    fn sample(&self, frame: usize, t: f64) -> TelemetryHudReadout {
+        let value = |series: &[DataPoint]| series.get(frame).map_or(0.0, |point| point.y);
+        let (mut gpu, mut encode) = (value(&self.gpu_series), value(&self.encode_series));
+        if t < 1.0
+            && let Some((prev_gpu, prev_encode)) = &self.previous
+        {
+            gpu = value(prev_gpu) * (1.0 - t) + gpu * t;
+            encode = value(prev_encode) * (1.0 - t) + encode * t;
+        }
+        TelemetryHudReadout {
+            frame,
+            refresh_hz: 120.0,
+            gpu_ms: gpu,
+            encode_ms: encode,
+        }
+    }
+
+    // Reuse the same original frame IDs for both traces and both sides of the morph.
+    // Preserve the interrupted shape even when LTTB chooses different extrema.
+    fn save_previous(&mut self, t: f64) {
+        if t < 1.0 && self.previous.is_some() {
+            for frame in 0..self.sample_count {
+                let sample = self.sample(frame, t);
+                if let Some(point) = self.gpu_series.get_mut(frame) {
+                    point.y = sample.gpu_ms;
+                }
+                if let Some(point) = self.encode_series.get_mut(frame) {
+                    point.y = sample.encode_ms;
+                }
+            }
+        }
+        self.previous = Some((
+            std::mem::take(&mut self.gpu_series),
+            std::mem::take(&mut self.encode_series),
+        ));
     }
 
     fn switch_mode(&mut self, mode: TelemetryMode, at: Duration, reduced: bool) {
@@ -126,30 +144,14 @@ impl TelemetryState {
             .morph_motion
             .as_ref()
             .map_or(1.0, |m| m.sample(now).value);
-        self.prev_gpu_decimated =
-            blend_decimated(&self.prev_gpu_decimated, &self.target_gpu_decimated, t);
-        self.prev_encode_decimated = blend_decimated(
-            &self.prev_encode_decimated,
-            &self.target_encode_decimated,
-            t,
-        );
-
+        if !reduced {
+            self.save_previous(t);
+        } else {
+            self.previous = None;
+        }
         self.mode = mode;
-        let (gpu, enc) = generate_telemetry_series(mode, self.sample_count);
-        self.gpu_series = gpu;
-        self.encode_series = enc;
-        self.target_gpu_decimated = decimate_window(
-            &self.gpu_series,
-            self.scrub_start,
-            self.scrub_width,
-            CHART_DECIMATE_POINTS,
-        );
-        self.target_encode_decimated = decimate_window(
-            &self.encode_series,
-            self.scrub_start,
-            self.scrub_width,
-            CHART_DECIMATE_POINTS,
-        );
+        (self.gpu_series, self.encode_series) = generate_telemetry_series(mode, self.sample_count);
+        self.recompute_window();
         self.mini_waveform = decimate_window(&self.gpu_series, 0.0, 1.0, SCRUBBER_DECIMATE_POINTS);
 
         if reduced {
@@ -176,6 +178,25 @@ pub struct TelemetryChartHandle {
 }
 
 impl TelemetryChartHandle {
+    /// Updates the chart accent in straight sRGB without resetting the time window.
+    ///
+    /// # Errors
+    /// Returns a tree error if repainting the retained chart fails.
+    pub fn set_iris(&self, tree: &mut UiTree, iris: Color) -> Result<(), UiError> {
+        let at = {
+            let mut guard = self
+                .state
+                .try_borrow_mut()
+                .map_err(|_| UiError::HandlerBusy)?;
+            if guard.palette.iris == iris {
+                return Ok(());
+            }
+            guard.palette.iris = iris;
+            guard.last_tick
+        };
+        paint_telemetry(tree, &self.state, at)
+    }
+
     /// Switches the active [`TelemetryMode`] with smooth vertex interpolation.
     ///
     /// # Errors
@@ -215,6 +236,9 @@ impl TelemetryChartHandle {
                 .state
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
+            if !start.is_finite() || !width.is_finite() {
+                return Ok(());
+            }
             let clamped_w = width.clamp(MIN_SCRUB_WIDTH, 1.0);
             guard.scrub_width = clamped_w;
             guard.scrub_start = start.clamp(0.0, (1.0 - clamped_w).max(0.0));
@@ -256,7 +280,7 @@ impl TelemetryChartHandle {
         (guard.scrub_start, guard.scrub_width)
     }
 
-    /// Returns the total raw sample count in the ring buffer (default `100,000`).
+    /// Returns the total raw sample count in the simulated stream (default `100,000`).
     #[must_use]
     pub fn total_samples(&self) -> usize {
         self.state.borrow().gpu_series.len()
@@ -369,6 +393,7 @@ impl LuminousTelemetryChart {
         let mount_canvas = Rc::clone(&self.state);
         let pointer_canvas = Rc::clone(&self.state);
         let driver_state = Rc::clone(&self.state);
+        let layout_state = Rc::clone(&self.state);
 
         let canvas_view = node()
             .style(canvas_style(palette))
@@ -387,7 +412,11 @@ impl LuminousTelemetryChart {
             .child(build_hud_overlay(&self.state, palette));
 
         node()
-            .style(root_style(palette))
+            .style(root_style())
+            .on_layout_change(move |tree, _, _| {
+                let at = layout_state.borrow().last_tick;
+                paint_telemetry(tree, &layout_state, at)
+            })
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_root.try_borrow_mut() {
                     guard.root_node = Some(id);
@@ -418,21 +447,21 @@ fn build_hud_overlay(state: &Rc<RefCell<TelemetryState>>, palette: LuminousPalet
     node()
         .style(hud_glass_style(palette))
         .child(
-            text("Frame #0 · 120.0 Hz", mono(palette.text_primary)).on_mount(move |id| {
+            text("Sim · 120 Hz · #0", mono(palette.text_primary)).on_mount(move |id| {
                 if let Ok(mut guard) = f_state.try_borrow_mut() {
                     guard.hud_frame_node = Some(id);
                 }
             }),
         )
         .child(
-            text("GPU Frame 2.40 ms", mono(palette.iris)).on_mount(move |id| {
+            text("GPU 2.40 ms", mono(palette.text_primary)).on_mount(move |id| {
                 if let Ok(mut guard) = g_state.try_borrow_mut() {
                     guard.hud_gpu_node = Some(id);
                 }
             }),
         )
         .child(
-            text("Scene Encode 0.92 ms", mono(palette.cyan)).on_mount(move |id| {
+            text("Encode 0.92 ms", mono(palette.cyan)).on_mount(move |id| {
                 if let Ok(mut guard) = e_state.try_borrow_mut() {
                     guard.hud_encode_node = Some(id);
                 }

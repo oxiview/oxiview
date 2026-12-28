@@ -1,17 +1,18 @@
 //! Floating `OpticalGlass` dock with Gaussian distance-field 240 Hz spring magnification.
 
+use crate::controls::button::focus_ring;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{CornerRadii, PointerCursor};
 use oxiview_core::{
-    AnimationStatus, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole, UiError,
-    UiTree, View, node, text,
+    Action, AnimationStatus, FocusPolicy, NodeId, NodeSemantics, PointerEventKind, SemanticRole,
+    UiError, UiTree, View, node, text,
 };
-use oxiview_platform::PointerButton;
 use oxiview_style::{
     Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Position,
-    Style, TransformOrigin,
+    StateVariant, Style, TransformOrigin,
     motion::{Motion, MotionSpec},
 };
+use oxiview_widgets::{Icon, IconName};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Base dock icon tile size in logical points.
@@ -31,6 +32,8 @@ pub struct DockItem {
     pub id: String,
     /// Short glyph or monogram rendered inside the tile.
     pub glyph: String,
+    /// Vector artwork taking precedence over the text glyph.
+    pub icon: Option<IconName>,
     /// Tooltip label shown above the item on hover.
     pub label: String,
     /// Callback invoked on click.
@@ -48,9 +51,16 @@ impl DockItem {
         Self {
             id: id.into(),
             glyph: glyph.into(),
+            icon: None,
             label: label.into(),
             on_activate: Rc::new(on_activate),
         }
+    }
+
+    /// Uses platform-independent vector artwork for the tile.
+    pub const fn icon(mut self, name: IconName) -> Self {
+        self.icon = Some(name);
+        self
     }
 }
 
@@ -89,49 +99,7 @@ impl OpticalDock {
             .semantics(NodeSemantics::new(SemanticRole::Toolbar, "Optical dock"));
 
         for (index, item) in self.items.into_iter().enumerate() {
-            let mount_state = Rc::clone(&state);
-            let tooltip_state = Rc::clone(&state);
-            let click_cb = Rc::clone(&item.on_activate);
-
-            let tooltip = node()
-                .style(tooltip_style(palette, false))
-                .on_mount(move |id| {
-                    if let Ok(mut guard) = tooltip_state.try_borrow_mut()
-                        && index < guard.tooltips.len()
-                    {
-                        guard.tooltips[index] = Some(id);
-                    }
-                })
-                .child(text(
-                    &item.label,
-                    luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_primary),
-                ));
-
-            let tile = node()
-                .style(tile_style(palette, 1.0))
-                .focusable(FocusPolicy::Tab)
-                .semantics(NodeSemantics::new(SemanticRole::Button, &item.label))
-                .on_mount(move |id| {
-                    if let Ok(mut guard) = mount_state.try_borrow_mut()
-                        && index < guard.tiles.len()
-                    {
-                        guard.tiles[index] = Some(id);
-                    }
-                })
-                .on_pointer(move |event, _, commands| {
-                    if event.kind == PointerEventKind::Up
-                        && event.button == Some(PointerButton::Primary)
-                    {
-                        commands.stop_propagation();
-                        click_cb();
-                    }
-                })
-                .child(tooltip)
-                .child(text(
-                    item.glyph,
-                    luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-                ));
-            dock = dock.child(tile);
+            dock = dock.child(build_tile(palette, &state, index, item));
         }
 
         let pointer_state = Rc::clone(&state);
@@ -189,6 +157,78 @@ impl OpticalDock {
     }
 }
 
+fn build_tile(
+    palette: LuminousPalette,
+    state: &Rc<RefCell<DockState>>,
+    index: usize,
+    item: DockItem,
+) -> View {
+    let mount_state = Rc::clone(state);
+    let tooltip_state = Rc::clone(state);
+    let click_cb = Rc::clone(&item.on_activate);
+
+    let tooltip = node()
+        .style(tooltip_style(palette, false))
+        .on_mount(move |id| {
+            if let Ok(mut guard) = tooltip_state.try_borrow_mut()
+                && index < guard.tooltips.len()
+            {
+                guard.tooltips[index] = Some(id);
+            }
+        })
+        .child(
+            text(
+                &item.label,
+                luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_primary),
+            )
+            .style(Style {
+                hit_test: false,
+                ..Style::default()
+            }),
+        );
+
+    let artwork = match item.icon {
+        Some(name) => Icon::new(name)
+            .color(palette.text_primary)
+            .size(18.0)
+            .view(),
+        None => text(
+            item.glyph,
+            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+        ),
+    };
+    let tile = node()
+        .style(tile_style(palette, 1.0))
+        .style_variant(StateVariant::Focused, focus_ring(palette))
+        .focusable(FocusPolicy::Tab)
+        .semantics(NodeSemantics::new(SemanticRole::Button, &item.label))
+        .on_mount(move |id| {
+            if let Ok(mut guard) = mount_state.try_borrow_mut()
+                && index < guard.tiles.len()
+            {
+                guard.tiles[index] = Some(id);
+            }
+        })
+        .on_action(
+            Action::new("luminous.dock.activate", item.label),
+            move |_, _, _| click_cb(),
+        )
+        .activate_with("luminous.dock.activate")
+        .child(artwork);
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                position: Position::Relative,
+                justify_content: ContentAlignment::Center,
+                align_items: Alignment::Center,
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .child(tile)
+        .child(tooltip)
+}
+
 struct DockState {
     tiles: Vec<Option<NodeId>>,
     tooltips: Vec<Option<NodeId>>,
@@ -216,8 +256,6 @@ fn step_dock_wave(
     let reduced = tree.reduced_motion();
     let guard = state.try_borrow().map_err(|_| UiError::HandlerBusy)?;
     let hovered = guard.hovered_index;
-    let mut updates = Vec::with_capacity(guard.tiles.len());
-    let mut tooltip_updates = Vec::with_capacity(guard.tooltips.len());
     let mut any_active = false;
 
     for i in 0..guard.tiles.len() {
@@ -230,23 +268,18 @@ fn step_dock_wave(
         if !reduced && sample.is_some_and(|s| s.active) {
             any_active = true;
         }
-        if let Some(tile_id) = guard.tiles[i] {
-            updates.push((tile_id, scale));
-        }
-        if let Some(tip_id) = guard.tooltips[i] {
-            tooltip_updates.push((tip_id, hovered == Some(i)));
-        }
-    }
-    drop(guard);
-
-    for (tile_id, scale) in updates {
-        if tree.contains(tile_id) {
+        if let Some(tile_id) = guard.tiles[i]
+            && tree.contains(tile_id)
+        {
             tree.set_style(tile_id, tile_style(palette, scale))?;
         }
-    }
-    for (tip_id, visible) in tooltip_updates {
-        if tree.contains(tip_id) {
-            tree.set_style(tip_id, tooltip_style(palette, visible))?;
+        if let Some(tip_id) = guard.tooltips[i]
+            && tree.contains(tip_id)
+        {
+            let visible = hovered == Some(i);
+            if (tree.style(tip_id)?.opacity > 0.0) != visible {
+                tree.set_style(tip_id, tooltip_style(palette, visible))?;
+            }
         }
     }
 
@@ -275,7 +308,7 @@ fn dock_glass_style(palette: LuminousPalette) -> Style {
             flex_direction: FlexDirection::Row,
             align_items: Alignment::End,
             justify_content: ContentAlignment::Center,
-            column_gap: Length::Points(10.0),
+            column_gap: Length::Points(16.0),
             padding: Edges::symmetric(Length::Points(14.0), Length::Points(10.0)),
             border_width: Edges::all(1.0),
             ..LayoutStyle::default()
@@ -314,10 +347,12 @@ fn tooltip_style(palette: LuminousPalette, visible: bool) -> Style {
         opacity: if visible { 1.0 } else { 0.0 },
         layout: LayoutStyle {
             position: Position::Absolute,
-            padding: Edges::symmetric(Length::Points(8.0), Length::Points(3.0)),
+            width: Length::Points(148.0),
+            justify_content: ContentAlignment::Center,
+            padding: Edges::symmetric(Length::Points(8.0), Length::Points(4.0)),
             border_width: Edges::all(1.0),
             inset: Edges {
-                bottom: Length::Points(BASE_TILE_SIZE + 8.0),
+                bottom: Length::Points(BASE_TILE_SIZE * (1.0 + MAGNIFICATION_BOOST) + 6.0),
                 left: Length::Auto,
                 right: Length::Auto,
                 top: Length::Auto,

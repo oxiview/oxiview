@@ -1,12 +1,12 @@
-//! View ②: Self-drawn 3-Screen Native Desktop Workbench Gallery.
+//! View ②: Self-drawn Workbench gallery.
 
 use crate::app::{StudioState, reactive_col, to_ui_err};
 use oxiview::input::{NodeSemantics, SemanticRole};
 use oxiview::luminous::{
     ButtonVariant, CometBorderTrail, CometMode, CometTrailOptions, DualSpeedSegmented,
-    LuminousButton, LuminousKeycap, LuminousPalette, LuminousScrollArea, LuminousSegmentOption,
-    LuminousTelemetryChart, LuminousTypeRole, ProximityRimCard, RangeScrubber, SignalPulseDag,
-    SquishSwitch, StatusCapsule, StatusTone, luminous_text_style,
+    LuminousButton, LuminousPalette, LuminousScrollArea, LuminousSegmentOption,
+    LuminousTelemetryChart, LuminousTypeRole, ProximityRimCard, SignalPulseDag, SquishSwitch,
+    StatusCapsule, StatusTone, TelemetryChartHandle, TelemetryMode, luminous_text_style,
 };
 use oxiview::style::{
     Alignment, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length, Overflow,
@@ -21,9 +21,9 @@ pub(crate) fn view(state: &StudioState, palette: LuminousPalette) -> Result<View
         "Gallery screen selector",
         state.gallery_screen,
         vec![
-            LuminousSegmentOption::new("showcase", "1 · Showcase Stage"),
-            LuminousSegmentOption::new("workbench", "2 · 100k Telemetry & Graph Workbench"),
-            LuminousSegmentOption::new("matrix", "3 · Optical Glass ⌘K & Tactile Control Matrix"),
+            LuminousSegmentOption::new("showcase", "Overview"),
+            LuminousSegmentOption::new("workbench", "Telemetry"),
+            LuminousSegmentOption::new("matrix", "Controls"),
         ],
     )
     .map_err(to_ui_err)?
@@ -43,7 +43,7 @@ pub(crate) fn view(state: &StudioState, palette: LuminousPalette) -> Result<View
             ..Style::default()
         })
         .child(text(
-            "3-Screen Native Desktop Workbench Gallery",
+            "Workbench gallery",
             luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
         ))
         .child(switcher);
@@ -52,10 +52,16 @@ pub(crate) fn view(state: &StudioState, palette: LuminousPalette) -> Result<View
     let body_state = state.clone();
     let content = reactive_col(
         false,
-        move || screen_signal.get(),
-        move |screen| match screen {
+        {
+            let live = state.live_stream;
+            move || {
+                let screen = screen_signal.get()?;
+                Ok((screen, screen == 0 && live.get()?))
+            }
+        },
+        move |(screen, _)| match screen {
             1 => telemetry_workbench_screen(&body_state, palette),
-            2 => control_matrix_screen(palette),
+            2 => control_matrix_screen(&body_state, palette),
             _ => showcase_stage_screen(&body_state, palette),
         },
     );
@@ -69,7 +75,7 @@ pub(crate) fn view(state: &StudioState, palette: LuminousPalette) -> Result<View
                     left: Length::Points(24.0),
                     right: Length::Points(24.0),
                     top: Length::Points(20.0),
-                    bottom: Length::Points(96.0),
+                    bottom: Length::Points(24.0),
                 },
                 row_gap: Length::Points(18.0),
                 ..LayoutStyle::default()
@@ -110,17 +116,17 @@ fn showcase_stage_screen(state: &StudioState, palette: LuminousPalette) -> Resul
                 ..Style::default()
             })
             .child(
-                StatusCapsule::new(palette, "SCREEN 1 · SHOWCASE STAGE")
+                StatusCapsule::new(palette, "ORBIT PREVIEW")
                     .tone(StatusTone::Telemetry)
                     .pulsing(live)
                     .view(),
             )
             .child(text(
-                "Constant-Arc-Length Comet Spotlight & OKLCH Depth",
+                "Constant-speed border trail",
                 luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
             ))
             .child(text(
-                "Zero-WebView native Rust composition rendered at 120 Hz on wgpu and vello_cpu.",
+                "Follow the bright tip around each corner. Pause playback to freeze the highlight.",
                 luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
             )),
     )
@@ -153,7 +159,7 @@ fn showcase_stage_screen(state: &StudioState, palette: LuminousPalette) -> Resul
                     luminous_text_style(LuminousTypeRole::OdometerDigit, palette.text_primary),
                 ))
                 .child(
-                    StatusCapsule::new(palette, "VERIFIED")
+                    StatusCapsule::new(palette, "DESIGN TARGET")
                         .tone(tone)
                         .pulsing(false)
                         .view(),
@@ -190,79 +196,72 @@ fn showcase_stage_screen(state: &StudioState, palette: LuminousPalette) -> Resul
         .child(row))
 }
 
-fn workbench_sidebar(palette: LuminousPalette) -> View {
-    let rail_item = |label: &str, active: bool| {
-        node()
-            .style(Style {
-                background: if active {
-                    palette.obsidian_core
-                } else {
-                    palette.plate
-                },
-                border_color: if active {
-                    palette.cyan
-                } else {
-                    palette.border_hairline
-                },
-                border_radii: CornerRadii::uniform(8.0),
-                layout: LayoutStyle {
-                    width: Length::Percent(1.0),
-                    padding: Edges::symmetric(Length::Points(12.0), Length::Points(8.0)),
-                    border_width: Edges::all(1.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(text(
-                label,
-                luminous_text_style(
-                    LuminousTypeRole::ControlLabel,
-                    if active {
-                        palette.text_primary
-                    } else {
-                        palette.text_secondary
-                    },
-                ),
-            ))
-    };
-
-    node()
+fn workbench_sidebar(
+    palette: LuminousPalette,
+    chart: &TelemetryChartHandle,
+) -> Result<View, UiError> {
+    let mode = signal("Live".to_owned()).map_err(to_ui_err)?;
+    let mut rail = node()
         .semantics(NodeSemantics::new(
             SemanticRole::Region,
-            "Workbench optical sidebar rail",
+            "Telemetry playback",
         ))
         .style(Style {
             background: palette.base,
-            border_color: palette.border_strong,
-            border_radii: CornerRadii::uniform(14.0),
+            border_radii: CornerRadii::uniform(14.),
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
-                width: Length::Points(240.0),
-                padding: Edges::all(Length::Points(14.0)),
-                row_gap: Length::Points(8.0),
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
+                width: Length::Points(192.),
+                padding: Edges::all(Length::Points(16.)),
+                row_gap: Length::Points(12.),
+                ..Default::default()
             },
-            ..Style::default()
+            ..Default::default()
         })
         .child(text(
-            "OPTICAL WORKBENCH",
-            luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_muted),
+            "Signal preset",
+            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
         ))
-        .child(rail_item("● 100k Frame Telemetry", true))
-        .child(rail_item("○ Signal Pulse DAG", false))
-        .child(rail_item("○ Render Pass Profiler", false))
-        .child(rail_item("○ GPU Texture Pool", false))
+        .child(
+            text(
+                "",
+                luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
+            )
+            .bind_text(move || Ok(format!("Preset  /  {}", mode.get()?))),
+        );
+    for (name, preset) in [
+        ("Live", TelemetryMode::Live),
+        ("Burst", TelemetryMode::Burst),
+        ("Calm", TelemetryMode::Calm),
+    ] {
+        let chart = chart.clone();
+        rail = rail.child(
+            LuminousButton::new(palette, name)
+                .variant(ButtonVariant::Secondary)
+                .on_activate(move |tree, at| {
+                    chart.set_mode(tree, preset, at)?;
+                    mode.set_if_changed(name.to_owned()).map_err(to_ui_err)?;
+                    Ok(())
+                })
+                .view(),
+        );
+    }
+    Ok(rail.child(text(
+        "Drag the range below the chart to inspect another part of the stream.",
+        luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
+    )))
 }
 
 fn telemetry_workbench_screen(
     state: &StudioState,
     palette: LuminousPalette,
 ) -> Result<View, UiError> {
-    let sidebar = workbench_sidebar(palette);
-    let chart = LuminousTelemetryChart::new(palette, state.live_stream);
+    let chart = LuminousTelemetryChart::new(palette, state.chart_playback.enabled);
     let handle = chart.handle();
+    let sidebar = workbench_sidebar(palette, &handle)?;
+    *state.handles.telemetry.borrow_mut() = Some(handle);
     let dag = SignalPulseDag::new(palette, state.dag_query);
+    *state.handles.dag.borrow_mut() = Some(dag.handle());
 
     let main_pane = node()
         .style(Style {
@@ -287,11 +286,10 @@ fn telemetry_workbench_screen(
                         ..Style::default()
                     })
                     .child(text(
-                        "100,000-Sample LTTB Stream & Scrubber",
+                        "Frame telemetry   /   100k simulated samples",
                         luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
                     ))
-                    .child(chart.view())
-                    .child(RangeScrubber::new(&handle).view()),
+                    .child(state.chart_playback.track(chart.view())),
             )
             .view(),
         )
@@ -312,9 +310,9 @@ fn telemetry_workbench_screen(
         .child(main_pane))
 }
 
-fn control_matrix_screen(palette: LuminousPalette) -> Result<View, UiError> {
-    let sw_a = signal(true).map_err(to_ui_err)?;
-    let sw_b = signal(false).map_err(to_ui_err)?;
+fn control_matrix_screen(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
+    let commit = state.clone();
+    let inspect = state.clone();
 
     let command_card = CometBorderTrail::new(
         palette,
@@ -330,10 +328,9 @@ fn control_matrix_screen(palette: LuminousPalette) -> Result<View, UiError> {
                 ..Style::default()
             })
             .child(text(
-                "⌘K  Run WGSL Frame Capture & Optical Contrast Audit",
+                "Keyboard and pointer controls",
                 luminous_text_style(LuminousTypeRole::Body, palette.text_primary),
-            ))
-            .child(LuminousKeycap::new(palette, "↵").view()),
+            )),
     )
     .options(CometTrailOptions::default().mode(CometMode::OneShot))
     .padding(14.0)
@@ -351,19 +348,29 @@ fn control_matrix_screen(palette: LuminousPalette) -> Result<View, UiError> {
             ..Style::default()
         })
         .child(
-            LuminousButton::new(palette, "Commit Shader")
+            LuminousButton::reactive(palette, state.commit_label)
+                .on_click(move || commit.trigger_commit())
                 .variant(ButtonVariant::Primary)
                 .view(),
         )
         .child(
-            LuminousButton::new(palette, "Inspect Pass")
+            LuminousButton::new(palette, "Inspect chart")
+                .on_click(move || inspect.open_flip("bento-telemetry", "Frame telemetry"))
                 .variant(ButtonVariant::Secondary)
                 .view(),
         )
-        .child(SquishSwitch::new(palette, "Optical rim", sw_a).view())
-        .child(SquishSwitch::new(palette, "Subpixel lock", sw_b).view())
+        .child(text(
+            "Play stream",
+            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
+        ))
+        .child(SquishSwitch::new(palette, "Play stream", state.live_stream).view())
+        .child(text(
+            "Reduce motion",
+            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
+        ))
+        .child(SquishSwitch::new(palette, "Reduce motion", state.reduced_motion).view())
         .child(
-            StatusCapsule::new(palette, "WGSL READY")
+            StatusCapsule::new(palette, "SIMULATED PASSES")
                 .tone(StatusTone::Verified)
                 .pulsing(false)
                 .view(),

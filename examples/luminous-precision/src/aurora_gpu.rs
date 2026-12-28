@@ -13,11 +13,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const GPU_SURFACE_SIZE: PixelSize = PixelSize {
-    width: 640,
+    width: 1440,
     height: 280,
 };
-const CPU_MAX_WIDTH: u32 = 240;
-const CPU_MAX_HEIGHT: u32 = 120;
+const CPU_MAX_WIDTH: u32 = 960;
+const CPU_MAX_HEIGHT: u32 = 256;
 
 /// Manages either a triple-buffered `wgpu` Aurora shader pass or a cached CPU fallback.
 pub(crate) struct AuroraSurface {
@@ -60,8 +60,8 @@ impl AuroraSurface {
             let fallback = render_aurora_cpu(
                 self.spec.get(),
                 PixelSize {
-                    width: CPU_MAX_WIDTH,
-                    height: CPU_MAX_HEIGHT,
+                    width: 320,
+                    height: 96,
                 },
             );
             return mount_texture_consumer(view, gpu.consumer.clone(), Some(fallback));

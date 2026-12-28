@@ -24,6 +24,7 @@ use styles::{
     overlay_fill_style, stage_content_style,
 };
 
+pub(crate) use render::port_curve;
 pub use render::{DagNodeId, DagNodeState, LOUPE_MAGNIFICATION, OpticalLoupe, edge_bezier_path};
 
 const PACKET_COUNT: usize = 3;
@@ -46,6 +47,7 @@ pub(super) struct DagState {
     pub(super) palette: LuminousPalette,
     pub(super) query: Signal<String>,
     pub(super) positions: [Point; 4],
+    stage_width: f64,
     pub(super) card_nodes: [Option<NodeId>; 4],
     pub(super) node_flashes: [Option<Duration>; 4],
     pub(super) packets: Vec<PulsePacket>,
@@ -71,12 +73,8 @@ impl DagState {
         Self {
             palette,
             query,
-            positions: [
-                Point::new(20.0, 92.0),
-                Point::new(224.0, 44.0),
-                Point::new(428.0, 128.0),
-                Point::new(632.0, 76.0),
-            ],
+            positions: render::initial_positions(820.0),
+            stage_width: 0.0,
             card_nodes: [None; 4],
             node_flashes: [None; 4],
             packets: Vec::new(),
@@ -176,7 +174,37 @@ impl SignalDagHandle {
         paint_dag(tree, &self.state, at)
     }
 
-    /// Activates or deactivates the `2.5x` circular [`OpticalLoupe`] at `position`,
+    /// Tracks a logical window point using the scrolled stage bounds. Outside the stage
+    /// the lens is hidden. `at` is monotonic input time.
+    ///
+    /// # Errors
+    /// Returns a tree error if the live stage or lens cannot be updated.
+    pub fn set_loupe_in_viewport(
+        &self,
+        tree: &mut UiTree,
+        active: bool,
+        point: Point,
+        at: Duration,
+    ) -> Result<(), UiError> {
+        let Some(stage) = self.stage_content_node().filter(|id| tree.contains(*id)) else {
+            return Ok(());
+        };
+        let [x0, y0, x1, y1] = tree.bounds(stage)?.edges();
+        let visible =
+            active && point.x() >= x0 && point.x() < x1 && point.y() >= y0 && point.y() < y1;
+        if !visible && !self.is_loupe_active() {
+            return Ok(());
+        }
+        self.set_loupe_active(
+            tree,
+            visible,
+            Point::new(point.x() - x0, point.y() - y0),
+            at,
+        )
+    }
+
+    /// Activates or deactivates the `2.5x` circular [`OpticalLoupe`] at a stage-local
+    /// logical point `position` and monotonic input time `at`,
     /// installing or clearing `UiTree::set_subtree_reference` on the loupe lens.
     ///
     /// # Errors
@@ -349,6 +377,7 @@ impl SignalPulseDag {
             Rc::clone(&self.state),
         );
         let setup_handle = self.handle();
+        let layout_state = Rc::clone(&self.state);
 
         let wires_layer = node().style(overlay_fill_style()).on_mount(move |id| {
             if let Ok(mut guard) = mount_wires.try_borrow_mut() {
@@ -362,6 +391,9 @@ impl SignalPulseDag {
 
         let stage_content = node()
             .style(stage_content_style())
+            .on_layout_change(move |tree, _, bounds| {
+                driver::layout_graph(tree, &layout_state, bounds.size())
+            })
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_stage.try_borrow_mut() {
                     guard.stage_content_node = Some(id);

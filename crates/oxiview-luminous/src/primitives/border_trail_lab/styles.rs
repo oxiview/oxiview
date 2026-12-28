@@ -117,13 +117,12 @@ pub(super) fn paint_specimen(
 pub(super) fn lab_root_style(palette: LuminousPalette) -> Style {
     Style {
         background: palette.plate,
-        border_color: palette.border_hairline,
+
         border_radii: CornerRadii::uniform(14.0),
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
             row_gap: Length::Points(16.0),
-            border_width: Edges::all(1.0),
-            padding: Edges::all(Length::Points(18.0)),
+
             ..LayoutStyle::default()
         },
         ..Style::default()

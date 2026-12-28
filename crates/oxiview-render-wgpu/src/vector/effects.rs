@@ -61,9 +61,11 @@ impl EffectFrame<'_> {
         let mut stack = Vec::new();
         let mut active_clips: &[ResolvedClip] = &[];
         let mut pending = false;
+        let mut culled_depth = 0usize;
         for item in tiles.items(input, 0) {
             let op = match item {
                 Item::Operation(op) => op,
+                Item::Cached(_, _) if culled_depth != 0 => continue,
                 Item::Cached(tile, boundary) => {
                     let clips = &boundary.clips[boundary.filter_clip_count..];
                     let mut paint = self.paint();
@@ -74,6 +76,9 @@ impl EffectFrame<'_> {
                     continue;
                 }
             };
+            if skip_invisible(self.size, op, &mut culled_depth)? {
+                continue;
+            }
             if let EncodedOperation::Draw {
                 primitive,
                 transform,
@@ -438,7 +443,57 @@ pub(super) fn geometry(clip: &Clip) -> (Rect, CornerRadii) {
     }
 }
 
-fn visible_region<'a>(
+// A scroll clip outside the target cannot contribute pixels. Reject it before
+// uploading images, opening temporary canvases or flushing the current batch.
+// For layer filters only the final composite clip is safe to discard as a group.
+fn skip_invisible(
+    size: PixelSize,
+    op: EncodedOperation<'_>,
+    depth: &mut usize,
+) -> Result<bool, Error> {
+    if *depth > 0 {
+        match op {
+            EncodedOperation::BeginLayer { .. }
+            | EncodedOperation::BeginLayerBlur { .. }
+            | EncodedOperation::BeginAlphaMask { .. } => *depth += 1,
+            EncodedOperation::EndLayer => *depth -= 1,
+            EncodedOperation::Draw { .. } => {}
+        }
+        return Ok(true);
+    }
+    match op {
+        EncodedOperation::BeginLayer { opacity: 0., .. } => {
+            *depth = 1;
+            Ok(true)
+        }
+        EncodedOperation::Draw {
+            primitive:
+                Primitive::BackdropBlur { rect, radii, .. }
+                | Primitive::MaskedBackdropBlur { rect, radii, .. },
+            transform,
+            clips,
+        } => {
+            let panel = ResolvedClip {
+                shape: Clip::RoundedRect(*rect, *radii),
+                transform: *transform,
+            };
+            Ok(visible_region(size, clips.iter().chain([&panel]))?.is_none())
+        }
+        EncodedOperation::Draw { clips, .. } if !clips.is_empty() => {
+            Ok(visible_region(size, clips.iter())?.is_none())
+        }
+        EncodedOperation::BeginLayerBlur { clips, .. }
+        | EncodedOperation::BeginAlphaMask { clips, .. }
+            if !clips.is_empty() && visible_region(size, clips.iter())?.is_none() =>
+        {
+            *depth = 1;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(super) fn visible_region<'a>(
     size: PixelSize,
     clips: impl Iterator<Item = &'a ResolvedClip>,
 ) -> Result<Option<Region>, Error> {

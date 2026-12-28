@@ -3,18 +3,20 @@
 use super::StudioState;
 use super::backdrop::ScenicBackdropPreset;
 use super::styles::{
-    CLEAR_BLUR_SIGMA, FROSTED_BLUR_SIGMA, NAV_ITEMS, RAIL_ICONS, icon_rail_style, nav_row_style,
-    porcelain_pill_fg, rail_brand_tile_style, rail_icon_style, search_pill_style, sidebar_style,
+    CLEAR_BLUR_SIGMA, FROSTED_BLUR_SIGMA, NAV_ITEMS, icon_rail_style, nav_row_style,
+    porcelain_pill_fg, rail_brand_tile_style, rail_icon_style, reading_shade, sidebar_style,
 };
-use crate::controls::{LuminousKeycap, SquishSwitch};
+use crate::controls::SquishSwitch;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii, PointerCursor};
-use oxiview_core::{NodeSemantics, PointerEventKind, SemanticRole, View, node, text};
-use oxiview_platform::PointerButton;
+use oxiview_core::{
+    Action, FocusPolicy, NodeSemantics, PointerEventKind, SemanticRole, View, node, text,
+};
+
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Position, Style,
 };
-use oxiview_widgets::Slider;
+use oxiview_widgets::{Icon, IconName, Slider};
 use std::{cell::RefCell, rc::Rc};
 
 pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
@@ -36,37 +38,59 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
         })
         .child(brand);
 
-    for (idx, &(glyph, label, has_dot)) in RAIL_ICONS.iter().enumerate() {
-        let mut icon = node()
-            .semantics(NodeSemantics::new(SemanticRole::Button, label))
+    let icons = [
+        IconName::Eye,
+        IconName::Folder,
+        IconName::Clipboard,
+        IconName::File,
+        IconName::Check,
+    ];
+    for (idx, icon) in icons.into_iter().enumerate() {
+        let mount = Rc::clone(&state);
+        let mut tile = navigation_button(&state, idx)
             .style(rail_icon_style(idx == 1))
-            .child(text(
-                glyph,
-                luminous_text_style(
-                    LuminousTypeRole::CardTitle,
-                    if idx == 1 {
-                        Color::from_rgba8(0xFF, 0xFF, 0xFF, 0xFF)
-                    } else {
-                        Color::from_rgba8(0xE2, 0xE8, 0xF0, 0xB8)
-                    },
-                ),
-            ));
-        if has_dot {
-            icon = icon.child(alert_indicator_dot());
+            .on_mount(move |id| {
+                if let Ok(mut g) = mount.try_borrow_mut() {
+                    g.icon_nodes[idx] = Some(id);
+                }
+            })
+            .child(
+                Icon::new(icon)
+                    .size(17.0)
+                    .color(Color::from_rgba8(245, 248, 255, 255))
+                    .view(),
+            );
+        if idx == 2 {
+            tile = tile.child(alert_indicator_dot());
         }
-        top_stack = top_stack.child(icon);
+        top_stack = top_stack.child(tile);
     }
-
-    let settings = node()
-        .semantics(NodeSemantics::new(SemanticRole::Button, "Settings"))
+    let handle = super::ClearGlassStudioHandle {
+        state: Rc::clone(&state),
+    };
+    let focus = node()
+        .semantics(NodeSemantics::new(
+            SemanticRole::Button,
+            "Toggle focus mode",
+        ))
         .style(rail_icon_style(false))
-        .child(text(
-            "⚙",
-            luminous_text_style(
-                LuminousTypeRole::CardTitle,
-                Color::from_rgba8(0xE2, 0xE8, 0xF0, 0xB8),
-            ),
-        ));
+        .focusable(FocusPolicy::Tab)
+        .on_action(
+            Action::new("studio.focus", "Toggle focus mode"),
+            move |event, _, commands| {
+                let handle = handle.clone();
+                let at = event.timestamp.unwrap_or_default();
+                commands.update(event.target, move |tree| {
+                    handle.set_focus_mode(tree, !handle.is_focus_mode(), at)
+                });
+            },
+        )
+        .activate_with("studio.focus")
+        .child(
+            Icon::new(IconName::Sliders)
+                .color(Color::from_rgba8(245, 248, 255, 255))
+                .view(),
+        );
 
     let mount_ref = Rc::clone(&state);
     node()
@@ -78,7 +102,7 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
             }
         })
         .child(top_stack)
-        .child(settings)
+        .child(focus)
 }
 
 fn alert_indicator_dot() -> View {
@@ -118,17 +142,6 @@ pub(super) fn build_glass_sidebar(
         )
     };
 
-    let search = node()
-        .style(search_pill_style())
-        .child(text(
-            "Search",
-            luminous_text_style(
-                LuminousTypeRole::ControlLabel,
-                Color::from_rgba8(0xE5, 0xE7, 0xEB, 0xA8),
-            ),
-        ))
-        .child(LuminousKeycap::new(palette, "⌘K").view());
-
     let mut nav_list = node().style(Style {
         border_color: Color::from_rgba8(0, 0, 0, 0),
         layout: LayoutStyle {
@@ -159,11 +172,10 @@ pub(super) fn build_glass_sidebar(
             },
             ..Style::default()
         })
-        .child(search)
         .child(text(
             "Studio",
             luminous_text_style(
-                LuminousTypeRole::CardTitle,
+                LuminousTypeRole::SectionTitle,
                 Color::from_rgba8(0xF8, 0xFA, 0xFC, 0xFF),
             ),
         ))
@@ -171,7 +183,7 @@ pub(super) fn build_glass_sidebar(
             "WORKSPACE",
             luminous_text_style(
                 LuminousTypeRole::Keycap,
-                Color::from_rgba8(0xD1, 0xD5, 0xDB, 0xA8),
+                Color::from_rgba8(0xEB, 0xF2, 0xFF, 0xFF),
             ),
         ))
         .child(nav_list)
@@ -179,7 +191,7 @@ pub(super) fn build_glass_sidebar(
             "PREFERENCES",
             luminous_text_style(
                 LuminousTypeRole::Keycap,
-                Color::from_rgba8(0xD1, 0xD5, 0xDB, 0xA8),
+                Color::from_rgba8(0xEB, 0xF2, 0xFF, 0xFF),
             ),
         ))
         .child(preference_toggle_row(
@@ -205,8 +217,27 @@ pub(super) fn build_glass_sidebar(
                 guard.sidebar_node = Some(id);
             }
         })
+        .child(node().style(reading_shade()))
         .child(top_group)
         .child(bottom_controls)
+}
+
+fn navigation_button(state: &Rc<RefCell<StudioState>>, index: usize) -> View {
+    let handle = super::ClearGlassStudioHandle {
+        state: Rc::clone(state),
+    };
+    let name = NAV_ITEMS[index];
+    node()
+        .semantics(NodeSemantics::new(SemanticRole::Button, name))
+        .focusable(FocusPolicy::Tab)
+        .on_action(
+            Action::new("studio.navigate", name),
+            move |event, _, commands| {
+                let handle = handle.clone();
+                commands.update(event.target, move |tree| handle.set_active_nav(tree, index));
+            },
+        )
+        .activate_with("studio.navigate")
 }
 
 fn build_nav_item(
@@ -231,12 +262,11 @@ fn build_nav_item(
         }
     });
 
-    let trailing = build_nav_trailing(index, active);
+    let trailing = build_nav_trailing(index);
     let mount_ref = Rc::clone(&state);
     let ptr_ref = Rc::clone(&state);
 
-    node()
-        .semantics(NodeSemantics::new(SemanticRole::Button, label))
+    navigation_button(&state, index)
         .style(nav_row_style(active, false))
         .on_mount(move |id| {
             if let Ok(mut guard) = mount_ref.try_borrow_mut() {
@@ -262,12 +292,6 @@ fn build_nav_item(
                         commands.set_style(event.current_target, nav_row_style(false, false));
                     }
                 }
-                PointerEventKind::Down if event.button == Some(PointerButton::Primary) => {
-                    guard.active_nav = index;
-                    if let Some(root) = guard.root_node {
-                        commands.update(root, move |tree| tree.wake_animation_driver(root));
-                    }
-                }
                 _ => {}
             }
         })
@@ -275,11 +299,11 @@ fn build_nav_item(
         .child(trailing)
 }
 
-fn build_nav_trailing(index: usize, active: bool) -> View {
+fn build_nav_trailing(index: usize) -> View {
     if index == 2 {
         return node()
             .style(Style {
-                background: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x24),
+                background: Color::from_rgba8(0x12, 0x19, 0x27, 0xB8),
                 border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x28),
                 border_radii: CornerRadii::uniform(999.0),
                 layout: LayoutStyle {
@@ -297,10 +321,7 @@ fn build_nav_trailing(index: usize, active: bool) -> View {
                 ),
             ));
     }
-    text(
-        if active { "›" } else { "" },
-        luminous_text_style(LuminousTypeRole::CardTitle, porcelain_pill_fg()),
-    )
+    node()
 }
 
 fn preference_toggle_row(label: &'static str, switch: View) -> View {
@@ -340,11 +361,11 @@ fn build_preset_chips(state: &Rc<RefCell<StudioState>>) -> View {
     });
     for preset in ScenicBackdropPreset::ALL {
         let idx = preset.index();
-        let chip_ref = Rc::clone(state);
+
         let chip = node()
             .semantics(NodeSemantics::new(SemanticRole::Button, preset.label()))
             .style(Style {
-                background: Color::from_rgba8(0x0B, 0x0E, 0x14, 0x62),
+                background: Color::from_rgba8(0x0B, 0x0E, 0x14, 0xB4),
                 border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x24),
                 border_radii: CornerRadii::uniform(6.0),
                 cursor: Some(PointerCursor::Hand),
@@ -358,18 +379,6 @@ fn build_preset_chips(state: &Rc<RefCell<StudioState>>) -> View {
                 },
                 ..Style::default()
             })
-            .on_pointer(move |ev, _tree, cmds| {
-                if matches!(ev.kind, PointerEventKind::Down)
-                    && ev.button == Some(PointerButton::Primary)
-                    && let Ok(mut guard) = chip_ref.try_borrow_mut()
-                {
-                    guard.preset = preset;
-                    guard.backdrop_dirty = true;
-                    if let Some(root) = guard.root_node {
-                        cmds.update(root, move |tree| tree.wake_animation_driver(root));
-                    }
-                }
-            })
             .child(text(
                 format!("{}", idx + 1),
                 luminous_text_style(
@@ -377,7 +386,7 @@ fn build_preset_chips(state: &Rc<RefCell<StudioState>>) -> View {
                     Color::from_rgba8(0xF3, 0xF4, 0xF6, 0xE6),
                 ),
             ));
-        preset_row = preset_row.child(chip);
+        preset_row = preset_row.child(super::preset_action(chip, state, preset));
     }
     preset_row
 }
@@ -395,7 +404,7 @@ fn build_glass_controls(
         ),
         luminous_text_style(
             LuminousTypeRole::Keycap,
-            Color::from_rgba8(0xE2, 0xE8, 0xF0, 0xCC),
+            Color::from_rgba8(0xEF, 0xF5, 0xFF, 0xFF),
         ),
     )
     .on_mount(move |id| {
@@ -431,7 +440,7 @@ fn build_glass_controls(
             "Backdrop Pan",
             luminous_text_style(
                 LuminousTypeRole::Keycap,
-                Color::from_rgba8(0xE2, 0xE8, 0xF0, 0xCC),
+                Color::from_rgba8(0xEF, 0xF5, 0xFF, 0xFF),
             ),
         ))
         .child(

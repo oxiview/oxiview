@@ -15,7 +15,7 @@ use driver::{
     apply_glass_styles, apply_nav_styles, install_signal_bindings, paint_scenic_surfaces,
     step_studio_driver, wake_root,
 };
-use oxiview_base::Size;
+
 use oxiview_core::{NodeId, NodeSemantics, SemanticRole, UiError, UiTree, View, node};
 use oxiview_reactive::{Signal, signal};
 use oxiview_style::motion::{Easing, Motion, MotionSpec};
@@ -43,11 +43,13 @@ pub(super) struct StudioState {
     pub current_clear_t: f64,
     pub current_focus_t: f64,
     pub current_sigma: f64,
-    pub last_tick: Duration,
-    pub blur_override_active: bool,
-    pub backdrop_dirty: bool,
+    clear_target: bool,
+    focus_target: bool,
+    blur_override: Option<f64>,
     pub settled: bool,
-    pub last_backdrop_size: Size,
+    scenic: [Option<driver::ScenicFrame>; 6],
+    pub breadcrumb_node: Option<NodeId>,
+    pub icon_nodes: [Option<NodeId>; 5],
     pub min_height: f64,
     pub root_node: Option<NodeId>,
     pub backdrop_node: Option<NodeId>,
@@ -80,11 +82,13 @@ impl StudioState {
             current_clear_t: 0.0,
             current_focus_t: 0.0,
             current_sigma: FROSTED_BLUR_SIGMA,
-            last_tick: Duration::ZERO,
-            blur_override_active: false,
-            backdrop_dirty: true,
+            clear_target: false,
+            focus_target: false,
+            blur_override: None,
             settled: true,
-            last_backdrop_size: Size::new(0.0, 0.0),
+            scenic: Default::default(),
+            breadcrumb_node: None,
+            icon_nodes: [None; 5],
             min_height,
             root_node: None,
             backdrop_node: None,
@@ -102,7 +106,8 @@ impl StudioState {
 
     pub(super) fn retarget_clear(&mut self, enabled: bool, at: Duration, reduced: bool) {
         let target = if enabled { 1.0 } else { 0.0 };
-        self.blur_override_active = false;
+        self.clear_target = enabled;
+        self.blur_override = None;
         let _ = self.blur_slider.set_if_changed(if enabled {
             CLEAR_BLUR_SIGMA
         } else {
@@ -120,6 +125,7 @@ impl StudioState {
     }
 
     pub(super) fn retarget_focus(&mut self, enabled: bool, at: Duration, reduced: bool) {
+        self.focus_target = enabled;
         let target = if enabled { 1.0 } else { 0.0 };
         let spec = optical_motion_spec(reduced);
         if let Some(m) = &mut self.focus_motion {
@@ -168,7 +174,6 @@ impl ClearGlassStudioHandle {
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
             let _ = guard.clear_glass.set_if_changed(enabled);
-            guard.last_tick = at;
             guard.retarget_clear(enabled, at, reduced);
             guard.root_node
         };
@@ -193,7 +198,6 @@ impl ClearGlassStudioHandle {
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
             let _ = guard.focus_mode.set_if_changed(enabled);
-            guard.last_tick = at;
             guard.retarget_focus(enabled, at, reduced);
             guard.root_node
         };
@@ -216,7 +220,6 @@ impl ClearGlassStudioHandle {
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
             guard.preset = preset;
-            guard.backdrop_dirty = true;
         }
         paint_scenic_surfaces(tree, &self.state)
     }
@@ -266,10 +269,17 @@ impl ClearGlassStudioHandle {
                 .state
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
-            guard.pan_x = pan_x.clamp(-1.0, 1.0);
-            guard.pan_y = pan_y.clamp(-1.0, 1.0);
+            guard.pan_x = if pan_x.is_finite() {
+                pan_x.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            guard.pan_y = if pan_y.is_finite() {
+                pan_y.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
             let _ = guard.pan_slider.set_if_changed(guard.pan_x);
-            guard.backdrop_dirty = true;
         }
         paint_scenic_surfaces(tree, &self.state)
     }
@@ -382,11 +392,15 @@ impl ClearGlassStudio {
         };
 
         let bg_ref = Rc::clone(&self.state);
-        let backdrop_layer = node().style(backdrop_layer_style()).on_mount(move |id| {
-            if let Ok(mut guard) = bg_ref.try_borrow_mut() {
-                guard.backdrop_node = Some(id);
-            }
-        });
+        // The wallpaper exceeds the glyph atlas. Retain the raster across glass-only frames.
+        let backdrop_layer = node()
+            .repaint_boundary()
+            .style(backdrop_layer_style())
+            .on_mount(move |id| {
+                if let Ok(mut guard) = bg_ref.try_borrow_mut() {
+                    guard.backdrop_node = Some(id);
+                }
+            });
 
         let scrim_ref = Rc::clone(&self.state);
         let focus_scrim = node()
@@ -413,7 +427,9 @@ impl ClearGlassStudio {
         let bind_ref = Rc::clone(&self.state);
         let driver_ref = Rc::clone(&self.state);
 
+        let layout_state = self.state;
         node()
+            .on_layout_change(move |tree, _, _| paint_scenic_surfaces(tree, &layout_state))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
                 "Clear Glass Studio Workbench",
@@ -430,4 +446,23 @@ impl ClearGlassStudio {
             .child(focus_scrim)
             .child(floating_window)
     }
+}
+
+fn preset_action(
+    view: View,
+    state: &Rc<RefCell<StudioState>>,
+    preset: ScenicBackdropPreset,
+) -> View {
+    let handle = ClearGlassStudioHandle {
+        state: Rc::clone(state),
+    };
+    view.focusable(oxiview_core::FocusPolicy::Tab)
+        .on_action(
+            oxiview_core::Action::new("studio.preset", preset.label()),
+            move |event, _, commands| {
+                let handle = handle.clone();
+                commands.update(event.target, move |tree| handle.set_preset(tree, preset));
+            },
+        )
+        .activate_with("studio.preset")
 }

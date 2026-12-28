@@ -13,7 +13,7 @@ use oxiview_core::{
 use oxiview_platform::PointerButton;
 use oxiview_reactive::{ReactiveError, Signal, effect};
 use oxiview_style::{Edges, LayoutStyle, Length, Overflow, Position, Style};
-use render::{NODE_POSITIONS, STAGE_HEIGHT, build_fiber_primitives, bus_node_style};
+use render::{STAGE_HEIGHT, build_fiber_primitives, bus_node_style, node_positions};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const BURST_DURATION_MS: u64 = 460;
@@ -47,6 +47,7 @@ struct BeamInner {
     root_node: Option<NodeId>,
     fibers_node: Option<NodeId>,
     node_ids: [Option<NodeId>; 7],
+    positions: [oxiview_base::Point; 7],
     hub_counter_node: Option<NodeId>,
 }
 
@@ -164,6 +165,7 @@ impl AnimatedBeamHub {
                 root_node: None,
                 fibers_node: None,
                 node_ids: [None; 7],
+                positions: node_positions(640.0),
                 hub_counter_node: None,
             })),
         }
@@ -206,7 +208,7 @@ impl AnimatedBeamHub {
             .collect();
 
         let root_ref = Rc::clone(&self.inner);
-        let eff_ref = Rc::clone(&self.inner);
+        let layout_ref = Rc::clone(&self.inner);
         let driver_ref = Rc::clone(&self.inner);
 
         node()
@@ -218,7 +220,8 @@ impl AnimatedBeamHub {
                 layout: LayoutStyle {
                     position: Position::Relative,
                     height: Length::Points(STAGE_HEIGHT),
-                    min_width: Length::Points(640.0),
+                    width: Length::Percent(1.0),
+                    min_width: Length::Points(460.0),
                     border_width: Edges::all(1.0),
                     ..LayoutStyle::default()
                 },
@@ -233,8 +236,25 @@ impl AnimatedBeamHub {
                     guard.root_node = Some(id);
                 }
             })
+            .on_layout_change(move |tree, _, bounds| {
+                let (positions, nodes, at) = {
+                    let mut guard = layout_ref
+                        .try_borrow_mut()
+                        .map_err(|_| UiError::HandlerBusy)?;
+                    guard.positions = node_positions((bounds.size().width() - 2.0).max(458.0));
+                    (guard.positions, guard.node_ids, guard.last_tick)
+                };
+                for (idx, node) in nodes.into_iter().enumerate() {
+                    if let Some(id) = node {
+                        tree.set_style(
+                            id,
+                            bus_node_style(palette, positions[idx], idx == 4, false),
+                        )?;
+                    }
+                }
+                step_beam_driver(tree, at, &layout_ref).map(|_| ())
+            })
             .on_binding(move |root_id, sender| {
-                let _ = &eff_ref;
                 effect(move || {
                     let _ = live_stream.get()?;
                     sender
@@ -253,7 +273,7 @@ impl AnimatedBeamHub {
 fn build_bus_node(palette: LuminousPalette, idx: usize, inner: Rc<RefCell<BeamInner>>) -> View {
     let is_hub = idx == 4;
     let label = NODE_LABELS[idx];
-    let pos = NODE_POSITIONS[idx];
+    let pos = inner.borrow().positions[idx];
     let mount_ref = Rc::clone(&inner);
     let click_ref = Rc::clone(&inner);
 
@@ -401,7 +421,12 @@ fn step_beam_driver(
         } else {
             None
         };
-        let primitives = build_fiber_primitives(guard.palette, ambient_phase, &active_packets);
+        let primitives = build_fiber_primitives(
+            guard.palette,
+            &guard.positions,
+            ambient_phase,
+            &active_packets,
+        );
         let active = live || !guard.packets.is_empty() || hub_flashing;
         (
             guard.palette,
@@ -425,7 +450,7 @@ fn step_beam_driver(
     {
         tree.set_style(
             id,
-            bus_node_style(palette, NODE_POSITIONS[4], true, hub_flashing),
+            bus_node_style(palette, inner.borrow().positions[4], true, hub_flashing),
         )?;
     }
     if let Some(id) = hub_counter

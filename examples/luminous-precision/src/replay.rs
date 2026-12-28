@@ -1,5 +1,7 @@
 //! Deterministic headless replay (`--headless`) and offscreen PNG export (`--render <dir>`).
 
+mod checks;
+
 use crate::Result;
 use crate::app::{Host, SIZE};
 use oxiview::desktop::{
@@ -9,7 +11,7 @@ use oxiview::desktop::{
 use oxiview::luminous::LuminousAppearance;
 use oxiview::style::AppearanceMode;
 use oxiview::window::{Application, FrameKind, FrameTiming, PaintedScene, Scheduler};
-use oxiview::{FramePolicy, ManagedWindow, NodeId, PixelSize, Point, UiTree};
+use oxiview::{Affine, FramePolicy, ManagedWindow, NodeId, PixelSize, Point, UiTree};
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
@@ -61,7 +63,8 @@ impl Replay {
             predicted_presentation_timestamp: self.time + STEP,
             refresh_interval: STEP,
         })?;
-        self.window.tree_mut().layout(SIZE)?;
+        let size = self.window.viewport();
+        self.window.tree_mut().layout(size)?;
         Ok(())
     }
 
@@ -115,7 +118,7 @@ impl Replay {
 
     fn text_input(&mut self, value: &str) -> Result<()> {
         let Some(snapshot) = self.window.tree_mut().focused_text_input_snapshot(SIZE)? else {
-            return Ok(());
+            return Err("Command search did not acquire an editor".into());
         };
         self.send(WindowEvent::TextInput(TextInputEvent {
             session: snapshot.session,
@@ -131,18 +134,57 @@ impl Replay {
         self.frame()
     }
 
-    fn find_scroll_viewport(&self, label: &str) -> Result<Option<NodeId>> {
+    fn region(&self, label: &str) -> Result<NodeId> {
         let tree = self.window.tree();
         let mut stack = vec![tree.root()];
         while let Some(id) = stack.pop() {
-            if tree.semantics(id)?.is_some_and(|s| s.label == label)
-                && let Some(&viewport) = tree.children(id)?.first()
-            {
-                return Ok(Some(viewport));
+            if tree.semantics(id)?.is_some_and(|s| s.label == label) {
+                return Ok(id);
             }
             stack.extend(tree.children(id)?.iter().rev());
         }
-        Ok(None)
+        Err(format!("Missing region: {label}").into())
+    }
+
+    fn scroll_stage(&mut self, y: f64) -> Result<()> {
+        let area = self.region("Main stage scroll")?;
+        let viewport = *self
+            .window
+            .tree()
+            .children(area)?
+            .first()
+            .ok_or("Missing stage viewport")?;
+        self.window
+            .tree_mut()
+            .set_scroll_offset(viewport, Point::new(0.0, y))?;
+        Ok(())
+    }
+
+    fn hover_tilt_sample(&mut self) -> Result<()> {
+        let sample = self.region("Hover tilt sample")?;
+        let top = self.window.tree().layout_bounds(sample)?.origin().y();
+        self.scroll_stage(top - 280.0)?;
+        self.frame()?;
+        let [left, y, _, _] = self.window.tree().bounds(sample)?.edges();
+        self.send(WindowEvent::PointerMoved {
+            position: Point::new(left + 12.0, y + 12.0),
+            timestamp: self.time + STEP,
+        })?;
+        self.advance_frames(12)?;
+        let tree = self.window.tree();
+        let style = tree.style(sample)?;
+        let tilted = style.transform != Affine::IDENTITY;
+        if style.border_gradient.is_none() || tilted == tree.reduced_motion() {
+            return Err("The isolated tilt sample did not respond to hover as expected".into());
+        }
+        let mut ancestor = tree.parent(sample)?;
+        while let Some(id) = ancestor {
+            if tree.style(id)?.transform != Affine::IDENTITY {
+                return Err("Hover tilt moved a surrounding container".into());
+            }
+            ancestor = tree.parent(id)?;
+        }
+        Ok(())
     }
 }
 
@@ -181,6 +223,9 @@ pub fn exercise() -> Result<()> {
         .into());
     }
 
+    r.check_stage_layout()?;
+    r.check_hue_drag()?;
+    r.check_loupe()?;
     // 3. OKLCH accent hue shift & odometer burst.
     r.window.host().state.accent_hue.set(286.0)?;
     r.window.host().state.jitter_odometers();
@@ -218,22 +263,26 @@ pub fn exercise() -> Result<()> {
     r.window.host().state.reduced_motion.set(false)?;
     r.frame().map_err(|e| format!("step 5 rm off: {e}"))?;
 
-    // 6. Category filter switches across the 8-case primitive matrix.
+    // 6. Category filter switches across the 9-case primitive matrix.
     for filter in [1usize, 2, 3, 0] {
         r.window.host().state.matrix_filter.set(filter)?;
         r.frame()
             .map_err(|e| format!("step 6 filter {filter}: {e}"))?;
     }
 
+    r.require_idle()?;
+    r.hover_tilt_sample()?;
+    r.send(WindowEvent::PointerLeft {
+        timestamp: r.time + STEP,
+    })?;
+    r.scroll_stage(0.0)?;
+    r.frame()?;
     exercise_overlays_and_views(&mut r)
 }
 
 fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     // 7. FLIP morph dialog open & ESC dismiss.
-    r.window
-        .host()
-        .state
-        .open_flip("bento-telemetry", "100k LTTB Telemetry Inspector");
+    r.click(r.region("Inspect card")?)?;
     r.advance_frames(2)
         .map_err(|e| format!("step 7 flip open: {e}"))?;
     if !r.window.host().state.flip_open.get()? {
@@ -278,6 +327,8 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
             .map_err(|e| format!("step 9 gallery {screen}: {e}"))?;
     }
     r.window.host().state.active_view.set(2)?;
+    r.advance_frames(2)?;
+    r.check_compare()?;
     for split in [25.0, 75.0, 52.0] {
         r.window.host().state.split_ratio.set(split)?;
         r.frame()
@@ -328,7 +379,7 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     Ok(())
 }
 
-/// Renders six representative `1440 x 920` offscreen `vello_cpu` PNG frames into `directory`.
+/// Renders eleven representative `1440 x 920` offscreen `vello_cpu` PNG frames into `directory`.
 ///
 /// # Errors
 /// Returns rendering, encoding, or filesystem errors.
@@ -336,7 +387,7 @@ pub fn render(directory: &Path) -> Result<()> {
     fs::create_dir_all(directory)?;
     let mut r = Replay::new(!cfg!(target_os = "macos"))?;
     r.window.host().state.live_stream.set(false)?;
-    r.advance_frames(40)?;
+    r.advance_frames(65)?;
 
     // 01: Main Stage (ObsidianDark)
     r.window.host().state.active_view.set(0)?;
@@ -354,6 +405,7 @@ pub fn render(directory: &Path) -> Result<()> {
         .state
         .appearance
         .set(LuminousAppearance::PorcelainLight)?;
+    r.advance_frames(65)?;
     let s2 = r.paint()?;
     write_png(&directory.join("02-main-stage-light.png"), &s2)?;
 
@@ -363,6 +415,7 @@ pub fn render(directory: &Path) -> Result<()> {
         .state
         .appearance
         .set(LuminousAppearance::ObsidianDark)?;
+    r.advance_frames(65)?;
     r.window.host().state.palette_open.set(true)?;
     r.advance_frames(4)?;
     let s3 = r.paint()?;
@@ -370,14 +423,26 @@ pub fn render(directory: &Path) -> Result<()> {
     r.window.host().state.palette_open.set(false)?;
     r.frame()?;
 
-    // 04: 8-Case Primitives Matrix (scrolled into view)
-    if let Some(viewport) = r.find_scroll_viewport("Main stage scroll")? {
-        r.window
-            .tree_mut()
-            .set_scroll_offset(viewport, Point::new(0.0, 760.0))?;
-    }
+    r.click(r.region("Inspect card")?)?;
+    r.advance_frames(60)?;
+    write_png(&directory.join("10-telemetry-inspector.png"), &r.paint()?)?;
+    r.key(KeyCode::Escape, KeyModifiers::default())?;
+    r.advance_frames(15)?;
+    let graph = r.region("bento-dag")?;
+    r.scroll_stage(r.window.tree().layout_bounds(graph)?.origin().y() - 76.)?;
+    write_png(&directory.join("11-signal-flow.png"), &r.paint()?)?;
+    // 04: 9-Case Primitives Matrix (scrolled into view)
+    let matrix = r.region("Optical primitive matrix")?;
+    r.scroll_stage(r.window.tree().layout_bounds(matrix)?.origin().y() - 80.0)?;
     let s4 = r.paint()?;
     write_png(&directory.join("04-primitives-matrix.png"), &s4)?;
+
+    // Capture the isolated motion sample before leaving the main stage.
+    r.hover_tilt_sample()?;
+    write_png(&directory.join("09-hover-tilt.png"), &r.paint()?)?;
+    r.send(WindowEvent::PointerLeft {
+        timestamp: r.time + STEP,
+    })?;
 
     // 05: View ② Screen 2 (100k Telemetry & Graph Workbench)
     r.window.host().state.active_view.set(1)?;
@@ -412,10 +477,10 @@ pub fn render(directory: &Path) -> Result<()> {
     let s7 = r.paint()?;
     write_png(&directory.join("07-clear-glass-frosted-off.png"), &s7)?;
 
-    // 08: View ④ Clear Glass Studio — Clear Liquid Glass (Clear glass = ON + Overview hovered)
+    // 08: Match the frosted view so only the glass treatment changes.
     let now = r.time;
     glass.set_clear_glass(r.window.tree_mut(), true, now)?;
-    glass.set_hovered_nav(r.window.tree_mut(), Some(0))?;
+    glass.set_hovered_nav(r.window.tree_mut(), None)?;
     for _ in 0..4 {
         r.time += Duration::from_millis(500);
         r.frame()?;
@@ -450,6 +515,40 @@ fn write_png(path: &Path, scene: &PaintedScene) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_stage_resize_preserves_graph_gutters_and_scroll_on_theme_change() -> Result<()> {
+        use oxiview::desktop::{ResizeToken, WindowId};
+        let mut r = Replay::new(false)?;
+        r.window.host().state.live_stream.set(false)?;
+        for (sequence, (width, height)) in [(1024, 768), (1920, 1080), (1440, 920)]
+            .into_iter()
+            .enumerate()
+        {
+            r.send(WindowEvent::Resized {
+                display_sync: false,
+                physical_size: PhysicalSize { width, height },
+                scale_factor: 1.,
+                predicted_presentation_timestamp: r.time + STEP,
+                refresh_interval: STEP,
+                token: ResizeToken::new(WindowId::new(1), sequence as u64 + 1),
+            })?;
+            r.advance_frames(3)?;
+            r.check_stage_layout()?;
+        }
+        let slider = r.region("OKLCH Accent Hue")?;
+        r.window.tree_mut().focus(slider)?;
+        r.scroll_stage(156.)?;
+        r.frame()?;
+        r.window.host().state.toggle_appearance();
+        r.advance_frames(5)?;
+        let area = r.region("Main stage scroll")?;
+        let tree = r.window.tree();
+        let viewport = tree.children(area)?[0];
+        assert_eq!(tree.scroll_offset(viewport)?.y(), 156.);
+        assert_eq!(tree.focused_node(), Some(r.region("OKLCH Accent Hue")?));
+        r.require_idle()
+    }
 
     #[test]
     fn headless_exercise_passes() -> Result<()> {

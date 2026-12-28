@@ -289,37 +289,20 @@ impl ProgressiveBlurScroll {
 }
 
 fn build_toolbar(palette: LuminousPalette, inner: Rc<RefCell<BlurScrollInner>>) -> View {
-    let opt_ref = Rc::clone(&inner);
+    let optical = ProgressiveBlurHandle { inner };
+    let legacy = optical.clone();
+    let auto = optical.clone();
     let optical_btn = LuminousButton::new(palette, "Optical Progressive")
         .variant(ButtonVariant::Secondary)
-        .on_click(move || {
-            if let Ok(mut guard) = opt_ref.try_borrow_mut() {
-                guard.edge_mode = BlurEdgeMode::OpticalProgressive;
-            }
-        })
+        .on_activate(move |tree, _| optical.set_edge_mode(tree, BlurEdgeMode::OpticalProgressive))
         .view();
-
-    let leg_ref = Rc::clone(&inner);
     let legacy_btn = LuminousButton::new(palette, "Legacy Dark Fade")
         .variant(ButtonVariant::Secondary)
-        .on_click(move || {
-            if let Ok(mut guard) = leg_ref.try_borrow_mut() {
-                guard.edge_mode = BlurEdgeMode::LegacyDarkFade;
-            }
-        })
+        .on_activate(move |tree, _| legacy.set_edge_mode(tree, BlurEdgeMode::LegacyDarkFade))
         .view();
-
-    let auto_ref = Rc::clone(&inner);
     let auto_btn = LuminousButton::new(palette, "Auto-Scroll Stream")
         .variant(ButtonVariant::Ghost)
-        .on_click(move || {
-            if let Ok(mut guard) = auto_ref.try_borrow_mut() {
-                guard.auto_scroll = !guard.auto_scroll;
-                if !guard.auto_scroll {
-                    guard.last_tick = None;
-                }
-            }
-        })
+        .on_activate(move |tree, _| auto.set_auto_scroll(tree, !auto.is_auto_scrolling()))
         .view();
 
     node()

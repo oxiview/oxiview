@@ -1,10 +1,10 @@
 //! Headless `UiTree` behavioral tests for Luminous Precision chrome controls.
 
-use oxiview_base::{Point, Size};
-use oxiview_core::UiTree;
+use oxiview_base::{Affine, Point, Size};
+use oxiview_core::{NodeId, ReducedMotionPolicy, UiError, UiTree, node};
 use oxiview_luminous::{
-    ButtonVariant, DualSpeedSegmented, LuminousButton, LuminousCommandItem, LuminousPalette,
-    LuminousSegmentOption, OpticalCommandPalette, SquishSwitch,
+    ButtonVariant, DualSpeedSegmented, LuminousAppearance, LuminousButton, LuminousCommandItem,
+    LuminousPalette, LuminousSegmentOption, OpticalCommandPalette, ProximityRimCard, SquishSwitch,
 };
 use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton, WindowEvent};
 use oxiview_reactive::signal;
@@ -203,4 +203,452 @@ fn optical_command_palette_filters_and_navigates_with_zero_ms_arrows() {
 
     assert_eq!(executed.get(), 2);
     assert!(!open.get().expect("closed after execute"));
+}
+
+fn hover_card(tree: &mut UiTree, id: NodeId, at_ms: u64) -> Result<(), UiError> {
+    let [x, y, _, _] = tree.bounds(id)?.edges();
+    let _ = tree.dispatch(
+        &WindowEvent::PointerMoved {
+            position: Point::new(x + 5.0, y + 5.0),
+            timestamp: Duration::from_millis(at_ms),
+        },
+        VIEWPORT,
+        |_, _, _| {},
+    )?;
+    tree.advance_style_transitions(Duration::from_millis(at_ms + 96))?;
+    Ok(())
+}
+
+#[test]
+fn rim_card_default_hover_lights_edges_without_moving_content() {
+    for appearance in [
+        LuminousAppearance::ObsidianDark,
+        LuminousAppearance::PorcelainLight,
+    ] {
+        let mut tree = UiTree::new().expect("tree");
+        let palette = LuminousPalette::for_appearance(appearance, 238.0);
+        let card = ProximityRimCard::new(palette, node());
+        let id = tree.mount(tree.root(), card.view()).expect("mount");
+        tree.layout(VIEWPORT).expect("layout");
+        let resting = tree.style(id).expect("resting").clone();
+        hover_card(&mut tree, id, 16).expect("hover card");
+        let style = tree.style(id).expect("hovered");
+        assert!(style.border_gradient.is_some() && style.background_gradient.is_some());
+        assert_eq!(style.transform, Affine::IDENTITY);
+        assert!(!tree.frame_demand().style_animation);
+        let _ = tree
+            .dispatch(
+                &WindowEvent::PointerLeft {
+                    timestamp: Duration::from_millis(128),
+                },
+                VIEWPORT,
+                |_, _, _| {},
+            )
+            .expect("leave");
+        assert_eq!(tree.style(id).expect("restored"), &resting);
+        assert!(!tree.frame_demand().style_animation);
+    }
+}
+
+#[test]
+fn rim_card_opt_in_tilt_returns_to_rest_and_respects_reduced_motion() {
+    let mut tree = UiTree::new().expect("tree");
+    let card = ProximityRimCard::new(LuminousPalette::default(), node()).tilt(true);
+    let id = tree.mount(tree.root(), card.view()).expect("mount");
+    tree.layout(VIEWPORT).expect("layout");
+    hover_card(&mut tree, id, 16).expect("hover card");
+    assert_ne!(tree.style(id).expect("tilted").transform, Affine::IDENTITY);
+    let _ = tree
+        .dispatch(
+            &WindowEvent::PointerLeft {
+                timestamp: Duration::from_millis(128),
+            },
+            VIEWPORT,
+            |_, _, _| {},
+        )
+        .expect("leave");
+    tree.advance_style_transitions(Duration::from_millis(1600))
+        .expect("settle");
+    assert_eq!(tree.style(id).expect("resting").transform, Affine::IDENTITY);
+    assert!(!tree.frame_demand().style_animation);
+    hover_card(&mut tree, id, 1700).expect("hover card");
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)
+        .expect("reduce motion");
+    tree.advance_style_transitions(Duration::from_millis(1812))
+        .expect("stop tilt");
+    assert_eq!(tree.style(id).expect("reduced").transform, Affine::IDENTITY);
+    hover_card(&mut tree, id, 1900).expect("hover card");
+    let style = tree.style(id).expect("reduced hover");
+    assert_eq!(style.transform, Affine::IDENTITY);
+    assert!(style.border_gradient.is_some());
+    assert!(!tree.frame_demand().style_animation);
+}
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn dispatch(tree: &mut UiTree, event: WindowEvent) -> TestResult {
+    let report = tree.dispatch(&event, VIEWPORT, |_, _, _| {})?;
+    for batch in report.reports {
+        for outcome in batch.outcomes {
+            outcome.result?;
+        }
+    }
+    tree.layout(VIEWPORT)?;
+    Ok(())
+}
+
+fn edit(tree: &mut UiTree, edit: oxiview_platform::TextInputEdit, at: u64) -> TestResult {
+    use oxiview_platform::TextInputEvent;
+    let snapshot = tree
+        .focused_text_input_snapshot(VIEWPORT)?
+        .ok_or("missing search editor")?;
+    tree.apply_text_input_event(
+        TextInputEvent {
+            session: snapshot.session,
+            revision: snapshot.revision,
+            sequence: snapshot.acknowledged + 1,
+            timestamp: Duration::from_millis(at),
+            edit,
+        },
+        VIEWPORT,
+    )?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    tree.layout(VIEWPORT)?;
+    Ok(())
+}
+
+#[test]
+fn segmented_initial_layout_and_resize_keep_the_thumb_on_the_selected_option() -> TestResult {
+    let mut tree = UiTree::new()?;
+    let control = DualSpeedSegmented::new(
+        LuminousPalette::default(),
+        "Mode",
+        signal(1usize)?,
+        vec![
+            LuminousSegmentOption::new("live", "Continuous frame stream"),
+            LuminousSegmentOption::new("burst", "Burst on demand"),
+            LuminousSegmentOption::new("calm", "Idle while settled"),
+        ],
+    )?;
+    let track = tree.mount(tree.root(), control.view())?;
+    let thumb = tree.children(track)?[0];
+    let option = tree.children(track)?[2];
+    for width in [800.0, 282.0, 640.0] {
+        tree.layout(Size::new(width, 100.0))?;
+        let [x, _, right, _] = tree.bounds(thumb)?.edges();
+        let [left, _, end, _] = tree.bounds(option)?.edges();
+        assert!(right - x > 24.0);
+        assert!(
+            (x - left).abs() < 0.01 && (right - end).abs() < 0.01,
+            "thumb {x}..{right} vs option {left}..{end}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scroll_area_tracks_programmatic_offsets_wheel_and_overflow_changes() -> TestResult {
+    use oxiview_luminous::LuminousScrollArea;
+    use oxiview_style::{LayoutStyle, Length, Style};
+    let mut tree = UiTree::new()?;
+    let area = LuminousScrollArea::new(LuminousPalette::default());
+    let content = node().style(Style {
+        layout: LayoutStyle {
+            height: Length::Points(2400.0),
+            width: Length::Percent(1.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    tree.mount(tree.root(), area.vertical("Samples", content))?;
+    let thumb = area.thumb_node().ok_or("missing thumb")?;
+    let vp = area.viewport_node().ok_or("missing viewport")?;
+    tree.layout(VIEWPORT)?;
+    let first = tree.bounds(thumb)?;
+    assert!((first.size().height() - 148.5).abs() < 0.1, "{first:?}");
+    tree.set_scroll_offset(vp, Point::new(0.0, 760.0))?;
+    tree.layout(VIEWPORT)?;
+    let next = tree.bounds(thumb)?;
+    assert!(next.origin().y() > first.origin().y() + 100.0);
+    dispatch(
+        &mut tree,
+        WindowEvent::Wheel {
+            position: Point::new(200.0, 260.0),
+            delta_x: 0.0,
+            delta_y: 210.0,
+            timestamp: Duration::from_millis(10),
+        },
+    )?;
+    assert!(tree.bounds(thumb)?.origin().y() > next.origin().y());
+    tree.layout(Size::new(800.0, 3000.0))?;
+    assert_eq!(tree.style(thumb)?.layout.height, Length::Points(0.0));
+    tree.layout(VIEWPORT)?;
+    assert_eq!(tree.bounds(thumb)?, first);
+    Ok(())
+}
+
+#[test]
+fn command_palette_scrolls_to_selection_and_respects_preedit_and_invoker() -> TestResult {
+    use oxiview_luminous::OpticalCommandPalette;
+    use oxiview_platform::{TextCommitKind, TextInputEdit};
+    let mut tree = UiTree::new()?;
+    let open = signal(false)?;
+    let executed = Rc::new(Cell::new(None));
+    let items = (0..9)
+        .map(|index| {
+            let result = Rc::clone(&executed);
+            LuminousCommandItem::new(index.to_string(), format!("View {index}"), move || {
+                result.set(Some(index));
+            })
+        })
+        .collect();
+    let palette = LuminousPalette::default();
+    let invoker = tree.mount(
+        tree.root(),
+        LuminousButton::new(palette, "Commands")
+            .on_click(move || {
+                let _ = open.set(true);
+            })
+            .view(),
+    )?;
+    let dialog = tree.mount(
+        tree.root(),
+        OpticalCommandPalette::new(palette, open, items)?.view(),
+    )?;
+    tree.layout(VIEWPORT)?;
+    tree.focus(invoker)?;
+    dispatch(&mut tree, key_down(KeyCode::Enter, 10))?;
+    let panel = tree.children(dialog)?[0];
+    let list = tree.children(panel)?[1];
+    let pill = tree.children(list)?[0];
+    assert_eq!(tree.style(dialog)?.background.to_srgb()[3], 0.0);
+    assert_eq!(
+        tree.overlay(dialog)?.ok_or("missing overlay")?.scrim,
+        Some(palette.scrim)
+    );
+    assert_eq!(tree.scroll_max_offset(list)?.y(), 38.0);
+    let first_row = tree.children(tree.children(list)?[1])?[0];
+    let label = tree.children(first_row)?[0];
+    let order = tree.inspect(Default::default()).nodes;
+    let pill_index = order
+        .iter()
+        .position(|n| n.id == pill)
+        .ok_or("hidden pill")?;
+    let label_index = order
+        .iter()
+        .position(|n| n.id == label)
+        .ok_or("hidden label")?;
+    assert!(label_index > pill_index);
+    for at in 11..19 {
+        let mut event = key_down(KeyCode::ArrowDown, at);
+        if let WindowEvent::Key { repeat, .. } = &mut event {
+            *repeat = at > 11;
+        }
+        dispatch(&mut tree, event)?;
+    }
+    let last = tree.children(tree.children(list)?[1])?[8];
+    assert_eq!(tree.bounds(pill)?, tree.bounds(last)?);
+    assert_eq!(tree.bounds(pill)?.edges()[3], tree.bounds(list)?.edges()[3]);
+    assert_eq!(tree.scroll_offset(list)?, tree.scroll_max_offset(list)?);
+    edit(
+        &mut tree,
+        TextInputEdit::SetMarked {
+            range: 0..0,
+            text: "vi".into(),
+            selection: 2..2,
+        },
+        20,
+    )?;
+    dispatch(&mut tree, key_down(KeyCode::ArrowUp, 21))?;
+    dispatch(&mut tree, key_down(KeyCode::Enter, 22))?;
+    assert!(open.get()? && executed.get().is_none());
+    dispatch(&mut tree, key_down(KeyCode::Escape, 23))?;
+    assert!(open.get()?);
+    assert_eq!(tree.bounds(pill)?, tree.bounds(last)?);
+    edit(
+        &mut tree,
+        TextInputEdit::Commit {
+            range: 0..0,
+            text: "View 5".into(),
+            kind: TextCommitKind::Typing,
+        },
+        24,
+    )?;
+    assert_eq!(tree.scroll_offset(list)?, Point::default());
+    assert_eq!(tree.scroll_max_offset(list)?, Point::default());
+    assert_eq!(
+        tree.bounds(pill)?,
+        tree.bounds(tree.children(tree.children(list)?[1])?[5])?
+    );
+    dispatch(&mut tree, key_down(KeyCode::Enter, 26))?;
+    assert_eq!(executed.get(), Some(5));
+    assert!(!open.get()?);
+    assert_eq!(tree.focused_node(), Some(invoker));
+    Ok(())
+}
+
+fn painted_glass_width(tree: &mut UiTree) -> TestResult<f64> {
+    use oxiview_scene::{Brush, EncodedNode, Primitive};
+    let painted = tree.paint(VIEWPORT, 1.0)?;
+    for draw in painted.scene.encode(painted.root)?.nodes {
+        if let EncodedNode::Draw {
+            transform,
+            primitive: Primitive::Fill(rect, _, Brush::Solid(color)),
+            ..
+        } = draw
+            && color == LuminousPalette::default().glass_fill
+        {
+            let [x, y, right, _] = rect.edges();
+            return Ok(transform.transform_point(Point::new(right, y)).x()
+                - transform.transform_point(Point::new(x, y)).x());
+        }
+    }
+    Err("dialog glass was not painted".into())
+}
+
+#[test]
+fn inspect_dialog_uses_one_scrim_and_retains_its_card_on_interruption() -> TestResult {
+    use oxiview_luminous::FlipMorphDialog;
+    let mut tree = UiTree::new()?;
+    let palette = LuminousPalette::default();
+    let open = signal(false)?;
+    let source = tree.mount(
+        tree.root(),
+        ProximityRimCard::new(palette, node())
+            .shared_layout_key("chart")
+            .on_inspect(move || {
+                let _ = open.set(true);
+            })
+            .view(),
+    )?;
+    let trigger = tree.children(source)?[1];
+    let dialog = tree.mount(
+        tree.root(),
+        FlipMorphDialog::new(palette, open, "Chart", || Ok(node()))
+            .shared_layout_key("chart")
+            .view(),
+    )?;
+    tree.layout(VIEWPORT)?;
+    tree.focus(trigger)?;
+    assert!(tree.active_overlays().is_empty());
+    assert!(tree.capture_shared_layout(source)?);
+    dispatch(&mut tree, key_down(KeyCode::Enter, 10))?;
+    assert!(open.get()?);
+    let card = tree.children(dialog)?[0];
+    assert_eq!(tree.active_overlays(), vec![dialog]);
+    assert_eq!(tree.focused_node(), Some(card));
+    assert_eq!(tree.style(dialog)?.background.to_srgb()[3], 0.0);
+    assert_eq!(
+        tree.overlay(dialog)?.ok_or("missing overlay")?.scrim,
+        Some(palette.scrim)
+    );
+    assert_eq!(tree.bounds(card)?.size().width(), 520.0);
+    tree.advance_style_transitions(Duration::from_millis(10))?;
+    tree.advance_style_transitions(Duration::from_millis(11))?;
+    let first = painted_glass_width(&mut tree)?;
+    let source_width = tree.bounds(source)?.size().width();
+    assert!(
+        (first - source_width).abs() < 3.0,
+        "start {first} vs {source_width}"
+    );
+    tree.advance_style_transitions(Duration::from_millis(48))?;
+    let middle = painted_glass_width(&mut tree)?;
+    let opacity = tree.style(dialog)?.opacity;
+    assert!(opacity > 0.0 && opacity < 1.0, "opacity {opacity}");
+    tree.advance_style_transitions(Duration::from_millis(900))?;
+    assert_eq!(tree.style(dialog)?.opacity, 1.0);
+    let end = painted_glass_width(&mut tree)?;
+    assert!(
+        first < middle && middle < end,
+        "widths {first}, {middle}, {end}"
+    );
+    assert_eq!(end, 520.0);
+    dispatch(&mut tree, key_down(KeyCode::Escape, 905))?;
+    tree.advance_style_transitions(Duration::from_millis(970))?;
+    assert!(tree.contains(card));
+    open.set(true)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    tree.advance_style_transitions(Duration::from_millis(2000))?;
+    assert_eq!(tree.children(dialog)?, &[card]);
+    dispatch(&mut tree, pointer_button(4.0, 4.0, true, 2010))?;
+    tree.advance_style_transitions(Duration::from_millis(2300))?;
+    assert!(!open.get()? && !tree.contains(card));
+    assert_eq!(tree.focused_node(), Some(trigger));
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)?;
+    dispatch(&mut tree, key_down(KeyCode::Enter, 2400))?;
+    dispatch(&mut tree, key_down(KeyCode::Escape, 2420))?;
+    assert!(tree.active_overlays().is_empty());
+    assert_eq!(tree.focused_node(), Some(trigger));
+    Ok(())
+}
+
+#[test]
+fn dock_vector_tile_uses_keyboard_and_shows_an_unscaled_tooltip() -> TestResult {
+    use oxiview_luminous::{DockItem, OpticalDock};
+    use oxiview_widgets::IconName;
+    let mut tree = UiTree::new()?;
+    let count = Rc::new(Cell::new(0));
+    let clicks = Rc::clone(&count);
+    let item = DockItem::new("commands", "K", "Command palette", move || {
+        clicks.set(clicks.get() + 1);
+    })
+    .icon(IconName::Command);
+    let dock = tree.mount(
+        tree.root(),
+        OpticalDock::new(LuminousPalette::default(), vec![item]).view(),
+    )?;
+    tree.layout(VIEWPORT)?;
+    let holder = tree.children(dock)?[0];
+    let tile = tree.children(holder)?[0];
+    let tooltip = tree.children(holder)?[1];
+    tree.focus(tile)?;
+    dispatch(&mut tree, key_down(KeyCode::Enter, 10))?;
+    assert_eq!(count.get(), 1);
+    let [left, top, right, bottom] = tree.bounds(tile)?.edges();
+    let x = (left + right) * 0.5;
+    let y = (top + bottom) * 0.5;
+    dispatch(
+        &mut tree,
+        WindowEvent::PointerMoved {
+            position: Point::new(x, y),
+            timestamp: Duration::from_millis(15),
+        },
+    )?;
+    tree.advance_style_transitions(Duration::from_millis(700))?;
+    tree.layout(VIEWPORT)?;
+    assert!(tree.style(tile)?.scale > 1.4);
+    assert_eq!(tree.style(tooltip)?.scale, 1.0);
+    assert_eq!(tree.style(tooltip)?.opacity, 1.0);
+    assert!(tree.bounds(tooltip)?.edges()[3] < top - 16.0);
+    dispatch(&mut tree, pointer_button(x, y, true, 710))?;
+    dispatch(&mut tree, pointer_button(x, y, false, 720))?;
+    assert_eq!(count.get(), 2);
+    Ok(())
+}
+
+#[test]
+fn button_activation_carries_pointer_and_key_time_and_cancels_outside_release() -> TestResult {
+    let mut tree = UiTree::new()?;
+    let at = Rc::new(Cell::new(Duration::ZERO));
+    let activated = Rc::clone(&at);
+    let button = LuminousButton::new(LuminousPalette::default(), "Activate")
+        .on_activate(move |_, timestamp| {
+            activated.set(timestamp);
+            Ok(())
+        })
+        .view();
+    let id = tree.mount(tree.root(), button)?;
+    tree.layout(VIEWPORT)?;
+    let [x, y, right, bottom] = tree.bounds(id)?.edges();
+    let cx = (x + right) * 0.5;
+    let cy = (y + bottom) * 0.5;
+    dispatch(&mut tree, pointer_button(cx, cy, true, 1200))?;
+    dispatch(&mut tree, pointer_button(right + 10.0, cy, false, 1216))?;
+    assert_eq!(at.get(), Duration::ZERO);
+    dispatch(&mut tree, pointer_button(cx, cy, true, 1300))?;
+    dispatch(&mut tree, pointer_button(cx, cy, false, 1316))?;
+    assert_eq!(at.get(), Duration::from_millis(1316));
+    dispatch(&mut tree, key_down(KeyCode::Enter, 1600))?;
+    assert_eq!(at.get(), Duration::from_millis(1600));
+    Ok(())
 }

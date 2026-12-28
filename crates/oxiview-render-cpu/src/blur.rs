@@ -202,7 +202,7 @@ pub(super) fn backdrop(
         return Ok(());
     }
     let kernels = GaussianKernel::for_transform(sigma, transform);
-    let raster = Raster::read(context, images)?;
+    let raster = Raster::read_backdrop(context, images, bounds, &kernels)?;
     if let Some(tile) = raster.filter(bounds, &kernels) {
         let state = context.save_current_state();
         // The blurred pixel replaces the sampled destination, including alpha.
@@ -231,7 +231,7 @@ pub(super) fn masked_backdrop(
         return Ok(());
     }
     let kernels = GaussianKernel::for_transform(sigma, spec.transform);
-    let raster = Raster::read(context, images)?;
+    let raster = Raster::read_backdrop(context, images, bounds, &kernels)?;
     let Some(mut blurred) = raster.filter(bounds, &kernels) else {
         return Ok(());
     };

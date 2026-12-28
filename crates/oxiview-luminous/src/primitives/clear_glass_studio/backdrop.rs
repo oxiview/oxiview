@@ -1,6 +1,6 @@
-//! Procedural high-dynamic-range scenic alpine wallpaper renderer for [`super::ClearGlassStudio`].
+//! Procedural panoramic alpine wallpaper renderer for [`super::ClearGlassStudio`].
 //!
-//! Deterministically synthesizes multi-tonal photographic-grade landscapes (bright cream-blue sky,
+//! Deterministically synthesizes multi-tonal landscapes (bright cream-blue sky,
 //! golden sunlit alpine ridges, deep layered emerald pine silhouettes, and glacial lake
 //! reflections) so frosted and clear liquid glass sidebars refract rich luminance contrast.
 
@@ -95,7 +95,7 @@ fn theme_for(preset: ScenicBackdropPreset) -> LandscapeTheme {
             sky_top: [0.56, 0.74, 0.92],
             sky_horizon: [0.97, 0.92, 0.80],
             sun_glow: [1.0, 0.94, 0.76],
-            sun_pos: (0.28, 0.22),
+            sun_pos: (0.22, 0.18),
             far_peak: [0.52, 0.62, 0.74],
             ridge_lit: [0.95, 0.74, 0.44],
             ridge_shadow: [0.22, 0.30, 0.40],
@@ -146,11 +146,9 @@ fn theme_for(preset: ScenicBackdropPreset) -> LandscapeTheme {
     }
 }
 
-/// Deterministically rasterizes a high-dynamic-range scenic alpine landscape into an [`RgbaImage`].
-///
-/// `pan_x` and `pan_y` (typically in `-1.0..=1.0`) shift the camera horizontally and vertically so
-/// panning the wallpaper behind a blurred glass panel refracts sky, sunlit rock, and dark pines in
-/// real time.
+/// Rasterizes a scenic panorama into straight sRGB at the supplied physical pixel size.
+/// The camera uses a common world scale on both axes. A wider viewport exposes more
+/// terrain instead of stretching the peaks. Pan offsets are fractions in -1..=1.
 #[must_use]
 pub fn render_scenic_backdrop(
     preset: ScenicBackdropPreset,
@@ -158,199 +156,217 @@ pub fn render_scenic_backdrop(
     pan_x: f64,
     pan_y: f64,
 ) -> RgbaImage {
-    if size.width == 0 || size.height == 0 {
-        return RgbaImage::external_texture_placeholder().clone();
-    }
-    let Some(byte_len) = (size.width as usize)
-        .checked_mul(size.height as usize)
-        .and_then(|pixels| pixels.checked_mul(4))
+    let (width, height) = (size.width as usize, size.height as usize);
+    let Some(count) = width
+        .checked_mul(height)
+        .filter(|n| (1..=32_000_000).contains(n))
     else {
         return RgbaImage::external_texture_placeholder().clone();
     };
-
     let theme = theme_for(preset);
-    let px_shift = if pan_x.is_finite() {
-        pan_x.clamp(-1.5, 1.5) * 0.45
-    } else {
-        0.0
+    let shift = |a: f64| {
+        if a.is_finite() {
+            a.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
     };
-    let py_shift = if pan_y.is_finite() {
-        pan_y.clamp(-1.0, 1.0) * 0.12
-    } else {
-        0.0
-    };
-
-    let w = f64::from(size.width);
-    let h = f64::from(size.height);
-    let mut pixels = vec![0u8; byte_len];
-
-    for py in 0..size.height {
-        let v = ((f64::from(py) + 0.5) / h + py_shift).clamp(0.0, 1.0);
-        for px in 0..size.width {
-            let u = (f64::from(px) + 0.5) / w + px_shift;
-            let rgb = sample_landscape(u, v, theme);
-            let idx = ((py as usize) * (size.width as usize) + (px as usize)) * 4;
-            pixels[idx] = to_u8(rgb[0]);
-            pixels[idx + 1] = to_u8(rgb[1]);
-            pixels[idx + 2] = to_u8(rgb[2]);
+    let x0 = 0.5 + 0.32 * shift(pan_x) - 0.25 * width as f64 / height as f64;
+    let y0 = 0.09 * shift(pan_y);
+    let dx = 0.5 / height as f64;
+    let columns: Vec<_> = (0..width)
+        .map(|i| Ridge::new(x0 + (i as f64 + 0.5) * dx, theme))
+        .collect();
+    let mut pixels = vec![0; count * 4];
+    let mut seed = 7u32;
+    for py in 0..height {
+        let y = (py as f64 + 0.5) / height as f64 + y0;
+        let row = py * width * 4;
+        let sky = mix(theme.sky_top, theme.sky_horizon, (y / 0.60).clamp(0.0, 1.0));
+        let shimmer = (y * 340.0).sin() * 0.005 + (y * 197.0).cos() * 0.002;
+        for (px, col) in columns.iter().enumerate() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let grain = f64::from(seed >> 24) / 255.0 - 0.5;
+            let idx = row + px * 4;
+            let rgb = if y < WATER_LINE {
+                col.color(y, &theme, sky, grain)
+            } else {
+                let reflect = (WATER_LINE - (y - WATER_LINE) * 1.25 - y0 + shimmer + grain * 0.02)
+                    .clamp(0.0, 1.0);
+                let src = ((reflect * height as f64) as usize).min(py.saturating_sub(1));
+                let p = (src * width + px) * 4;
+                let reflected =
+                    [pixels[p], pixels[p + 1], pixels[p + 2]].map(|v| f64::from(v) / 255.0);
+                let depth = (y - WATER_LINE) * 2.0;
+                let glow = (0.11 + shimmer * 6.0) * col.glare;
+                mix(
+                    mix(reflected, theme.lake_tint, 0.26 + depth * 0.72),
+                    theme.sun_glow,
+                    glow,
+                )
+            };
+            for (k, value) in rgb.into_iter().enumerate() {
+                pixels[idx + k] = (value * 255.0 + grain * 2.8 + 0.5) as u8;
+            }
             pixels[idx + 3] = 255;
         }
     }
-
     RgbaImage::new(size, pixels)
         .unwrap_or_else(|_| RgbaImage::external_texture_placeholder().clone())
 }
 
-fn sample_landscape(u: f64, v: f64, t: LandscapeTheme) -> [f64; 3] {
-    let lake_line = 0.77;
-    if v >= lake_line {
-        return sample_lake(u, v, lake_line, t);
+const WATER_LINE: f64 = 0.74;
+type Rgb = [f64; 3];
+
+// The silhouette and long shadows depend only on the horizontal coordinate.
+// Sample high-frequency ridges once per column, even at double display scale.
+struct Ridge {
+    x: f64,
+    distant: f64,
+    peak: f64,
+    slope: f64,
+    foothill: f64,
+    trees: f64,
+    near: f64,
+    bark: Rgb,
+    glare: f64,
+    vapor: f64,
+}
+
+impl Ridge {
+    fn new(x: f64, t: LandscapeTheme) -> Self {
+        let u = x + t.seed;
+        let peak = ridge(u);
+        let slope = (ridge(u + 0.025) - ridge(u - 0.025)) * 11.0;
+        let uneven = noise(u * 185.0) - 0.5;
+        let foothill = 0.726 - 0.26 * terrain(u * 0.41 + 12.7) - 0.045 * terrain(u * 2.0);
+        let trees = 0.780
+            - 0.24 * terrain(u * 0.32 + 7.7)
+            - 0.052 * terrain(u + 9.0)
+            - tree_height(u, 200.0) * (0.002 + 0.026 * terrain(u + 2.3));
+        let near = 0.936
+            - 0.311 * terrain(u * 0.72 + 2.0)
+            - 0.053 * terrain(u + 6.4)
+            - tree_height(u + 4.3, 79.0) * (0.016 + 0.151 * noise(u * 8.2 + 0.6));
+        let dx = x - t.sun_pos.0;
+        Self {
+            x,
+            peak,
+            distant: 0.51 - 0.28 * terrain(u * 0.78 + 8.2),
+            slope,
+            foothill,
+            trees,
+            near,
+            bark: t.pine_near.map(|v| v * (0.92 + 0.25 * uneven)),
+            glare: (-dx * dx * 24.0).exp(),
+            vapor: terrain(u * 0.7 + 18.7) * 0.06,
+        }
     }
-    sample_above_lake(u, v, t)
-}
 
-fn sample_above_lake(u: f64, v: f64, t: LandscapeTheme) -> [f64; 3] {
-    let mut col = sample_sky(u, v, t);
-
-    let far_h = far_mountain_height(u, t.seed);
-    if v >= far_h {
-        let haze = ((v - far_h) * 3.2).clamp(0.0, 1.0);
-        col = mix3(t.far_peak, t.sky_horizon, 0.34 - haze * 0.16);
+    fn color(&self, y: f64, t: &LandscapeTheme, sky: Rgb, grain: f64) -> Rgb {
+        if y >= self.near {
+            return self.bark;
+        }
+        if y >= self.trees {
+            return mix(t.pine_far, t.far_peak, (y - self.trees) * 0.88);
+        }
+        if y >= self.foothill {
+            return mix(
+                t.ridge_shadow,
+                t.sky_horizon,
+                (y - self.foothill) * 1.5 + 0.08,
+            );
+        }
+        if y >= self.peak {
+            return mountainside(self.x + t.seed, y, self.slope, grain, t);
+        }
+        if y >= self.distant {
+            return mix(t.far_peak, t.sky_horizon, 0.18 + (y - self.distant) * 1.8);
+        }
+        let dy = y - t.sun_pos.1;
+        let disc = (self.x - t.sun_pos.0).powi(2) * 4.0 + dy * dy;
+        let halo = self.glare / (1.0 + dy * dy * 18.0);
+        let cloud_y = (y - self.vapor + (self.x - 0.5) * 0.084) * 32.0;
+        let cirrus = (1.0 - (cloud_y - 4.0).abs()).max(0.0) * (self.vapor * 4.0);
+        let glow = (halo * 0.68 + cirrus + (1.0 - disc * 1050.0).max(0.0)).min(1.0);
+        mix(sky, t.sun_glow, glow)
     }
-
-    let ridge_h = sunlit_ridge_height(u, t.seed);
-    if v >= ridge_h {
-        let slope = (sunlit_ridge_height(u + 0.008, t.seed) - ridge_h) * 65.0;
-        let sun_fac = (0.52 - slope * 0.55).clamp(0.0, 1.0);
-        let snow = ((0.44 - v) * 6.5).clamp(0.0, 0.55);
-        let rock = mix3(t.ridge_shadow, t.ridge_lit, sun_fac);
-        col = mix3(rock, t.sun_glow, snow * 0.6);
-        let mist = ((v - 0.56) * 3.4).clamp(0.0, 0.28);
-        col = mix3(col, t.sky_horizon, mist);
-    }
-
-    let far_pine = pine_canopy_height(u * 1.45 + 0.2, 0.61, 0.085, t.seed + 3.1);
-    if v >= far_pine {
-        let depth = ((v - far_pine) * 4.0).clamp(0.0, 1.0);
-        col = mix3(t.pine_far, t.pine_near, depth * 0.55);
-    }
-
-    let near_pine = pine_canopy_height(u * 2.15 + 0.7, 0.68, 0.105, t.seed + 7.9);
-    if v >= near_pine {
-        let shade = 0.75 + 0.25 * noise1(u * 28.0 + t.seed);
-        col = scale3(t.pine_near, shade);
-    }
-    col
 }
 
-fn sample_sky(u: f64, v: f64, t: LandscapeTheme) -> [f64; 3] {
-    let grad = (v / 0.58).clamp(0.0, 1.0).powf(1.25);
-    let mut sky = mix3(t.sky_top, t.sky_horizon, grad);
-
-    let dx = (u - t.sun_pos.0) * 1.35;
-    let dy = v - t.sun_pos.1;
-    let glow = (-(dx * dx + dy * dy) * 7.5).exp();
-    sky = mix3(sky, t.sun_glow, (glow * 0.62).clamp(0.0, 0.75));
-
-    let cloud_band = fbm2(u * 3.6 + t.seed * 0.1, v * 11.0);
-    let cloud_mask = ((cloud_band - 0.52) * 3.4).clamp(0.0, 1.0) * (1.0 - grad * 0.65);
-    mix3(sky, t.sun_glow, cloud_mask * 0.32)
+fn ridge(u: f64) -> f64 {
+    // Different frequencies define the large summits, shoulders and shattered skyline.
+    let crest = 1.0 - (noise(u * 3.2 + 2.7) - 0.5).abs() * 2.0;
+    0.65 - terrain(u * 0.76) * 0.43 - terrain(u * 2.7) * 0.145 - crest * 0.072
+        + 0.072 * (u * 7.2 - 0.6).cos()
 }
 
-fn sample_lake(u: f64, v: f64, lake_line: f64, t: LandscapeTheme) -> [f64; 3] {
-    let depth = ((v - lake_line) / (1.0 - lake_line)).clamp(0.0, 1.0);
-    let ripple = ((v * 110.0 + noise1(u * 18.0 + t.seed) * 4.0).sin()) * (0.004 + depth * 0.012);
-    let refl_v = (lake_line - (v - lake_line) * 1.15).clamp(0.06, lake_line - 0.01);
-    let reflected = sample_above_lake(u + ripple, refl_v, t);
-    let shimmer = (0.5 + 0.5 * (u * 22.0 + v * 90.0).sin()) * 0.08 * (1.0 - depth * 0.5);
-    let water = mix3(reflected, t.lake_tint, 0.36 + depth * 0.28);
-    mix3(water, t.sun_glow, shimmer)
+fn mountainside(u: f64, y: f64, slope: f64, grain: f64, t: &LandscapeTheme) -> Rgb {
+    // Oblique fracture planes fan away from the crest. Perturbing both axes
+    // avoids repeating a column's lighting down the entire face of the rock.
+    let warp = field(u * 14.0, y * 9.0) * 0.065;
+    let x = u + warp + y * 0.31;
+    let block = field(x * 27.0, y * 9.0);
+    let spur = field((u - y * 0.28) * 75.0, (y + u * 1.5) * 21.0);
+    let chips = field((x + spur * 0.013) * 170.0, (y - u) * 99.0);
+    let tilt = slope * 0.45 + (block - 0.5) * 1.2 + (spur - 0.5) * 0.68 + (chips - 0.5) * 0.34;
+    let sun = ((tilt - 0.12) * 4.0).clamp(0.0, 1.0);
+    let snow_line = (0.43 - y) * 6.3 + (chips - 0.64) * 1.5 + (spur - 0.50) * 1.35 + 0.11 * grain;
+    let snow = (snow_line * 5.0).clamp(0.0, 1.0);
+    let stone = mix(t.ridge_shadow, t.ridge_lit, sun * 0.51 + 0.03);
+    let ice = mix(t.far_peak, t.sun_glow, sun * 0.74 + 0.23);
+    let rock = mix(stone, ice, snow);
+    mix(
+        rock,
+        t.sky_horizon,
+        ((y - 0.31) * 1.64 + 0.12 * grain).clamp(0.0, 0.48),
+    )
 }
 
-fn far_mountain_height(u: f64, seed: f64) -> f64 {
-    let n1 = noise1(u * 2.6 + seed);
-    let n2 = noise1(u * 6.2 + seed * 1.7) * 0.42;
-    let n3 = noise1(u * 13.5 + seed * 2.3) * 0.16;
-    0.43 - (n1 + n2 + n3) * 0.13
+fn field(x: f64, y: f64) -> f64 {
+    let j = y.floor();
+    let t = y - j;
+    noise(x + 113.0 * j) * (1.0 - t) + noise(x + 113.0 * (j + 1.0)) * t
 }
 
-fn sunlit_ridge_height(u: f64, seed: f64) -> f64 {
-    let broad = (u * 3.4 + seed * 0.4).sin() * 0.055;
-    let crag = (noise1(u * 5.4 + seed + 2.1) - 0.5).abs() * 0.16;
-    let detail = noise1(u * 15.0 + seed + 5.7) * 0.032;
-    0.53 - crag - detail + broad
-}
-
-fn pine_canopy_height(x: f64, base_y: f64, amp: f64, seed: f64) -> f64 {
-    let cluster = noise1(x * 3.2 + seed) * amp;
-    let cell = (x * 16.0 + seed).fract();
-    let tree_id = (x * 16.0 + seed).floor();
-    let tree_h = (0.45 + 0.55 * hash1(tree_id + seed * 3.7)) * (amp * 0.82);
-    let spire = (1.0 - (cell - 0.5).abs() * 2.0).max(0.0);
-    let needle_jag = (spire * 5.0).fract() * 0.008;
-    base_y - cluster * 0.55 - spire * tree_h - needle_jag
-}
-
-fn hash1(n: f64) -> f64 {
-    (n.sin() * 43_758.545_312_3).fract().abs()
-}
-
-fn noise1(x: f64) -> f64 {
-    let i = x.floor();
-    let f = x - i;
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = hash1(i * 127.1 + 31.7);
-    let b = hash1((i + 1.0) * 127.1 + 31.7);
-    a + (b - a) * u
-}
-
-fn hash2(x: f64, y: f64) -> f64 {
-    ((x * 127.1 + y * 311.7).sin() * 43_758.545_312_3)
-        .fract()
-        .abs()
-}
-
-fn value_noise2(x: f64, y: f64) -> f64 {
-    let ix = x.floor();
-    let iy = y.floor();
-    let fx = x - ix;
-    let fy = y - iy;
-    let ux = fx * fx * (3.0 - 2.0 * fx);
-    let uy = fy * fy * (3.0 - 2.0 * fy);
-    let a = hash2(ix, iy);
-    let b = hash2(ix + 1.0, iy);
-    let c = hash2(ix, iy + 1.0);
-    let d = hash2(ix + 1.0, iy + 1.0);
-    let top = a + (b - a) * ux;
-    let bot = c + (d - c) * ux;
-    top + (bot - top) * uy
-}
-
-fn fbm2(mut x: f64, mut y: f64) -> f64 {
+fn terrain(u: f64) -> f64 {
     let mut sum = 0.0;
-    let mut amp = 0.5;
-    for _ in 0..3 {
-        sum += amp * value_noise2(x, y);
-        x = x * 2.04 + 9.3;
-        y = y * 2.04 + 4.7;
-        amp *= 0.5;
+    let mut amp = 0.50;
+    let mut x = u * 5.1;
+    for _ in 0..8 {
+        sum += noise(x) * amp;
+        x = x * 2.04 + 7.8;
+        amp *= 0.56;
     }
     sum
 }
 
-fn mix3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+fn tree_height(x: f64, density: f64) -> f64 {
+    let cell = x * density;
+    let i = cell.floor();
+    let offset = cell - i - 0.35 - hash(i) * 0.3;
+    let height = 0.08 + 0.92 * hash(i + 53.0);
+    let branches = 0.21 * noise(cell * 52.0);
+    height * (1.0 - offset.abs() * 2.35 - branches).max(0.0)
+}
+
+fn hash(i: f64) -> f64 {
+    let mut n = (i as i64 as u32).wrapping_mul(0x7feb352d);
+    n ^= n >> 16;
+    n = n.wrapping_mul(0x846ca68b);
+    f64::from(n ^ (n >> 16)) / f64::from(u32::MAX)
+}
+
+fn noise(x: f64) -> f64 {
+    let i = x.floor();
+    let f = x - i;
+    hash(i) * (1.0 - f) + hash(i + 1.0) * f
+}
+
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     let k = t.clamp(0.0, 1.0);
     [
         a[0] + (b[0] - a[0]) * k,
         a[1] + (b[1] - a[1]) * k,
         a[2] + (b[2] - a[2]) * k,
     ]
-}
-
-fn scale3(a: [f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-fn to_u8(v: f64) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }

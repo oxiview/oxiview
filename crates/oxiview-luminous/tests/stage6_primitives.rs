@@ -482,3 +482,135 @@ fn multi_plane_parallax_card_translates_four_depth_planes_and_respects_reduced_m
         assert!(dx.abs() < 1e-6 && dy.abs() < 1e-6);
     }
 }
+
+fn activate_button(
+    tree: &mut UiTree,
+    name: &str,
+    ms: u64,
+    keyboard: bool,
+) -> Result<(), oxiview_core::UiError> {
+    use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey};
+    tree.layout(VIEWPORT)?;
+    let mut stack = vec![tree.root()];
+    let button = loop {
+        let id = stack
+            .pop()
+            .ok_or_else(|| oxiview_core::UiError::View(format!("missing button {name}")))?;
+        if tree
+            .semantics(id)?
+            .is_some_and(|s| s.label == name && s.role == oxiview_core::SemanticRole::Button)
+        {
+            break id;
+        }
+        stack.extend_from_slice(tree.children(id)?);
+    };
+    let [x, y, x1, y1] = tree.bounds(button)?.edges();
+    let position = Point::new((x + x1) * 0.5, (y + y1) * 0.5);
+    if keyboard {
+        tree.focus(button)?;
+    }
+    for pressed in [true, false] {
+        let timestamp = Duration::from_millis(ms + u64::from(!pressed));
+        let event = if keyboard {
+            WindowEvent::Key {
+                code: KeyCode::Enter,
+                logical: LogicalKey::Named(KeyCode::Enter),
+                modifiers: KeyModifiers::default(),
+                pressed,
+                repeat: false,
+                timestamp,
+            }
+        } else {
+            WindowEvent::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+                position,
+                timestamp,
+            }
+        };
+        tree.dispatch(&event, VIEWPORT, |_, _, _| {})?;
+    }
+    Ok(())
+}
+
+#[test]
+fn island_buttons_after_idle_update_visible_capsule_and_settle() {
+    let mut tree = UiTree::new().unwrap();
+    let island = DynamicStatusIsland::new(LuminousPalette::default());
+    let handle = island.handle();
+    tree.mount(tree.root(), island.view()).unwrap();
+    tree.layout(VIEWPORT).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    activate_button(&mut tree, "Profiler", 5000, false).expect("activate");
+    step_clock(&mut tree, 5060, 5060, 16);
+    let w = handle.current_dimensions().0;
+    assert!((153.0..315.0).contains(&w), "{w}");
+    step_clock(&mut tree, 5100, 6900, 100);
+    tree.layout(VIEWPORT).unwrap();
+    assert_eq!(
+        tree.bounds(handle.capsule_node().unwrap()).unwrap().size(),
+        Size::new(316.0, 74.0)
+    );
+    activate_button(&mut tree, "Idle", 7000, true).expect("activate");
+    step_clock(&mut tree, 7050, 8500, 50);
+    assert_eq!(handle.current_dimensions(), IslandState::Idle.geometry());
+    assert!(!tree.frame_demand().style_animation);
+}
+
+#[test]
+fn scramble_and_blur_controls_repaint_when_activated_after_idle() {
+    let mut tree = UiTree::new().unwrap();
+    let lab = TextScrambleLab::new(LuminousPalette::default());
+    let handle = lab.handle();
+    tree.mount(tree.root(), lab.view()).unwrap();
+    tree.layout(VIEWPORT).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    activate_button(&mut tree, "Preset 2", 5000, false).expect("activate");
+    step_clock(&mut tree, 5100, 5100, 16);
+    assert_ne!(handle.displayed_text(), handle.target_text());
+    step_clock(&mut tree, 5200, 5800, 100);
+    assert_eq!(handle.displayed_text(), "120.0 FPS · 0.00 Hitch");
+    assert!(!tree.frame_demand().style_animation);
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)
+        .unwrap();
+    activate_button(&mut tree, "Preset 3", 6000, true).expect("activate");
+    assert_eq!(handle.displayed_text(), "OKLCH(0.72, 0.16, 238°)");
+
+    let mut tree = UiTree::new().unwrap();
+    let log = ProgressiveBlurScroll::new(LuminousPalette::default());
+    tree.mount(tree.root(), log.view()).unwrap();
+    tree.layout(VIEWPORT).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    activate_button(&mut tree, "Legacy Dark Fade", 5000, false).expect("activate");
+    assert_eq!(
+        count_masked_backdrop_blurs(&tree.paint(VIEWPORT, 1.0).unwrap().scene),
+        0
+    );
+    activate_button(&mut tree, "Optical Progressive", 5100, true).expect("activate");
+    assert_eq!(
+        count_masked_backdrop_blurs(&tree.paint(VIEWPORT, 1.0).unwrap().scene),
+        8
+    );
+    activate_button(&mut tree, "Auto-Scroll Stream", 5200, true).expect("activate");
+    assert!(tree.frame_demand().style_animation);
+    activate_button(&mut tree, "Auto-Scroll Stream", 5300, true).expect("activate");
+    step_clock(&mut tree, 5400, 5500, 100);
+    assert!(!tree.frame_demand().style_animation);
+}
+
+#[test]
+fn border_lab_paused_mount_and_live_toggle_respect_frame_demand() {
+    let mut tree = UiTree::new().unwrap();
+    let live = signal(false).unwrap();
+    let lab = BorderTrailLab::new(LuminousPalette::default())
+        .unwrap()
+        .live_stream(live);
+    tree.mount(tree.root(), lab.view()).unwrap();
+    for (ms, active) in [(0, false), (100, true), (200, false)] {
+        live.set(active).unwrap();
+        tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+        tree.advance_style_transitions(Duration::from_millis(ms))
+            .unwrap();
+        assert_eq!(tree.frame_demand().style_animation, active);
+    }
+}

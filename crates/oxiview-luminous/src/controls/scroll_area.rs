@@ -108,15 +108,27 @@ fn build_optical_track(
     let drag_start_y = Rc::new(Cell::new(0.0));
     let drag_start_offset = Rc::new(Cell::new(0.0));
 
+    let observer_viewport = viewport.clone();
+    let observer_thumb = Rc::clone(&thumb_cell);
+    let observer_hover = Rc::clone(&hovered);
+    let observer_drag = Rc::clone(&dragging);
     let thumb_mount = Rc::clone(&thumb_cell);
     let thumb = node()
-        .style(thumb_style(palette.scrollbar_idle, 0.0, 28.0))
+        .style(thumb_style(palette.scrollbar_idle, 0.0, 0.0))
         .on_mount(move |id| thumb_mount.set(Some(id)));
 
     node()
         .style(track_style())
         .semantics(NodeSemantics::new(SemanticRole::Scrollbar, name))
         .on_mount(move |id| track_cell.set(Some(id)))
+        .on_setup(move |tree, track| {
+            let vp = observer_viewport.node().ok_or(UiError::ScrollUnavailable)?;
+            let thumb_id = observer_thumb.get().ok_or(UiError::ScrollUnavailable)?;
+            tree.add_scroll_listener(vp, move |_, tree| {
+                let color = thumb_color(palette, observer_hover.get(), observer_drag.get());
+                sync_optical_thumb(tree, vp, track, thumb_id, color)
+            })
+        })
         .on_pointer(move |event, tree, commands| {
             let target = event.current_target;
             match event.kind {
@@ -189,8 +201,7 @@ fn sync_optical_thumb(
         return Ok(());
     }
     let state = tree.scroll_state(vp)?;
-    let track_rect = tree.bounds(track)?;
-    let usable = (track_rect.size().height() - OPTICAL_THUMB_INSET * 2.0).max(0.0);
+    let usable = (state.viewport.height() - OPTICAL_THUMB_INSET * 2.0).max(0.0);
     let (top, height) = compute_thumb_span(
         state.viewport.height(),
         state.max_offset.y(),
@@ -198,6 +209,7 @@ fn sync_optical_thumb(
         usable,
     );
     tree.set_style(thumb, thumb_style(color, top, height))?;
+    tree.set_visible(track, height > 0.0)?;
     Ok(())
 }
 

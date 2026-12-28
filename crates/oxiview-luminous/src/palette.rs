@@ -111,14 +111,11 @@ impl LuminousPalette {
         } else {
             DEFAULT_ACCENT_HUE_DEG
         };
-        let default_hue = (hue - DEFAULT_ACCENT_HUE_DEG).abs() < 0.01;
+        // Rotate around the measured OKLCH coordinates of each specified iris swatch.
+        let rotation = hue - DEFAULT_ACCENT_HUE_DEG;
         match appearance {
             LuminousAppearance::ObsidianDark => {
-                let iris = if default_hue {
-                    rgb(0x6E, 0x7B, 0xF2)
-                } else {
-                    oklch_to_srgb(0.64, 0.19, hue, 1.0)
-                };
+                let iris = oklch_to_srgb(0.631_434, 0.176_447, 275.452 + rotation, 1.0);
                 Self {
                     appearance,
                     accent_hue_deg: hue,
@@ -153,11 +150,7 @@ impl LuminousPalette {
                 }
             }
             LuminousAppearance::PorcelainLight => {
-                let iris = if default_hue {
-                    rgb(0x4F, 0x5D, 0xE0)
-                } else {
-                    oklch_to_srgb(0.54, 0.20, hue, 1.0)
-                };
+                let iris = oklch_to_srgb(0.543_780, 0.197_598, 273.253 + rotation, 1.0);
                 Self {
                     appearance,
                     accent_hue_deg: hue,
@@ -317,109 +310,7 @@ impl Default for AuroraLightFieldSpec {
 
 /// Complete WGSL vertex and fragment shader for the 4-octave FBM + spring-cursor OKLCH
 /// Aurora light field consumed by `wgpu` applications.
-pub const AURORA_LIGHT_FIELD_WGSL: &str = r#"
-struct AuroraUniforms {
-    time_secs: f32,
-    mx: f32,
-    my: f32,
-    accent_hue_deg: f32,
-    width: f32,
-    height: f32,
-    is_light: f32,
-    _pad: f32,
-};
-
-@group(0) @binding(0)
-var<uniform> u: AuroraUniforms;
-
-struct VertexOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOut {
-    var pos = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>( 3.0,  1.0),
-    );
-    var out: VertexOut;
-    let p = pos[idx];
-    out.clip_pos = vec4<f32>(p, 0.0, 1.0);
-    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
-    return out;
-}
-
-fn hash21(p: vec2<f32>) -> f32 {
-    let h = dot(p, vec2<f32>(127.1, 311.7));
-    return fract(sin(h) * 43758.5453123);
-}
-
-fn value_noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u2 = f * f * (3.0 - 2.0 * f);
-    let a = hash21(i + vec2<f32>(0.0, 0.0));
-    let b = hash21(i + vec2<f32>(1.0, 0.0));
-    let c = hash21(i + vec2<f32>(0.0, 1.0));
-    let d = hash21(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u2.x), mix(c, d, u2.x), u2.y);
-}
-
-fn fbm4(p_in: vec2<f32>) -> f32 {
-    var p = p_in;
-    var sum = 0.0;
-    var amp = 0.5;
-    for (var i = 0; i < 4; i = i + 1) {
-        sum = sum + amp * value_noise(p);
-        p = p * 2.03 + vec2<f32>(13.7, 7.3);
-        amp = amp * 0.5;
-    }
-    return sum;
-}
-
-fn oklch_to_linear_srgb(l: f32, c: f32, h_deg: f32) -> vec3<f32> {
-    let h = radians(h_deg);
-    let a = c * cos(h);
-    let b = c * sin(h);
-    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
-    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
-    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
-    let ll = l_ * l_ * l_;
-    let ml = m_ * m_ * m_;
-    let sl = s_ * s_ * s_;
-    return clamp(vec3<f32>(
-         4.0767416621 * ll - 3.3077115913 * ml + 0.2309699292 * sl,
-        -1.2684380046 * ll + 2.6097574011 * ml - 0.3413193965 * sl,
-        -0.0041960863 * ll - 0.7034186147 * ml + 1.7076147010 * sl
-    ), vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-@fragment
-fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    let aspect = max(u.width, 1.0) / max(u.height, 1.0);
-    let p = vec2<f32>((in.uv.x - 0.5) * aspect, in.uv.y - 0.5);
-    let cursor = vec2<f32>((u.mx - 0.5) * aspect, u.my - 0.5);
-    let t = u.time_secs * 0.18;
-
-    let n1 = fbm4(p * 2.1 + vec2<f32>(t, -t * 0.6));
-    let n2 = fbm4(p * 3.4 + vec2<f32>(n1 * 1.4 - t * 0.4, n1 * 0.9 + t * 0.5));
-    let dist = length(p - cursor);
-    let cursor_glow = exp(-dist * dist * 4.8);
-
-    let iris = oklch_to_linear_srgb(0.64, 0.19, u.accent_hue_deg);
-    let cyan = oklch_to_linear_srgb(0.78, 0.14, u.accent_hue_deg - 42.0);
-    let base_dark = vec3<f32>(0.005, 0.007, 0.011);
-    let base_light = vec3<f32>(0.93, 0.95, 0.98);
-
-    let field_dark = base_dark + iris * (0.14 * n2 + 0.22 * cursor_glow) + cyan * (0.09 * n1 + 0.12 * cursor_glow);
-    let field_light = base_light - (vec3<f32>(1.0) - iris) * (0.06 * n2 + 0.09 * cursor_glow)
-        - (vec3<f32>(1.0) - cyan) * (0.04 * n1);
-    let rgb = mix(field_dark, field_light, clamp(u.is_light, 0.0, 1.0));
-    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-}
-"#;
+pub const AURORA_LIGHT_FIELD_WGSL: &str = include_str!("aurora.wgsl");
 
 /// Deterministically rasterizes the 4-octave FBM OKLCH Aurora light field on the CPU
 /// for `oxiview-render-cpu` snapshots and non-GPU environments.
@@ -436,13 +327,13 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
     };
     let palette = LuminousPalette::for_appearance(spec.appearance, spec.accent_hue_deg);
     let iris = palette.iris.to_linear();
-    let cyan = oklch_to_srgb(0.78, 0.14, palette.accent_hue_deg - 42.0, 1.0).to_linear();
+    let cyan = oklch_to_srgb(0.78, 0.14, palette.accent_hue_deg - 28.0, 1.0).to_linear();
     let base = palette.base.to_linear();
     let is_light = spec.appearance == LuminousAppearance::PorcelainLight;
 
     let w = f64::from(size.width);
     let h = f64::from(size.height);
-    let aspect = w / h;
+
     let mx = if spec.pointer.0.is_finite() {
         spec.pointer.0.clamp(0.0, 1.0)
     } else {
@@ -453,8 +344,6 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
     } else {
         0.35
     };
-    let cx = (mx - 0.5) * aspect;
-    let cy = my - 0.5;
     let t = if spec.time_secs.is_finite() {
         spec.time_secs * 0.18
     } else {
@@ -464,25 +353,27 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
     let mut pixels = vec![0u8; byte_len];
     for py in 0..size.height {
         let v = (f64::from(py) + 0.5) / h;
-        let y = v - 0.5;
         for px in 0..size.width {
             let u = (f64::from(px) + 0.5) / w;
-            let x = (u - 0.5) * aspect;
-            let n1 = fbm4(x * 2.1 + t, y * 2.1 - t * 0.6);
-            let n2 = fbm4(x * 3.4 + n1 * 1.4 - t * 0.4, y * 3.4 + n1 * 0.9 + t * 0.5);
-            let dx = x - cx;
-            let dy = y - cy;
-            let cursor_glow = (-(dx * dx + dy * dy) * 4.8).exp();
-
+            let x = u * 4.0;
+            let n = fbm4(x * 1.6 + t, v * 0.9 - t * 0.6);
+            let dx = x - mx * 4.0;
+            let dy = v - my;
+            let glow = (-(dx * dx + dy * dy) * 2.5).exp();
+            let ramp = ((u - 0.24) / 0.54).clamp(0.0, 1.0);
+            let rise = ramp * ramp * (3.0 - 2.0 * ramp);
+            let wave = v - 0.5 - 0.22 * (x * 2.5 + t).sin() - 0.42 * (n - 0.46);
+            let iris_gain = 0.008 + rise * (0.075 + 0.52 * (-wave.abs() * 5.5).exp() + 0.26 * glow);
+            let edge = (wave + 0.15 + 0.13 * (x * 3.0 - t).cos()).abs();
+            let cyan_gain = rise * (0.34 * (-edge * 9.0).exp() + 0.52 * (-edge * 95.0).exp());
             let lin = [0, 1, 2].map(|ch| {
                 let b = f64::from(base[ch]);
                 let ir = f64::from(iris[ch]);
                 let cy_c = f64::from(cyan[ch]);
                 let val = if is_light {
-                    b - (1.0 - ir) * (0.06 * n2 + 0.09 * cursor_glow) - (1.0 - cy_c) * (0.04 * n1)
+                    b - (1.0 - ir) * iris_gain * 0.62 - (1.0 - cy_c) * cyan_gain * 0.48
                 } else {
-                    b + ir * (0.14 * n2 + 0.22 * cursor_glow)
-                        + cy_c * (0.09 * n1 + 0.12 * cursor_glow)
+                    b + ir * iris_gain + cy_c * cyan_gain
                 };
                 val.clamp(0.0, 1.0) as f32
             });
@@ -503,8 +394,12 @@ fn to_u8(channel: f32) -> u8 {
 }
 
 fn hash21(x: f64, y: f64) -> f64 {
-    let h = x * 127.1 + y * 311.7;
-    (h.sin() * 43_758.545_312_3).fract().abs()
+    // Match the shader's wrapped integer hash even for negative lattice coordinates.
+    let h = (x as i32 as u32)
+        .wrapping_mul(1_664_525)
+        .wrapping_add((y as i32 as u32).wrapping_mul(1_013_904_223));
+    let mixed = (h ^ (h >> 16)).wrapping_mul(2_246_822_519);
+    f64::from(mixed >> 8) / 16_777_216.0
 }
 
 fn value_noise(x: f64, y: f64) -> f64 {

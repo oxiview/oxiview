@@ -1,29 +1,32 @@
-# Luminous Precision Native Showcase
+# Luminous Precision native showcase
 
-1:1 native desktop showcase for the opt-in **Luminous Precision** optical design system and kinetic component pack (`oxiview-luminous`).
+A native Rust workbench for the opt-in [Luminous Precision](../../docs/conventions/luminous-precision.md) components. It uses a shared GPU device for the Aurora field and a CPU fallback for offscreen previews. The charts, pass costs and rolling metrics use simulated data. The 120 Hz label describes the sample timeline.
 
-## Views
+## Views and input
 
-1. **Main Stage (`①`)**: Hero OKLCH 4-octave FBM Aurora light field (shared `wgpu` WGSL pass with deterministic CPU fallback), `BlurTextHeadline`, `RollingOdometer` telemetry strip, live OKLCH accent-hue slider (`175°..320°`), 3 primary Bento tiles (`LuminousTelemetryChart` + `RangeScrubber`, `SpringOscilloscope` + `DualSpeedSegmented` + `SquishSwitch`, `SignalPulseDag` + `2.5×` `OpticalLoupe`), category-filterable 8-case optical primitive matrix, `FlipMorphDialog` (`⤢`), floating `OpticalDock`, and `OpticalCommandPalette` (`⌘K`).
-2. **3-Screen Desktop Workbench Gallery (`②`)**: Self-drawn native renditions of the Showcase Stage, 100k Telemetry & Graph Workbench, and Optical Glass `⌘K` & Tactile Control Matrix.
-3. **Before / After Split Comparison (`③`)**: Interactive draggable split curtain (`5%..95%`) comparing baseline Linear Precision chrome against Luminous Precision side-by-side.
+| Key | View | Try it |
+| --- | --- | --- |
+| 1 | Stage | Drag the hue slider, scrub the chart, select a spring profile or open a card inspector. Drag graph nodes and hold Shift over the graph to magnify it. Scroll down to the nine optics and motion examples. |
+| 2 | Gallery | Select Telemetry to switch between Live, Burst and Calm signals. Controls shows the simulated pass list. |
+| 3 | Compare | Drag the divider or focus the slider and use the arrow keys. Both halves keep the same content coordinates. |
+| 4 | Glass | Switch between frosted and clear glass, change focus mode, pan the scenery or select a shot. |
 
-## Running
+Use **Cmd K** on macOS or **Ctrl K** elsewhere to search commands. Arrow keys change the selected command immediately. Enter activates it and Escape closes the panel. Add Shift to Cmd or Ctrl and press **L** for appearance or **P** for playback. The motion override supplements the system Reduce Motion setting.
 
-Window-free deterministic replay (no native window):
+## Hover tilt
 
-```sh
-cargo run -p luminous-precision -- --headless
-```
+In Stage, scroll to **08 · Hover tilt and multi-plane parallax**. Move the pointer near a corner of the small **TILT** card. The card springs back on exit. The sample beside it moves individual depth planes. Ordinary cards track light only. Use `ProximityRimCard::tilt(true)` to opt a sample into tilt.
 
-Offscreen `vello_cpu` PNG export (`1440 x 920`) into a directory:
-
-```sh
-cargo run -p luminous-precision -- --render target/xtask/luminous-precision-render
-```
-
-Interactive native desktop window (`1440 x 920` logical points):
+## Window-free checks
 
 ```sh
-cargo run --release -p luminous-precision
+cargo test -p oxiview-luminous -p luminous-precision
+cargo run --release -p luminous-precision -- --headless
+cargo run --release -p luminous-precision -- --render target/xtask/luminous-precision-render
 ```
+
+The replay exercises real pointer drag, keyboard input, layout, overlays and idle demand. The integration tests compare the actual WGSL pass against the CPU field on an available GPU. The eleven 1440 × 920 PNGs cover the two settled themes, commands, matrix, telemetry, comparison, both glass modes, hover tilt, inspector and full-width graph. Compare frames 07 and 08 at the same pointer state. The PNGs are review artifacts. They do not update snapshot baselines.
+
+## Native review
+
+After confirming desktop readiness under the [repository rules](../../AGENTS.md), launch the workbench with `cargo run --release -p luminous-precision`. Set `OXIVIEW_FRAME_STATS=1` for diagnostic submission rates printed to stderr. The sample window spans at least two seconds and can include pauses. Submission counts do not confirm scanout or input latency.

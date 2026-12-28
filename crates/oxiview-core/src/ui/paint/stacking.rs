@@ -163,6 +163,12 @@ impl UiTree {
         Ok(self.is_composited(node) || self.effective_z_index(node)?.is_some())
     }
 
+    // A mask or reference needs every descendant inside one retained group.
+    // Grouping alone must not lift an ordinary box above later siblings.
+    fn groups_subtree(&self, id: NodeId) -> bool {
+        self.visual.alpha_masks.contains(id.slot) || self.visual.reference_counts.contains(id.slot)
+    }
+
     pub(super) fn enclosing_context(&self, id: NodeId) -> Result<Option<NodeId>, UiError> {
         if self.is_overlay_node(id) {
             return Ok(None);
@@ -171,6 +177,7 @@ impl UiTree {
             let ancestor = ancestor?;
             if ancestor.id == self.arena.root
                 || self.is_overlay_node(ancestor.id)
+                || self.groups_subtree(ancestor.id)
                 || self.stacking_context(ancestor)?
             {
                 return Ok(Some(ancestor.id));
@@ -206,6 +213,7 @@ impl UiTree {
             } else {
                 1
             };
+            let context = context || self.groups_subtree(id);
             items.push(PaintItem {
                 id,
                 context,

@@ -5,10 +5,9 @@ use crate::controls::primitives::LuminousKeycap;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii};
 use oxiview_core::{
-    FocusPolicy, NodeSemantics, OverlayOptions, OverlayPlacement, PointerEventKind, PresenceSpec,
-    SemanticRole, UiError, View, ViewportPlacement, node, presence_show, text,
+    FocusPolicy, NodeSemantics, OverlayOptions, OverlayPlacement, PresenceSpec, SemanticRole,
+    UiError, View, ViewportPlacement, node, presence_show, text,
 };
-use oxiview_platform::PointerButton;
 use oxiview_reactive::Signal;
 use oxiview_style::{
     Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow,
@@ -88,14 +87,18 @@ impl FlipMorphDialog {
         .with_hidden_scale(0.96)
         .with_hidden_blur(4.0);
 
-        presence_show(open, presence, move || {
-            let options = OverlayOptions::modal()
-                .placement(OverlayPlacement::Viewport(
-                    ViewportPlacement::center().padding(0.0),
-                ))
-                .scrim(Some(palette.scrim))
-                .dismiss_on_escape(dismissible);
+        let options = OverlayOptions::modal()
+            .placement(OverlayPlacement::Viewport(
+                ViewportPlacement::center().padding(20.0),
+            ))
+            .scrim(Some(palette.scrim))
+            .dismiss_on_escape(dismissible)
+            .dismiss_on_outside_press(dismissible);
 
+        // Overlay painting starts at the overlay node. Put Presence there so that
+        // the card and its descendants share the same presentation transform.
+        let dialog = NodeSemantics::new(SemanticRole::Dialog, &title);
+        presence_show(open, presence, move || {
             let header = node()
                 .style(header_style())
                 .child(
@@ -119,42 +122,14 @@ impl FlipMorphDialog {
                 );
             }
 
-            Ok(node()
-                .style(backdrop_style(palette.scrim))
-                .semantics(NodeSemantics::new(SemanticRole::Dialog, &title))
-                .overlay(options)
-                .focusable(FocusPolicy::Programmatic)
-                .on_dismiss(move |_, _, _| {
-                    let _ = open.set_if_changed(false);
-                })
-                .on_pointer(move |event, _, commands| {
-                    if dismissible
-                        && event.target == event.current_target
-                        && event.kind == PointerEventKind::Down
-                        && event.button == Some(PointerButton::Primary)
-                    {
-                        commands.stop_propagation();
-                        let _ = open.set_if_changed(false);
-                    }
-                })
-                .child(card))
+            Ok(card.focusable(FocusPolicy::Programmatic))
         })
-    }
-}
-
-fn backdrop_style(scrim: Color) -> Style {
-    Style {
-        background: scrim,
-        border_color: Color::from_rgba8(0, 0, 0, 0),
-        layout: LayoutStyle {
-            width: Length::Percent(1.0),
-            height: Length::Percent(1.0),
-            align_items: Alignment::Center,
-            justify_content: ContentAlignment::Center,
-            padding: Edges::all(Length::Points(20.0)),
-            ..LayoutStyle::default()
-        },
-        ..Style::default()
+        .on_setup(|tree, id| tree.set_visible(id, false))
+        .semantics(dialog)
+        .overlay(options)
+        .on_dismiss(move |_, _, _| {
+            let _ = open.set_if_changed(false);
+        })
     }
 }
 
@@ -175,8 +150,8 @@ fn dialog_glass_style(palette: LuminousPalette, width: f64) -> Style {
         }],
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
-            width: Length::Percent(1.0),
-            max_width: Length::Points(width),
+            width: Length::Points(width),
+            max_width: Length::Percent(1.0),
             padding: Edges::all(Length::Points(20.0)),
             row_gap: Length::Points(14.0),
             border_width: Edges::all(1.0),

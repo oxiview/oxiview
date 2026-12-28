@@ -112,7 +112,7 @@ impl Backend {
         } = target;
         let width = u16::try_from(size.width).map_err(|_| Error::InvalidSize(size))?;
         let height = u16::try_from(size.height).map_err(|_| Error::InvalidSize(size))?;
-        let tiles = self.prepare_tiles(gpu, cache, input, external)?;
+        let tiles = self.prepare_tiles(gpu, cache, input, external, size)?;
         self.scene.reset_and_resize(width, height);
         self.glyphs.maintain();
 

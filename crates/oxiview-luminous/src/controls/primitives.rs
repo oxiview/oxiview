@@ -13,6 +13,7 @@ use oxiview_style::{
     Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Position,
     Style,
 };
+use oxiview_widgets::{Icon, IconName};
 use std::{cell::Cell, f64::consts::TAU, rc::Rc, time::Duration};
 
 const SWITCH_WIDTH: f64 = 38.0;
@@ -369,6 +370,7 @@ impl LuminousKeycap {
                 flex_direction: FlexDirection::Row,
                 align_items: Alignment::Center,
                 justify_content: ContentAlignment::Center,
+                column_gap: Length::Points(2.0),
                 min_width: Length::Points(20.0),
                 min_height: Length::Points(18.0),
                 padding: Edges::symmetric(Length::Points(5.0), Length::Points(2.0)),
@@ -378,12 +380,32 @@ impl LuminousKeycap {
             ..Style::default()
         };
 
-        node()
+        let mut keycap = node()
             .style(style)
-            .semantics(NodeSemantics::new(SemanticRole::Label, &self.label))
-            .child(text(
-                self.label,
-                luminous_text_style(LuminousTypeRole::Keycap, palette.text_secondary),
-            ))
+            .semantics(NodeSemantics::new(SemanticRole::Label, &self.label));
+        let mut label = self.label.as_str();
+        for (glyph, name) in [
+            ('⇧', IconName::ArrowUp),
+            ('⌘', IconName::Command),
+            ('⤢', IconName::ExternalLink),
+        ] {
+            if let Some(rest) = label.strip_prefix(glyph) {
+                keycap = keycap.child(
+                    Icon::new(name)
+                        .size(11.0)
+                        .stroke_width(1.1)
+                        .color(palette.text_secondary)
+                        .view(),
+                );
+                label = rest;
+            }
+        }
+        if label.is_empty() {
+            return keycap;
+        }
+        keycap.child(text(
+            label,
+            luminous_text_style(LuminousTypeRole::Keycap, palette.text_secondary),
+        ))
     }
 }
