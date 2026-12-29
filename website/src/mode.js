@@ -1,6 +1,7 @@
 import {capable,standby} from './capability.js';
 
 import {loadSite} from './loader.js';
+import {ImagePool} from './images.js';
 
 const origin=new URL(document.documentElement.dataset.root,location.href);
 const html=document.documentElement;
@@ -46,7 +47,7 @@ async function start(){
   try{
     if(!await capable())throw Error('No compatible hardware adapter');
     if(!current())return;
-    const {api,attach,font,loader}=await loadSite(origin,signal);
+    const {api,attach,faces,loader,manifest}=await loadSite(origin,signal);
     if(!current())return;
     const canvas=document.createElement('canvas');
     canvas.id='oxiview-site-'+request.id;
@@ -54,7 +55,21 @@ async function start(){
     canvas.ariaHidden='true';
     request.canvas=canvas;
     document.body.append(canvas);
-    request.app=await attach(canvas,(id,valid)=>api.start(canvas.id,id,valid,new Uint8Array(font),document.title),{
+    const data={icons:manifest.symbols,zh,light:html.dataset.theme==='light',active:false,
+      reduced:matchMedia('(prefers-reduced-motion:reduce)').matches};
+    let wasm,pool;
+    const redraw=()=>{if(current())request.app?.send({kind:'redraw'})};
+    const frame=()=>{
+      if(!current()||!request.ready)return;
+      const result=request.app.snapshot();
+      pool.update(result.images);
+      if(result.animate)redraw();
+    };
+    request.app=await attach(canvas,async(id,valid)=>{
+      wasm=await api.start(canvas.id,id,valid,faces,JSON.stringify(data));
+      return wasm;
+    },{
+      onSubmit:frame,
       signal,validated:true,deferFocus:true,acceptInput:()=>request.ready,
       onError:failed,
       onRecovering(){
@@ -65,7 +80,17 @@ async function start(){
         if(!current())return;
         request.cancel();
         loader.begin(3);
+        pool=new ImagePool({root:origin,manifest:manifest.images,signal,
+          maxDimension:Math.min(4096,request.app.device().maxTextureDimension2D),
+          deliver(key,w,h,bytes){
+            if(!current())return;
+            wasm.image(key,w,h,bytes||new Uint8Array());
+            redraw();
+          },onError:(key,error)=>console.warn('Failed image',key,error)});
+        data.active=true;
+        wasm.update(JSON.stringify(data));
         request.ready=true;
+        redraw();
         html.dataset.render='webgpu';
         button.textContent='Web';
         button.removeAttribute('aria-busy');

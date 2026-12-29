@@ -112,6 +112,9 @@ export async function attach(canvas,initialize,options={}){
         if(last.lost){void recover();return;}
         if(stats.submissions!==last.submissions){
             stats.lastSubmit=performance.now();
+            if(options.onSubmit)queueMicrotask(()=>{
+                if(current())try{options.onSubmit();}catch(error){fail(error);}
+            });
             stats.latency=wasm.latency?.()??null;
             if(options.validated && (!stats.submissions || verifyingRecovery) && !validating){
                 validating=true;

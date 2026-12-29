@@ -61,15 +61,15 @@ export async function loadSite(root,signal) {
   const manifest=await response.json();
   const loader=ordered(root,manifest,signal);
   loader.begin(2);
-  const module=loader.request('module');
-  const bindings=loader.request('runtime').then(async api=>{
-    await api.default({module_or_path:await module});
+  const bindings=Promise.all([loader.request('runtime'),loader.request('module')]).then(async ([api,module])=>{
+    await api.default({module_or_path:module});
     return api;
   });
-  const [api,{attach},font]=await Promise.all([
+  const fonts=document.documentElement.lang==='zh-CN'?['sans','mono','cjk']:['sans','mono'];
+  const [api,{attach},faces]=await Promise.all([
     bindings,loader.request('browser'),
-    loader.request('sans').then(r=>r.arrayBuffer())
+    Promise.all(fonts.map(async key=>new Uint8Array(await (await loader.request(key)).arrayBuffer())))
   ]);
   signal.throwIfAborted();
-  return {api,attach,font,loader,manifest};
+  return {api,attach,faces,loader,manifest};
 }

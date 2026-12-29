@@ -1,8 +1,8 @@
 //! Browser window lifecycle. The renderer and scene live in the Rust session.
 
+use crate::draw::{Model, Site};
 use oxiview::desktop::{PhysicalSize, WindowId};
-use oxiview::text::{TextStyle, TextSystem};
-use oxiview::{ManagedWindow, Size, UiTree, WindowHost, text, ui_error, web};
+use oxiview::{PixelSize, RgbaImage, text::TextSystem, web};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 
@@ -10,13 +10,11 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
 }
 
-struct Site;
-impl WindowHost for Site {}
-
 /// A single website surface with a disposable browser endpoint.
 #[wasm_bindgen]
 pub struct Website {
     session: web::Session,
+    state: Rc<RefCell<Model>>,
 }
 
 /// Mounts the development route on an isolated surface.
@@ -28,9 +26,14 @@ pub async fn start(
     canvas: String,
     id: u32,
     current: js_sys::Function,
-    latin: Vec<u8>,
-    title: String,
+    faces: js_sys::Array,
+    content: String,
 ) -> Result<Website, JsValue> {
+    let state = Rc::new(RefCell::new(Model {
+        data: serde_json::from_str(&content).map_err(js_error)?,
+        ..Model::default()
+    }));
+    let mounted = Rc::clone(&state);
     let session = web::mount(canvas, WindowId::new(u64::from(id)), move || {
         if current
             .call0(&JsValue::UNDEFINED)
@@ -43,39 +46,59 @@ pub async fn start(
             ));
         }
         let mut fonts = TextSystem::without_system_fonts();
-        fonts
-            .register_font(latin)
-            .map_err(|e| oxiview::window::Error::Application(e.to_string()))?;
-        let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).map_err(ui_error)?;
-        let style = TextStyle {
-            font_size: 36.,
-            family: Some("Inter".into()),
-            color: oxiview::Color::from_rgba8(210, 205, 255, 255),
-            ..Default::default()
-        };
-        let panel = oxiview::node()
-            .style(oxiview::style::Style {
-                layout: oxiview::style::LayoutStyle {
-                    padding: oxiview::style::Edges::all(oxiview::style::Length::Points(108.)),
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
-            .child(text(title, style));
-        tree.mount(tree.root(), panel).map_err(ui_error)?;
-        Ok(Box::new(ManagedWindow::new(
-            tree,
-            Size::new(1280., 720.),
-            Site,
-        )))
+        for face in faces.iter() {
+            fonts
+                .register_font(js_sys::Uint8Array::new(&face).to_vec())
+                .map_err(|e| oxiview::window::Error::Application(e.to_string()))?;
+        }
+        Ok(Box::new(Site {
+            fonts,
+            state: mounted,
+        }))
     })
     .await
     .map_err(js_error)?;
-    Ok(Website { session })
+    Ok(Website { session, state })
 }
 
 #[wasm_bindgen]
 impl Website {
+    /// Replaces committed semantic content and platform state.
+    /// # Errors
+    /// Reports malformed page data.
+    pub fn update(&self, content: &str) -> Result<(), JsValue> {
+        self.state.try_borrow_mut().map_err(js_error)?.data =
+            serde_json::from_str(content).map_err(js_error)?;
+        Ok(())
+    }
+
+    /// Returns hit regions and image demand for the last submitted page.
+    /// # Errors
+    /// Returns concurrent access or serialization failure.
+    pub fn snapshot(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.state.try_borrow().map_err(js_error)?.output).map_err(js_error)
+    }
+
+    /// Delivers straight RGBA8 pixels. An empty buffer releases the visible handle.
+    /// # Errors
+    /// Rejects inconsistent dimensions or reentrant updates.
+    pub fn image(
+        &self,
+        key: String,
+        width: u32,
+        height: u32,
+        bytes: Vec<u8>,
+    ) -> Result<(), JsValue> {
+        let mut model = self.state.try_borrow_mut().map_err(js_error)?;
+        if bytes.is_empty() {
+            model.images.remove(&key);
+        } else {
+            let pixels = RgbaImage::new(PixelSize { width, height }, bytes).map_err(js_error)?;
+            model.images.insert(key, pixels);
+        }
+        Ok(())
+    }
+
     /// Delivers a serialized event from the browser adapter.
     ///
     /// # Errors

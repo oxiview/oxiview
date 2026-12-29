@@ -34,6 +34,7 @@ const filled = {
   github:'M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.79-.25.79-.56v-2.15c-3.23.7-3.9-1.37-3.9-1.37-.53-1.35-1.29-1.71-1.29-1.71-1.05-.72.08-.71.08-.71 1.16.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.38.96.1-.75.4-1.26.73-1.55-2.58-.29-5.29-1.29-5.29-5.74 0-1.27.45-2.31 1.2-3.13-.12-.29-.52-1.47.11-3.08 0 0 .98-.31 3.19 1.2a11.2 11.2 0 0 1 5.81 0c2.22-1.51 3.2-1.2 3.2-1.2.63 1.61.23 2.79.11 3.08.74.82 1.19 1.86 1.19 3.13 0 4.46-2.72 5.44-5.3 5.73.42.36.79 1.06.79 2.15v3.19c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z',
   x:'M18.8 2H22l-7.2 8.24L23.26 22h-6.63l-5.2-7.18L5.15 22H1.92l8-9.15L1.8 2h6.8l4.7 6.32ZM17.7 20h1.8L7.63 3.91H5.68Z',
 };
+export const symbols = {...paths,...filled};
 export function icon(name, size=18) {
   if (!filled[name] && !paths[name]) throw Error('Unknown icon '+name);
   return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled[name]?'currentColor':'none'}" ${filled[name]?'':'stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'}><path d="${filled[name] || paths[name]}"/></svg>`;

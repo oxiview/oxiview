@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,existsSync,copyFileSync,readdirSync} from 'node:fs';
 import {join,dirname,extname} from 'node:path';
 import {brotliCompressSync,constants,gzipSync} from 'node:zlib';
+import {symbols} from '../src/ui.mjs';
 import {validateGraph} from '../src/loader.js';
 
 const types={'.wasm':'application/wasm','.js':'text/javascript','.json':'application/json',
@@ -20,7 +21,9 @@ export function resources(out,images={}) {
   add('editor','gpu/editor.js',2);
   add('runtime','gpu/runtime.js',2);
   add('module','gpu/runtime_bg.wasm',2);
-  add('sans','assets/Inter.ttf',2);
+  add('sans','assets/fonts/WebsiteSans.ttf',2);
+  add('mono','assets/fonts/WebsiteMono.ttf',2);
+  add('cjk','assets/fonts/WebsiteCJK.ttf',2);
   add('search','search.json',3);
   add('searchZh','zh/search.json',3);
   for(const [folder,name] of [['luminous','luminous'],['widgets','gallery']]){
@@ -28,9 +31,9 @@ export function resources(out,images={}) {
     for(const suffix of ['.js','_bg.wasm'])add(folder+suffix,base+name+suffix,4);
     add(folder,base+'main.js',4,[folder+'.js',folder+'_bg.wasm']);
   }
-  const revision=hash(JSON.stringify([nodes,images])).slice(0,16);
+  const revision=hash(JSON.stringify([nodes,images,symbols])).slice(0,16);
   for(const record of Object.values(nodes))record.revision=revision;
-  const manifest={revision,nodes,images};
+  const manifest={revision,nodes,images,symbols};
   validateGraph(manifest);
   writeFileSync(join(out,'gpu/manifest.json'),JSON.stringify(manifest));
   return revision;
