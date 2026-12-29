@@ -16,7 +16,8 @@ pub async fn boot_probe(canvas: String, fail: bool) -> Result<String, JsValue> {
 #[cfg(feature = "web-probes")]
 #[wasm_bindgen]
 pub async fn scene_probe(canvas: String) -> Result<String, JsValue> {
-    oxiview::web::scene_probe(&canvas)
+    let font = include_bytes!("../../../crates/oxiview-text/tests/fonts/OxiviewColorFixture.ttf");
+    oxiview::web::scene_probe(&canvas, font)
         .await
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }

@@ -11,7 +11,6 @@ pub(super) const SIZE: PixelSize = PixelSize {
     width: 128,
     height: 96,
 };
-const FONT: &[u8] = include_bytes!("../../../oxiview-text/tests/fonts/OxiviewColorFixture.ttf");
 
 fn invalid(e: impl std::fmt::Display) -> Error {
     Error::SceneEncoding(e.to_string())
@@ -51,8 +50,8 @@ pub(super) fn sdf(shift: f64) -> Result<(Scene, NodeId), Error> {
     Ok((scene, root))
 }
 
-pub(super) fn bitmap() -> Result<RgbaImage, Error> {
-    let face = FontRef::new(FONT).map_err(invalid)?;
+pub(super) fn bitmap(font: &[u8]) -> Result<RgbaImage, Error> {
+    let face = FontRef::new(font).map_err(invalid)?;
     let glyph = face
         .charmap()
         .map('B')
@@ -79,7 +78,7 @@ pub(super) fn bitmap() -> Result<RgbaImage, Error> {
     .map_err(invalid)
 }
 
-pub(super) fn vello(shift: f64, bitmap: &RgbaImage) -> Result<(Scene, NodeId), Error> {
+pub(super) fn vello(shift: f64, bitmap: &RgbaImage, font: &[u8]) -> Result<(Scene, NodeId), Error> {
     let mut scene = Scene::new();
     let root = add(&mut scene, None, NodeKind::Transform(Affine::IDENTITY))?;
     let clip = add(
@@ -125,9 +124,9 @@ pub(super) fn vello(shift: f64, bitmap: &RgbaImage) -> Result<(Scene, NodeId), E
             Brush::Solid(Color::from_rgba8(27, 214, 109, 174)),
         )),
     )?;
-    let face = FontRef::new(FONT).map_err(invalid)?;
+    let face = FontRef::new(font).map_err(invalid)?;
     let glyph = Glyph {
-        font: GlyphFont::new(Arc::from(FONT)),
+        font: GlyphFont::new(Arc::from(font)),
         face_index: 0,
         glyph_id: face
             .charmap()

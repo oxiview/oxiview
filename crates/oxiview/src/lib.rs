@@ -12,8 +12,8 @@ pub mod media {
     pub use oxiview_app::media::*;
 }
 
-/// Shared GPU device access and its pinned wgpu API.
-#[cfg(feature = "gpu")]
+/// Shared native GPU device access and its pinned wgpu API.
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
 pub mod gpu {
     pub use oxiview_app::gpu::{
         DeviceGeneration, FrameOutcome, FrameTexture, GpuContext, GpuError, GpuListenerGuard,
@@ -24,7 +24,7 @@ pub mod gpu {
 }
 
 /// Opt-in Rust binary hot patching via `subsecond` (`hot-patch` feature).
-#[cfg(feature = "hot-patch")]
+#[cfg(all(feature = "hot-patch", not(target_arch = "wasm32")))]
 pub mod hot {
     pub use oxiview_app::hot::*;
 }
@@ -35,7 +35,7 @@ pub mod hot {
 ///
 /// Enable the separate `extra-devtools` feature to embed the reusable
 /// `DiffView` and `Flamegraph` widgets from `oxiview::extra` in an application.
-#[cfg(feature = "devtools")]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub mod devtools {
     pub use oxiview_app::{
         DevtoolsOptions, ReplayError, ReplayOptions, ReplayReport, TOGGLE_INSPECTOR_MENU_ID,

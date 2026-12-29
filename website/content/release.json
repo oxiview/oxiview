@@ -1,7 +1,7 @@
 {
-  "version": "0.0.1-alpha.5",
-  "summary": "This prerelease adds CPU-only builds for Windows and a separate packaging tool for Windows installers. The default renderer uses wgpu.",
-  "summaryZh": "这个预发布版本支持在 Windows 上构建仅使用 CPU 渲染的应用，并提供独立的 Windows 安装包制作工具。默认渲染器使用 wgpu。",
-  "development": "The optical components and WebGPU previews are development builds. The published crate has no <code>luminous</code> feature. Run this command only from a source checkout that contains <code>examples/luminous-precision</code>.",
-  "developmentZh": "光学组件和 WebGPU 预览来自开发版。此发布版不包含 <code>luminous</code> 特性。仅在包含 <code>examples/luminous-precision</code> 的开发版仓库根目录中运行以下命令。"
+  "version": "0.0.1-beta.1",
+  "summary": "The first beta adds Luminous Precision controls and an optional WebGPU backend. Widget Gallery and Luminous Precision now run in the browser as well as on the desktop.",
+  "summaryZh": "首个 Beta 版本新增 Luminous Precision 控件和可选的 WebGPU 后端。Widget Gallery 和 Luminous Precision 现可在浏览器和桌面上运行。",
+  "development": "Enable the <code>luminous</code> feature on <code>oxiview</code> to use the controls. To run the complete showcase, use this command from the root of the matching release checkout.",
+  "developmentZh": "为 <code>oxiview</code> 启用 <code>luminous</code> 特性即可使用光学控件。要运行完整示例，请在对应发布版本的源码根目录执行以下命令。"
 }

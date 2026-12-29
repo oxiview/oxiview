@@ -19,15 +19,16 @@ const FILL: [u8; 4] = [36, 146, 228, 160];
 type Sample = (usize, usize, [u8; 4]);
 
 /// Exercises the production SDF and Vello pipelines on the named browser canvas.
+/// The caller supplies the OxiviewColorFixture font for the bitmap and color glyphs.
 /// Returns a JSON record of canvas submissions and straight sRGB RGBA8 samples.
 ///
 /// # Errors
 /// Reports presentation, device and asynchronous validation errors, changed
 /// renderer selection, failed bitmap reuse or a difference from the CPU samples.
-pub async fn scene_probe(canvas_id: &str) -> Result<String, Error> {
+pub async fn scene_probe(canvas_id: &str, font: &[u8]) -> Result<String, Error> {
     let mut renderer = WebRenderer::new(canvas_id, 1).await?;
     renderer.resize(SIZE)?;
-    let bitmap = fixtures::bitmap()?;
+    let bitmap = fixtures::bitmap(font)?;
     let mut samples = Vec::new();
     let mut max_error = 0;
     let mut last_uploads = None;
@@ -35,8 +36,8 @@ pub async fn scene_probe(canvas_id: &str) -> Result<String, Error> {
         let (scene, root) = match index {
             0 => fixtures::sdf(0.)?,
             1 => fixtures::sdf(28.)?,
-            2 => fixtures::vello(0., &bitmap)?,
-            _ => fixtures::vello(10., &bitmap)?,
+            2 => fixtures::vello(0., &bitmap, font)?,
+            _ => fixtures::vello(10., &bitmap, font)?,
         };
         let scopes = Scopes::begin(&renderer.gpu.device);
         let frame = submit(&mut renderer, &scene, root, index >= 2);

@@ -6,8 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-beta.1] - 2026-12-29
+
 ### Added
 
+- The first beta adds the optional `luminous` feature and publishes `oxiview-luminous` and `oxiview-platform-web`. Desktop rendering remains the default. See the [Luminous Precision guide](docs/conventions/luminous-precision.md) and [WebGPU examples](examples/widget-gallery/README.md#webgpu-build).
 - The website now supports mouse text selection and plain-text copying in WebGPU. Both modes share a glass search panel and a pointer highlight that respects Reduce Motion. Headings use the Inter optical-size axis through the new opt-in text shaping setting.
 - A Web / WebGPU switch brings Rust rendering to the whole bilingual website. The site checks the adapter and validates its first submission before switching. It loads demo modules on demand, uses external image and font resources, and returns to Web if startup or device recovery fails.
 - The [oxiview website](website/README.md) brings the design guides, component source, application previews and two on-demand WebGPU demos into a searchable English and Simplified Chinese catalog.
@@ -17,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- `TextShaping` now accepts `optical_sizing`. Set it to `false` or use `..Default::default()` to preserve the existing metrics when constructing the struct.
 - Luminous comet trails now follow rounded borders with inset gradients. Controls default to Subtle. The [Border Trail Lab](examples/luminous-precision/README.md#border-trail-lab) starts with Standard, offers a brighter Showcase preset and lets you adjust the orbit or replay a pulse.
 
 ### Removed
@@ -25,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The WebGPU renderer can be built from its published package. Its diagnostic font is supplied by the Gallery probe. The facade keeps native device access, desktop developer tools and hot-patching exports on native targets.
 - WebGPU previews continue repainting after a canvas resize interrupts a pending animation frame.
 - Clear Glass Studio reuses its scenery and glass effects across scroll positions, including fractional offsets. Sidebar selections no longer trigger full layout passes.
 - Closing a hovered inspector or switching views during a drag no longer sends visual updates to retired controls.

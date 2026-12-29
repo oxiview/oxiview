@@ -10,14 +10,14 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
-oxiview = { version = "=0.0.1-alpha.5", features = [
+oxiview = { version = "=0.0.1-beta.1", features = [
     "extra",
     "gpu",
 ] }
 
 # Optional: compile-time theme token registration for .oxi modules
 [build-dependencies]
-oxiview-macros = "=0.0.1-alpha.5""#;
+oxiview-macros = "=0.0.1-beta.1""#;
 
 const MAIN_RS: &str = r#"use oxiview::style::linear::{LinearPalette, TypeRole};
 use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
