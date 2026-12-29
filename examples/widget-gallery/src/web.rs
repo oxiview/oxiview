@@ -4,6 +4,7 @@ mod counter;
 use wasm_bindgen::prelude::*;
 
 /// Executes a browser rendering probe and reports a failure to the loader.
+#[cfg(feature = "web-probes")]
 #[wasm_bindgen]
 pub async fn boot_probe(canvas: String, fail: bool) -> Result<String, JsValue> {
     oxiview::web::boot_probe(&canvas, fail)
@@ -12,6 +13,7 @@ pub async fn boot_probe(canvas: String, fail: bool) -> Result<String, JsValue> {
 }
 
 /// Executes a browser rendering probe and reports a failure to the loader.
+#[cfg(feature = "web-probes")]
 #[wasm_bindgen]
 pub async fn scene_probe(canvas: String) -> Result<String, JsValue> {
     oxiview::web::scene_probe(&canvas)
@@ -185,6 +187,16 @@ pub async fn start(
         }
         tree.set_text_system(Rc::new(RefCell::new(fonts)));
         tree.set_state_transitions_enabled(true)?;
+        // Only the loopback verification binary needs scripted inputs and
+        // frame-by-frame observations. A site build mounts the live view.
+        if !cfg!(feature = "web-probes") || mode == "gallery" {
+            let gallery = Gallery::mount_records(&mut tree, true, COUNT)?;
+            return Ok(Box::new(ManagedWindow::new(
+                tree,
+                super::view::SIZE,
+                gallery,
+            )));
+        }
         if mode == "counter" {
             return counter::mount(tree, observer);
         }
@@ -197,13 +209,6 @@ pub async fn start(
                 COUNT
             },
         )?;
-        if mode == "gallery" {
-            return Ok(Box::new(ManagedWindow::new(
-                tree,
-                super::view::SIZE,
-                gallery,
-            )));
-        }
         let host = Observed {
             gallery,
             metrics: observer,
@@ -287,6 +292,7 @@ impl GallerySession {
 ///
 /// # Errors
 /// Reports a malformed observation or a mismatched state without logging editor text.
+#[cfg(feature = "web-probes")]
 #[wasm_bindgen]
 pub fn check_gallery(step: &str, observation: &str) -> Result<(), JsValue> {
     let invalid = || failure("Malformed Gallery observation");

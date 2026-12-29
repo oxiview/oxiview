@@ -28,6 +28,14 @@ opt-level = 2
 [profile.dev.package.harfrust]
 opt-level = 2
 
+# Independent web application, leaving the existing native release profile intact.
+[profile.website]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
 [profile.installer]
 inherits = "release"
 opt-level = "s"

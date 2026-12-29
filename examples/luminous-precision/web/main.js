@@ -37,6 +37,23 @@ function shortcut(event) {
     }
 }
 
+async function bytes(file) {
+    const response = await fetch(new URL(file, import.meta.url), {signal: lifetime.signal});
+    if (!response.ok) throw Error('Missing asset ' + file);
+    return new Uint8Array(await response.arrayBuffer());
+}
+
+// Concurrent openings share the active request. Rust retains successful
+// decodes for this session; switching away and back can retry failures.
+const artwork = ['01-showcase-stage.png', '02-telemetry-workbench.png', '03-command-and-controls.png'];
+const downloading = new Map();
+function loadArtwork(index) {
+    if (!downloading.has(index)) {
+        downloading.set(index, bytes('./art/' + artwork[index]).finally(() => downloading.delete(index)));
+    }
+    return downloading.get(index);
+}
+
 async function launch() {
     if (!isSecureContext || !navigator.gpu) {
         throw Error('Use a WebGPU-enabled browser on localhost or HTTPS with hardware acceleration.');
@@ -47,11 +64,14 @@ async function launch() {
         setLanguage('zh-CN');
         status.textContent = '正在加载 Luminous Precision…';
     }
-    await init();
+    const [, fonts] = await Promise.all([
+        init(),
+        Promise.all(['Inter.ttf', 'JetBrainsMono.ttf', 'LuminousCJK.ttf'].map(bytes)),
+    ]);
     await attach(canvas, (id, current) => {
         const {width, height} = canvas.getBoundingClientRect();
         return start(canvas.id, id, current, {
-            width, height, lang, case: query.get('case'), theme: query.get('theme'),
+            width, height, lang, fonts, loadArtwork, case: query.get('case'), theme: query.get('theme'),
         }, setLanguage);
     }, {
         signal: lifetime.signal,

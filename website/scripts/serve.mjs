@@ -25,7 +25,16 @@ createServer((req,res)=>{
       file=resolve(file,'index.html');
     }
     const type=types[extname(file).slice(1)]||'application/octet-stream';
-    res.writeHead(200,{'Content-Type':type+(type.startsWith('text/')?'; charset=utf-8':''),'Content-Length':statSync(file).size,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
+    const accepted=(req.headers['accept-encoding']||'').split(',').map(v=>v.trim()).filter(v=>!v.match(/;\s*q=0(?:\.0*)?$/)).map(v=>v.split(';')[0]);
+    const encoding=accepted.includes('br')&&existsSync(file+'.br')?'br':
+      accepted.includes('gzip')&&existsSync(file+'.gz')?'gzip':null;
+    if(encoding){
+      file+=encoding==='br'?'.br':'.gz';
+      res.setHeader('Content-Encoding',encoding);
+    }
+    res.setHeader('Vary','Accept-Encoding');
+    const immutable=/^[0-9a-f]{64}$/.test(url.searchParams.get('v')||'')||/(?:^|\/)assets\/thumbs\/[a-f0-9]{24}-/.test(url.pathname);
+    res.writeHead(200,{'Content-Type':type+(type.startsWith('text/')?'; charset=utf-8':''),'Content-Length':statSync(file).size,'Cache-Control':immutable?'public, max-age=31536000, immutable':'no-cache','X-Content-Type-Options':'nosniff'});
     if(req.method==='HEAD')return res.end();
     createReadStream(file).on('error',()=>res.destroy()).pipe(res);
   }catch(err){fail(err.code==='ENOENT'?404:400)}

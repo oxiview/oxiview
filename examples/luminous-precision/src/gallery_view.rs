@@ -1,6 +1,6 @@
 //! Three independent desktop compositions, with an alternate view of their original artwork.
 
-mod art;
+pub(crate) mod art;
 mod chart;
 mod controls;
 mod overview;
@@ -76,7 +76,7 @@ pub(crate) fn view(state: &StudioState, outer: LuminousPalette) -> Result<View, 
                         },
                         ..Default::default()
                     })
-                    .child(art::still(index)?);
+                    .child(art::still(index, &studio)?);
                 LuminousScrollArea::new(p)
                     .vertical(lang.text("Original gallery artwork", "画廊原稿"), frame)
             } else {

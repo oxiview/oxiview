@@ -1,5 +1,6 @@
 //! Shared Widget Gallery model and retained view for desktop and WebGPU.
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-probes"))]
 mod assertions;
 #[cfg(not(target_arch = "wasm32"))]
 mod headless;

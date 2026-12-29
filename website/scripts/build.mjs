@@ -2,6 +2,7 @@ import {cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, stat
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {resources,compress} from './resources.mjs';
 import {runtime} from './runtime.mjs';
 import {linear} from '../content/linear.mjs';
 import {luminous} from '../content/luminous.mjs';
@@ -57,6 +58,7 @@ function build() {
     buildDemo('luminous-precision','luminous','luminous');
     runtime(repoRoot, join(out,'gpu'));
     copy('website/src/mode.js','mode.js');
+    copy('website/src/loader.js','loader.js');
   }
   copy('website/assets','assets');
   for (const license of ['LICENSE-MIT','LICENSE-APACHE']) copy(license,license+'.txt');
@@ -96,6 +98,8 @@ function build() {
     }
     write(locale+'search.json',JSON.stringify(index));
   }
+  if(live)resources(out);
+  compress(out);
   // Only replace a previously generated site once both language trees are complete.
   rmSync(dist,{recursive:true,force:true});
   renameSync(out,dist);

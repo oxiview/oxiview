@@ -17,6 +17,7 @@ use oxiview::luminous::{
     ProgressiveBlurHandle, SignalDagHandle, TelemetryChartHandle, TextScrambleHandle,
 };
 use oxiview::style::{AppearanceMode, FlexDirection, LayoutStyle, Length, Style};
+#[cfg(not(target_arch = "wasm32"))]
 use oxiview::text::TextSystem;
 use oxiview::window::{Error, FrameTiming};
 use oxiview::{
@@ -142,6 +143,8 @@ pub(crate) struct StudioState {
     pub flip_key: Signal<String>,
     pub matrix_filter: Signal<usize>,
     pub gallery: crate::gallery_view::GalleryState,
+    #[cfg(target_arch = "wasm32")]
+    pub artwork: Rc<crate::gallery_view::art::Artwork>,
     pub gallery_screen: Signal<usize>,
     pub gallery_render_mode: Signal<usize>,
     pub language: Signal<LuminousLanguage>,
@@ -189,6 +192,8 @@ impl StudioState {
             flip_key: signal("bento-telemetry".into())?,
             matrix_filter: signal(0)?,
             gallery: crate::gallery_view::GalleryState::new()?,
+            #[cfg(target_arch = "wasm32")]
+            artwork: Rc::default(),
             gallery_screen: signal(0)?,
             gallery_render_mode: signal(0)?,
             language: signal(LuminousLanguage::default())?,
@@ -300,7 +305,9 @@ pub(crate) struct Host {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     Interactive,
+    #[cfg(not(target_arch = "wasm32"))]
     Preview,
+    #[cfg(not(target_arch = "wasm32"))]
     SingleFont,
 }
 
@@ -315,35 +322,38 @@ impl Host {
         mode: Mode,
         configure: impl FnOnce(&StudioState) -> Result<(), ReactiveError>,
     ) -> Result<Self, Error> {
-        let deterministic = mode == Mode::SingleFont;
         let gpu_enabled = mode == Mode::Interactive;
-        if deterministic || (mode == Mode::Preview && !cfg!(target_os = "macos")) {
-            // Prefer installed CJK faces in exported artwork. The explicit text
-            // fixture keeps layout valid even when the host has no font service.
-            let mut system = if deterministic {
-                TextSystem::without_system_fonts()
-            } else {
-                TextSystem::new()
-            };
-            system
-                .register_font(
-                    include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf")
-                        .to_vec(),
-                )
-                .map_err(failure)?;
-            tree.set_text_system(Rc::new(RefCell::new(system)));
-        }
-        if !deterministic {
-            let system = tree.text_system();
-            for bytes in [
-                include_bytes!("../fonts/Inter.ttf").as_slice(),
-                include_bytes!("../fonts/JetBrainsMono.ttf").as_slice(),
-                include_bytes!("../fonts/LuminousCJK.ttf").as_slice(),
-            ] {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let deterministic = mode == Mode::SingleFont;
+            if deterministic || (mode == Mode::Preview && !cfg!(target_os = "macos")) {
+                // Prefer installed CJK faces in exported artwork. The explicit text
+                // fixture keeps layout valid even when the host has no font service.
+                let mut system = if deterministic {
+                    TextSystem::without_system_fonts()
+                } else {
+                    TextSystem::new()
+                };
                 system
-                    .borrow_mut()
-                    .register_font(bytes.to_vec())
+                    .register_font(
+                        include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf")
+                            .to_vec(),
+                    )
                     .map_err(failure)?;
+                tree.set_text_system(Rc::new(RefCell::new(system)));
+            }
+            if !deterministic {
+                let system = tree.text_system();
+                for bytes in [
+                    include_bytes!("../fonts/Inter.ttf").as_slice(),
+                    include_bytes!("../fonts/JetBrainsMono.ttf").as_slice(),
+                    include_bytes!("../fonts/LuminousCJK.ttf").as_slice(),
+                ] {
+                    system
+                        .borrow_mut()
+                        .register_font(bytes.to_vec())
+                        .map_err(failure)?;
+                }
             }
         }
         let theme = oxiview::style::Theme::from_toml(include_str!("stage_view/controls.toml"))

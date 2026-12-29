@@ -37,16 +37,23 @@ pub async fn start(
         {
             return Err(failure("startup cancelled"));
         }
-        let mut fonts = TextSystem::without_system_fonts();
-        fonts
-            .register_font(
-                include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
-            )
-            .map_err(failure)?;
-        let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).map_err(ui_error)?;
         let option = |name: &str| {
             js_sys::Reflect::get(&options, &JsValue::from_str(name)).unwrap_or_default()
         };
+        let files = option("fonts")
+            .dyn_into::<js_sys::Array>()
+            .map_err(|_| failure("Missing interface fonts"))?;
+        if files.length() != 3 {
+            return Err(failure("Expected the three Luminous fonts"));
+        }
+        let mut fonts = TextSystem::without_system_fonts();
+        for file in files.iter() {
+            let bytes = file
+                .dyn_into::<js_sys::Uint8Array>()
+                .map_err(|_| failure("Invalid interface font"))?;
+            fonts.register_font(bytes.to_vec()).map_err(failure)?;
+        }
+        let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).map_err(ui_error)?;
         let width = option("width").as_f64().unwrap_or_default();
         let height = option("height").as_f64().unwrap_or_default();
         let size = if width.is_finite() && height.is_finite() && width > 0. && height > 0. {
@@ -62,6 +69,14 @@ pub async fn start(
         } else {
             Host::mount_case(&mut tree, Mode::Interactive, size, &id, &lang, &theme)?
         };
+        let loader = option("loadArtwork")
+            .dyn_into::<js_sys::Function>()
+            .map_err(|_| failure("Missing artwork loader"))?;
+        host.state
+            .artwork
+            .loader
+            .set(loader)
+            .map_err(|_| failure("Artwork loader already set"))?;
         host.observe_language(move |lang| {
             let locale = JsValue::from_str(lang.text("en", "zh-CN"));
             set_language

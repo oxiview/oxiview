@@ -20,7 +20,7 @@ export function runtime(root, out) {
   const args=['--locked','--target','wasm32-unknown-unknown','-p','oxiview-site'];
   const tree=run(process.env.CARGO||'cargo',['tree',...args,'-e','normal,features']);
   if(/oxiview-(?:render-cpu|platform-headless|luminous)|notify v|parley feature "system"/.test(tree))throw Error('Unexpected site dependency');
-  const log=run(process.env.CARGO||'cargo',['build',...args,'--release','--lib','--message-format=json']);
+  const log=run(process.env.CARGO||'cargo',['build',...args,'--profile','website','--lib','--message-format=json']);
   const wasm=log.split('\n').flatMap(line=>JSON.parse(line).filenames??[]).find(f=>basename(f)==='oxiview_site.wasm');
   if(!wasm)throw Error('Missing website artifact');
   mkdirSync(out,{recursive:true});

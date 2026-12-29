@@ -7,6 +7,8 @@ import {examples} from '../content/examples.mjs';
 import {linear} from '../content/linear.mjs';
 import {luminous} from '../content/luminous.mjs';
 import './tests/mode.mjs';
+import './tests/loader.mjs';
+import {validateGraph} from '../src/loader.js';
 import {esc, route} from '../src/ui.mjs';
 
 const site = fileURLToPath(new URL('../', import.meta.url));
@@ -48,6 +50,12 @@ for (const item of items) {
 const live = existsSync(join(dist, 'demos'));
 const demos = {luminous: 'luminous', widgets: 'gallery'};
 if (live) {
+  const release=JSON.parse(read('gpu/manifest.json'));
+  validateGraph(release);
+  for(const asset of Object.values(release.nodes)){
+    assert.equal(statSync(join(dist,asset.path)).size,asset.bytes);
+  }
+  assert(WebAssembly.validate(readFileSync(join(dist,'gpu/runtime_bg.wasm'))));
   for (const font of ['NotoSans.ttf', 'EditingFixture.otf']) assert(statSync(join(dist, 'demos/widgets', font)).size > 0);
   for (const [folder, module] of Object.entries(demos)) {
     const dir = join(dist, 'demos', folder);

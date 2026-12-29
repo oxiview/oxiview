@@ -4,7 +4,7 @@ import {attach,liveSessions,reportDemo} from './browser.js';
 const canvas=document.getElementById('gallery');
 // Only the loopback runner may request diagnostics. A static deployment
 // never posts measurements or editor state.
-const probe=location.hostname==='127.0.0.1' && /^\/gallery-[a-f0-9-]+\/$/.test(location.pathname)
+const probe=typeof api.boot_probe==='function' && location.hostname==='127.0.0.1' && /^\/gallery-[a-f0-9-]+\/$/.test(location.pathname)
     && ['?verify','?smoke'].includes(location.search);
 const report={browser:navigator.userAgent,secure:isSecureContext,dpr:devicePixelRatio,errors:[],tests:[]};
 let finished=false;

@@ -61,6 +61,10 @@ and [the dist subdirectory](http://127.0.0.1:8000/dist/). Hardware WebGPU is
 required. The two bundled font fixtures carry their licenses. The CJK subset
 covers the editing exercise only.
 
+Verification and smoke runs enable `web-probes` and export a separate
+`target/xtask/web/probe-dist/`. They preserve the ordinary `dist/` output,
+which omits the diagnostic fixtures and scripts.
+
 The window-free release check uses an isolated Chrome profile, a fresh loopback
 path, disabled HTTP caching and the normal application event loop. It writes
 `target/xtask/web/target-tree.txt` and `target/xtask/web/report.json`. Rust

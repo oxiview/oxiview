@@ -10,7 +10,10 @@ import {once} from 'node:events';
 
 const mode=process.argv[2], app=process.argv[3] ?? 'widget-gallery';
 const luminous=app==='luminous-precision';
-const root=resolve('target/xtask/web',luminous?'luminous-precision':''), dist=join(root,'dist');
+const probes=['verify','smoke'].includes(mode);
+const root=resolve('target/xtask/web',luminous?'luminous-precision':'');
+// Never replace the deployable site with an instrumented build.
+const dist=join(root,probes?'probe-dist':'dist');
 const target='wasm32-unknown-unknown', profile=mode==='debug'?'debug':'release';
 const cargo=process.env.CARGO || 'cargo';
 function run(command,args,env=process.env) {
@@ -21,17 +24,16 @@ function run(command,args,env=process.env) {
   }
   return result.stdout.trim();
 }
-async function copyFonts(temp){
-  const noto='crates/oxiview-text/tests/fonts';
-  await copyFile(join(noto,'NotoSans-OFL.txt'),join(temp,'NotoSans-OFL.txt'));
+async function copyAssets(temp){
   if(luminous){
-    // The showcase embeds its font data in WASM. Ship the accompanying licenses.
     const fonts=join('examples',app,'fonts');
     for(const name of await readdir(fonts)){
-      if(/OFL.*\.txt$/.test(name))await copyFile(join(fonts,name),join(temp,name));
+      if(/(?:OFL.*\.txt|\.ttf)$/.test(name))await copyFile(join(fonts,name),join(temp,name));
     }
+    await cp(join('examples',app,'src/gallery_view/art'),join(temp,'art'),{recursive:true});
   }else{
-    await copyFile(join(noto,'NotoSans.ttf'),join(temp,'NotoSans.ttf'));
+    const noto='crates/oxiview-text/tests/fonts';
+    for(const name of ['NotoSans.ttf','NotoSans-OFL.txt'])await copyFile(join(noto,name),join(temp,name));
     for(const name of ['EditingFixture.otf','OFL.txt']){
       await copyFile(join('examples/markdown-editor-oxi/tests/fonts',name),join(temp,name));
     }
@@ -46,12 +48,19 @@ async function build(){
   const bindgen=process.env.WASM_BINDGEN || (existsSync(local)?local:'wasm-bindgen');
   if(!version || run(bindgen,['--version'])!=='wasm-bindgen '+version)throw Error('Set WASM_BINDGEN to the path of wasm-bindgen '+version);
   const flags=['--locked','--target',target,'-p',app];
+  if(probes)flags.push('--features','web-probes');
   const tree=run(cargo,['tree',...flags,'-e','normal,features']);
   await writeFile(join(root,'target-tree.txt'),tree+'\n');
   if(/oxiview-(?:render-cpu|platform-headless)|notify v|parley feature "system"/.test(tree))throw Error('Desktop dependency in WASM tree');
   // Vello's strip rasterizer dispatches to the WASM SIMD kernel at compile
   // time. Scope it to the showcase target and respect explicit build flags.
   const env={...process.env};
+  if(profile==='release'){
+    // Scope size optimization to browser artifacts, leaving desktop profiles intact.
+    env.CARGO_PROFILE_RELEASE_OPT_LEVEL ??= 's';
+    env.CARGO_PROFILE_RELEASE_LTO ??= 'thin';
+    env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS ??= '1';
+  }
   if(luminous && profile==='release'){
     env.CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS ??= '-C target-feature=+simd128';
   }
@@ -61,10 +70,13 @@ async function build(){
   if(!wasm)throw Error('Missing library artifact: '+artifact);
   const temp=await mkdtemp(join(root,'stage-'));
   try {
-    run(bindgen,[wasm,'--target','web','--out-name',luminous?'luminous':'gallery','--out-dir',temp,'--no-typescript']);
-    await cp(join('examples',app,'web'),temp,{recursive:true});
+    run(bindgen,[wasm,'--target','web','--out-name',luminous?'luminous':'gallery','--out-dir',temp,'--no-typescript',...(profile==='release'?['--remove-name-section']:[])]);
+    await cp(join('examples',app,'web'),temp,{
+      recursive:true,
+      filter:path=>probes||!['counter.js','performance.js','checks.js'].includes(basename(path)),
+    });
     for (const name of ['editor.js','browser.js']) await copyFile(join('crates/oxiview-platform-web',name),join(temp,name));
-    await copyFonts(temp);
+    await copyAssets(temp);
     await rm(dist,{recursive:true,force:true});
     await rename(temp,dist);
   } finally {await rm(temp,{recursive:true,force:true});}
@@ -97,7 +109,7 @@ async function verify(meta){
   await mkdir(scratch,{recursive:true});const userData=await mkdtemp(join(scratch,'profile-'));
   server.listen(0,'127.0.0.1'); await once(server,'listening');
   const url='http://127.0.0.1:'+server.address().port+base+'?'+mode;
-  const proc=spawn(chrome,[...smoke?[]:['--headless'],'--no-first-run','--no-default-browser-check','--disable-background-networking','--window-size=1280,720','--force-device-scale-factor=1','--user-data-dir='+userData,'--app='+url],{stdio:['ignore','ignore','pipe']});
+  const proc=spawn(chrome,[...smoke?[]:['--headless'],'--no-first-run','--use-mock-keychain','--password-store=basic','--no-default-browser-check','--disable-background-networking','--window-size=1280,720','--force-device-scale-factor=1','--user-data-dir='+userData,'--app='+url],{stdio:['ignore','ignore','pipe']});
   let diagnostics='';proc.stderr.on('data',b=>diagnostics=(diagnostics+b).slice(-4000));
   proc.on('error',e=>done({error:e.message}));proc.once('exit',code=>done({error:'Browser closed: '+code}));
   const timer=setTimeout(()=>done({error:'Browser timed out'}),smoke?300000:150000);
@@ -119,5 +131,5 @@ async function verify(meta){
 }
 try{
   const meta=await build();
-  if(['verify','smoke'].includes(mode))await verify(meta);
+  if(probes)await verify(meta);
 }catch(error){console.error(error.message);process.exitCode=2;}

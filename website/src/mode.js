@@ -1,5 +1,7 @@
 import {capable,standby} from './capability.js';
 
+import {loadSite} from './loader.js';
+
 const origin=new URL(document.documentElement.dataset.root,location.href);
 const html=document.documentElement;
 const zh=html.lang==='zh-CN';
@@ -44,12 +46,7 @@ async function start(){
   try{
     if(!await capable())throw Error('No compatible hardware adapter');
     if(!current())return;
-    const [api,{attach},font]=await Promise.all([
-      import('./gpu/runtime.js'),import('./gpu/browser.js'),
-      fetch(new URL('assets/Inter.ttf',origin),{signal}).then(res=>res.arrayBuffer()),
-    ]);
-    if(!current())return;
-    await api.default();
+    const {api,attach,font,loader}=await loadSite(origin,signal);
     if(!current())return;
     const canvas=document.createElement('canvas');
     canvas.id='oxiview-site-'+request.id;
@@ -67,6 +64,7 @@ async function start(){
       onReady(){
         if(!current())return;
         request.cancel();
+        loader.begin(3);
         request.ready=true;
         html.dataset.render='webgpu';
         button.textContent='Web';

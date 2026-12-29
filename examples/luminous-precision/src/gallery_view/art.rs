@@ -3,19 +3,31 @@
 use crate::app::to_ui_err;
 use oxiview::style::{LayoutStyle, Length, Style};
 use oxiview::{PixelSize, RgbaImage, UiError, View, image};
-use std::{io::Cursor, sync::OnceLock};
+use std::io::Cursor;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
 
+#[cfg(not(target_arch = "wasm32"))]
 const SCREENS: [&[u8]; 3] = [
     include_bytes!("art/01-showcase-stage.png"),
     include_bytes!("art/02-telemetry-workbench.png"),
     include_bytes!("art/03-command-and-controls.png"),
 ];
+#[cfg(not(target_arch = "wasm32"))]
 type Asset = OnceLock<Result<RgbaImage, String>>;
 
-pub(super) fn still(screen: usize) -> Result<View, UiError> {
-    let pixels = gallery(screen)?;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn still(screen: usize, _: &super::StudioState) -> Result<View, UiError> {
+    Ok(frame(gallery(screen)?))
+}
+
+fn frame(pixels: RgbaImage) -> View {
     let ratio = f64::from(pixels.width()) / f64::from(pixels.height());
-    Ok(image(pixels).contain().build().style(Style {
+    frame_with_ratio(pixels, ratio)
+}
+
+fn frame_with_ratio(pixels: RgbaImage, ratio: f64) -> View {
+    image(pixels).contain().build().style(Style {
         layout: LayoutStyle {
             width: Length::Percent(1.0),
             aspect_ratio: Some(ratio),
@@ -23,9 +35,10 @@ pub(super) fn still(screen: usize) -> Result<View, UiError> {
             ..Default::default()
         },
         ..Default::default()
-    }))
+    })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn gallery(index: usize) -> Result<RgbaImage, UiError> {
     static CACHE: [Asset; 3] = [const { OnceLock::new() }; 3];
     let index = index.min(2);
@@ -67,7 +80,102 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
     .map_err(|e| e.to_string())
 }
 
-#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct Artwork {
+    pub(crate) loader: std::cell::OnceCell<js_sys::Function>,
+    images: [std::cell::OnceCell<RgbaImage>; 3],
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Artwork {
+    async fn fetch(&self, index: usize) -> Option<RgbaImage> {
+        use wasm_bindgen::{JsCast, JsValue};
+        let promise = self
+            .loader
+            .get()?
+            .call1(&JsValue::UNDEFINED, &JsValue::from(index as u32))
+            .ok()?
+            .dyn_into::<js_sys::Promise>()
+            .ok()?;
+        let data = wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .ok()?
+            .dyn_into::<js_sys::Uint8Array>()
+            .ok()?;
+        let image = decode(&data.to_vec()).ok()?;
+        let _ = self.images[index].set(image.clone());
+        Some(image)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn still(screen: usize, state: &super::StudioState) -> Result<View, UiError> {
+    use oxiview::{
+        ReactiveError,
+        luminous::{LuminousTypeRole, luminous_text_style},
+        spawn_local,
+        style::Position,
+        text,
+    };
+    let index = screen.min(2);
+    let artwork = state.artwork.clone();
+    if let Some(pixels) = artwork.images[index].get() {
+        return Ok(frame(pixels.clone()));
+    }
+    let lang = state.lang();
+    let style = luminous_text_style(LuminousTypeRole::Body, state.palette().text_secondary);
+    // Keep the original layout while the request is in flight. The slot owns
+    // the task so a later tab change retires both the task and its callback.
+    let message = text(
+        lang.text("Opening original artwork…", "正在打开原稿…"),
+        style,
+    )
+    .style(Style {
+        layout: LayoutStyle {
+            position: Position::Absolute,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .on_binding(move |id, sender| {
+        spawn_local(async move {
+            let loaded = artwork.fetch(index).await;
+            sender
+                .update(id, move |tree| {
+                    if let Some(pixels) = loaded {
+                        let host = tree.parent(id)?.ok_or(UiError::StaleNode)?;
+                        tree.set_image(host, pixels)?;
+                        tree.set_visible(id, false)?;
+                    } else {
+                        tree.set_text(
+                            id,
+                            lang.text(
+                                "Artwork unavailable. Switch views to retry.",
+                                "原稿暂不可用，请切换后重试。",
+                            ),
+                        )?;
+                    }
+                    Ok(())
+                })
+                .map_err(|e| ReactiveError::User(e.to_string()))
+        })
+        .map_err(to_ui_err)?;
+        Ok(())
+    });
+    let empty = RgbaImage::new(
+        PixelSize {
+            width: 1,
+            height: 1,
+        },
+        vec![0; 4],
+    )
+    .map_err(to_ui_err)?;
+    let ratio = 2560. / if index == 0 { 2490. } else { 2048. };
+    Ok(frame_with_ratio(empty, ratio).child(message))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

@@ -13,6 +13,7 @@ workspace = true
 crate-type = ["rlib", "cdylib"]
 
 [features]
+web-probes = []
 native-smoke = ["dep:oxiview-platform-macos", "oxiview-platform-macos/diagnostics"]
 
 [dependencies]

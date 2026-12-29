@@ -17,8 +17,10 @@ WebGPU and WebAssembly SIMD enabled. The release builder enables the SIMD
 path for Vello unless you supply custom target flags. Rebuild and refresh after changes. The output directory is
 self-contained and can also be served over HTTPS. It uses the same Rust host,
 layout, editor, interactions and Aurora WGSL as the desktop showcase.
-The [embedded font subset](fonts/README.md) covers the shipped Chinese labels
-and uses monochrome symbols. Arbitrary new Chinese text may need additional glyphs.
+The browser fetches the three [bundled typefaces](fonts/README.md) alongside
+the WebAssembly module. Keep the font files and `art/` directory together with
+the exported loader. The Chinese subset covers the shipped labels and uses
+monochrome symbols. Arbitrary new Chinese text may need additional glyphs.
 
 The default `cargo xtask web build --release` and `cargo xtask web verify`
 still target Widget Gallery. They leave this preview in its own directory.
@@ -42,8 +44,9 @@ or **切换为英文**. Search accepts command names in either language.
 | A, R, P, T | Start the tour, replay entrance motion, emit a pulse in the signal graph or switch theme. |
 
 In Motion Gallery, select **Live demo** to interact with the controls or
-**Original artwork** to view the supplied PNG. Text embedded in the artwork
-stays in its original language. The Before/After page and its **C** shortcut
+**Original artwork** to view the supplied PNG. The browser fetches only the
+selected original when requested and reuses its decoded pixels for the session.
+Text embedded in the artwork stays in its original language. The Before/After page and its **C** shortcut
 have been removed.
 
 Single-key navigation yields to text editors. In the controls matrix, press
