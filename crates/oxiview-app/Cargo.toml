@@ -26,12 +26,18 @@ oxiview-core.workspace = true
 oxiview-window.workspace = true
 oxiview-base.workspace = true
 oxiview-platform.workspace = true
-oxiview-platform-headless.workspace = true
 oxiview-scene.workspace = true
-oxiview-render-cpu.workspace = true
 oxiview-style.workspace = true
-notify.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+oxiview-platform-headless.workspace = true
+oxiview-render-cpu.workspace = true
+notify.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+oxiview-platform-web.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 divan.workspace = true

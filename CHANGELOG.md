@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Widget Gallery and Luminous Precision can run on a WebGPU canvas. The [WebGPU preview guide](examples/luminous-precision/README.md#webgpu-preview) covers building and serving the static files.
+- The Luminous Precision showcase includes three interactive gallery screens, original artwork, comparison sliders and a dedicated hover tilt example.
+- `View::surface_boundary()` lets a self-contained panel reuse its filtered contents while scrolling.
+
+### Fixed
+
+- Clear Glass Studio reuses its scenery and glass effects across scroll positions, including fractional offsets. Sidebar selections no longer trigger full layout passes.
+- Closing a hovered inspector or switching views during a drag no longer sends visual updates to retired controls.
+
 ## [0.0.1-alpha.5] - 2026-12-24
 
 ### Added

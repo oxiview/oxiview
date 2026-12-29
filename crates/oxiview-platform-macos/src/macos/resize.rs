@@ -63,6 +63,43 @@ pub(super) fn physical(size: NSSize, scale: f64) -> PhysicalSize {
         height: (size.height * scale).round().max(0.0) as u32,
     }
 }
+pub(super) fn frame_rate(peak: isize) -> Option<objc2_quartz_core::CAFrameRateRange> {
+    if peak <= 0 {
+        return None;
+    }
+    let maximum = peak as f32;
+    Some(objc2_quartz_core::CAFrameRateRange {
+        minimum: maximum.min(30.),
+        maximum,
+        preferred: maximum,
+    })
+}
+
+pub(super) fn display_resize_needed(
+    previous: Option<PhysicalSize>,
+    previous_scale: f64,
+    next: PhysicalSize,
+    next_scale: f64,
+) -> bool {
+    previous != Some(next) || previous_scale != next_scale
+}
+
+// AppKit can deliver both a backing-properties notification and a screen
+// notification for the same move. Only the first geometry change needs the
+// synchronous resize handshake. The ordinary redraw still presents a fresh
+// drawable on the destination display.
+pub(super) fn display_geometry_changed(w: &Native) {
+    if w.awaiting_initial_resize() || w.is_closed() {
+        return;
+    }
+    let scale = w.window.backingScaleFactor();
+    let size = physical(w.view.bounds().size, scale);
+    if display_resize_needed(w.configured_size.get(), w.scale.get(), size, scale) {
+        resize(w);
+    }
+    w.shared.emit(WindowEvent::RedrawRequested);
+}
+
 pub(super) fn resize(w: &Native) {
     resize_with_mode(w, w.view.inLiveResize());
 }
@@ -113,6 +150,7 @@ pub(super) fn resize_with_mode(w: &Native, live: bool) {
     w.layer.setContentsScale(scale);
     w.layer
         .setDrawableSize(NSSize::new(f64::from(size.width), f64::from(size.height)));
+    w.configured_size.set(Some(size));
     if w.scale.replace(scale) != scale {
         w.shared.emit(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
@@ -140,6 +178,9 @@ pub(super) fn resize_with_mode(w: &Native, live: bool) {
         refresh_interval: w.interval.get(),
     });
     let acknowledged = wait_for_resize(w, token, deadline);
+    if !acknowledged && token == ResizeToken::new(w.shared.id, w.sequence.get()) {
+        w.configured_size.set(None);
+    }
     w.finish_underlay_resize(acknowledged);
     CATransaction::commit();
     w.layer.setPresentsWithTransaction(false);

@@ -18,6 +18,7 @@ use oxiview_style::{
     LayoutStyle, Length, Overflow, Position, StateVariant, Style,
     motion::{Motion, MotionSpec},
 };
+use oxiview_text::{RichText, TextSpan, TextSpanStyle};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -58,6 +59,8 @@ impl LuminousSegmentOption {
 pub struct DualSpeedSegmented {
     palette: LuminousPalette,
     name: String,
+    uniform: bool,
+    compact: bool,
     selected: Signal<usize>,
     options: Vec<LuminousSegmentOption>,
     thumb_node: Rc<Cell<Option<NodeId>>>,
@@ -82,12 +85,26 @@ impl DualSpeedSegmented {
         Ok(Self {
             palette,
             name: name.into(),
+            uniform: false,
+            compact: false,
             selected,
             options,
             thumb_node: Rc::new(Cell::new(None)),
             option_nodes: Rc::new(RefCell::new(Vec::new())),
             last_transition_instant: Rc::new(Cell::new(false)),
         })
+    }
+
+    /// Divides the available track width evenly between options.
+    pub const fn equal_widths(mut self) -> Self {
+        self.uniform = true;
+        self
+    }
+
+    /// Uses shorter options and smaller text inside a compact toolbar.
+    pub const fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     /// Returns the mounted sliding thumb node identity, if mounted.
@@ -139,7 +156,7 @@ impl DualSpeedSegmented {
             palette,
         });
 
-        let option_views = build_option_views(self.options, &nav_ctx);
+        let option_views = build_option_views(self.options, &nav_ctx, self.uniform, self.compact);
         let setup_nav = Rc::clone(&nav_ctx);
         let bind_nav = Rc::clone(&nav_ctx);
         let driver_state = Rc::clone(&state);
@@ -162,7 +179,7 @@ impl DualSpeedSegmented {
                     .try_borrow_mut()
                     .map_err(|_| UiError::HandlerBusy)?
                     .pending_instant = true;
-                sync_thumb_target(tree, track, selected.min(nav_ctx.count - 1), &nav_ctx)
+                sync_thumb_target(tree, track, selected, &nav_ctx)
             })
             .semantics(NodeSemantics::new(SemanticRole::RadioGroup, self.name))
             .child(thumb_view)
@@ -170,7 +187,7 @@ impl DualSpeedSegmented {
             .on_setup(move |tree, track_id| install_arrow_navigation(tree, track_id, setup_nav))
             .on_binding(move |track_id, sender| {
                 effect(move || {
-                    let index = selected.get()?.min(count.saturating_sub(1));
+                    let index = selected.get()?;
                     let nav = Rc::clone(&bind_nav);
                     sender
                         .update(track_id, move |tree| {
@@ -197,7 +214,12 @@ impl DualSpeedSegmented {
     }
 }
 
-fn build_option_views(options: Vec<LuminousSegmentOption>, nav: &Rc<NavContext>) -> Vec<View> {
+fn build_option_views(
+    options: Vec<LuminousSegmentOption>,
+    nav: &Rc<NavContext>,
+    uniform: bool,
+    compact: bool,
+) -> Vec<View> {
     options
         .into_iter()
         .enumerate()
@@ -207,8 +229,13 @@ fn build_option_views(options: Vec<LuminousSegmentOption>, nav: &Rc<NavContext>)
             let click_instant = Rc::clone(&nav.instant_flag);
             let selected = nav.selected;
             let palette = nav.palette;
+            let mut label_style =
+                luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_primary);
+            if compact {
+                label_style.font_size = 11.;
+            }
             node()
-                .style(option_style())
+                .style(option_style(uniform, compact))
                 .semantics(NodeSemantics::new(SemanticRole::Radio, &option.label))
                 .on_mount(move |id| {
                     if let Ok(mut list) = opt_nodes.try_borrow_mut() {
@@ -232,10 +259,24 @@ fn build_option_views(options: Vec<LuminousSegmentOption>, nav: &Rc<NavContext>)
                         commands.stop_propagation();
                     }
                 })
-                .child(text(
-                    option.label,
-                    luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_primary),
-                ))
+                // Color glyphs directly. Group opacity would composite a separate
+                // layer for every inactive segment in a glass-backed window.
+                .child(text("", label_style).bind_rich_text(move || {
+                    if selected.get()? == index || option.label.is_empty() {
+                        return Ok(RichText::plain(option.label.as_str()));
+                    }
+                    RichText::new(
+                        option.label.as_str(),
+                        vec![TextSpan {
+                            range: 0..option.label.len(),
+                            style: TextSpanStyle {
+                                color: Some(palette.text_secondary),
+                                ..Default::default()
+                            },
+                        }],
+                    )
+                    .map_err(|error| ReactiveError::User(error.to_string()))
+                }))
         })
         .collect()
 }
@@ -264,7 +305,7 @@ fn handle_track_hover(
             let x = guard.current_x;
             let w = guard.current_w;
             let local = guard.pointer.map(|p| Point::new(p.x() - x, p.y()));
-            commands.set_style(thumb_id, thumb_style(palette, x, w, local));
+            crate::pointer::set_style(tree, commands, thumb_id, thumb_style(palette, x, w, local));
         }
     }
 }
@@ -335,10 +376,11 @@ fn install_arrow_navigation(
             Action::new(action_id, "Switch segment"),
             move |_, _, commands| {
                 let current = nav.selected.get().unwrap_or(0);
+                let current = current.min(nav.count - 1);
                 let next = if delta < 0 {
-                    current.saturating_sub(1)
+                    (current + nav.count - 1) % nav.count
                 } else {
-                    (current + 1).min(nav.count.saturating_sub(1))
+                    (current + 1) % nav.count
                 };
                 if next == current {
                     return;
@@ -368,6 +410,9 @@ fn sync_thumb_target(
     index: usize,
     nav: &NavContext,
 ) -> Result<(), UiError> {
+    if let Some(thumb) = nav.thumb.get() {
+        tree.set_visible(thumb, index < nav.count)?;
+    }
     let track_bounds = tree.bounds(track_id)?;
     let opt_id = nav
         .options
@@ -514,6 +559,7 @@ fn track_style(palette: LuminousPalette) -> Style {
             flex_direction: FlexDirection::Row,
             align_items: Alignment::Center,
             padding: Edges::all(Length::Points(TRACK_PADDING)),
+            column_gap: Length::Points(2.),
             border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },
@@ -521,7 +567,7 @@ fn track_style(palette: LuminousPalette) -> Style {
     }
 }
 
-fn option_style() -> Style {
+fn option_style(uniform: bool, compact: bool) -> Style {
     Style {
         z_index: Some(1),
         border_color: Color::from_rgba8(0, 0, 0, 0),
@@ -530,8 +576,17 @@ fn option_style() -> Style {
             flex_direction: FlexDirection::Row,
             align_items: Alignment::Center,
             justify_content: ContentAlignment::Center,
-            padding: Edges::symmetric(Length::Points(12.0), Length::Points(6.0)),
-            min_height: Length::Points(28.0),
+            padding: Edges::symmetric(
+                Length::Points(if compact { 8. } else { 11. }),
+                Length::Points(0.),
+            ),
+            min_height: Length::Points(if compact { 20. } else { 26. }),
+            flex_basis: if uniform {
+                Length::Points(0.)
+            } else {
+                Length::Auto
+            },
+            flex_grow: if uniform { 1. } else { 0. },
             ..LayoutStyle::default()
         },
         ..Style::default()
@@ -562,7 +617,11 @@ fn thumb_style(palette: LuminousPalette, x: f64, width: f64, pointer: Option<Poi
     Style {
         hit_test: false,
         z_index: Some(0),
-        background: palette.obsidian_core,
+        background: if palette.appearance == crate::LuminousAppearance::ObsidianDark {
+            palette.plate
+        } else {
+            palette.obsidian_core
+        },
         border_color: palette.border_strong,
         border_gradient,
         border_radii: CornerRadii::uniform(THUMB_RADIUS),

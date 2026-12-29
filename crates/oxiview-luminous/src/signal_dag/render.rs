@@ -3,25 +3,23 @@
 
 use crate::oklch::with_alpha;
 use crate::palette::LuminousPalette;
-use oxiview_base::{Affine, BezierPath, CornerRadii, PathCommand, Point, Rect, Size};
+use oxiview_base::{Affine, BezierPath, PathCommand, Point};
 use oxiview_scene::{Brush, Primitive, StrokeStyle};
 
 /// Width of each draggable DAG node card in logical points.
-pub(super) const CARD_WIDTH: f64 = 160.0;
+pub(super) const CARD_WIDTH: f64 = 196.0;
 
 /// Height of each draggable DAG node card in logical points.
 pub(super) const CARD_HEIGHT: f64 = 88.0;
 
 /// Default height of the dot-grid DAG stage in logical points.
-pub(super) const STAGE_HEIGHT: f64 = 276.0;
+pub(super) const STAGE_HEIGHT: f64 = 230.0;
 
 /// Diameter of the circular [`OpticalLoupe`] lens in logical points.
 pub(super) const LOUPE_DIAMETER: f64 = 108.0;
 
 /// Magnification factor of [`OpticalLoupe`].
 pub const LOUPE_MAGNIFICATION: f64 = 2.5;
-
-const DOT_SPACING: f64 = 20.0;
 
 /// Identifier of the 4 reactive nodes inside [`super::SignalPulseDag`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -121,16 +119,15 @@ pub(super) fn initial_positions(width: f64) -> [Point; 4] {
         return [
             Point::new(inset, 24.0),
             Point::new(right, 24.0),
-            Point::new(right, 162.0),
-            Point::new(inset, 162.0),
+            Point::new(right, 124.0),
+            Point::new(inset, 124.0),
         ];
     }
-    let stride = (right - inset) / 3.0;
     [
-        Point::new(inset, 92.0),
-        Point::new(inset + stride, 44.0),
-        Point::new(inset + 2.0 * stride, 128.0),
-        Point::new(right, 76.0),
+        Point::new(width * 0.04, 64.0),
+        Point::new(width * 0.30, 34.0),
+        Point::new(width * 0.56, 108.0),
+        Point::new((width * 0.80).min(right), 56.0),
     ]
 }
 
@@ -176,29 +173,6 @@ fn curve(p0: Point, c1: Point, c2: Point, p1: Point) -> Option<BezierPath> {
     .ok()
 }
 
-/// Builds dot-grid backdrop primitives for the DAG stage.
-pub(super) fn dot_grid_primitives(size: Size, palette: LuminousPalette) -> Vec<Primitive> {
-    let w = size.width().max(1.0);
-    let h = size.height().max(1.0);
-    let cols = ((w / DOT_SPACING).floor() as usize).min(64);
-    let rows = ((h / DOT_SPACING).floor() as usize).min(32);
-    let mut prims = Vec::with_capacity(cols.saturating_mul(rows));
-    let brush = Brush::Solid(palette.grid_dot);
-    let radii = CornerRadii::uniform(1.0);
-    for r in 0..rows {
-        let y = 10.0 + (r as f64) * DOT_SPACING;
-        for c in 0..cols {
-            let x = 10.0 + (c as f64) * DOT_SPACING;
-            prims.push(Primitive::Fill(
-                Rect::from_origin_size(Point::new(x, y), Size::new(2.0, 2.0)),
-                radii,
-                brush.clone(),
-            ));
-        }
-    }
-    prims
-}
-
 /// Builds the resting cubic Bézier wires and traveling multi-hop pulse packet strokes.
 pub(super) fn wire_and_pulse_primitives(
     positions: &[Point; 4],
@@ -211,7 +185,8 @@ pub(super) fn wire_and_pulse_primitives(
         edge_bezier_path(positions[2], positions[3]),
     ];
 
-    let mut prims = Vec::with_capacity(3 + packets.len() * 3);
+    let slots = edges.len() + 3 * super::PACKET_COUNT;
+    let mut prims = Vec::with_capacity(slots.max(edges.len() + 3 * packets.len()));
     for path in edges.iter().flatten() {
         prims.push(Primitive::StrokePath(
             path.clone(),
@@ -258,6 +233,7 @@ pub(super) fn wire_and_pulse_primitives(
             ));
         }
     }
+    crate::readout::reserve_draws(&mut prims, slots);
     prims
 }
 

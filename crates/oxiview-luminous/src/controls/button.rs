@@ -48,6 +48,7 @@ pub struct LuminousButton {
     label: LabelSource,
     magnetic: bool,
     on_click: Option<ButtonActivation>,
+    prominent: bool,
 }
 
 impl LuminousButton {
@@ -58,6 +59,7 @@ impl LuminousButton {
             variant: ButtonVariant::Primary,
             label: LabelSource::Static(label.into()),
             magnetic: false,
+            prominent: false,
             on_click: None,
         }
     }
@@ -70,8 +72,15 @@ impl LuminousButton {
             variant: ButtonVariant::Primary,
             label: LabelSource::Reactive(label),
             magnetic: false,
+            prominent: false,
             on_click: None,
         }
+    }
+
+    /// Sets a 36-point call-to-action face and 13-point label for full-size controls.
+    pub const fn prominent(mut self) -> Self {
+        self.prominent = true;
+        self
     }
 
     /// Selects the button's visual variant.
@@ -122,7 +131,13 @@ impl LuminousButton {
             ButtonVariant::Secondary => palette.text_primary,
             ButtonVariant::Ghost => palette.text_secondary,
         };
-        let label_view = build_label_view(self.label, fg);
+        let mut label_view = build_label_view(self.label, fg);
+        if self.prominent {
+            label_view = label_view.style_patch(StylePatch {
+                text_size: Some(13.),
+                ..Default::default()
+            });
+        }
 
         let state = Rc::new(RefCell::new(ButtonMotionState::new()));
         let pointer_state = Rc::clone(&state);
@@ -137,6 +152,17 @@ impl LuminousButton {
         };
         node()
             .style(button_style(palette, variant, None, Affine::IDENTITY))
+            .style_patch(StylePatch {
+                layout: oxiview_style::LayoutPatch {
+                    height: Some(Length::Points(if self.prominent { 36. } else { 31. })),
+                    padding: Some(Edges::symmetric(
+                        Length::Points(if self.prominent { 15. } else { 12. }),
+                        Length::Points(0.),
+                    )),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
             .style_variant(StateVariant::Focused, focus_ring(palette))
             .focusable(FocusPolicy::Tab)
             .semantics(NodeSemantics::new(SemanticRole::Button, accessible_name))
@@ -285,9 +311,9 @@ impl ButtonPointerCtx {
                     Some(event.local_position),
                     Affine::IDENTITY,
                 );
-                commands.set_style(target, style);
+                crate::pointer::set_style(tree, commands, target, style);
                 if self.magnetic && !tree.reduced_motion() {
-                    commands.update(target, move |tree| tree.wake_animation_driver(target));
+                    crate::pointer::wake(tree, commands, target);
                 }
             }
             PointerEventKind::Leave | PointerEventKind::Cancel => {
@@ -301,12 +327,14 @@ impl ButtonPointerCtx {
                         let _ = my.retarget(0.0, spec, event.timestamp);
                     }
                 }
-                commands.set_style(
+                crate::pointer::set_style(
+                    tree,
+                    commands,
                     target,
                     button_style(self.palette, self.variant, None, Affine::IDENTITY),
                 );
                 if self.magnetic && !tree.reduced_motion() {
-                    commands.update(target, move |tree| tree.wake_animation_driver(target));
+                    crate::pointer::wake(tree, commands, target);
                 }
             }
             PointerEventKind::Down | PointerEventKind::Up => {}
@@ -372,7 +400,7 @@ fn button_style(
             align_items: Alignment::Center,
             justify_content: ContentAlignment::Center,
             padding: Edges::symmetric(Length::Points(14.0), Length::Points(8.0)),
-            min_height: Length::Points(34.0),
+            min_height: Length::Points(0.0),
             border_width: Edges::all(if variant == ButtonVariant::Ghost {
                 0.0
             } else {
@@ -390,7 +418,7 @@ fn button_style(
         }
         ButtonVariant::Secondary => {
             style.background = palette.plate;
-            style.border_color = palette.border_strong;
+            style.border_color = palette.border_hairline;
             style.box_shadow = vec![BoxShadow {
                 color: palette.catchlight,
                 offset_x: 0.0,

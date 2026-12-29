@@ -4,6 +4,7 @@ use crate::{Error, PixelSize, RgbaImage};
 use guillotiere::{AllocId, AtlasAllocator, size2};
 use half::f16;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::OnceLock,
 };
@@ -15,19 +16,19 @@ const ATLAS_ID: TextureId = TextureId(0);
 const LARGE_IMAGE_BUDGET: usize = 64 << 20;
 const MAX_LARGE_IMAGES: usize = 64;
 
-/// Device-local activity for immutable images that exceed the 1,024-pixel atlas
-/// edge. Shared by all windows and offscreen targets. Resets on device replacement.
+/// Device-local activity for immutable images that exceed the atlas dimensions
+/// or available space. Shared by all windows and offscreen targets. Resets on device replacement.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LargeImageCacheStats {
     /// Standalone uploads, including those that exceeded the residency budget.
     pub uploads: u64,
     /// Bindings served from retained textures, counted once per encoding batch.
     pub hits: u64,
-    /// Retained textures released to meet either cache limit.
+    /// Textures retired to free capacity or moved into the atlas.
     pub evictions: u64,
     /// Currently retained standalone textures, at most 64.
     pub resident_images: usize,
-    /// Premultiplied linear RGBA16F texel bytes retained across batches, at most 64 MiB.
+    /// Resident sRGB RGBA8 and linear RGBA16F texel bytes, at most 64 MiB.
     pub resident_bytes: usize,
 }
 
@@ -65,6 +66,20 @@ impl Source<'_> {
                 height: 1,
             },
         }
+    }
+
+    fn standalone(&self) -> (wgpu::TextureFormat, Cow<'_, [u8]>) {
+        if let Self::Image(image) = self
+            && image.is_opaque()
+        {
+            // The sampler decodes sRGB before interpolation. Only opaque
+            // sources already have the required premultiplied RGB channels.
+            return (
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                Cow::Borrowed(image.pixels()),
+            );
+        }
+        (wgpu::TextureFormat::Rgba16Float, Cow::Owned(self.pixels()))
     }
 
     fn pixels(&self) -> Vec<u8> {
@@ -125,7 +140,7 @@ pub(crate) struct Counters {
 }
 
 /// Each generation owns its own textures. Small images that cannot be packed
-/// alongside pinned entries still use a temporary texture for this submission.
+/// alongside pinned entries share the standalone cache with oversized images.
 pub(crate) struct Atlas {
     texture: wgpu::Texture,
     allocator: AtlasAllocator,
@@ -138,11 +153,14 @@ pub(crate) struct Atlas {
 pub(crate) struct Frame {
     pub(crate) bindings: TextureBindings,
     overflow: HashMap<Key, TextureId>,
+    #[cfg(not(target_arch = "wasm32"))]
     external: HashMap<oxiview_base::ExternalTextureId, Option<BoundTexture>>,
     next_id: u64,
     required: HashSet<Key>,
+    victims: Option<Vec<Key>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct BoundTexture {
     id: TextureId,
     size: PixelSize,
@@ -160,8 +178,19 @@ impl Frame {
         ImageSource::external_texture(id, TextureRegion::Full, true)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn external(
+        &mut self,
+        registry: &crate::external::Registry,
+        external: &oxiview_scene::ExternalTexture,
+    ) -> Option<(TextureId, PixelSize)> {
+        let (view, size) = registry.binding(external)?;
+        Some((self.bind_view(view), size))
+    }
+
     /// Resolve once across all painter-order batches. Promoting twice could
     /// recycle a still-referenced front slot before this submission is queued.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn external(
         &mut self,
         registry: &crate::external::Registry,
@@ -200,6 +229,7 @@ impl Atlas {
                 u32::from(SIDE),
                 u32::from(SIDE),
                 "oxiview glyph and image atlas",
+                wgpu::TextureFormat::Rgba16Float,
             ),
             allocator: AtlasAllocator::new(size2(edge, edge)),
             entries: HashMap::new(),
@@ -216,8 +246,10 @@ impl Atlas {
             bindings,
             overflow: HashMap::new(),
             next_id: 1,
+            #[cfg(not(target_arch = "wasm32"))]
             external: HashMap::new(),
             required,
+            victims: None,
         }
     }
 
@@ -225,8 +257,65 @@ impl Atlas {
         self.entries.len()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn contains_bitmap(&self, image: &RgbaImage) -> bool {
+        self.entries.contains_key(&Source::Image(image).key())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn large_image_cache_stats(&self) -> LargeImageCacheStats {
         self.large.stats
+    }
+
+    fn allocate(
+        &mut self,
+        key: Key,
+        size: PixelSize,
+        frame: &mut Frame,
+    ) -> Option<guillotiere::Allocation> {
+        if size.width > u32::from(SIDE) || size.height > u32::from(SIDE) {
+            return None;
+        }
+        let dimensions = size2(size.width as i32, size.height as i32);
+        if self.entries.len() < MAX_ENTRIES
+            && let Some(allocation) = self.allocator.allocate(dimensions)
+        {
+            return Some(allocation);
+        }
+        // One fragmented page used to trigger a full map scan for *every*
+        // glyph displaced by a thumbnail. Rank cold entries once per batch.
+        let victims = frame.victims.get_or_insert_with(|| {
+            let mut cold: Vec<_> = self
+                .entries
+                .iter()
+                .filter(|(k, _)| !frame.required.contains(k))
+                .map(|(&k, entry)| (entry.last_used, k))
+                .collect();
+            cold.sort_unstable_by_key(|(clock, _)| std::cmp::Reverse(*clock));
+            cold.into_iter().map(|(_, k)| k).collect()
+        });
+        // A standalone texture already available for this draw is preferable
+        // to repeatedly displacing glyphs from a partially pinned page.
+        if self.large.entries.contains_key(&key) && victims.len() < self.entries.len() {
+            return None;
+        }
+        // Stop before one image can empty a fragmented glyph page. Standalone
+        // residency handles requests that still do not fit after a short search.
+        for _ in 0..8 {
+            let victim = loop {
+                let k = victims.pop()?;
+                if !frame.required.contains(&k) {
+                    break k;
+                }
+            };
+            let entry = self.entries.remove(&victim)?;
+            self.allocator.deallocate(entry.alloc);
+            self.counters.evictions += 1;
+            if let Some(allocation) = self.allocator.allocate(dimensions) {
+                return Some(allocation);
+            }
+        }
+        None
     }
 
     pub(crate) fn image(
@@ -255,60 +344,43 @@ impl Atlas {
         if size.width == 0 || size.height == 0 {
             return Err(Error::SceneEncoding("empty image source".into()));
         }
-        let oversized = size.width > u32::from(SIDE) || size.height > u32::from(SIDE);
-        if oversized {
-            if let Some(view) = self.large.lookup(key, self.clock) {
-                return Ok(frame.bind_standalone(key, view));
-            }
-        } else {
-            let dimensions = size2(size.width as i32, size.height as i32);
-            loop {
-                if self.entries.len() < MAX_ENTRIES
-                    && let Some(allocation) = self.allocator.allocate(dimensions)
-                {
-                    let bounds = allocation.rectangle;
-                    let region = RectU16::new(
-                        bounds.min.x as u16,
-                        bounds.min.y as u16,
-                        bounds.max.x as u16,
-                        bounds.max.y as u16,
-                    );
-                    upload(
-                        queue,
-                        &self.texture,
-                        u32::from(region.x0),
-                        u32::from(region.y0),
-                        size,
-                        &source.pixels(),
-                    );
-                    let image = match source {
-                        Source::Image(image) => Some(image.clone()),
-                        Source::Solid(_) => None,
-                    };
-                    self.entries.insert(
-                        key,
-                        Entry {
-                            alloc: allocation.id,
-                            region,
-                            last_used: self.clock,
-                            _image: image,
-                        },
-                    );
-                    self.counters.uploads += 1;
-                    return Ok(atlas_region(region));
+        if let Some(allocation) = self.allocate(key, size, frame) {
+            let bounds = allocation.rectangle;
+            let region = RectU16::new(
+                bounds.min.x as u16,
+                bounds.min.y as u16,
+                bounds.max.x as u16,
+                bounds.max.y as u16,
+            );
+            upload(
+                queue,
+                &self.texture,
+                u32::from(region.x0),
+                u32::from(region.y0),
+                size,
+                &source.pixels(),
+            );
+            let image = match source {
+                Source::Image(image) => {
+                    self.large.remove(key);
+                    Some(image.clone())
                 }
-                let victim = self
-                    .entries
-                    .iter()
-                    .filter(|(key, _)| !frame.required.contains(key))
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(&key, _)| key);
-                let Some(entry) = victim.and_then(|key| self.entries.remove(&key)) else {
-                    break;
-                };
-                self.allocator.deallocate(entry.alloc);
-                self.counters.evictions += 1;
-            }
+                Source::Solid(_) => None,
+            };
+            self.entries.insert(
+                key,
+                Entry {
+                    alloc: allocation.id,
+                    region,
+                    last_used: self.clock,
+                    _image: image,
+                },
+            );
+            self.counters.uploads += 1;
+            return Ok(atlas_region(region));
+        }
+        if let Some(view) = self.large.lookup(key, self.clock) {
+            return Ok(frame.bind_standalone(key, view));
         }
         let limit = device
             .limits()
@@ -317,11 +389,18 @@ impl Atlas {
         if size.width > limit || size.height > limit {
             return Err(Error::InvalidSize(size));
         }
-        let texture = texture(device, size.width, size.height, "oxiview standalone image");
-        upload(queue, &texture, 0, 0, size, &source.pixels());
+        let (format, bytes) = source.standalone();
+        let texture = texture(
+            device,
+            size.width,
+            size.height,
+            "oxiview standalone image",
+            format,
+        );
+        upload(queue, &texture, 0, 0, size, &bytes);
         let view = texture.create_view(&Default::default());
         self.counters.overflow_uploads += 1;
-        if oversized && let Source::Image(image) = source {
+        if let Source::Image(image) = source {
             self.large
                 .store(key, image, &view, self.clock, &frame.required);
         }
@@ -358,6 +437,14 @@ impl LargeImages {
         Some(entry.view.clone())
     }
 
+    fn remove(&mut self, key: Key) {
+        if let Some(entry) = self.entries.remove(&key) {
+            self.stats.resident_bytes -= standalone_bytes(&entry.image);
+            self.stats.resident_images -= 1;
+            self.stats.evictions += 1;
+        }
+    }
+
     fn store(
         &mut self,
         key: Key,
@@ -367,8 +454,7 @@ impl LargeImages {
         required: &HashSet<Key>,
     ) {
         self.stats.uploads += 1;
-        // The source is straight RGBA8, the standalone texture is RGBA16F.
-        let bytes = image.pixels().len().saturating_mul(2);
+        let bytes = standalone_bytes(image);
         if bytes > self.budget {
             return;
         }
@@ -381,12 +467,10 @@ impl LargeImages {
                 .filter(|(key, _)| !required.contains(key))
                 .min_by_key(|(_, entry)| entry.last_used)
                 .map(|(&key, _)| key);
-            let Some(entry) = victim.and_then(|key| self.entries.remove(&key)) else {
+            let Some(key) = victim else {
                 return;
             };
-            self.stats.resident_bytes -= entry.image.pixels().len() * 2;
-            self.stats.resident_images -= 1;
-            self.stats.evictions += 1;
+            self.remove(key);
         }
         self.entries.insert(
             key,
@@ -401,11 +485,24 @@ impl LargeImages {
     }
 }
 
+fn standalone_bytes(image: &RgbaImage) -> usize {
+    image
+        .pixels()
+        .len()
+        .saturating_mul(if image.is_opaque() { 1 } else { 2 })
+}
+
 fn atlas_region(region: RectU16) -> ImageSource {
     ImageSource::external_texture(ATLAS_ID, TextureRegion::Rect(region), true)
 }
 
-fn texture(device: &wgpu::Device, width: u32, height: u32, label: &'static str) -> wgpu::Texture {
+fn texture(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    label: &'static str,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
@@ -416,7 +513,7 @@ fn texture(device: &wgpu::Device, width: u32, height: u32, label: &'static str) 
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba16Float,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
@@ -440,7 +537,14 @@ fn upload(
         data,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(size.width * 8),
+            bytes_per_row: Some(
+                size.width
+                    * if texture.format() == wgpu::TextureFormat::Rgba8UnormSrgb {
+                        4
+                    } else {
+                        8
+                    },
+            ),
             rows_per_image: None,
         },
         wgpu::Extent3d {

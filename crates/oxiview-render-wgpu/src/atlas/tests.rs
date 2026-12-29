@@ -71,7 +71,7 @@ fn large_texture_budget_evicts_cold_images_and_preserves_pending_draws() -> Test
     let a = strip([12, 9, 0, 255])?;
     let b = strip([7, 9, 0, 255])?;
     let c = strip([42, 9, 0, 255])?;
-    let bytes = a.pixels().len() * 2;
+    let bytes = a.pixels().len();
     atlas.large = LargeImages::new(bytes * 2);
     let batch = |atlas: &mut Atlas, images: &[&RgbaImage]| -> TestResult<LargeImageCacheStats> {
         let mut frame = atlas.frame(
@@ -141,7 +141,7 @@ fn large_images_entry_ceiling_limits_thin_strips() -> TestResult {
     assert_eq!(stats.resident_images, MAX_LARGE_IMAGES);
     assert_eq!(
         stats.resident_bytes,
-        MAX_LARGE_IMAGES * (usize::from(SIDE) + 1) * 8
+        MAX_LARGE_IMAGES * (usize::from(SIDE) + 1) * 4
     );
     Ok(())
 }
@@ -168,5 +168,187 @@ fn upload_bytes_match_linear_premultiplication_for_every_channel_and_alpha() -> 
         rgba,
     )?;
     assert_eq!(Source::Image(&raster).pixels(), expected);
+    Ok(())
+}
+
+#[test]
+fn opaque_standalone_sampling_matches_the_linear_half_float_path() -> TestResult {
+    let size = PixelSize {
+        width: 1028,
+        height: 2,
+    };
+    let mut rgba = Vec::new();
+    for y in 0..size.height {
+        for x in 0..size.width {
+            let v = x as u8;
+            rgba.extend([v, 255 - v, if (x + y) % 2 == 0 { 255 } else { 0 }, 255]);
+        }
+    }
+    let photo = RgbaImage::new(size, rgba.clone())?;
+    // One translucent pixel outside the viewport selects the original linear
+    // premultiplication path for all other texels in this reference image.
+    *rgba.last_mut().ok_or("empty image")? = 254;
+    let reference = RgbaImage::new(size, rgba)?;
+    assert!(photo.is_opaque() && !reference.is_opaque());
+    let source = Source::Image(&photo);
+    let (format, bytes) = source.standalone();
+    assert_eq!(format, wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert!(matches!(bytes,Cow::Borrowed(data) if data.as_ptr()==photo.pixels().as_ptr()));
+    assert_eq!(
+        Source::Image(&reference).standalone().0,
+        wgpu::TextureFormat::Rgba16Float
+    );
+
+    let context = RenderContext::new()?;
+    for width in [1028, 514] {
+        let render = |image: &RgbaImage| -> TestResult<RgbaImage> {
+            let mut scene = Scene::new();
+            let root = scene.insert(
+                None,
+                0,
+                NodeKind::Draw(Primitive::Image(
+                    Rect::new(0., 0., f64::from(width), 2.),
+                    image.clone(),
+                )),
+            )?;
+            Ok(context.render(
+                &scene,
+                root,
+                PixelSize {
+                    width: width - 2,
+                    height: 2,
+                },
+            )?)
+        };
+        let actual = render(&photo)?;
+        let expected = render(&reference)?;
+        // Hardware decoding and an explicit half-float LUT may round either
+        // side of the same 8-bit boundary after linear-light interpolation.
+        for (i, (&a, &b)) in actual.pixels().iter().zip(expected.pixels()).enumerate() {
+            assert!(a.abs_diff(b) <= 1, "width {width} byte {i}: {a} vs {b}");
+        }
+        if width == 514 {
+            assert!(actual.pixels()[2].abs_diff(188) <= 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pinned_page_overflow_reuses_four_thumbnails_across_frames() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_ref().ok_or("missing GPU")?;
+    let mut atlas = Atlas::new(&gpu.device);
+    let side = u32::from(SIDE);
+    let page = RgbaImage::new(
+        PixelSize {
+            width: side,
+            height: side - 24,
+        },
+        [23, 33, 72, 255].repeat((side * (side - 24)) as usize),
+    )?;
+    let mut frame = atlas.frame(HashSet::new());
+    atlas.image(&gpu.device, &gpu.queue, &mut frame, Source::Image(&page))?;
+    let mut thumbs = Vec::new();
+    for i in 0..4 {
+        thumbs.push(RgbaImage::new(
+            PixelSize {
+                width: 256,
+                height: 88,
+            },
+            [i, 35, 81, if i == 0 { 127 } else { 255 }].repeat(256 * 88),
+        )?);
+    }
+    let batch = |atlas: &mut Atlas, pinned: bool| -> TestResult<LargeImageCacheStats> {
+        let mut required: HashSet<_> = thumbs
+            .iter()
+            .map(|image| Source::Image(image).key())
+            .collect();
+        if pinned {
+            required.insert(Source::Image(&page).key());
+        }
+        let mut frame = atlas.frame(required);
+        for thumb in &thumbs {
+            atlas.image(&gpu.device, &gpu.queue, &mut frame, Source::Image(thumb))?;
+        }
+        Ok(atlas.large_image_cache_stats())
+    };
+    let warm = batch(&mut atlas, true)?;
+    assert_eq!(warm.resident_bytes, 256 * 88 * (3 * 4 + 8));
+    assert_eq!(warm.uploads, 4);
+    let cold = RgbaImage::new(
+        PixelSize {
+            width: side,
+            height: 24,
+        },
+        [17, 61, 144, 255].repeat((side * 24) as usize),
+    )?;
+    atlas.image(&gpu.device, &gpu.queue, &mut frame, Source::Image(&cold))?;
+    let reused = batch(&mut atlas, true)?;
+    assert!(atlas.entries.contains_key(&Source::Image(&cold).key()));
+    assert_eq!(reused.hits, 4);
+    assert_eq!(reused.uploads, warm.uploads);
+    let promoted = batch(&mut atlas, false)?;
+    assert_eq!(promoted.resident_bytes, 0);
+    assert_eq!(promoted.resident_images, 0);
+    assert!(
+        thumbs
+            .iter()
+            .all(|t| atlas.entries.contains_key(&Source::Image(t).key()))
+    );
+    Ok(())
+}
+
+#[test]
+fn cold_thumbnail_cannot_displace_an_entire_fragmented_page() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_ref().ok_or("missing GPU")?;
+    let mut atlas = Atlas::new(&gpu.device);
+    let mut old = atlas.frame(HashSet::new());
+    let mut keys = Vec::new();
+    // Fill the page with small retained images. A new half-page square cannot
+    // be assembled by sacrificing a few of them, even if none are pinned.
+    for i in 0..64u8 {
+        let image = RgbaImage::new(
+            PixelSize {
+                width: 128,
+                height: 128,
+            },
+            [i, 1, 2, 255].repeat(128 * 128),
+        )?;
+        keys.push(Source::Image(&image).key());
+        atlas.image(&gpu.device, &gpu.queue, &mut old, Source::Image(&image))?;
+    }
+    assert_eq!(atlas.entries.len(), 64);
+    let thumbnail = RgbaImage::new(
+        PixelSize {
+            width: 512,
+            height: 512,
+        },
+        [4, 5, 6, 255].repeat(512 * 512),
+    )?;
+    let mut frame = atlas.frame(HashSet::from([keys[0]]));
+    atlas.image(
+        &gpu.device,
+        &gpu.queue,
+        &mut frame,
+        Source::Image(&thumbnail),
+    )?;
+    assert!(atlas.entries.contains_key(&keys[0]));
+    assert_eq!(atlas.counters.evictions, 8);
+    assert_eq!(atlas.large.stats.uploads, 1);
+    let mut next = atlas.frame(HashSet::from([keys[0]]));
+    atlas.image(
+        &gpu.device,
+        &gpu.queue,
+        &mut next,
+        Source::Image(&thumbnail),
+    )?;
+    assert_eq!(atlas.counters.evictions, 8);
+    assert_eq!(atlas.large.stats.hits, 1);
     Ok(())
 }

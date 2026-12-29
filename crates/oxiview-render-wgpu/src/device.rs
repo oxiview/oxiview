@@ -1,14 +1,18 @@
-//! Owns GPU device initialization, recovery, and rendering resources behind the process lock.
+//! Encodes native and browser frames with shared SDF, Vello and output passes.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::process::Process;
-use crate::{Error, PixelSize, RgbaImage, copy, encoding::Commands, straight, vector};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::straight;
+use crate::{Error, PixelSize, RgbaImage, copy, encoding::Commands, vector};
 use oxiview_scene::EncodedScene;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     future::Future,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     task::{Context, Poll, Wake, Waker},
 };
 use wgpu::util::DeviceExt;
@@ -30,7 +34,47 @@ pub(crate) struct Gpu {
     pub(crate) vector: Option<vector::Backend>,
     pub(crate) lost: Arc<AtomicBool>,
 }
+fn pipelines(device: &wgpu::Device) -> (wgpu::ComputePipeline, copy::Blitter) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oxiview SDF and polygon rasterizer"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("raster.wgsl").into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("oxiview offscreen"),
+        layout: None,
+        module: &shader,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let blitter = copy::Blitter::new(device);
+    (pipeline, blitter)
+}
+
 impl Gpu {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn browser(
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        lost: Arc<AtomicBool>,
+    ) -> Self {
+        let (pipeline, blitter) = pipelines(&device);
+        Self {
+            adapter,
+            device,
+            queue,
+            external: crate::external::Registry::default(),
+            layer_cache: Default::default(),
+            scratch: Default::default(),
+            pipeline,
+            blitter,
+            vector: None,
+            lost,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(
         adapter: wgpu::Adapter,
         requirements: &crate::GpuRequirements,
@@ -51,19 +95,7 @@ impl Gpu {
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("oxiview SDF and polygon rasterizer"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("raster.wgsl").into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("oxiview offscreen"),
-            layout: None,
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let blitter = copy::Blitter::new(&device);
+        let (pipeline, blitter) = pipelines(&device);
         let errors = [
             block_on(internal.pop()),
             block_on(memory.pop()),
@@ -91,6 +123,7 @@ impl Gpu {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Completion {
     Submit,
+    #[cfg(not(target_arch = "wasm32"))]
     Wait,
     Readback,
 }
@@ -148,6 +181,7 @@ impl Gpu {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn render_and_wait(
         &mut self,
         scene: &EncodedScene,
@@ -185,7 +219,7 @@ impl Gpu {
         let _span = tracing::debug_span!("render.submit", width = size.width, height = size.height)
             .entered();
         let limits = self.device.limits();
-        if !crate::surface::validate_size(size, limits.max_texture_dimension_2d)? {
+        if !validate_size(size, limits.max_texture_dimension_2d)? {
             return Err(Error::InvalidSize(size));
         }
         if !vector::needs_vello(scene) {
@@ -285,7 +319,7 @@ impl Gpu {
         let limits = self.device.limits();
         let stack_size = commands.opacity_stack_bytes(size)?;
         let data = commands.bytes();
-        if !crate::surface::validate_size(size, limits.max_texture_dimension_2d)?
+        if !validate_size(size, limits.max_texture_dimension_2d)?
             || stack_size > limits.max_storage_buffer_binding_size
             || stack_size > limits.max_buffer_size
             || data.len() as u64 > limits.max_storage_buffer_binding_size
@@ -397,6 +431,24 @@ impl Gpu {
         )
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn finish(
+        _: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: wgpu::CommandEncoder,
+        _: &wgpu::Texture,
+        completion: Completion,
+        _: bool,
+    ) -> Result<Option<RgbaImage>, Error> {
+        if completion != Completion::Submit {
+            return Err(Error::Surface(
+                "browser readback must be asynchronous".into(),
+            ));
+        }
+        queue.submit([encoder.finish()]);
+        Ok(None)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     fn finish(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -478,6 +530,18 @@ impl Gpu {
     }
 }
 
+/// Returns false for suspension; no zero-sized configuration reaches wgpu.
+pub(crate) fn validate_size(size: PixelSize, limit: u32) -> Result<bool, Error> {
+    if size.width == 0 || size.height == 0 {
+        return Ok(false);
+    }
+    if size.width > limit || size.height > limit {
+        return Err(Error::InvalidSize(size));
+    }
+    Ok(true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_for_submission(
     device: &wgpu::Device,
     submission: wgpu::SubmissionIndex,
@@ -499,6 +563,7 @@ pub(crate) fn extent(size: PixelSize) -> wgpu::Extent3d {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn readback_layout(size: PixelSize, limits: &wgpu::Limits) -> Result<(u32, u64), Error> {
     let row = (u64::from(size.width) * 4).div_ceil(256) * 256;
     let bytes = row
@@ -514,6 +579,7 @@ fn readback_layout(size: PixelSize, limits: &wgpu::Limits) -> Result<(u32, u64),
 }
 
 // wgpu scopes are thread-local, including those around worker acquisition.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn scoped<T>(
     device: &wgpu::Device,
     lost: &AtomicBool,
@@ -540,6 +606,7 @@ pub(crate) fn scoped<T>(
 
 // Native adapter/device requests and error scopes need an executor, not a runtime.
 // Wake uses the standard library and requires no unsafe executor code.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     struct ThreadWake(std::thread::Thread);
     impl Wake for ThreadWake {
@@ -556,4 +623,17 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
             Poll::Pending => std::thread::park(),
         }
     }
+}
+
+// The canvas owner brackets the complete turn with asynchronous scopes.
+#[cfg(target_arch = "wasm32")]
+fn scoped<T>(
+    _: &wgpu::Device,
+    lost: &AtomicBool,
+    operation: impl FnOnce() -> T,
+) -> Result<T, Error> {
+    if lost.load(Ordering::Acquire) {
+        return Err(Error::DeviceLost("browser device retired".to_owned()));
+    }
+    Ok(operation())
 }

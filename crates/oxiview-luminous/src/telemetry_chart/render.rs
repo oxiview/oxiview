@@ -112,6 +112,37 @@ pub fn generate_telemetry_series(
     (gpu, encode)
 }
 
+pub(super) fn wave_sample(
+    mode: TelemetryMode,
+    count: usize,
+    index: usize,
+    phase: f64,
+) -> (f64, f64) {
+    let t = index as f64 / count.max(1) as f64;
+    let steady = 3.8 + (t * 14. + phase).sin() * 1.45 + (t * 27. - phase * 1.3).cos() * 0.72;
+    let gpu = match mode {
+        TelemetryMode::Live => steady,
+        TelemetryMode::Burst => steady + (t * 22. + phase * 1.5).sin().max(0.).powi(4) * 3.1,
+        TelemetryMode::Calm => 2.1 + (t * 8. + phase * 0.4).sin() * 0.45,
+    }
+    .clamp(0.8, 8.9);
+    (gpu, 0.45 + gpu * 0.12)
+}
+
+pub(super) fn wave_series(
+    mode: TelemetryMode,
+    count: usize,
+    phase: f64,
+) -> (Vec<DataPoint>, Vec<DataPoint>) {
+    (0..count)
+        .map(|index| {
+            let x = index as f64;
+            let (gpu, encode) = wave_sample(mode, count, index, phase);
+            (DataPoint::new(x, gpu), DataPoint::new(x, encode))
+        })
+        .unzip()
+}
+
 /// Slices `series` to the normalized `(scrub_start, scrub_width)` window and decimates via LTTB.
 #[must_use]
 pub fn decimate_window(
@@ -149,7 +180,7 @@ pub(super) fn render_chart(input: &ChartRenderInput<'_>) -> Vec<Primitive> {
     let w = input.size.width().max(1.0);
     let h = input.size.height().max(1.0);
     let pad_x = PLOT_INSET;
-    let pad_y = 52.0;
+    let pad_y = 16.0;
     let plot_w = (w - pad_x * 2.0).max(1.0);
     let plot_h = (h - pad_y - 14.0).max(1.0);
     let baseline_y = pad_y + plot_h;
@@ -188,7 +219,7 @@ pub(super) fn render_chart(input: &ChartRenderInput<'_>) -> Vec<Primitive> {
     }
 
     if let Some(gpu_path) = build_quadratic_spline(&gpu_pts) {
-        let style = StrokeStyle::round(1.8);
+        let style = StrokeStyle::round(2.3);
         primitives.push(Primitive::StrokePath(
             gpu_path,
             style,
@@ -208,6 +239,14 @@ fn push_reference_lines(
     plot_h: f64,
     palette: LuminousPalette,
 ) {
+    for ratio in [0.15, 0.43, 0.71, 1.0] {
+        let y = pad_y + plot_h * ratio;
+        primitives.push(Primitive::Fill(
+            Rect::new(pad_x, y, pad_x + plot_w, y + 1.),
+            CornerRadii::uniform(0.),
+            Brush::Solid(palette.border_hairline),
+        ));
+    }
     let budget_y = pad_y + plot_h * (1.0 - (FRAME_BUDGET_MS / MAX_Y_MS).clamp(0.0, 1.0));
     if let Ok(budget_path) = BezierPath::new(vec![
         PathCommand::MoveTo(Point::new(pad_x, budget_y)),
@@ -308,24 +347,17 @@ pub(super) fn render_scrubber(
 
     primitives.push(Primitive::Fill(
         win_rect,
-        CornerRadii::uniform(6.0),
-        Brush::Solid(with_alpha(palette.iris, 0.16)),
+        CornerRadii::uniform(0.0),
+        Brush::Solid(with_alpha(palette.iris, 0.05)),
     ));
-    primitives.push(Primitive::Stroke(
-        win_rect,
-        CornerRadii::uniform(6.0),
-        1.0,
-        Brush::Solid(palette.iris),
-    ));
-
-    let handle_h = (h * 0.48).max(8.0);
-    let handle_y = (h - handle_h) * 0.5;
-    for hx in [win_x + 3.0, (win_x + win_w - 5.0).max(win_x + 3.0)] {
-        let bar = Rect::from_origin_size(Point::new(hx, handle_y), Size::new(2.0, handle_h));
+    for (x, color) in [
+        (win_x, palette.iris),
+        ((win_x + win_w - 2.).max(win_x), palette.cyan),
+    ] {
         primitives.push(Primitive::Fill(
-            bar,
-            CornerRadii::uniform(1.0),
-            Brush::Solid(palette.cyan),
+            Rect::new(x, 0., x + 2., h),
+            CornerRadii::uniform(0.),
+            Brush::Solid(color),
         ));
     }
     primitives

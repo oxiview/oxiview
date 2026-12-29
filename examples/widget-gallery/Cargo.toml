@@ -9,12 +9,23 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [features]
 native-smoke = ["dep:oxiview-platform-macos", "oxiview-platform-macos/diagnostics"]
 
 [dependencies]
 oxiview = { workspace = true, default-features = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 png.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 oxiview-platform-macos = { workspace = true, optional = true }

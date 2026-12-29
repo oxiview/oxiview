@@ -1,6 +1,6 @@
 # Context mapping and dependency boundaries
 
-oxiview targets only native macOS, Windows, and Linux desktop platforms. This document explains the bounded contexts, published language, and ports/adapters organization in [ADR-0021](adr/0021-crate-layout-strategic-ddd.md); it does not define framework features.
+oxiview targets native macOS, Windows and Linux desktop platforms by default. [ADR-0081](adr/0081-opt-in-widget-gallery-webgpu.md) adds an opt-in WebGPU target for Widget Gallery. [ADR-0082](adr/0082-luminous-precision-webgpu.md) extends it to Luminous Precision. This document explains the bounded contexts, published language, and ports/adapters organization in [ADR-0021](adr/0021-crate-layout-strategic-ddd.md); it does not define framework features.
 
 [`xtask/layers.toml`](../xtask/layers.toml) is the sole source of truth for dependency direction. Maintain each crate's context, role, and direct dependency allowlist there when adding or changing crates; neither this document nor the checker duplicates those rules. Planned crates that do not exist are skipped; unregistered workspace members are errors. M-1 S3 does not create empty framework crates.
 
@@ -105,3 +105,13 @@ The same check first runs `cargo deny fetch db` to refresh the advisory database
 License, advisory, and source policies live in the root [`deny.toml`](../deny.toml). Permissive licenses use an allowlist; unlisted licenses, including copyleft, are rejected. Multi-licensed dependencies may select an allowed branch. Duplicate versions produce warnings only; crates.io is the only permitted remote source.
 
 Reports go to `target/xtask/report.json`; full logs go to `target/xtask/deps.log`. `--json` keeps stdout machine-readable. Tests create isolated workspaces under `target/xtask/deps-fixture-*` and clean them up afterward; they add no members to the main workspace and require no network access.
+
+
+## Browser ownership
+
+The [Widget Gallery](plans/wasm-webgpu.md) and [Luminous Precision](adr/0082-luminous-precision-webgpu.md) builds each bind one canvas per
+browser session. The platform adapter translates browser events into owned
+platform events. The composition root polls a local window task and hands its
+Scene to the rendering adapter. DOM objects and GPU handles stay on their
+owning event loop. The static loader uses relative assets. No native runner,
+blocking event wait or desktop device singleton participates in this path.

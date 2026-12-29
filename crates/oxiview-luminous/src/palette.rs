@@ -15,11 +15,11 @@ pub const MIN_ACCENT_HUE_DEG: f64 = 175.0;
 pub const MAX_ACCENT_HUE_DEG: f64 = 320.0;
 
 /// Primary sans-serif font stack for Luminous Precision interface copy.
-pub const SANS_FONT_STACK: &str =
-    "Inter, system-ui, PingFang SC, Noto Sans SC, Microsoft YaHei, Hiragino Sans GB";
+pub const SANS_FONT_STACK: &str = "Inter, Luminous CJK, Helvetica Neue, system-ui, PingFang SC, Noto Sans SC, Microsoft YaHei, Hiragino Sans GB, Noto Sans";
 
 /// Primary monospace font stack for metrics, shader identifiers, and keycaps.
-pub const MONO_FONT_STACK: &str = "JetBrains Mono, SF Mono, Cascadia Code, monospace";
+pub const MONO_FONT_STACK: &str =
+    "JetBrains Mono, SF Mono, Menlo, Cascadia Code, monospace, Luminous CJK, Inter, Noto Sans";
 
 /// Appearance mode for Luminous Precision surfaces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -121,14 +121,14 @@ impl LuminousPalette {
                     accent_hue_deg: hue,
                     canvas: rgb(0x09, 0x0A, 0x0D),
                     base: rgb(0x0D, 0x0F, 0x14),
-                    plate: rgb(0x14, 0x17, 0x1F),
-                    well: rgb(0x06, 0x07, 0x0A),
+                    plate: rgb(0x12, 0x15, 0x1D),
+                    well: rgb(0x08, 0x09, 0x0D),
                     obsidian_core: rgb(0x0A, 0x0C, 0x12),
                     glass_fill: rgba(0x10, 0x13, 0x1B, 0xCC),
-                    border_hairline: rgba(0xFF, 0xFF, 0xFF, 0x14),
-                    border_strong: rgba(0xFF, 0xFF, 0xFF, 0x29),
-                    catchlight: rgba(0xFF, 0xFF, 0xFF, 0x24),
-                    grid_dot: rgba(0xFF, 0xFF, 0xFF, 0x17),
+                    border_hairline: rgba(0x68, 0x71, 0x80, 0x14),
+                    border_strong: rgba(0x77, 0x7D, 0x8D, 0x29),
+                    catchlight: rgba(0x6A, 0x75, 0x85, 0x24),
+                    grid_dot: rgba(0x64, 0x6D, 0x80, 0x17),
                     text_primary: rgb(0xF3, 0xF4, 0xF6),
                     text_secondary: rgb(0x9C, 0xA3, 0xAF),
                     text_muted: rgb(0x6B, 0x72, 0x80),
@@ -246,6 +246,15 @@ impl LuminousSprings {
         velocity_epsilon: 0.05,
     };
 
+    /// Shared card geometry handoff to the inspector.
+    pub const CARD_MORPH: Spring = Spring {
+        mass: 0.35,
+        stiffness: 300.,
+        damping: 26.,
+        position_epsilon: 0.05,
+        velocity_epsilon: 0.10,
+    };
+
     /// Container width/height morphing without glyph distortion (`m=0.32, k=310, c=24`).
     pub const DYNAMIC_ISLAND: Spring = Spring {
         mass: 0.32,
@@ -301,7 +310,7 @@ impl Default for AuroraLightFieldSpec {
     fn default() -> Self {
         Self {
             time_secs: 0.0,
-            pointer: (0.5, 0.35),
+            pointer: (0.5, 0.5),
             accent_hue_deg: DEFAULT_ACCENT_HUE_DEG,
             appearance: LuminousAppearance::ObsidianDark,
         }
@@ -326,9 +335,11 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
         return RgbaImage::external_texture_placeholder().clone();
     };
     let palette = LuminousPalette::for_appearance(spec.appearance, spec.accent_hue_deg);
-    let iris = palette.iris.to_linear();
-    let cyan = oklch_to_srgb(0.78, 0.14, palette.accent_hue_deg - 28.0, 1.0).to_linear();
-    let base = palette.base.to_linear();
+    // The reference premultiplies the light ribbon in display space. Precompose
+    // against the canvas here and in WGSL, keeping the external texture opaque.
+    let iris = palette.iris.to_srgb();
+    let base = palette.base.to_srgb();
+    let hue_mix = ((palette.accent_hue_deg - 238.) * 0.04).sin() * 0.5 + 0.5;
     let is_light = spec.appearance == LuminousAppearance::PorcelainLight;
 
     let w = f64::from(size.width);
@@ -345,7 +356,7 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
         0.35
     };
     let t = if spec.time_secs.is_finite() {
-        spec.time_secs * 0.18
+        spec.time_secs * 0.28
     } else {
         0.0
     };
@@ -355,29 +366,24 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
         let v = (f64::from(py) + 0.5) / h;
         for px in 0..size.width {
             let u = (f64::from(px) + 0.5) / w;
-            let x = u * 4.0;
-            let n = fbm4(x * 1.6 + t, v * 0.9 - t * 0.6);
-            let dx = x - mx * 4.0;
-            let dy = v - my;
-            let glow = (-(dx * dx + dy * dy) * 2.5).exp();
-            let ramp = ((u - 0.24) / 0.54).clamp(0.0, 1.0);
-            let rise = ramp * ramp * (3.0 - 2.0 * ramp);
-            let wave = v - 0.5 - 0.22 * (x * 2.5 + t).sin() - 0.42 * (n - 0.46);
-            let iris_gain = 0.008 + rise * (0.075 + 0.52 * (-wave.abs() * 5.5).exp() + 0.26 * glow);
-            let edge = (wave + 0.15 + 0.13 * (x * 3.0 - t).cos()).abs();
-            let cyan_gain = rise * (0.34 * (-edge * 9.0).exp() + 0.52 * (-edge * 95.0).exp());
-            let lin = [0, 1, 2].map(|ch| {
-                let b = f64::from(base[ch]);
-                let ir = f64::from(iris[ch]);
-                let cy_c = f64::from(cyan[ch]);
-                let val = if is_light {
-                    b - (1.0 - ir) * iris_gain * 0.62 - (1.0 - cy_c) * cyan_gain * 0.48
-                } else {
-                    b + ir * iris_gain + cy_c * cyan_gain
-                };
-                val.clamp(0.0, 1.0) as f32
+            let y = 1. - v;
+            let qx = fbm4(u * 2.4 + t, y * 2.4 - t * 0.6);
+            let qy = fbm4(u * 2.4 - t * 0.5, y * 2.4 + t * 0.8);
+            let f = fbm4(u * 2.8 + qx * 1.45, y * 2.8 + qy * 1.45);
+            let ptr = (-((u - mx).powi(2) + (v - my).powi(2)) * 9.5).exp();
+            let vignette = 1. - smooth(0.15, 1.15, ((u - 0.5) * 1.15).hypot((y - 0.45) * 1.45));
+            let strength = smooth(0.28, 0.82, f)
+                * (0.28 + 0.34 * ptr)
+                * vignette
+                * if is_light { 0.32 } else { 0.85 };
+            let a = smooth(0.22, 0.78, f + hue_mix * 0.18);
+            let b = smooth(0.55, 0.95, qx) * 0.45;
+            let grain = (hash21(f64::from(px), f64::from(py)) - 0.5) * 0.016;
+            let [sr, sg, sb] = [0, 1, 2].map(|ch| {
+                let cold = f64::from(iris[ch]) * (1. - a) + [0.13, 0.82, 0.93][ch] * a;
+                let col = cold * (1. - b) + [0.06, 0.72, 0.50][ch] * b;
+                (f64::from(base[ch]) * (1. - 0.95 * strength) + col * strength + grain) as f32
             });
-            let [sr, sg, sb, _] = Color::from_linear([lin[0], lin[1], lin[2], 1.0]).to_srgb();
             let idx = ((py as usize) * (size.width as usize) + (px as usize)) * 4;
             pixels[idx] = to_u8(sr);
             pixels[idx + 1] = to_u8(sg);
@@ -387,6 +393,11 @@ pub fn render_aurora_cpu(spec: AuroraLightFieldSpec, size: PixelSize) -> RgbaIma
     }
     RgbaImage::new(size, pixels)
         .unwrap_or_else(|_| RgbaImage::external_texture_placeholder().clone())
+}
+
+fn smooth(low: f64, high: f64, value: f64) -> f64 {
+    let u = ((value - low) / (high - low)).clamp(0., 1.);
+    u * u * (3. - 2. * u)
 }
 
 fn to_u8(channel: f32) -> u8 {
@@ -423,8 +434,8 @@ fn fbm4(mut x: f64, mut y: f64) -> f64 {
     let mut amp = 0.5;
     for _ in 0..4 {
         sum += amp * value_noise(x, y);
-        x = x * 2.03 + 13.7;
-        y = y * 2.03 + 7.3;
+        x *= 2.02;
+        y *= 2.02;
         amp *= 0.5;
     }
     sum

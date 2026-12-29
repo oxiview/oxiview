@@ -491,3 +491,265 @@ fn aligned_glass_sidebars_match_opaque_coverage_at_viewport_edges() -> TestResul
     assert_eq!(direct.pixels(), masked.pixels());
     Ok(())
 }
+
+#[test]
+fn translucent_local_layers_recycle_only_cleared_matching_attachments() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
+    let before = gpu.vector.as_ref().map_or(0, |v| v.scratch.bytes);
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    let group = scene.insert(Some(root), 0, NodeKind::Opacity(0.5))?;
+    let blur = scene.insert(Some(group), 0, NodeKind::LayerBlur(2.0))?;
+    let rect = Rect::new(480., 42., 500., 71.);
+    let ink = scene.insert(Some(blur), 0, fill(rect, red()))?;
+    let size = PixelSize {
+        width: 1024,
+        height: 512,
+    };
+    let first = gpu
+        .render_scene(&scene.encode(root)?, size, None, true)?
+        .ok_or("no image")?;
+    assert_eq!(pixel(&first, 490, 55), [255, 0, 0, 128]);
+    assert!(pixel(&first, 479, 55)[3] > 0);
+    assert_eq!(pixel(&first, 473, 55), [0; 4]);
+    let scratch = &gpu.vector.as_ref().ok_or("missing Vello")?.scratch;
+    let count = scratch.allocations;
+    assert!(count > 0 && scratch.bytes < before + 128 * 1024);
+    scene.replace(ink, fill(rect, Color::from_rgba8(0, 0, 255, 128)))?;
+    let second = gpu
+        .render_scene(&scene.encode(root)?, size, None, true)?
+        .ok_or("no image")?;
+    assert_eq!(pixel(&second, 490, 55), [0, 0, 255, 64]);
+    assert_eq!(
+        gpu.vector
+            .as_ref()
+            .ok_or("missing Vello")?
+            .scratch
+            .allocations,
+        count
+    );
+    Ok(())
+}
+
+#[test]
+fn nested_local_filter_origins_match_full_canvas_and_retained_tiles() -> TestResult {
+    use oxiview_scene::{BlendMode, LayerId};
+    let context = RenderContext::new()?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(
+        Some(root),
+        0,
+        fill(
+            Rect::new(0., 0., 65., 64.),
+            Color::from_rgba8(90, 25, 78, 167),
+        ),
+    )?;
+    let outer = scene.insert(
+        Some(root),
+        1,
+        NodeKind::Composite {
+            transform: Affine::new([1., 0., 0., 1., 18., 14.]),
+            opacity: 0.72,
+            blend_mode: BlendMode::Screen,
+        },
+    )?;
+    let mask = scene.insert(
+        Some(outer),
+        0,
+        NodeKind::AlphaMask {
+            rect: Rect::new(7., 8., 30., 29.),
+            radii: CornerRadii::uniform(3.),
+            brush: Brush::Solid(Color::from_rgba8(0, 0, 0, 173)),
+        },
+    )?;
+    let blur = scene.insert(Some(mask), 0, NodeKind::LayerBlur(1.5))?;
+    let clip = scene.insert(
+        Some(blur),
+        0,
+        NodeKind::Clip(Clip::RoundedRect(
+            Rect::new(2., 5., 33., 27.),
+            CornerRadii::uniform(3.),
+        )),
+    )?;
+    let cached = scene.insert(Some(clip), 0, NodeKind::Layer(LayerId::allocate()))?;
+    scene.insert(Some(cached), 0, fill(Rect::new(1., 2., 17., 28.), red()))?;
+    scene.insert(Some(blur), 1, fill(Rect::new(11., 17., 29., 32.), blue()))?;
+    scene.insert(
+        Some(blur),
+        2,
+        NodeKind::Draw(Primitive::BackdropBlur {
+            rect: Rect::new(4., 5., 28., 24.),
+            radii: CornerRadii::uniform(4.),
+            sigma: 4.,
+        }),
+    )?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
+    let render = |gpu: &mut crate::device::Gpu, scene: &Scene| -> Result<RgbaImage, Error> {
+        let encoded = gpu.encode_scene(scene, root)?;
+        gpu.render_scene(&encoded, SIZE, None, true)?
+            .ok_or_else(|| Error::Surface("no image".into()))
+    };
+    let local = render(gpu, &scene)?;
+    let hits = gpu.layer_cache.stats.hits;
+    let cached = render(gpu, &scene)?;
+    assert!(gpu.layer_cache.stats.hits > hits);
+    assert_eq!(local, cached);
+    assert_ne!(pixel(&local, 32, 32), pixel(&local, 2, 2));
+    // A transparent edge-to-edge primitive forces each enclosing group to
+    // retain the entire canvas without changing any painted pixels.
+    scene.insert(
+        Some(blur),
+        3,
+        fill(
+            Rect::new(-18., -14., 47., 50.),
+            Color::from_rgba8(0, 0, 0, 0),
+        ),
+    )?;
+    let full = render(gpu, &scene)?;
+    assert_eq!(local.pixels(), full.pixels());
+    Ok(())
+}
+
+#[test]
+fn hidden_subtrees_do_not_allocate_filter_scratch() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
+    let before = gpu.vector.as_ref().map_or(0, |v| v.scratch.allocations);
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    let group = scene.insert(Some(root), 0, NodeKind::Opacity(0.8))?;
+    let blur = scene.insert(Some(group), 0, NodeKind::LayerBlur(2.0))?;
+    scene.insert(
+        Some(blur),
+        0,
+        fill(Rect::new(-80., -80., -20., -30.), red()),
+    )?;
+    scene.insert(
+        Some(group),
+        1,
+        NodeKind::Draw(Primitive::MaskedBackdropBlur {
+            rect: Rect::new(1., 1., 40., 40.),
+            radii: CornerRadii::uniform(7.),
+            sigma: 8.,
+            mask: Brush::Solid(Color::from_rgba8(255, 255, 255, 0)),
+        }),
+    )?;
+    scene.insert(Some(root), 1, fill(Rect::new(9., 9., 17., 17.), blue()))?;
+    let image = gpu
+        .render_scene(&scene.encode(root)?, SIZE, None, true)?
+        .ok_or("missing image")?;
+    assert_eq!(pixel(&image, 11, 11), [0, 0, 255, 255]);
+    assert_eq!(
+        before,
+        gpu.vector
+            .as_ref()
+            .ok_or("missing Vello")?
+            .scratch
+            .allocations
+    );
+    Ok(())
+}
+
+#[test]
+fn large_gaussian_matches_the_kernel_at_partial_workgroups_and_canvas_edges() -> TestResult {
+    use oxiview_scene::GaussianKernel;
+    let transform = Affine::new([2., 0., 0., 1., 0., 0.]);
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(Some(root), 0, fill(Rect::new(14., 17., 65., 63.), red()))?;
+    let scale = scene.insert(Some(root), 1, NodeKind::Transform(transform))?;
+    scene.insert(
+        Some(scale),
+        0,
+        NodeKind::Draw(Primitive::BackdropBlur {
+            rect: Rect::new(1., 3., 32.5, 64.),
+            radii: CornerRadii::default(),
+            sigma: 30.,
+        }),
+    )?;
+    let output = RenderContext::new()?.render(&scene, root, SIZE)?;
+    let [kx, ky] = GaussianKernel::for_transform(30., transform);
+    let coverage = |p: i32, last: i32, k: &GaussianKernel, range: std::ops::Range<i32>| {
+        let r = k.radius() as i32;
+        (-r..=r)
+            .filter(|&offset| range.contains(&(p + offset).clamp(0, last)))
+            .map(|offset| k.weights()[offset.unsigned_abs() as usize])
+            .sum::<f32>()
+    };
+    for y in 3..64 {
+        let row = coverage(y, 63, &ky, 17..63);
+        for x in 2..65 {
+            let expected = (255. * row * coverage(x, 64, &kx, 14..65)).round() as u8;
+            let actual = pixel(&output, x as usize, y as usize)[3];
+            assert!(
+                actual.abs_diff(expected) <= 1,
+                "({x}, {y}) alpha {actual} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn opaque_effect_background_matches_painted_pixels_before_the_first_filter() -> TestResult {
+    let context = RenderContext::new()?;
+    for first in 0..3 {
+        let mut scene = Scene::new();
+        let area = Rect::new(0., 0., 65., 64.);
+        let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+        scene.insert(Some(root), 0, fill(area, red()))?;
+        scene.insert(
+            Some(root),
+            1,
+            fill(area, Color::from_rgba8(10, 11, 14, 255)),
+        )?;
+        if first == 0 {
+            scene.insert(Some(root), 2, fill(Rect::new(3., 1., 26., 40.), blue()))?;
+        }
+        let region = if first == 2 {
+            Rect::new(0., 80., 48., 128.)
+        } else {
+            Rect::new(7., 5., 60., 59.)
+        };
+        scene.insert(
+            Some(root),
+            2 + usize::from(first == 0),
+            NodeKind::Draw(Primitive::BackdropBlur {
+                rect: region,
+                radii: CornerRadii::uniform(7.),
+                sigma: 24.,
+            }),
+        )?;
+        if first != 2 {
+            let group = scene.insert(
+                Some(root),
+                3 + usize::from(first == 0),
+                NodeKind::Composite {
+                    transform: Affine::IDENTITY,
+                    opacity: 0.5,
+                    blend_mode: oxiview_scene::BlendMode::Screen,
+                },
+            )?;
+            scene.insert(Some(group), 0, fill(Rect::new(37., 13., 63., 32.), red()))?;
+        }
+        let clear = context.render(&scene, root, SIZE)?;
+        // A leading transparent primitive forces the backgrounds through Vello.
+        scene.insert(
+            Some(root),
+            0,
+            fill(Rect::new(1., 1., 2., 2.), Color::from_rgba8(0, 0, 0, 0)),
+        )?;
+        let painted = context.render(&scene, root, SIZE)?;
+        assert_eq!(pixel(&clear, 0, 0), [10, 11, 14, 255]);
+        assert_eq!(clear.pixels(), painted.pixels());
+    }
+    Ok(())
+}

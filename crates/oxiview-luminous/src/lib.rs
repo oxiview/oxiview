@@ -7,12 +7,15 @@
 
 pub mod comet;
 pub mod controls;
+mod dot_grid;
 pub mod error;
 pub mod kinetic_text;
 pub mod oklch;
 pub mod oscilloscope;
 pub mod palette;
+mod pointer;
 pub mod primitives;
+pub mod readout;
 pub mod rim_card;
 pub mod signal_dag;
 pub mod telemetry_chart;
@@ -26,6 +29,7 @@ pub use controls::{
     LuminousCommandItem, LuminousKeycap, LuminousScrollArea, LuminousSegmentOption,
     OpticalCommandPalette, OpticalDock, SquishSwitch, StatusCapsule, StatusTone,
 };
+pub use dot_grid::DotGrid;
 pub use error::Error;
 pub use kinetic_text::{BlurTextHandle, BlurTextHeadline, OdometerHandle, RollingOdometer};
 pub use oklch::{contrast_ratio, oklch_to_srgb, relative_luminance, with_alpha};

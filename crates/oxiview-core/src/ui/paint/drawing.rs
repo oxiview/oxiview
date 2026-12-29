@@ -176,9 +176,15 @@ impl UiTree {
             scope.context,
             composite_kind(composite, origin, node.style.blend_mode),
         )?;
-        let layer = match self.visual.layers.roots.get(id.slot) {
-            Some(&layer) => append(&mut frame.scene, placement.node, NodeKind::Layer(layer))?,
-            None => placement.node,
+        let layer = if let Some(&layer) = self.visual.layers.roots.get(id.slot) {
+            let kind = if self.visual.layers.surfaces.contains(id.slot) {
+                NodeKind::SurfaceLayer { id: layer, rect }
+            } else {
+                NodeKind::Layer(layer)
+            };
+            append(&mut frame.scene, placement.node, kind)?
+        } else {
+            placement.node
         };
         let blur_layer = if node.style.blur > 0.0 {
             Some(append(

@@ -1,4 +1,4 @@
-//! Window-free GPU regression for the two scenic repaint boundaries in case 09.
+//! Window-free GPU regression for the isolated studio surface and its source images in case 09.
 
 use super::{Replay, Result, SIZE, STEP};
 use oxiview::{PixelSize, Point, desktop::WindowEvent};
@@ -13,7 +13,7 @@ const STEPS: usize = 24;
     clippy::print_stdout,
     reason = "--nocapture reports machine-dependent timing separately from the cache assertions"
 )]
-fn scrolling_glass_after_warmup_reuses_both_scenic_layers() -> Result<()> {
+fn scrolling_glass_reuses_the_filtered_panel_at_matching_pixel_phases() -> Result<()> {
     let gpu = RenderContext::new()?;
     let mut target = gpu.create_offscreen_target(PixelSize {
         width: 2880,
@@ -26,6 +26,14 @@ fn scrolling_glass_after_warmup_reuses_both_scenic_layers() -> Result<()> {
     replay.scroll_stage(offset.round())?;
     for _ in 0..4 {
         draw(&mut replay, &mut target)?;
+    }
+    // Even a tiny translucent group can force a full-frame texture when
+    // combined with glass. Apply transparency to label and dot colors instead.
+    let mut header = vec![replay.region("Top studio bar")?];
+    while let Some(id) = header.pop() {
+        let tree = replay.window.tree();
+        assert_eq!(tree.style(id)?.opacity, 1., "isolated toolbar group {id:?}");
+        header.extend_from_slice(tree.children(id)?);
     }
     let before = gpu.layer_cache_stats()?;
     let images = gpu.large_image_cache_stats()?;
@@ -63,7 +71,10 @@ fn scrolling_glass_after_warmup_reuses_both_scenic_layers() -> Result<()> {
         ms(STEPS / 2 - 1),
         ms((STEPS * 95).div_ceil(100) - 1)
     );
-    assert!(hits >= 2 * STEPS as u64);
+    assert_eq!(
+        hits, STEPS as u64,
+        "the entire glass surface must hit on every turn"
+    );
     assert_eq!((misses, bypasses, uploads), (0, 0, 0));
     if let Ok(limit) = std::env::var("OXIVIEW_SCROLL_09_P95_MS") {
         let ceiling = limit.parse::<f64>()?;
@@ -73,15 +84,20 @@ fn scrolling_glass_after_warmup_reuses_both_scenic_layers() -> Result<()> {
             "scroll p95 exceeded {ceiling} ms"
         );
     }
-    // Half a device pixel cannot reuse an aligned text or image raster. The
-    // immutable source textures must survive the bypass and the return trip.
+    // Changing phase must rasterize once. Integral movement at that phase
+    // reuses the new raster, without evicting the original aligned surface.
     replay.scroll_stage(offset.round() + 0.25)?;
     draw(&mut replay, &mut target)?;
     let fractional = gpu.layer_cache_stats()?;
-    assert!(fractional.bypasses >= after.bypasses + 2);
+    assert_eq!(fractional.misses, after.misses + 1);
+    replay.scroll_stage(offset.round() + 1.25)?;
+    draw(&mut replay, &mut target)?;
     replay.scroll_stage(offset.round() + 0.5)?;
     draw(&mut replay, &mut target)?;
-    assert!(gpu.layer_cache_stats()?.hits >= fractional.hits + 2);
+    let returned = gpu.layer_cache_stats()?;
+    assert_eq!(returned.hits, fractional.hits + 2);
+    assert_eq!(returned.misses, fractional.misses);
+    assert_eq!(returned.bypasses, fractional.bypasses);
     assert_eq!(gpu.large_image_cache_stats()?.uploads, images.uploads);
     Ok(())
 }

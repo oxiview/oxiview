@@ -2,6 +2,7 @@
 
 mod blur;
 mod colr;
+mod surfaces;
 
 use super::*;
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
@@ -489,6 +490,8 @@ fn atlas_evicts_unused_entries_and_draws_pinned_overflow() -> TestResult {
     };
     let context = RenderContext::new()?;
     let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    // Start the exclusive-page scenario without glyphs from other tests.
+    process.lose_device();
     process.ensure_device()?;
     let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
     let mut scene = Scene::new();

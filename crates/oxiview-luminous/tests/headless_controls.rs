@@ -660,3 +660,47 @@ fn button_activation_carries_pointer_and_key_time_and_cancels_outside_release() 
     assert_eq!(at.get(), Duration::from_millis(1600));
     Ok(())
 }
+
+#[test]
+fn removing_a_hovered_grid_cancels_only_its_visual_bindings() -> TestResult {
+    use oxiview_luminous::CursorGlowingGrid;
+
+    let mut tree = UiTree::new()?;
+    let visible = signal(true)?;
+    let p = LuminousPalette::default();
+    let branch = tree.mount(
+        tree.root(),
+        oxiview_core::show(visible, move || {
+            Ok(ProximityRimCard::new(p, CursorGlowingGrid::new(p).view()).view())
+        }),
+    )?;
+    tree.layout(VIEWPORT)?;
+    let card = tree.children(branch)?[0];
+    let grid = tree.children(card)?[0];
+    let tile = tree.children(tree.children(grid)?[0])?[0];
+    hover_card(&mut tree, tile, 16)?;
+    assert!(tree.style(tile)?.border_gradient.is_some());
+    visible.set(false)?;
+    let reports = tree.flush_updates(VIEWPORT, |_, _, _| {})?.reports;
+    assert!(!tree.contains(card));
+    assert!(
+        reports
+            .iter()
+            .flat_map(|b| &b.outcomes)
+            .all(|o| o.result.is_ok())
+    );
+    assert!(reports.iter().map(|b| b.canceled_bindings).sum::<usize>() >= 5);
+
+    // An explicit write to a dead generation must still be reported.
+    tree.command_sender()
+        .set_style(tile, oxiview_style::Style::default())?;
+    let invalid = tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(
+        invalid
+            .reports
+            .iter()
+            .flat_map(|b| &b.outcomes)
+            .any(|o| o.node == Some(tile) && o.result == Err(UiError::StaleNode))
+    );
+    Ok(())
+}

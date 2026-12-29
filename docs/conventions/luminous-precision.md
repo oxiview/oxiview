@@ -2,7 +2,7 @@
 
 Luminous Precision is the opt-in optical visual design system and kinetic component pack for `oxiview`. It coexists independently alongside the baseline [Linear Precision](ui-design.md) house style: applications that do not enable the `luminous` facade feature incur zero compile-time, binary, or visual changes. Applications adopt Luminous Precision through [oxiview-luminous](../../crates/oxiview-luminous/src/lib.rs) (re-exported via `oxiview::luminous` when `features = ["luminous"]` is enabled) and can inspect the native showcase in [luminous-precision](../../examples/luminous-precision/README.md). [Design decision](../adr/0079-luminous-precision-visual-pack.md)
 
-Luminous Precision is designed exclusively for native macOS, Windows, and Linux desktop applications rendered directly by `oxiview-scene` (`oxiview-render-wgpu` and `oxiview-render-cpu`). Every control must remain legible, keyboard-operable, IME-safe, and deterministic in both `ObsidianDark` and `PorcelainLight` appearances and under system Reduce Motion.
+Luminous Precision targets native macOS, Windows, and Linux desktop applications rendered directly by `oxiview-scene` (`oxiview-render-wgpu` and `oxiview-render-cpu`). The [opt-in browser showcase](../adr/0082-luminous-precision-webgpu.md) renders the same Rust views on WebGPU. Every control must remain legible, keyboard-operable, IME-safe, and deterministic in both `ObsidianDark` and `PorcelainLight` appearances and under system Reduce Motion.
 
 ## Coexistence and promotion criteria
 

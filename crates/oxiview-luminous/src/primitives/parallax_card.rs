@@ -124,7 +124,9 @@ impl MultiPlaneParallaxCard {
             })
             .children(planes)
             .child(sheen_layer)
-            .on_animation_frame(move |tree, _id, at| step_parallax_driver(tree, at, &driver_ref))
+            .on_animation_frame(crate::controls::scroll_area::visible_frames(
+                move |tree, _id, at| step_parallax_driver(tree, at, &driver_ref),
+            ))
     }
 }
 
@@ -157,7 +159,7 @@ fn handle_parallax_pointer(
                     let _ = m.retarget(ny.clamp(-1.0, 1.0), spec, event.timestamp);
                 }
                 guard.settled = false;
-                commands.update(target, move |t| t.wake_animation_driver(target));
+                crate::pointer::wake(tree, commands, target);
             }
         }
         PointerEventKind::Leave | PointerEventKind::Cancel => {
@@ -168,7 +170,7 @@ fn handle_parallax_pointer(
                 let _ = m.retarget(0.0, spec, event.timestamp);
             }
             guard.settled = false;
-            commands.update(target, move |t| t.wake_animation_driver(target));
+            crate::pointer::wake(tree, commands, target);
         }
         PointerEventKind::Down | PointerEventKind::Up => {}
     }

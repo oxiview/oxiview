@@ -60,10 +60,8 @@ define_class!(
                     w.used_slot.set(Duration::ZERO);
                     w.stop_metal_link();
                     w.shared.feedback.reset();
-                    resize(&w);
-                    // AppKit can discard drawables while reparenting the layer.
-                    // Schedule one normal frame after its transition transaction.
-                    w.shared.emit(WindowEvent::RedrawRequested);
+                    w.refresh_cadence();
+                    super::resize::display_geometry_changed(&w);
                 }
             });
         }

@@ -213,16 +213,7 @@ fn create_for_context(
     create(&instance, lease)
 }
 
-/// Returns false for suspension; no zero-sized configuration reaches wgpu.
-pub(crate) fn validate_size(size: PixelSize, limit: u32) -> Result<bool, Error> {
-    if size.width == 0 || size.height == 0 {
-        return Ok(false);
-    }
-    if size.width > limit || size.height > limit {
-        return Err(Error::InvalidSize(size));
-    }
-    Ok(true)
-}
+pub(crate) use crate::device::validate_size;
 
 impl WindowSurface {
     pub(crate) fn new(context: RenderContext, handle: NativeSurfaceHandle) -> Result<Self, Error> {

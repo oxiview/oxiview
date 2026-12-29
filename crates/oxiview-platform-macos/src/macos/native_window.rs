@@ -40,6 +40,7 @@ pub(super) struct Native {
     pub(super) timeout: Duration,
     pub(super) sequence: Cell<u64>,
     pub(super) scale: Cell<f64>,
+    pub(super) configured_size: Cell<Option<oxiview_platform::PhysicalSize>>,
     pub(super) preferences: Cell<SystemPreferences>,
     pub(super) lifecycle: Cell<NativeLifecycle>,
     pub(super) interval: Cell<Duration>,
@@ -191,6 +192,16 @@ impl Native {
         CATransaction::commit();
     }
 
+    // Refresh predictions and the actual callback preference together. AppKit
+    // may move a paused display link between displays before the next tick.
+    pub(super) fn refresh_cadence(&self) -> Option<objc2_quartz_core::CAFrameRateRange> {
+        let range = super::resize::frame_rate(self.window.screen()?.maximumFramesPerSecond())?;
+        self.interval
+            .set(Duration::from_secs_f64(1. / f64::from(range.preferred)));
+        self.link.setPreferredFrameRateRange(range);
+        Some(range)
+    }
+
     pub(super) fn stop_metal_link(&self) {
         if let Some(frames) = &self.shared.metal {
             frames.detach();
@@ -233,12 +244,6 @@ impl Native {
                 self.target.set(Duration::ZERO);
                 self.used_slot.set(Duration::ZERO);
                 self.shared.feedback.reset();
-                if let Some(screen) = self.window.screen() {
-                    let fps = screen.maximumFramesPerSecond();
-                    if fps > 0 {
-                        self.interval.set(Duration::from_secs_f64(1.0 / fps as f64));
-                    }
-                }
                 self.shared
                     .feedback
                     .link_owned

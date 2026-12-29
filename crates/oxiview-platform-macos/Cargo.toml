@@ -42,7 +42,7 @@ objc2-metal.workspace = true
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = ["NSAttributedString", "NSEnumerator", "NSNotification", "NSOperation", "NSURL", "block2"] }
 objc2-app-kit = { workspace = true, features = ["NSAccessibility", "NSAppearance", "NSBitmapImageRep", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSSavePanel", "NSTextInputClient", "NSTextInputContext", "NSVisualEffectView", "NSWorkspace", "block2"] }
-objc2-quartz-core = { workspace = true, features = ["CAMetalDisplayLink", "objc2-metal"] }
+objc2-quartz-core = { workspace = true, features = ["CAFrameRateRange", "CAMetalDisplayLink", "objc2-metal"] }
 objc2-av-kit = { workspace = true, optional = true }
 objc2-av-foundation = { workspace = true, optional = true }
 objc2-core-media = { workspace = true, optional = true }

@@ -15,6 +15,7 @@ mod snapshot;
 mod style;
 mod targets;
 mod test_runner;
+mod web;
 
 use std::{path::Path, process::ExitCode};
 
@@ -34,6 +35,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
+    /// Build WebGPU examples or exercise Widget Gallery.
+    #[command(subcommand)]
+    Web(web::Web),
     /// Format code.
     Fmt {
         /// Check without modifying files.
@@ -187,6 +191,10 @@ fn doctor(root: &Path, report: &mut Report) {
 }
 
 fn run(task: Task, root: &Path, report: &mut Report) {
+    if let Task::Web(check) = task {
+        report.checks.push(execute(&check, root));
+        return;
+    }
     if let Task::PerfReport {
         check,
         add,
@@ -328,6 +336,7 @@ fn run_checks(task: Task, root: &Path, report: &mut Report) {
             &test_runner::TestCheck,
         ],
         Task::Doctor
+        | Task::Web(_)
         | Task::Deps
         | Task::Snapshot { .. }
         | Task::Bench { .. }
@@ -448,6 +457,33 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[test]
+    fn web_app_selection_is_limited_to_build() {
+        use web::{Web, WebApp};
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["xtask", "web"].into_iter().chain(args.iter().copied()))
+        };
+        assert!(matches!(
+            parse(&["build", "--release"]).unwrap().command,
+            Task::Web(Web::Build {
+                release: true,
+                app: WebApp::WidgetGallery
+            })
+        ));
+        assert!(matches!(
+            parse(&["build", "--release", "--app", "luminous-precision"])
+                .unwrap()
+                .command,
+            Task::Web(Web::Build {
+                release: true,
+                app: WebApp::LuminousPrecision
+            })
+        ));
+        assert!(parse(&["build", "--app", "unregistered"]).is_err());
+        assert!(parse(&["verify", "--app", "luminous-precision"]).is_err());
+        assert!(parse(&["smoke", "--release", "--app", "luminous-precision"]).is_err());
+    }
 
     #[test]
     fn targets_subcommand_accepts_global_json() {

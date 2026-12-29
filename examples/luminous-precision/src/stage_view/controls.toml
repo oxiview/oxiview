@@ -1,0 +1,21 @@
+version = 1
+palette = "linear"
+
+[tokens.colors]
+iris = "#4F5DE0"
+rail = "#C8CAD3"
+
+[dark.colors]
+iris = "#6E7BF2"
+rail = "#F0F0F0"
+
+[rules.slider-track]
+background = "@rail"
+
+[rules.slider-fill]
+background = "@iris"
+
+[rules.slider-thumb]
+background = "@iris"
+border_width = 0
+box_shadow = []

@@ -286,3 +286,42 @@ fn explicit_taller_field_style_sizes_the_whole_shell() -> Result<(), Box<dyn std
     assert_eq!(tree.bounds(shell)?.size(), Size::new(VIEWPORT.width(), 44.));
     Ok(())
 }
+
+#[test]
+fn removing_a_focused_field_cancels_its_pending_outline_update()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut tree = UiTree::with_text_system(system()?)?;
+    let mounted = oxiview_reactive::signal(true)?;
+    let field = TextField::new("Query");
+    let input = field.clone();
+    tree.mount(
+        tree.root(),
+        oxiview_core::show(mounted, move || Ok(input.view("Search", typography()))),
+    )?;
+    tree.layout(VIEWPORT)?;
+    let editor = field.node().ok_or("missing editor")?;
+    tree.focus(editor)?;
+    tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    mounted.set(false)?;
+    let dispatch = tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(!tree.contains(editor));
+    assert!(
+        dispatch
+            .reports
+            .iter()
+            .flat_map(|batch| &batch.outcomes)
+            .all(|outcome| outcome.result.is_ok())
+    );
+    assert!(
+        dispatch
+            .reports
+            .iter()
+            .any(|batch| batch.canceled_bindings > 0)
+    );
+    tree.paint(VIEWPORT, 1.)?;
+    let before = tree.diagnostics().layout_passes;
+    let next = tree.flush_updates(VIEWPORT, |_, _, _| {})?;
+    assert!(next.reports.is_empty() && !next.changed);
+    assert_eq!(tree.diagnostics().layout_passes, before);
+    Ok(())
+}

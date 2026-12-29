@@ -16,6 +16,7 @@ pub struct PixelSize {
 pub struct RgbaImage {
     size: PixelSize,
     pixels: Arc<[u8]>,
+    opaque: bool,
 }
 impl RgbaImage {
     /// Validates byte length and normalizes transparent pixels to zero RGB.
@@ -30,7 +31,9 @@ impl RgbaImage {
         if len != Some(pixels.len() as u64) {
             return Err(crate::Error::InvalidImage);
         }
+        let mut opaque = true;
         for pixel in pixels.as_chunks_mut::<4>().0 {
+            opaque &= pixel[3] == u8::MAX;
             if let [r, g, b, 0] = pixel {
                 *r = 0;
                 *g = 0;
@@ -40,6 +43,7 @@ impl RgbaImage {
         Ok(Self {
             size,
             pixels: pixels.into(),
+            opaque,
         })
     }
 
@@ -50,6 +54,11 @@ impl RgbaImage {
     /// Output height in pixels.
     pub fn height(&self) -> u32 {
         self.size.height
+    }
+    /// Whether every pixel has full alpha, computed during normalization.
+    #[must_use]
+    pub fn is_opaque(&self) -> bool {
+        self.opaque
     }
     /// Straight RGBA8 bytes, with transparent pixels normalized to zero RGB.
     pub fn pixels(&self) -> &[u8] {
@@ -91,6 +100,7 @@ impl RgbaImage {
                     height: 32,
                 },
                 pixels: pixels.into(),
+                opaque: true,
             }
         })
     }

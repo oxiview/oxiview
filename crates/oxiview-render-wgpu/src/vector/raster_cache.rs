@@ -19,6 +19,36 @@ struct Raster {
     external: Vec<(ExternalTextureId, Option<u64>)>,
 }
 
+// A row of dots or glyphs usually extends rightward below every previous
+// row. Only irregular placements need to examine individual covered pixels.
+#[derive(Default)]
+struct Coverage {
+    previous_rows: Option<kurbo::Rect>,
+    row: Option<kurbo::Rect>,
+    ink: Vec<kurbo::Rect>,
+}
+
+impl Coverage {
+    fn add(&mut self, pixels: kurbo::Rect) -> bool {
+        let overlaps = |r: &kurbo::Rect| !r.intersect(pixels).is_zero_area();
+        if let Some(row) = self.row
+            && row.y1 <= pixels.y0
+        {
+            self.previous_rows = Some(self.previous_rows.map_or(row, |prev| prev.union(row)));
+            self.row = None;
+        }
+        if (self.previous_rows.as_ref().is_some_and(overlaps)
+            || self.row.as_ref().is_some_and(overlaps))
+            && self.ink.iter().any(overlaps)
+        {
+            return false;
+        }
+        self.row = Some(self.row.map_or(pixels, |row| row.union(pixels)));
+        self.ink.push(pixels);
+        true
+    }
+}
+
 impl Backend {
     pub(super) fn prepare_tiles(
         &mut self,
@@ -26,15 +56,32 @@ impl Backend {
         cache: &mut super::LayerCache,
         input: &EncodedScene,
         external: &Registry,
-        target: PixelSize,
+        target: super::Target<'_>,
     ) -> Result<Tiles, Error> {
         let mut tiles = cache.hits(input, external);
+        let mut skip_until = 0;
         for (index, boundary) in input.repaint_boundaries().iter().enumerate() {
+            if boundary.opening < skip_until {
+                continue;
+            }
+            if boundary.surface.is_some() {
+                if tiles.0.contains_key(&boundary.opening) {
+                    skip_until = boundary.closing;
+                    continue;
+                }
+                if let Some(tile) = self.prepare_surface(gpu, cache, input, boundary, target)? {
+                    tiles.0.insert(boundary.opening, tile);
+                    skip_until = boundary.closing;
+                } else {
+                    cache.stats.bypasses += 1;
+                }
+                continue;
+            }
             // Avoid rasterizing a whole scrolled-out boundary before its draws
             // can be culled by the effect pass. Parent filter clips apply later.
             if input.has_blurs()
                 && super::effects::visible_region(
-                    target,
+                    target.size,
                     boundary.clips[boundary.filter_clip_count..].iter(),
                 )?
                 .is_none()
@@ -73,11 +120,12 @@ impl Backend {
                 let limit = gpu.device.limits().max_texture_dimension_2d.min(4096);
                 if raster.bounds.width() <= f64::from(limit)
                     && raster.bounds.height() <= f64::from(limit)
-                    && cache.reserve(boundary.id, size.width as usize * size.height as usize * 8)
+                    && cache.reserve(boundary.id, placement, &mut tile)
                 {
                     if size.width != 0 && size.height != 0 {
-                        let view =
-                            crate::blur::canvas(gpu.device, size).create_view(&Default::default());
+                        let view = tile.view.take().unwrap_or_else(|| {
+                            crate::blur::canvas(gpu.device, size).create_view(&Default::default())
+                        });
                         self.rasterize(
                             gpu,
                             input,
@@ -112,7 +160,7 @@ impl Backend {
         // A fractional mask applied to overlapping paints cannot be factored
         // out of source-over. Only lift it across draws with disjoint pixel ink.
         let soft = soft_clips(boundary);
-        let mut covered = Vec::<kurbo::Rect>::new();
+        let mut covered = Coverage::default();
         for op in contents(input, boundary) {
             let EncodedOperation::Draw {
                 primitive,
@@ -183,15 +231,8 @@ impl Backend {
                 );
             }
             if !rect.is_zero_area() {
-                if soft {
-                    let pixels = rect.expand();
-                    if covered
-                        .iter()
-                        .any(|old| !old.intersect(pixels).is_zero_area())
-                    {
-                        return Ok(None);
-                    }
-                    covered.push(pixels);
+                if soft && !covered.add(rect.expand()) {
+                    return Ok(None);
                 }
                 bounds = Some(bounds.map_or(rect, |old| old.union(rect)));
             }
@@ -275,4 +316,23 @@ fn device_rect(rect: oxiview_base::Rect) -> Result<kurbo::Rect, Error> {
     let [x0, y0, x1, y1] = rect.edges();
     checked([x0, y0, x1, y1])?;
     Ok(kurbo::Rect::new(x0, y0, x1, y1).abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Coverage;
+    use vello_gpu::kurbo::Rect;
+
+    #[test]
+    fn soft_clip_coverage_accepts_gaps_but_checks_old_rows_after_reordering() {
+        let mut covered = Coverage::default();
+        for y in [0., 12., 24.] {
+            for x in [0., 12., 24.] {
+                assert!(covered.add(Rect::new(x, y, x + 5., y + 7.)));
+            }
+        }
+        assert!(covered.add(Rect::new(5., 0., 12., 7.)));
+        assert!(!covered.add(Rect::new(13., 13., 15., 15.)));
+        assert!(!covered.add(Rect::new(24., 6., 27., 20.)));
+    }
 }

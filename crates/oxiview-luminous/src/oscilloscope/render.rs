@@ -2,7 +2,7 @@
 
 use crate::oklch::with_alpha;
 use crate::palette::LuminousPalette;
-use oxiview_base::{BezierPath, Color, CornerRadii, PathCommand, Point, Rect, Size};
+use oxiview_base::{BezierPath, Color, CornerRadii, PathCommand, Point, Size};
 use oxiview_scene::{Brush, ColorStop, FillRule, Primitive, StrokeDash, StrokeStyle};
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow, Position,
@@ -10,7 +10,7 @@ use oxiview_style::{
 };
 use std::collections::VecDeque;
 
-pub(super) const CANVAS_HEIGHT: f64 = 180.0;
+pub(super) const CANVAS_HEIGHT: f64 = 92.0;
 pub(super) const MAX_DISPLACEMENT_PX: f64 = 240.0;
 
 pub(super) fn build_trace_primitives(
@@ -22,7 +22,7 @@ pub(super) fn build_trace_primitives(
 ) -> Vec<Primitive> {
     let w = size.width().max(1.0);
     let h = size.height().max(1.0);
-    let pad_x = 12.0;
+    let pad_x = 1.0;
     let pad_y = 14.0;
     let plot_w = (w - pad_x * 2.0).max(1.0);
     let plot_h = (h - pad_y * 2.0).max(1.0);
@@ -35,11 +35,11 @@ pub(super) fn build_trace_primitives(
     let mut prims = Vec::with_capacity(6);
     let target_y = map_y(target_px);
     if guides {
-        for index in 1..8 {
-            let x = pad_x + plot_w * f64::from(index) / 8.;
+        {
+            let x = h * 0.5;
             if let Ok(axis) = BezierPath::new(vec![
-                PathCommand::MoveTo(Point::new(x, pad_y)),
-                PathCommand::LineTo(Point::new(x, baseline_y)),
+                PathCommand::MoveTo(Point::new(pad_x, x)),
+                PathCommand::LineTo(Point::new(w - pad_x, x)),
             ]) {
                 prims.push(Primitive::StrokePath(
                     axis,
@@ -88,11 +88,11 @@ pub(super) fn build_trace_primitives(
                     vec![
                         ColorStop {
                             position: 0.0,
-                            color: with_alpha(palette.cyan, 0.24),
+                            color: with_alpha(palette.iris, 0.05),
                         },
                         ColorStop {
                             position: 1.0,
-                            color: with_alpha(palette.cyan, 0.0),
+                            color: with_alpha(palette.iris, 0.0),
                         },
                     ],
                 );
@@ -101,30 +101,20 @@ pub(super) fn build_trace_primitives(
             if let Ok(line) = BezierPath::new(line_cmds) {
                 prims.push(Primitive::StrokePath(
                     line,
-                    StrokeStyle::round(1.75),
-                    Brush::Solid(palette.cyan),
+                    StrokeStyle::round(2.2),
+                    Brush::Solid(palette.iris),
                 ));
             }
-            let dot = Rect::from_origin_size(
-                Point::new(last.x() - 3.5, last.y() - 3.5),
-                Size::new(7.0, 7.0),
-            );
-            prims.push(Primitive::Fill(
-                dot,
-                CornerRadii::uniform(3.5),
-                Brush::Solid(palette.incandescent),
-            ));
         }
     }
     prims
 }
 
-pub(super) fn root_style(palette: LuminousPalette) -> Style {
+pub(super) fn root_style() -> Style {
     Style {
-        background: palette.plate,
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
-            row_gap: Length::Points(10.0),
+            row_gap: Length::Points(12.0),
             ..LayoutStyle::default()
         },
         ..Style::default()
@@ -144,7 +134,7 @@ pub(super) fn header_row_style() -> Style {
     }
 }
 
-pub(super) fn canvas_style(palette: LuminousPalette) -> Style {
+pub(super) fn well_style(palette: LuminousPalette) -> Style {
     Style {
         background: palette.well,
         border_color: palette.border_hairline,
@@ -152,7 +142,9 @@ pub(super) fn canvas_style(palette: LuminousPalette) -> Style {
         overflow: Overflow::Clip,
         layout: LayoutStyle {
             position: Position::Relative,
-            height: Length::Points(CANVAS_HEIGHT),
+            flex_direction: FlexDirection::Column,
+            row_gap: Length::Points(6.),
+            padding: Edges::all(Length::Points(10.)),
             border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },
@@ -160,19 +152,23 @@ pub(super) fn canvas_style(palette: LuminousPalette) -> Style {
     }
 }
 
-pub(super) fn controls_row_style() -> Style {
+pub(super) fn canvas_style() -> Style {
     Style {
-        border_color: Color::from_rgba8(0, 0, 0, 0),
         layout: LayoutStyle {
-            flex_direction: FlexDirection::Row,
-            align_items: Alignment::Center,
-            column_gap: Length::Points(14.0),
-            flex_wrap: oxiview_style::FlexWrap::Wrap,
-            row_gap: Length::Points(8.0),
-            ..LayoutStyle::default()
+            height: Length::Points(CANVAS_HEIGHT),
+            ..Default::default()
         },
-        ..Style::default()
+        ..Default::default()
     }
+}
+
+pub(super) fn controls_row_style(palette: LuminousPalette) -> Style {
+    let mut style = well_style(palette);
+    style.layout.flex_direction = FlexDirection::Row;
+    style.layout.align_items = Alignment::Center;
+    style.layout.column_gap = Length::Points(14.);
+    style.layout.flex_wrap = oxiview_style::FlexWrap::Wrap;
+    style
 }
 
 pub(super) fn switch_group_style() -> Style {

@@ -3,18 +3,18 @@
 use crate::palette::LuminousPalette;
 use oxiview_base::{CornerRadii, PointerCursor};
 use oxiview_style::{
-    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
-    Overflow, Position, Style,
+    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Overflow,
+    Position, Style,
 };
 
-pub(super) const CHART_HEIGHT: f64 = 200.0;
-pub(super) const SCRUBBER_HEIGHT: f64 = 42.0;
+pub(super) const CHART_HEIGHT: f64 = 214.0;
+pub(super) const SCRUBBER_HEIGHT: f64 = 28.0;
 
 pub(super) fn root_style() -> Style {
     Style {
         layout: LayoutStyle {
             flex_direction: FlexDirection::Column,
-            row_gap: Length::Points(10.0),
+            row_gap: Length::Points(8.0),
             width: Length::Percent(1.0),
             ..LayoutStyle::default()
         },
@@ -55,11 +55,11 @@ pub(super) fn scrubber_style(palette: LuminousPalette) -> Style {
     }
 }
 
-pub(super) fn hud_glass_style(palette: LuminousPalette) -> Style {
+pub(super) fn hud_glass_style(palette: LuminousPalette, x: f64) -> Style {
     Style {
         hit_test: false,
         background: palette.glass_fill,
-        backdrop_blur: 20.0,
+        backdrop_blur: 18.0,
         border_color: palette.border_strong,
         border_radii: CornerRadii::uniform(8.0),
         box_shadow: vec![BoxShadow {
@@ -72,21 +72,31 @@ pub(super) fn hud_glass_style(palette: LuminousPalette) -> Style {
         }],
         layout: LayoutStyle {
             position: Position::Absolute,
-            flex_direction: FlexDirection::Row,
-            align_items: Alignment::Center,
-            justify_content: ContentAlignment::Start,
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: Length::Points(12.0),
-            padding: Edges::symmetric(Length::Points(10.0), Length::Points(6.0)),
+            flex_direction: FlexDirection::Column,
+            row_gap: Length::Points(2.),
+            width: Length::Points(186.),
+            padding: Edges::symmetric(Length::Points(11.), Length::Points(8.)),
             border_width: Edges::all(1.0),
             inset: Edges {
                 top: Length::Points(10.0),
-                left: Length::Points(12.0),
-                right: Length::Points(12.0),
+                left: Length::Points(x),
+                right: Length::Auto,
                 bottom: Length::Auto,
             },
             ..LayoutStyle::default()
         },
         ..Style::default()
+    }
+}
+
+pub(super) fn hud_row() -> Style {
+    Style {
+        hit_test: false,
+        layout: LayoutStyle {
+            align_items: Alignment::Center,
+            justify_content: ContentAlignment::SpaceBetween,
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }

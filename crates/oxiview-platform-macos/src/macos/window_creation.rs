@@ -166,6 +166,7 @@ pub(super) fn create(
         timeout: attributes.resize_timeout,
         sequence: Cell::new(0),
         scale: Cell::new(1.0),
+        configured_size: Cell::new(None),
         preferences: Cell::new(initial_preferences),
         lifecycle: Cell::new(NativeLifecycle::AwaitingInitialResize),
         interval: Cell::new(Duration::from_nanos(16_666_667)),
@@ -186,6 +187,7 @@ pub(super) fn create(
     if !context.options.diagnostics.primary_display {
         place_window(&native.window, id, context.mtm);
     }
+    native.refresh_cadence();
     native.window.makeKeyAndOrderFront(None);
     native.window.makeFirstResponder(Some(&native.view));
     #[cfg(feature = "presentation-diagnostics")]

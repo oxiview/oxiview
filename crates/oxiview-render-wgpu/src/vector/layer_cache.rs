@@ -2,7 +2,8 @@
 
 use crate::{PixelSize, external::Registry};
 use oxiview_scene::{
-    EncodedLayerBoundary, EncodedOperation, EncodedScene, ExternalTextureId, LayerId,
+    Brush, EncodedLayerBoundary, EncodedNode, EncodedOperation, EncodedScene, ExternalTextureId,
+    LayerId, Primitive,
 };
 use std::collections::HashMap;
 use vello_gpu::kurbo;
@@ -28,7 +29,7 @@ pub(crate) struct LayerCache {
     pub(crate) enabled: bool,
     pub(super) budget: usize,
     pub(crate) stats: LayerCacheStats,
-    entries: HashMap<LayerId, Entry>,
+    entries: HashMap<RasterKey, Entry>,
     clock: u64,
     frame_start: u64,
     pub(crate) effects: bool,
@@ -48,6 +49,10 @@ impl Default for LayerCache {
     }
 }
 
+// A panel captured between device pixels may move by a whole number of
+// pixels without changing its coverage. Other phases require their own raster.
+type RasterKey = (LayerId, [u64; 2]);
+
 struct Entry {
     revision: u64,
     placement: Placement,
@@ -60,23 +65,33 @@ struct Entry {
 pub(super) struct Placement {
     scale: [f64; 2],
     translation: kurbo::Vec2,
+    phase: [u64; 2],
 }
 
 impl Placement {
     pub(super) fn new(boundary: &EncodedLayerBoundary) -> Option<Self> {
         let [a, b, c, d, x, y] = boundary.transform.coefficients();
         let aligned = |n: f64| n.is_finite() && (n - n.round()).abs() <= 1e-4;
-        (a.is_finite()
-            && d.is_finite()
-            && a > 0.
-            && d > 0.
-            && b == 0.
-            && c == 0.
-            && aligned(x)
-            && aligned(y))
-        .then(|| Self {
+        if ![a, b, c, d, x, y].into_iter().all(f64::is_finite)
+            || a <= 0.
+            || d <= 0.
+            || b != 0.
+            || c != 0.
+        {
+            return None;
+        }
+        let (translation, phase) = if boundary.surface.is_some() {
+            let base = [x.floor(), y.floor()];
+            (base, [(x - base[0]).to_bits(), (y - base[1]).to_bits()])
+        } else if aligned(x) && aligned(y) {
+            ([x.round(), y.round()], [0, 0])
+        } else {
+            return None;
+        };
+        Some(Self {
             scale: [a, d],
-            translation: (x.round(), y.round()).into(),
+            translation: (translation[0], translation[1]).into(),
+            phase,
         })
     }
 }
@@ -89,10 +104,14 @@ pub(super) enum RasterMode {
     Clipped,
     Filtered,
     FilteredClipped,
+    Surface,
 }
 
 impl RasterMode {
     pub(super) fn new(boundary: &EncodedLayerBoundary, effects: bool) -> Self {
+        if boundary.surface.is_some() {
+            return Self::Surface;
+        }
         if effects {
             return if soft_clips(boundary) {
                 Self::FilteredClipped
@@ -144,6 +163,7 @@ impl Tile {
 }
 
 impl LayerCache {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn inherit_settings(&mut self, previous: &Self) {
         self.budget = previous.budget;
         self.enabled = previous.enabled;
@@ -158,7 +178,7 @@ impl LayerCache {
             return None;
         }
         let placement = Placement::new(boundary)?;
-        let entry = self.entries.get(&boundary.id)?;
+        let entry = self.entries.get(&(boundary.id, placement.phase))?;
         (entry.revision == boundary.subtree_revision
             && entry.placement.scale == placement.scale
             && entry.tile.mode == RasterMode::new(boundary, effects)
@@ -188,7 +208,7 @@ impl LayerCache {
                 tile.bounds = tile.bounds + (placement.translation - entry.placement.translation);
                 tiles.0.insert(boundary.opening, tile);
                 self.clock += 1;
-                if let Some(entry) = self.entries.get_mut(&boundary.id) {
+                if let Some(entry) = self.entries.get_mut(&(boundary.id, placement.phase)) {
                     entry.used = self.clock;
                 }
                 self.stats.hits += 1;
@@ -197,52 +217,78 @@ impl LayerCache {
         tiles
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_budget(&mut self, bytes: usize) {
         self.budget = bytes;
         while self.stats.resident_bytes > bytes || (bytes == 0 && !self.entries.is_empty()) {
-            if !self.evict(u64::MAX) {
+            if self.evict(u64::MAX).is_none() {
                 break;
             }
         }
     }
 
-    fn evict(&mut self, before: u64) -> bool {
-        let Some((&oldest, _)) = self
+    fn evict(&mut self, before: u64) -> Option<Tile> {
+        let (&oldest, _) = self
             .entries
             .iter()
             .filter(|(_, e)| e.used < before)
-            .min_by_key(|(_, e)| e.used)
-        else {
-            return false;
-        };
-        self.remove(oldest);
+            .min_by_key(|(_, e)| e.used)?;
         self.stats.evictions += 1;
-        true
+        self.remove(oldest)
     }
 
-    fn remove(&mut self, id: LayerId) {
-        if let Some(old) = self.entries.remove(&id) {
-            self.stats.resident_bytes -= old.tile.bytes();
-            self.stats.resident_layers -= 1;
-        }
+    fn remove(&mut self, id: RasterKey) -> Option<Tile> {
+        let old = self.entries.remove(&id)?;
+        self.stats.resident_bytes -= old.tile.bytes();
+        self.stats.resident_layers -= 1;
+        Some(old.tile)
     }
 
-    pub(super) fn reserve(&mut self, id: LayerId, bytes: usize) -> bool {
+    pub(super) fn reserve(&mut self, id: LayerId, placement: Placement, tile: &mut Tile) -> bool {
+        let key = (id, placement.phase);
+        let bytes = tile.bytes();
         if bytes > self.budget || self.budget == 0 {
             return false;
         }
         if self
             .entries
-            .get(&id)
+            .get(&key)
             .is_some_and(|entry| entry.used >= self.frame_start)
         {
             return false;
         }
-        self.remove(id);
-        while self.stats.resident_bytes > self.budget - bytes {
-            if !self.evict(self.frame_start) {
-                return false;
+        // Previously submitted commands execute in queue order. Reuse storage,
+        // never its old pixels, and never overwrite a tile pinned by this frame.
+        let surface = tile.mode == RasterMode::Surface;
+        let mut recycle = |old: Tile| {
+            if tile.view.is_none() && old.size() == tile.size() {
+                tile.view = old.view;
             }
+        };
+        if let Some(old) = self.remove(key) {
+            recycle(old);
+        } else if surface {
+            // Keep repeated half- and quarter-pixel steps hot without retaining
+            // an unbounded number of phases for tiny panels moving freely.
+            let phases = self.entries.iter().filter(|((layer, _), _)| *layer == id);
+            if phases.clone().count() >= 4 {
+                let Some((&oldest, _)) = phases
+                    .filter(|(_, e)| e.used < self.frame_start)
+                    .min_by_key(|(_, e)| e.used)
+                else {
+                    return false;
+                };
+                if let Some(old) = self.remove(oldest) {
+                    recycle(old);
+                    self.stats.evictions += 1;
+                }
+            }
+        }
+        while self.stats.resident_bytes > self.budget - bytes {
+            let Some(old) = self.evict(self.frame_start) else {
+                return false;
+            };
+            recycle(old);
         }
         true
     }
@@ -259,7 +305,7 @@ impl LayerCache {
         self.stats.resident_layers += 1;
         self.stats.misses += 1;
         self.entries.insert(
-            boundary.id,
+            (boundary.id, placement.phase),
             Entry {
                 revision: boundary.subtree_revision,
                 placement,
@@ -288,14 +334,46 @@ impl Tiles {
         let mut ops = scene.operations().enumerate().skip(start);
         std::iter::from_fn(move || {
             let (i, op) = ops.next()?;
-            if let Some(tile) = self.0.get(&i)
+            if matches!(op, EncodedOperation::BeginLayer { .. })
                 && let Some(boundary) = scene.repaint_boundary_at(i)
             {
-                ops.nth(boundary.closing - i - 1);
-                Some(Item::Cached(tile, boundary))
-            } else {
-                Some(Item::Operation(op))
+                if let Some(tile) = self.0.get(&i) {
+                    ops.nth(boundary.closing - i - 1);
+                    return Some(Item::Cached(tile, boundary));
+                }
+                // A lone image in a source-over group already carries its
+                // exact transform and clips. Sample the original directly if
+                // fractional placement or the cache budget prevents reuse.
+                if scene.has_blurs()
+                    && let Some(offset) = single_image(scene, boundary)
+                {
+                    let (_, draw) = ops.nth(offset)?;
+                    ops.nth(boundary.closing - i - offset - 2);
+                    return Some(Item::Operation(draw));
+                }
             }
+            Some(Item::Operation(op))
         })
     }
+}
+
+fn single_image(scene: &EncodedScene, boundary: &EncodedLayerBoundary) -> Option<usize> {
+    let mut image = None;
+    for (offset, node) in scene.nodes[boundary.opening + 1..boundary.closing]
+        .iter()
+        .enumerate()
+    {
+        match node {
+            EncodedNode::Draw {
+                primitive: Primitive::Image(..),
+                ..
+            } if image.is_none() => image = Some(offset),
+            EncodedNode::Draw {
+                primitive: Primitive::Fill(_, _, Brush::Solid(color)),
+                ..
+            } if color.to_srgb()[3] == 0. => {}
+            _ => return None,
+        }
+    }
+    image
 }

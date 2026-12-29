@@ -17,7 +17,7 @@ use std::{cell::Cell, rc::Rc};
 
 pub(crate) const WIDTH: u32 = 728;
 pub(crate) const HEIGHT: u32 = 484;
-pub(crate) const SIZE: Size = Size::new(728., 484.);
+pub(crate) const SIZE: Size = Size::new(WIDTH as f64, HEIGHT as f64);
 pub(crate) const ROW_HEIGHT: f64 = 32.;
 const TEAMS: [&str; 10] = [
     "Design",
@@ -78,7 +78,7 @@ impl Labels {
         };
         let mut style = linear_text_style(role, ink);
         if self.deterministic {
-            style.family = Some("Noto Sans".into());
+            style.family = Some("Noto Sans, Oxiview Editing Fixture".into());
         }
         style
     }
@@ -151,7 +151,7 @@ pub(crate) struct Nodes {
     #[cfg(test)]
     pub(crate) page: NodeId,
     columns: NodeId,
-    form: NodeId,
+    pub(crate) form: NodeId,
     pub(crate) viewport: NodeId,
 }
 

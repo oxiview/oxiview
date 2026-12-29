@@ -1,46 +1,73 @@
 //! Encodes scenes for offscreen GPU readback and native window presentation.
-//! Rendering serializes access to one process-wide device, which is recreated after loss.
+//! Native windows share one process-wide device. WebGPU resources belong to a local canvas session.
 //! Offscreen pixels are straight sRGB RGBA8, and window presentation preserves premultiplied alpha.
 
-#![expect(
-    unsafe_code,
-    reason = "native surface and Metal interoperability are confined to this adapter"
+#![cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        unsafe_code,
+        reason = "native surface and Metal interoperability are confined to this adapter"
+    )
 )]
 
+#[cfg(not(target_arch = "wasm32"))]
 mod acquisition;
 mod atlas;
 mod blur;
 mod copy;
 mod device;
 mod encoding;
+#[cfg(not(target_arch = "wasm32"))]
 mod external;
+#[cfg(not(target_arch = "wasm32"))]
 mod triple_buffer;
+#[cfg(not(target_arch = "wasm32"))]
 pub use external::FrameTextureTarget;
+#[cfg(not(target_arch = "wasm32"))]
 pub use triple_buffer::{
     TextureConsumer, TextureProducer, TextureSubscription, TextureTripleBuffer,
 };
 mod glyph;
+#[cfg(not(target_arch = "wasm32"))]
 mod gpu;
 #[cfg(target_os = "macos")]
 mod metal_output;
+#[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
+#[cfg(not(target_arch = "wasm32"))]
 mod process;
+#[cfg(not(target_arch = "wasm32"))]
 mod requirements;
+#[cfg(not(target_arch = "wasm32"))]
 mod surface;
+#[cfg(not(target_arch = "wasm32"))]
 mod texture;
 mod vector;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+#[cfg(target_arch = "wasm32")]
+use web::external;
 
 pub use atlas::LargeImageCacheStats;
+#[cfg(not(target_arch = "wasm32"))]
 pub use gpu::{GpuContext, GpuListenerGuard};
+#[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::OffscreenTarget;
+#[cfg(not(target_arch = "wasm32"))]
 pub use process::{gpu_required, prepare_gpu};
+#[cfg(not(target_arch = "wasm32"))]
 pub use requirements::{DeviceGeneration, GpuError, GpuRequirements};
+#[cfg(not(target_arch = "wasm32"))]
 pub use surface::{FrameOutcome, UnderlaySurface, WindowSurface};
+#[cfg(not(target_arch = "wasm32"))]
 pub use texture::GpuTexture;
 pub use vector::LayerCacheStats;
 
+#[cfg(not(target_arch = "wasm32"))]
 use device::Process;
+#[cfg(not(target_arch = "wasm32"))]
 use oxiview_scene::{NodeId, Scene};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 
 pub use oxiview_scene::{PixelSize, RgbaImage};
@@ -71,6 +98,7 @@ pub enum Error {
     DeviceLost(String),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Error {
     fn initialization(error: GpuError) -> Self {
         match error {
@@ -81,6 +109,7 @@ impl Error {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A cheap-to-clone handle to the process-wide instance, adapter, and device.
 ///
 /// Both clones and independently constructed contexts share one device. Rendering
@@ -91,6 +120,7 @@ impl Error {
 pub struct RenderContext {
     process: Arc<Mutex<Process>>,
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl RenderContext {
     /// Acquires the shared device, returning `NoAdapter` on machines without one.
     ///

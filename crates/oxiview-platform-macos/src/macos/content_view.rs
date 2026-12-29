@@ -147,7 +147,11 @@ define_class!(
                 && let Some(w) = self.ivars().id.get().and_then(find) { resize(&w); }
         }); }
         #[unsafe(method(viewDidChangeBackingProperties))]
-        fn backing(&self) { boundary(|| { if let Some(w) = self.ivars().id.get().and_then(find) { resize(&w); } }); }
+        fn backing(&self) { boundary(|| {
+            if let Some(w) = self.ivars().id.get().and_then(find) {
+                super::resize::display_geometry_changed(&w);
+            }
+        }); }
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
         fn changed_appearance(&self) { boundary(|| {
             // SAFETY: Forward this NSView override to the exact superclass method.

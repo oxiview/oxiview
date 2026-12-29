@@ -33,3 +33,6 @@ harness = false
 name = "text_editing"
 path = "../../benches/text_editing.rs"
 harness = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parley = { workspace = true, features = ["system"] }

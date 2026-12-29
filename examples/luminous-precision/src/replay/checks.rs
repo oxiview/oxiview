@@ -102,7 +102,7 @@ impl Replay {
             || (x - left).abs() > 0.1
             || (sr - right).abs() > 0.1
             || (stage.size().width() - graph.size().width()).abs() > 0.1
-            || horizontal != (right - left >= 1206.)
+            || horizontal != (right - left > 936.)
         {
             return Err(format!(
                 "Invalid card geometry: {stage:?}, {chart:?}, {scope:?}, {graph:?}"
@@ -123,7 +123,7 @@ impl Replay {
             let pt = dag.node_position(id);
             if pt.x() < 0.
                 || pt.y() < 0.
-                || pt.x() + 160. > bounds.size().width() + 0.1
+                || pt.x() + 196. > bounds.size().width() + 0.1
                 || pt.y() + 88. > bounds.size().height() + 0.1
             {
                 return Err(format!("{id:?} at {pt:?} clipped by {bounds:?}").into());
@@ -181,6 +181,100 @@ impl Replay {
         if demand.needs_frame() || self.scheduler.schedule().request_frame {
             return Err(format!("Idle view still requests frames: {demand:?}").into());
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxiview::luminous::TelemetryMode;
+
+    #[test]
+    fn chart_and_tour_drive_real_mode_morph_and_settle() -> Result<()> {
+        let mut replay = Replay::new(false)?;
+        replay.window.host().state.live_stream.set(false)?;
+        replay.require_idle()?;
+        let chart = replay
+            .window
+            .host()
+            .state
+            .handles
+            .telemetry
+            .borrow()
+            .clone()
+            .ok_or("missing telemetry")?;
+        assert_eq!(chart.window(), (0.18, 0.52));
+        replay.click(replay.region("Calm")?)?;
+        assert_eq!(chart.mode(), TelemetryMode::Calm);
+        replay.click(replay.region("▶ 自动编排巡礼")?)?;
+        replay.advance_frames(86)?;
+        assert_eq!(chart.mode(), TelemetryMode::Burst);
+        replay.advance_frames(46)?;
+        assert_eq!(replay.window.host().state.profile.get()?, 1);
+        replay.advance_frames(41)?;
+        assert!(replay.window.host().state.flip_open.get()?);
+        replay.advance_frames(116)?;
+        assert!(!replay.window.host().state.flip_open.get()?);
+        assert_eq!(chart.mode(), TelemetryMode::Live);
+        assert!(!replay.window.host().state.tour_active.get()?);
+        replay.require_idle()
+    }
+
+    #[test]
+    fn keyboard_routes_gallery_glass_and_matrix_and_search_executes_a_command() -> Result<()> {
+        let mut r = Replay::new(false)?;
+        let keys = KeyModifiers::default();
+        r.window.host().state.live_stream.set(false)?;
+        r.require_idle()?;
+        for (key, screen) in [
+            (KeyCode::Digit1, 0),
+            (KeyCode::Digit2, 1),
+            (KeyCode::Digit3, 2),
+        ] {
+            r.key(key, keys)
+                .map_err(|e| format!("key {key:?} in gallery: {e}"))?;
+            assert_eq!(r.window.host().state.active_view.get()?, 1);
+            assert_eq!(r.window.host().state.gallery_screen.get()?, screen);
+        }
+        // Screen three starts with an active editor. A digit must reach it before
+        // Escape closes local search and releases global navigation shortcuts.
+        let search = r.region("Optical command search")?;
+        r.key(KeyCode::Digit4, keys)
+            .map_err(|e| format!("protected 4: {e}"))?;
+        assert_eq!(r.window.host().state.active_view.get()?, 1);
+        r.key(KeyCode::Escape, keys)
+            .map_err(|e| format!("escape search: {e}"))?;
+        assert!(!r.window.tree().contains(search));
+        r.key(KeyCode::Digit4, keys)
+            .map_err(|e| format!("view 4: {e}"))?;
+        assert_eq!(r.window.host().state.active_view.get()?, 3);
+        r.key(KeyCode::KeyM, keys)
+            .map_err(|e| format!("matrix: {e}"))?;
+        assert_eq!(r.window.host().state.active_view.get()?, 0);
+        let section = r
+            .window
+            .tree()
+            .bounds(r.region("Optical primitive matrix")?)?;
+        assert!(
+            section.origin().y() < 170.,
+            "matrix did not scroll into view {section:?}"
+        );
+        r.key(
+            KeyCode::KeyK,
+            KeyModifiers {
+                meta: cfg!(target_os = "macos"),
+                control: !cfg!(target_os = "macos"),
+                ..Default::default()
+            },
+        )?;
+        r.text_input("Stitch")?;
+        r.key(KeyCode::ArrowDown, keys)?;
+        r.key(KeyCode::Enter, keys)
+            .map_err(|e| format!("enter: {e}"))?;
+        assert!(!r.window.host().state.palette_open.get()?);
+        assert_eq!(r.window.host().state.active_view.get()?, 1);
+        assert_eq!(r.window.host().state.gallery_screen.get()?, 1);
         Ok(())
     }
 }

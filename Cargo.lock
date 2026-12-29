@@ -355,6 +355,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
+ "serde",
+ "termcolor",
  "unicode-width",
 ]
 
@@ -1590,11 +1592,14 @@ dependencies = [
 name = "luminous-precision"
 version = "0.0.0"
 dependencies = [
+ "js-sys",
  "oxiview",
  "oxiview-core",
  "oxiview-render-wgpu",
  "oxiview-testing",
  "png",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -2093,6 +2098,7 @@ dependencies = [
  "oxiview-platform",
  "oxiview-platform-headless",
  "oxiview-platform-macos",
+ "oxiview-platform-web",
  "oxiview-platform-windows",
  "oxiview-reactive",
  "oxiview-render-cpu",
@@ -2312,6 +2318,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiview-platform-web"
+version = "0.0.0"
+dependencies = [
+ "oxiview-base",
+ "oxiview-platform",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "oxiview-platform-windows"
 version = "0.0.0"
 dependencies = [
@@ -2353,16 +2370,22 @@ dependencies = [
  "glifo",
  "guillotiere",
  "half",
+ "js-sys",
  "objc2",
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
  "oxiview-base",
  "oxiview-scene",
+ "png",
+ "serde_json",
  "skrifa 0.49.0",
  "thiserror 2.0.21",
  "tracing",
  "vello_gpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
 ]
 
@@ -3532,6 +3555,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "termcolor"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
+dependencies = [
+ "winapi-util",
+]
+
+[[package]]
 name = "terminal_size"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4097,6 +4129,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "js-sys",
  "log",
+ "naga",
  "portable-atomic",
  "profiling",
  "raw-window-handle",
@@ -4266,9 +4299,13 @@ dependencies = [
 name = "widget-gallery"
 version = "0.0.0"
 dependencies = [
+ "js-sys",
  "oxiview",
  "oxiview-platform-macos",
  "png",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

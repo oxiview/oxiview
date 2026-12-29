@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::oklch::with_alpha;
 use crate::palette::LuminousPalette;
-use oxiview_base::{BezierPath, Color, CornerRadii, PathCommand, Point, Rect};
+use oxiview_base::{Affine, BezierPath, Color, CornerRadii, PathCommand, Point, Rect};
 use oxiview_core::{AnimationStatus, NodeId, UiError, UiTree, View, node};
 use oxiview_scene::{Brush, ColorStop, Primitive, StrokeStyle};
 use oxiview_style::{
@@ -511,11 +511,7 @@ impl CometDriver {
                 && tree.contains(orb_node)
             {
                 let head = point_on_rounded_rect(local_rect, self.options.radius, phase);
-                let origin = Point::new(
-                    head.x() - HALATION_DIAMETER * 0.5,
-                    head.y() - HALATION_DIAMETER * 0.5,
-                );
-                tree.set_style(orb_node, halation_style(self.palette, origin))?;
+                place_halation(tree, orb_node, head)?;
             }
         }
         Ok(status)
@@ -535,12 +531,21 @@ fn overlay_fill_style() -> Style {
     }
 }
 
+// The glow moves on every display opportunity. Keep it out of layout so that
+// its siblings retain their measured geometry and cached scene revisions.
+pub(crate) fn place_halation(tree: &mut UiTree, id: NodeId, head: Point) -> Result<(), UiError> {
+    let half = HALATION_DIAMETER * 0.5;
+    let shift = Affine::new([1., 0., 0., 1., head.x() - half, head.y() - half]);
+    tree.set_composite(id, shift, 1.)
+}
+
 pub(crate) fn halation_style(palette: LuminousPalette, origin: Point) -> Style {
     let half = HALATION_DIAMETER * 0.5;
     let center = Point::new(half, half);
     Style {
         hit_test: false,
         blur: HALATION_BLUR_SIGMA,
+        transform: Affine::new([1., 0., 0., 1., origin.x(), origin.y()]),
         border_color: Color::from_rgba8(0, 0, 0, 0),
         background_gradient: Some(BackgroundGradient::Radial {
             start_center: center,
@@ -567,8 +572,8 @@ pub(crate) fn halation_style(palette: LuminousPalette, origin: Point) -> Style {
             width: Length::Points(HALATION_DIAMETER),
             height: Length::Points(HALATION_DIAMETER),
             inset: Edges {
-                left: Length::Points(origin.x()),
-                top: Length::Points(origin.y()),
+                left: Length::Points(0.),
+                top: Length::Points(0.),
                 right: Length::Auto,
                 bottom: Length::Auto,
             },

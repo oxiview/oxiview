@@ -1,11 +1,14 @@
 //! Layout and optical glass styles for [`super::OpticalCommandPalette`].
 
-use crate::palette::LuminousPalette;
+use super::LuminousCommandItem;
+use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii, PointerCursor};
+use oxiview_core::{View, node, text};
 use oxiview_style::{
     Alignment, BackgroundGradient, BoxShadow, ContentAlignment, Edges, FlexDirection, GradientStop,
     LayoutStyle, Length, Overflow, Position, Style,
 };
+use oxiview_widgets::Icon;
 
 pub(super) const PALETTE_WIDTH: f64 = 580.0;
 pub(super) const ROW_HEIGHT: f64 = 38.0;
@@ -39,11 +42,12 @@ pub(super) fn edge_fade_alpha_mask(top: bool, bottom: bool) -> BackgroundGradien
 
 pub(super) fn backdrop_style() -> Style {
     Style {
+        backdrop_blur: 8.,
         border_color: Color::from_rgba8(0, 0, 0, 0),
         layout: LayoutStyle {
             width: Length::Percent(1.0),
             height: Length::Percent(1.0),
-            align_items: Alignment::Center,
+            align_items: Alignment::Start,
             justify_content: ContentAlignment::Center,
             padding: Edges::all(Length::Points(20.0)),
             ..LayoutStyle::default()
@@ -52,12 +56,13 @@ pub(super) fn backdrop_style() -> Style {
     }
 }
 
-pub(super) fn panel_glass_style(palette: LuminousPalette, rows: usize) -> Style {
-    const PANEL_PADDING: f64 = 12.0;
+pub(super) fn panel_glass_style(palette: LuminousPalette, rows: usize, footer: bool) -> Style {
+    const PANEL_PADDING: f64 = 8.0;
     const FIELD_GAP: f64 = 8.0;
     let height = 2.0 * (PANEL_PADDING + 1.0)
         + FIELD_HEIGHT
         + FIELD_GAP
+        + if footer { 35. } else { 0. }
         + (rows.max(1) as f64 * ROW_HEIGHT).min(LIST_MAX_HEIGHT);
     Style {
         background: palette.glass_fill,
@@ -169,5 +174,27 @@ pub(super) fn comet_layer_style() -> Style {
             ..LayoutStyle::default()
         },
         ..Style::default()
+    }
+}
+
+pub(super) fn command_label(item: &LuminousCommandItem, p: LuminousPalette) -> View {
+    let label = text(
+        &item.title,
+        luminous_text_style(LuminousTypeRole::Body, p.text_primary),
+    );
+    if let Some(icon) = item.icon {
+        node()
+            .style(oxiview_style::Style {
+                layout: oxiview_style::LayoutStyle {
+                    align_items: oxiview_style::Alignment::Center,
+                    column_gap: Length::Points(7.),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .child(Icon::new(icon).color(p.text_secondary).size(14.).view())
+            .child(label)
+    } else {
+        label
     }
 }

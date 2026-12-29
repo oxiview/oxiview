@@ -3,8 +3,8 @@
 use super::StudioState;
 use super::backdrop::ScenicBackdropPreset;
 use super::styles::{
-    CLEAR_BLUR_SIGMA, FROSTED_BLUR_SIGMA, NAV_ITEMS, icon_rail_style, nav_row_style,
-    porcelain_pill_fg, rail_brand_tile_style, rail_icon_style, reading_shade, sidebar_style,
+    FROSTED_BLUR_SIGMA, NAV_ITEMS, SIGMA_LABEL, icon_rail_style, nav_row_style, porcelain_pill_fg,
+    rail_brand_tile_style, rail_icon_style, reading_shade, sidebar_style,
 };
 use crate::controls::SquishSwitch;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
@@ -16,6 +16,7 @@ use oxiview_core::{
 use oxiview_style::{
     Alignment, ContentAlignment, Edges, FlexDirection, LayoutStyle, Length, Position, Style,
 };
+use oxiview_text::{RichText, TextSpan, TextSpanStyle};
 use oxiview_widgets::{Icon, IconName, Slider};
 use std::{cell::RefCell, rc::Rc};
 
@@ -38,6 +39,7 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
         })
         .child(brand);
 
+    let active = state.borrow().active_nav;
     let icons = [
         IconName::Eye,
         IconName::Folder,
@@ -48,7 +50,7 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
     for (idx, icon) in icons.into_iter().enumerate() {
         let mount = Rc::clone(&state);
         let mut tile = navigation_button(&state, idx)
-            .style(rail_icon_style(idx == 1))
+            .style(rail_icon_style(idx == active))
             .on_mount(move |id| {
                 if let Ok(mut g) = mount.try_borrow_mut() {
                     g.icon_nodes[idx] = Some(id);
@@ -228,7 +230,10 @@ fn navigation_button(state: &Rc<RefCell<StudioState>>, index: usize) -> View {
     };
     let name = NAV_ITEMS[index];
     node()
-        .semantics(NodeSemantics::new(SemanticRole::Button, name))
+        .semantics(
+            NodeSemantics::new(SemanticRole::Button, name)
+                .with_selected(state.borrow().active_nav == index),
+        )
         .focusable(FocusPolicy::Tab)
         .on_action(
             Action::new("studio.navigate", name),
@@ -246,22 +251,33 @@ fn build_nav_item(
     label: &'static str,
     active: bool,
 ) -> View {
-    let label_color = if active {
-        porcelain_pill_fg()
-    } else {
-        Color::from_rgba8(0xF3, 0xF4, 0xF6, 0xE6)
-    };
-    let label_mount = Rc::clone(&state);
-    let text_view = text(
-        label,
-        luminous_text_style(LuminousTypeRole::ControlLabel, label_color),
-    )
-    .on_mount(move |id| {
-        if let Ok(mut guard) = label_mount.try_borrow_mut() {
-            guard.nav_label_nodes[index] = Some(id);
-        }
+    let labels = [false, true].map(|selected| {
+        let color = if selected {
+            porcelain_pill_fg()
+        } else {
+            Color::from_rgba8(0xF7, 0xFA, 0xFF, 255)
+        };
+        let span = TextSpan {
+            range: 0..label.len(),
+            style: TextSpanStyle {
+                color: Some(color),
+                weight: Some(if selected { 600 } else { 500 }),
+                ..Default::default()
+            },
+        };
+        let rich = RichText::new(label, vec![span]).unwrap_or_else(|_| RichText::plain(label));
+        let mount = Rc::clone(&state);
+        oxiview_core::rich_text(
+            rich,
+            luminous_text_style(LuminousTypeRole::ControlLabel, color),
+        )
+        .style(super::styles::label_layer(active == selected))
+        .on_mount(move |id| {
+            if let Ok(mut guard) = mount.try_borrow_mut() {
+                guard.nav_label_nodes[index][usize::from(selected)] = Some(id);
+            }
+        })
     });
-
     let trailing = build_nav_trailing(index);
     let mount_ref = Rc::clone(&state);
     let ptr_ref = Rc::clone(&state);
@@ -273,7 +289,7 @@ fn build_nav_item(
                 guard.nav_nodes[index] = Some(id);
             }
         })
-        .on_pointer(move |event, _tree, commands| {
+        .on_pointer(move |event, tree, commands| {
             let Ok(mut guard) = ptr_ref.try_borrow_mut() else {
                 return;
             };
@@ -281,7 +297,12 @@ fn build_nav_item(
                 PointerEventKind::Enter => {
                     guard.hovered_nav = Some(index);
                     if guard.active_nav != index {
-                        commands.set_style(event.current_target, nav_row_style(false, true));
+                        crate::pointer::set_style(
+                            tree,
+                            commands,
+                            event.current_target,
+                            nav_row_style(false, true),
+                        );
                     }
                 }
                 PointerEventKind::Leave => {
@@ -289,13 +310,18 @@ fn build_nav_item(
                         guard.hovered_nav = None;
                     }
                     if guard.active_nav != index {
-                        commands.set_style(event.current_target, nav_row_style(false, false));
+                        crate::pointer::set_style(
+                            tree,
+                            commands,
+                            event.current_target,
+                            nav_row_style(false, false),
+                        );
                     }
                 }
                 _ => {}
             }
         })
-        .child(text_view)
+        .children(labels)
         .child(trailing)
 }
 
@@ -398,16 +424,7 @@ fn build_glass_controls(
 ) -> View {
     let preset_row = build_preset_chips(&state);
     let sigma_label_ref = Rc::clone(&state);
-    let sigma_label = text(
-        format!(
-            "Blur σ · {FROSTED_BLUR_SIGMA:.0}pt ({CLEAR_BLUR_SIGMA:.0}↔{FROSTED_BLUR_SIGMA:.0})"
-        ),
-        luminous_text_style(
-            LuminousTypeRole::Keycap,
-            Color::from_rgba8(0xEF, 0xF5, 0xFF, 0xFF),
-        ),
-    )
-    .on_mount(move |id| {
+    let sigma_label = SIGMA_LABEL.view().on_mount(move |id| {
         if let Ok(mut guard) = sigma_label_ref.try_borrow_mut() {
             guard.sigma_label_node = Some(id);
         }

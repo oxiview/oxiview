@@ -1,16 +1,17 @@
 //! Floating `10pt` optical capsule scroll area wrapping [`oxiview_widgets::ScrollViewport`].
 
 use crate::palette::LuminousPalette;
-use oxiview_base::{Affine, Color, CornerRadii, PointerCursor};
+use oxiview_base::{Affine, Color, CornerRadii, PointerCursor, Rect};
 use oxiview_core::{
-    NodeId, NodeSemantics, PointerEventKind, ScrollAxes, SemanticRole, UiError, UiTree, View, node,
+    AnimationStatus, NodeId, NodeSemantics, PointerEventKind, ScrollAxes, SemanticRole, UiError,
+    UiTree, View, node,
 };
 use oxiview_platform::PointerButton;
 use oxiview_style::{
     Display, Edges, FlexDirection, LayoutStyle, Length, Overflow, Position, Style,
 };
 use oxiview_widgets::ScrollViewport;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 /// Total floating scrollbar track width in logical points.
 pub const OPTICAL_TRACK_WIDTH: f64 = 10.0;
@@ -70,10 +71,16 @@ impl LuminousScrollArea {
             Rc::clone(&self.thumb_node),
             Rc::clone(&self.track_node),
         );
-        let vp_view = self.viewport.mount_auto(
-            ScrollAxes::VERTICAL,
-            node().style(viewport_style()).child(content),
-        );
+        let vp_view = self
+            .viewport
+            .mount_auto(
+                ScrollAxes::VERTICAL,
+                node().style(viewport_style()).child(content),
+            )
+            .on_setup(|tree, id| {
+                tree.set_attachment(id, DeferredFrames::default())?;
+                tree.add_scroll_listener(id, move |_, tree| resume_visible_frames(tree, id))
+            });
 
         let root_style = Style {
             border_color: Color::from_rgba8(0, 0, 0, 0),
@@ -173,7 +180,8 @@ fn build_optical_track(
                         });
                     }
                 }
-                PointerEventKind::Up | PointerEventKind::Cancel if dragging.replace(false) => {
+                PointerEventKind::Cancel => dragging.set(false),
+                PointerEventKind::Up if dragging.replace(false) => {
                     commands.release_capture(target);
                 }
                 _ => {}
@@ -182,7 +190,7 @@ fn build_optical_track(
             if let Some(thumb_id) = thumb_cell.get()
                 && let Some(vp) = viewport.node()
             {
-                commands.update(target, move |tree| {
+                crate::pointer::update(tree, commands, target, move |tree| {
                     sync_optical_thumb(tree, vp, target, thumb_id, color)
                 });
             }
@@ -291,5 +299,74 @@ fn thumb_style(color: Color, top: f64, height: f64) -> Style {
             ..LayoutStyle::default()
         },
         ..Style::default()
+    }
+}
+
+// Only look up the owning clip for a driver that would otherwise be ticking.
+// A scroll listener revisits deferred nodes, never all the viewport's children.
+#[derive(Default)]
+struct DeferredFrames(Vec<NodeId>);
+
+fn intersects(bounds: Rect, clip: Rect) -> bool {
+    let [x, y, right, bottom] = bounds.edges();
+    let [cx, cy, cr, cb] = clip.edges();
+    x < cr && right > cx && y < cb && bottom > cy
+}
+
+fn resume_visible_frames(tree: &mut UiTree, viewport: NodeId) -> Result<(), UiError> {
+    let Some(frames) = tree.attachment_mut::<DeferredFrames>(viewport)? else {
+        return Ok(());
+    };
+    if frames.0.is_empty() {
+        return Ok(());
+    }
+    let mut waiting = std::mem::take(&mut frames.0);
+    let clip = tree.scroll_viewport_bounds(viewport)?;
+    let mut i = 0;
+    while i < waiting.len() {
+        let id = waiting[i];
+        if tree.contains(id) {
+            if !intersects(tree.bounds(id)?, clip) {
+                i += 1;
+                continue;
+            }
+            tree.wake_animation_driver(id)?;
+        }
+        waiting.swap_remove(i);
+    }
+    if let Some(frames) = tree.attachment_mut::<DeferredFrames>(viewport)? {
+        frames.0 = waiting;
+    }
+    Ok(())
+}
+
+pub(crate) fn defer_clipped_frame(tree: &mut UiTree, id: NodeId) -> Result<bool, UiError> {
+    let mut parent = tree.parent(id)?;
+    while let Some(viewport) = parent {
+        if tree.attachment::<DeferredFrames>(viewport)?.is_some()
+            && !intersects(tree.bounds(id)?, tree.scroll_viewport_bounds(viewport)?)
+            && let Some(frames) = tree.attachment_mut::<DeferredFrames>(viewport)?
+        {
+            if !frames.0.contains(&id) {
+                frames.0.push(id);
+            }
+            return Ok(true);
+        }
+        parent = tree.parent(viewport)?;
+    }
+    Ok(false)
+}
+
+pub(crate) fn visible_frames(
+    mut sample: impl FnMut(&mut UiTree, NodeId, Duration) -> Result<AnimationStatus, UiError>,
+) -> impl FnMut(&mut UiTree, NodeId, Duration) -> Result<AnimationStatus, UiError> {
+    // The initial sample also installs retained drawing slots for static content.
+    let mut initialized = false;
+    move |tree, id, at| {
+        if initialized && defer_clipped_frame(tree, id)? {
+            return Ok(AnimationStatus::Settled);
+        }
+        initialized = true;
+        sample(tree, id, at)
     }
 }

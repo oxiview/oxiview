@@ -136,6 +136,11 @@ context = "platform"
 role = "adapter"
 allow = ["oxiview-base", "oxiview-platform"]
 
+[crates.oxiview-platform-web]
+context = "platform"
+role = "adapter"
+allow = ["oxiview-base", "oxiview-platform"]
+
 [crates.oxiview-platform-headless]
 context = "platform"
 role = "adapter"
@@ -184,7 +189,7 @@ allow = ["oxiview-base"]
 [crates.oxiview-app]
 context = "application-composition"
 role = "composition-root"
-allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-devtools", "oxiview-hotpatch", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-windows", "oxiview-platform-headless", "oxiview-window", "oxiview-media-macos"]
+allow = ["oxiview-base", "oxiview-reactive", "oxiview-scene", "oxiview-text", "oxiview-layout", "oxiview-platform", "oxiview-style", "oxiview-core", "oxiview-devtools", "oxiview-hotpatch", "oxiview-render-cpu", "oxiview-render-wgpu", "oxiview-platform-macos", "oxiview-platform-windows", "oxiview-platform-headless", "oxiview-platform-web", "oxiview-window", "oxiview-media-macos"]
 
 [crates.oxiview-macros]
 context = "procedural-macros"

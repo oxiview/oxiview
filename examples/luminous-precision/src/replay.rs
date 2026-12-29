@@ -2,10 +2,16 @@
 
 mod checks;
 #[cfg(test)]
+mod glass_performance;
+#[cfg(test)]
 mod scroll;
+#[cfg(test)]
+mod stale;
+#[cfg(test)]
+mod steady;
 
 use crate::Result;
-use crate::app::{Host, SIZE};
+use crate::app::{Host, Mode, SIZE};
 use oxiview::desktop::{
     KeyCode, KeyModifiers, PhysicalSize, TextCommitKind, TextInputEdit, TextInputEvent,
     WindowEvent, WindowWake, WindowWaker,
@@ -41,7 +47,12 @@ struct Replay {
 impl Replay {
     fn new(deterministic: bool) -> Result<Self> {
         let mut tree = UiTree::new()?;
-        let host = Host::mount(None, &mut tree, deterministic)?;
+        let mode = if deterministic {
+            Mode::SingleFont
+        } else {
+            Mode::Preview
+        };
+        let host = Host::mount(&mut tree, mode)?;
         let mut replay = Self {
             window: ManagedWindow::new(tree, SIZE, host),
             scheduler: Scheduler::default(),
@@ -290,6 +301,12 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     if !r.window.host().state.flip_open.get()? {
         return Err("FLIP morph dialog did not open".into());
     }
+    r.advance_frames(55)?;
+    r.click(r.region("Show interactive example")?)?;
+    r.advance_frames(2)?;
+    if r.region("Show interactive example").is_ok() {
+        return Err("FLIP example did not expand".into());
+    }
     r.key(KeyCode::Escape, KeyModifiers::default())
         .map_err(|e| format!("step 7 flip esc: {e}"))?;
     r.advance_frames(12)
@@ -311,7 +328,7 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     if !r.window.host().state.palette_open.get()? {
         return Err("⌘K shortcut did not open OpticalCommandPalette".into());
     }
-    r.text_input("View")
+    r.text_input("Stitch")
         .map_err(|e| format!("step 8 input: {e}"))?;
     r.key(KeyCode::ArrowDown, KeyModifiers::default())
         .map_err(|e| format!("step 8 down: {e}"))?;
@@ -381,14 +398,13 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     Ok(())
 }
 
-/// Renders eleven representative `1440 x 920` offscreen `vello_cpu` PNG frames into `directory`.
+/// Renders fourteen representative `1440 x 920` offscreen `vello_cpu` PNG frames into `directory`.
 ///
 /// # Errors
 /// Returns rendering, encoding, or filesystem errors.
 pub fn render(directory: &Path) -> Result<()> {
     fs::create_dir_all(directory)?;
-    let mut r = Replay::new(!cfg!(target_os = "macos"))?;
-    r.window.host().state.live_stream.set(false)?;
+    let mut r = Replay::new(false)?;
     r.advance_frames(65)?;
 
     // 01: Main Stage (ObsidianDark)
@@ -411,6 +427,7 @@ pub fn render(directory: &Path) -> Result<()> {
     let s2 = r.paint()?;
     write_png(&directory.join("02-main-stage-light.png"), &s2)?;
 
+    r.window.host().state.live_stream.set(false)?;
     // 03: Command Palette with Comet Active Pill (ObsidianDark)
     r.window
         .host()
@@ -431,11 +448,11 @@ pub fn render(directory: &Path) -> Result<()> {
     r.key(KeyCode::Escape, KeyModifiers::default())?;
     r.advance_frames(15)?;
     let graph = r.region("bento-dag")?;
-    r.scroll_stage(r.window.tree().layout_bounds(graph)?.origin().y() - 76.)?;
+    r.scroll_stage(r.window.tree().layout_bounds(graph)?.origin().y() - 105.)?;
     write_png(&directory.join("11-signal-flow.png"), &r.paint()?)?;
     // 04: 9-Case Primitives Matrix (scrolled into view)
     let matrix = r.region("Optical primitive matrix")?;
-    r.scroll_stage(r.window.tree().layout_bounds(matrix)?.origin().y() - 80.0)?;
+    r.scroll_stage(r.window.tree().layout_bounds(matrix)?.origin().y() - 105.0)?;
     let s4 = r.paint()?;
     write_png(&directory.join("04-primitives-matrix.png"), &s4)?;
 
@@ -453,12 +470,23 @@ pub fn render(directory: &Path) -> Result<()> {
     let s5 = r.paint()?;
     write_png(&directory.join("05-telemetry-workbench.png"), &s5)?;
 
+    for (index, name) in [(0, "12-gallery-stage.png"), (2, "13-gallery-controls.png")] {
+        r.window.host().state.gallery_render_mode.set(0)?;
+        r.window.host().state.gallery_screen.set(index)?;
+        r.advance_frames(3)?;
+        write_png(&directory.join(name), &r.paint()?)?;
+    }
+
     // 06: View ③ Before / After Split Comparison
     r.window.host().state.active_view.set(2)?;
     r.window.host().state.split_ratio.set(50.0)?;
     r.advance_frames(3)?;
     let s6 = r.paint()?;
     write_png(&directory.join("06-before-after-split.png"), &s6)?;
+
+    r.window.host().state.compare_pair.set(1)?;
+    r.advance_frames(3)?;
+    write_png(&directory.join("14-compare-controls.png"), &r.paint()?)?;
 
     // 07: View ④ Clear Glass Studio — Frosted Matte Acrylic (Clear glass = OFF)
     r.window.host().state.active_view.set(3)?;
@@ -550,6 +578,31 @@ mod tests {
         assert_eq!(tree.scroll_offset(viewport)?.y(), 156.);
         assert_eq!(tree.focused_node(), Some(r.region("OKLCH Accent Hue")?));
         r.require_idle()
+    }
+
+    #[test]
+    fn single_font_stage_gallery_and_comparison_have_finite_geometry() -> Result<()> {
+        let mut r = Replay::new(true)?;
+        r.window.host().state.live_stream.set(false)?;
+        r.advance_frames(65)?;
+        r.paint()?;
+        r.check_stage_layout()?;
+        for (view, max) in [(1, 3), (2, 2), (3, 1)] {
+            r.window.host().state.active_view.set(view)?;
+            for index in 0..max {
+                if view == 1 {
+                    r.window.host().state.gallery_screen.set(index)?;
+                }
+                if view == 2 {
+                    r.window.host().state.compare_pair.set(index)?;
+                }
+                r.advance_frames(4)
+                    .map_err(|e| format!("view={view} index={index}: {e}"))?;
+                r.paint()
+                    .map_err(|e| format!("paint view={view} index={index}: {e}"))?;
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -1,25 +1,17 @@
 //! Animation driver, reactive bindings, and scenic image painting for [`super::ClearGlassStudio`].
 
 use super::StudioState;
-use super::backdrop::{ScenicBackdropPreset, render_scenic_backdrop};
+use super::scenic::paint_scenic_surfaces;
 use super::styles::{
-    CLEAR_BLUR_SIGMA, FROSTED_BLUR_SIGMA, NAV_ITEMS, floating_window_style, focus_dim_scrim_style,
-    icon_rail_style, lerp, nav_row_style, porcelain_pill_fg, sidebar_style, sidebar_tint_alpha_for,
-    thumb_card_style,
+    CLEAR_BLUR_SIGMA, FROSTED_BLUR_SIGMA, SIGMA_LABEL, floating_window_style,
+    focus_dim_scrim_style, icon_rail_style, lerp, nav_row_style, sidebar_style,
+    sidebar_tint_alpha_for,
 };
-use oxiview_base::{Affine, Color, PixelSize, Point, Rect, Size};
+use oxiview_base::{Affine, Color};
 use oxiview_core::{AnimationStatus, NodeId, UiCommandSender, UiError, UiTree};
 use oxiview_reactive::{ReactiveError, effect};
-use oxiview_scene::Primitive;
-use oxiview_text::{RichText, TextSpan, TextSpanStyle};
-use std::{cell::RefCell, rc::Rc, time::Duration};
 
-pub(super) struct ScenicFrame {
-    preset: ScenicBackdropPreset,
-    size: PixelSize,
-    image: oxiview_base::RgbaImage,
-    placement: Rect,
-}
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub(super) fn install_signal_bindings(
     root_id: NodeId,
@@ -63,7 +55,6 @@ pub(super) fn install_signal_bindings(
                     }
                 }
                 apply_glass_styles(tree, &state_ref)?;
-                apply_nav_styles(tree, &state_ref)?;
                 if pan_changed {
                     paint_scenic_surfaces(tree, &state_ref)?;
                 }
@@ -169,145 +160,56 @@ pub(super) fn apply_glass_styles(
     {
         tree.set_style(id, focus_dim_scrim_style(focus_t))?;
     }
-    if let Some(id) = sigma_lbl
-        && tree.contains(id)
-    {
-        let mode = if clear_t >= 0.5 { "Clear" } else { "Frosted" };
-        tree.set_text(id, format!("Blur σ · {sigma:.0}pt ({mode})"))?;
-    }
-    Ok(())
+    let mode = if clear_t >= 0.5 { "Clear" } else { "Frosted" };
+    SIGMA_LABEL.paint(
+        tree,
+        sigma_lbl,
+        format!("Blur σ · {sigma:.0}pt ({mode})"),
+        Color::from_rgba8(0xEF, 0xF5, 0xFF, 0xFF),
+    )
 }
 
-pub(super) fn apply_nav_styles(
+// A text or weight replacement invalidates the containing layout, including the
+// two expensive scenic layers. All variants already occupy the same grid cell.
+pub(super) fn apply_selection(
     tree: &mut UiTree,
-    state: &Rc<RefCell<StudioState>>,
+    state: &StudioState,
+    index: usize,
+    active: bool,
 ) -> Result<(), UiError> {
-    let (active_nav, hovered_nav, nav_nodes, label_nodes, icon_nodes) = {
-        let g = state.borrow();
-        (
-            g.active_nav,
-            g.hovered_nav,
-            g.nav_nodes,
-            g.nav_label_nodes,
-            g.icon_nodes,
-        )
-    };
-    if let Some(id) = state
-        .borrow()
-        .breadcrumb_node
-        .filter(|&id| tree.contains(id))
-    {
-        tree.set_text(id, format!("{}  /  Spring launch", NAV_ITEMS[active_nav]))?;
+    if let Some(id) = state.icon_nodes[index].filter(|&id| tree.contains(id)) {
+        tree.set_style(id, super::styles::rail_icon_style(active))?;
+        tree.set_selected(id, active)?;
     }
-    for idx in 0..5 {
-        let is_active = idx == active_nav;
-        let is_hovered = !is_active && hovered_nav == Some(idx);
-        if let Some(id) = icon_nodes[idx].filter(|&id| tree.contains(id)) {
-            tree.set_style(id, super::styles::rail_icon_style(is_active))?;
-            tree.set_selected(id, is_active)?;
-        }
-        if let Some(id) = nav_nodes[idx]
-            && tree.contains(id)
-        {
-            tree.set_style(id, nav_row_style(is_active, is_hovered))?;
-            tree.set_selected(id, is_active)?;
-        }
-        if let Some(lbl_id) = label_nodes[idx]
-            && tree.contains(lbl_id)
-        {
-            let label = NAV_ITEMS[idx];
-            let span = TextSpan {
-                range: 0..label.len(),
-                style: TextSpanStyle {
-                    color: Some(if is_active {
-                        porcelain_pill_fg()
-                    } else {
-                        Color::from_rgba8(0xF7, 0xFA, 0xFF, 0xFF)
-                    }),
-                    weight: Some(if is_active { 600 } else { 500 }),
-                    ..TextSpanStyle::default()
-                },
-            };
-            if let Ok(rich) = RichText::new(label, vec![span]) {
-                tree.set_rich_text(lbl_id, rich)?;
-            }
+    if let Some(id) = state.nav_nodes[index].filter(|&id| tree.contains(id)) {
+        tree.set_style(id, nav_row_style(active, state.hovered_nav == Some(index)))?;
+        tree.set_selected(id, active)?;
+    }
+    let [rest, selected] = state.nav_label_nodes[index];
+    for (node, visible) in [
+        (rest, !active),
+        (selected, active),
+        (state.breadcrumbs[index], active),
+    ] {
+        if let Some(id) = node.filter(|&id| tree.contains(id)) {
+            tree.set_composite(id, Affine::IDENTITY, if visible { 1.0 } else { 0.0 })?;
         }
     }
     Ok(())
 }
 
-pub(super) fn paint_scenic_surfaces(
+pub(super) fn apply_hover(
     tree: &mut UiTree,
-    state: &Rc<RefCell<StudioState>>,
+    state: &StudioState,
+    index: Option<usize>,
+    hovered: bool,
 ) -> Result<(), UiError> {
-    let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
-    let preset = guard.preset;
-    let pan = Point::new(guard.pan_x, guard.pan_y);
-    if let Some(id) = guard.backdrop_node.filter(|&id| tree.contains(id)) {
-        paint_frame(tree, id, preset, Some(pan), &mut guard.scenic[0])?;
-    }
-    if let Some(id) = guard.hero_shot_node.filter(|&id| tree.contains(id)) {
-        paint_frame(tree, id, preset, None, &mut guard.scenic[1])?;
-    }
-    for shot in ScenicBackdropPreset::ALL {
-        let idx = shot.index();
-        if let Some(id) = guard.thumb_nodes[idx].filter(|&id| tree.contains(id)) {
-            tree.set_style(id, thumb_card_style(shot == preset, guard.palette.iris))?;
-            paint_frame(tree, id, shot, None, &mut guard.scenic[idx + 2])?;
-        }
-    }
-    Ok(())
-}
-
-// Pan outside the repaint boundary. The overscan stays in layer space, so
-// moving the wallpaper cannot invalidate its pixels or the separate hero shot.
-fn paint_frame(
-    tree: &mut UiTree,
-    id: NodeId,
-    preset: ScenicBackdropPreset,
-    pan: Option<Point>,
-    slot: &mut Option<ScenicFrame>,
-) -> Result<(), UiError> {
-    let bounds = tree.bounds(id)?.size();
-    if bounds.width() < 2.0 || bounds.height() < 2.0 {
-        return Ok(());
-    }
-    let placement = if let Some(p) = pan {
-        let mx = bounds.width() * 0.14;
-        let my = bounds.height() * 0.07;
-        let shift = Affine::new([1., 0., 0., 1., -mx * p.x(), -my * p.y()]);
-        tree.set_composite(id, shift, 1.)?;
-        Rect::from_origin_size(
-            Point::new(-mx, -my),
-            Size::new(bounds.width() + 2.0 * mx, bounds.height() + 2.0 * my),
-        )
-    } else {
-        Rect::from_origin_size(Point::new(0.0, 0.0), bounds)
-    };
-    let size = placement.size();
-    let scale = (4096.0 / size.width().max(size.height())).min(2.0);
-    let raster = PixelSize {
-        width: (size.width() * scale).ceil() as u32,
-        height: (size.height() * scale).ceil() as u32,
-    };
-    let image = if let Some(cache) = slot
-        && cache.size == raster
-        && cache.preset == preset
+    if let Some(index) = index
+        && index != state.active_nav
+        && let Some(id) = state.nav_nodes[index].filter(|&id| tree.contains(id))
     {
-        if cache.placement == placement {
-            return Ok(());
-        }
-        cache.image.clone()
-    } else {
-        render_scenic_backdrop(preset, raster, 0.0, 0.0)
-    };
-    tree.set_content(id, vec![Primitive::Image(placement, image.clone())])?;
-    *slot = Some(ScenicFrame {
-        preset,
-        size: raster,
-        image,
-        placement,
-    });
+        tree.set_style(id, nav_row_style(false, hovered))?;
+    }
     Ok(())
 }
 

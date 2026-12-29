@@ -36,6 +36,11 @@ codegen-units = 1
 strip = "symbols"
 
 [workspace.dependencies]
+oxiview-platform-web = { version = "0.0.0", path = "crates/oxiview-platform-web" }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+js-sys = "=0.3.107"
+web-sys = "=0.3.107"
 oxiview-installer-core = { version = "0.0.0", path = "crates/oxiview-installer-core" }
 oxiview-windows-installer = { version = "0.0.0", path = "crates/oxiview-windows-installer" }
 base64 = "=0.23.1"
@@ -65,7 +70,7 @@ oxiview-text = { version = "0.0.0", path = "crates/oxiview-text" }
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"
 syn = { version = "=2.0.119", features = ["full", "parsing"] }
-parley = { version = "=0.13.0", default-features = false, features = ["system", "complex-scripts"] }
+parley = { version = "=0.13.0", default-features = false, features = ["std", "complex-scripts"] }
 fontique = { version = "=0.13.0", default-features = false }
 icu_segmenter = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 swash = { version = "=0.2.10", default-features = false, features = ["std", "scale", "render"] }
@@ -97,7 +102,7 @@ objc2-core-media = { version = "=0.3.2", default-features = false, features = ["
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSObject", "NSString", "NSGeometry", "NSRunLoop"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSResponder", "NSScreen", "NSWindow", "NSView", "NSTrackingArea", "NSEvent", "NSGraphics", "NSGraphicsContext", "objc2-core-foundation", "objc2-quartz-core"] }
-wgpu = { version = "=30.0.2", default-features = false, features = ["std", "metal", "vulkan", "dx12", "wgsl"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl"] }
 vello_gpu = { version = "=0.4.0", default-features = false, features = ["wgpu", "text", "full_image_support", "gradient_sweep"] }
 glifo = { version = "=0.5.0", default-features = false, features = ["std"] }
 guillotiere = "=0.7.0"

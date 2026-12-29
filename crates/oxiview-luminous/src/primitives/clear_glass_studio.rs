@@ -3,6 +3,7 @@
 
 pub mod backdrop;
 mod driver;
+mod scenic;
 mod sidebar;
 mod stage;
 mod styles;
@@ -12,13 +13,14 @@ pub use backdrop::{ScenicBackdropPreset, render_scenic_backdrop};
 use crate::error::Error;
 use crate::palette::{LuminousPalette, LuminousSprings};
 use driver::{
-    apply_glass_styles, apply_nav_styles, install_signal_bindings, paint_scenic_surfaces,
-    step_studio_driver, wake_root,
+    apply_glass_styles, apply_hover, apply_selection, install_signal_bindings, step_studio_driver,
+    wake_root,
 };
 
 use oxiview_core::{NodeId, NodeSemantics, SemanticRole, UiError, UiTree, View, node};
 use oxiview_reactive::{Signal, signal};
 use oxiview_style::motion::{Easing, Motion, MotionSpec};
+use scenic::{ScenicSlot, paint_scenic_surfaces};
 use sidebar::{build_glass_sidebar, build_icon_rail};
 use stage::build_project_stage;
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -47,8 +49,9 @@ pub(super) struct StudioState {
     focus_target: bool,
     blur_override: Option<f64>,
     pub settled: bool,
-    scenic: [Option<driver::ScenicFrame>; 6],
-    pub breadcrumb_node: Option<NodeId>,
+    scenic: [ScenicSlot; 6],
+    pixel_budget: Option<usize>,
+    pub breadcrumbs: [Option<NodeId>; 5],
     pub icon_nodes: [Option<NodeId>; 5],
     pub min_height: f64,
     pub root_node: Option<NodeId>,
@@ -60,7 +63,7 @@ pub(super) struct StudioState {
     pub sigma_label_node: Option<NodeId>,
     pub hero_shot_node: Option<NodeId>,
     pub nav_nodes: [Option<NodeId>; 5],
-    pub nav_label_nodes: [Option<NodeId>; 5],
+    pub nav_label_nodes: [[Option<NodeId>; 2]; 5],
     pub thumb_nodes: [Option<NodeId>; 4],
 }
 
@@ -87,7 +90,8 @@ impl StudioState {
             blur_override: None,
             settled: true,
             scenic: Default::default(),
-            breadcrumb_node: None,
+            pixel_budget: None,
+            breadcrumbs: [None; 5],
             icon_nodes: [None; 5],
             min_height,
             root_node: None,
@@ -99,7 +103,7 @@ impl StudioState {
             sigma_label_node: None,
             hero_shot_node: None,
             nav_nodes: [None; 5],
-            nav_label_nodes: [None; 5],
+            nav_label_nodes: [[None; 2]; 5],
             thumb_nodes: [None; 4],
         })
     }
@@ -229,14 +233,18 @@ impl ClearGlassStudioHandle {
     /// # Errors
     /// Returns a tree error if updating navigation row styles fails.
     pub fn set_active_nav(&self, tree: &mut UiTree, index: usize) -> Result<(), UiError> {
-        {
-            let mut guard = self
-                .state
-                .try_borrow_mut()
-                .map_err(|_| UiError::HandlerBusy)?;
-            guard.active_nav = index.min(4);
+        let mut guard = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| UiError::HandlerBusy)?;
+        let next = index.min(4);
+        let previous = guard.active_nav;
+        if next != previous {
+            apply_selection(tree, &guard, previous, false)?;
+            apply_selection(tree, &guard, next, true)?;
+            guard.active_nav = next;
         }
-        apply_nav_styles(tree, &self.state)
+        Ok(())
     }
 
     /// Sets the hovered workspace navigation row (`Some(0..5)` illuminates the liquid-glass pill).
@@ -244,14 +252,17 @@ impl ClearGlassStudioHandle {
     /// # Errors
     /// Returns a tree error if updating navigation row styles fails.
     pub fn set_hovered_nav(&self, tree: &mut UiTree, index: Option<usize>) -> Result<(), UiError> {
-        {
-            let mut guard = self
-                .state
-                .try_borrow_mut()
-                .map_err(|_| UiError::HandlerBusy)?;
-            guard.hovered_nav = index.map(|i| i.min(4));
+        let mut guard = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| UiError::HandlerBusy)?;
+        let next = index.map(|i| i.min(4));
+        if next != guard.hovered_nav {
+            apply_hover(tree, &guard, guard.hovered_nav, false)?;
+            apply_hover(tree, &guard, next, true)?;
+            guard.hovered_nav = next;
         }
-        apply_nav_styles(tree, &self.state)
+        Ok(())
     }
 
     /// Shifts the scenic alpine backdrop pan offsets (`pan_x`, `pan_y`) and repaints.
@@ -335,7 +346,8 @@ impl ClearGlassStudioHandle {
     /// Returns whether all optical transition springs have settled (`0.0 FPS`).
     #[must_use]
     pub fn is_settled(&self) -> bool {
-        self.state.borrow().settled
+        let state = self.state.borrow();
+        state.settled && !state.scenic.iter().any(ScenicSlot::pending)
     }
 
     /// Returns the mounted Tier 2 translucent glass sidebar node identity, if mounted.
@@ -377,6 +389,22 @@ impl ClearGlassStudio {
         self
     }
 
+    /// Spreads scenic rasterization across successive frames. A previous studio
+    /// can supply completed images when a theme change rebuilds the view.
+    /// A cold visible surface shows the same scene at preview resolution until ready.
+    pub fn prewarm_scenery(self, previous: Option<&ClearGlassStudioHandle>) -> Self {
+        {
+            let mut state = self.state.borrow_mut();
+            state.pixel_budget = Some(128 * 1024);
+            if let Some(previous) = previous.and_then(|h| h.state.try_borrow().ok()) {
+                for (slot, old) in state.scenic.iter_mut().zip(&previous.scenic) {
+                    slot.reuse(old);
+                }
+            }
+        }
+        self
+    }
+
     /// Returns a cloneable handle for controlling and inspecting the studio.
     pub fn handle(&self) -> ClearGlassStudioHandle {
         ClearGlassStudioHandle {
@@ -401,6 +429,14 @@ impl ClearGlassStudio {
                     guard.backdrop_node = Some(id);
                 }
             });
+
+        let backdrop_layer = if let Some(budget) = self.state.borrow().pixel_budget {
+            let work = Rc::clone(&self.state);
+            backdrop_layer
+                .on_animation_frame(move |tree, _, _| scenic::advance_scenery(tree, &work, budget))
+        } else {
+            backdrop_layer
+        };
 
         let scrim_ref = Rc::clone(&self.state);
         let focus_scrim = node()

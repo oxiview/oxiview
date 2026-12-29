@@ -78,3 +78,116 @@ The contrast checks include a conservative bound on composited navigation colors
 The initial release build submitted about 8.5 frames/s in the default view. A local sample attributed 232 of 300 window-thread samples to converting image pixels. The offscreen studio wallpaper exceeded the atlas dimensions. Opacity-zero layers also incurred full-canvas filter work. The GPU adapter now rejects invisible clipped work before uploading or rasterizing it, skips transparent effect groups and reuses repaint boundaries for visible scenery. A [renderer regression test](../../crates/oxiview-render-wgpu/src/tests/blur.rs) checks the upload counter and the next visible sibling.
 
 A second native launch on macOS using the same optimized executable as the final offscreen checks reported 111.1–116.0 submitted frames/s in ten consecutive two-second intervals at an 8.33 ms refresh interval. The initial run reported a 16.67 ms refresh interval, so the two sessions are diagnostic observations under different refresh conditions. Display scanout, a sustained 120 Hz target and input latency remain unverified. Native application control was unavailable for automated interaction. Input coverage comes from injected window events in the headless replay. No measurement baseline was recorded.
+
+### Reference comparison on 2026-12-29
+
+The window-free 1440 × 920 review used the supplied December 25 prototype
+with the top-right external project link removed. Both builds place the
+hero at (22, 71) and the first pair of cards at y = 369. The stage includes
+the three tabs, animated field, four metric tiles, chart, spring scope,
+signal graph, eight filtered cases and eight-action Dock. Case 08 confines
+pointer tilt to a small sample. Case 09 and key 4 retain the glass studio.
+The native inspector displays the shared-layout call and opens a live
+example when activated.
+
+The Gallery can show the supplied PNGs without reconstructing their pixels.
+Its live screens use native view trees. The comparison curtain uses two
+pairs of original images. The native 15-minute trace covers 108,000 samples
+at 120 Hz. Labels identify WGSL and the offline simulated stream. Font
+rasterization, animated phases, platform symbols and some command actions
+still differ. The offline review establishes layout and interaction coverage
+only. Pixel identity and native presentation remain open.
+
+The [wheel replay](../../examples/luminous-precision/src/replay/scroll.rs)
+also guards the toolbar against isolated group opacity. In a frame with
+backdrop effects each such group could allocate a full-size offscreen target
+despite containing only a small light or label. The toolbar now uses direct
+fill and text colors. The warm 2× run observed 48 scenic hits, zero new
+rasterizations and zero large uploads across 24 wheel inputs.
+
+### Large-window performance follow-up on 2026-12-29
+
+At 2553 × 1322 a pointer could still be inside the inspector grid when
+Escape removed it. The queued Leave feedback then targeted a retired node.
+The [replacement and drag replays](../../examples/luminous-precision/src/replay/stale.rs)
+check the full window dispatch report, including nested command batches.
+Node-scoped feedback retires with the node. Explicit invalid destinations
+continue to report an error.
+
+The [steady replay](../../examples/luminous-precision/src/replay/steady.rs)
+covers 220 frames of changing telemetry, the FPS readout, the comet and a
+pulse cycle without an extra layout, measurement or full Scene rebuild.
+It holds the CPU light-field texture constant to model a live texture.
+The GPU now bounds isolated layers in device coordinates, includes the
+filter halo and recycles exact-size intermediate textures. The showcase
+retains its dot fields, moves the highlights without reflow, and warms
+the glass studio in scanline batches. Reduce Motion still allows input
+and resizing. It cannot eliminate the draw cost of a scrolling viewport.
+
+On an M2 Pro, agent-browser drove an isolated headless Chrome 159 session.
+The same 2553 × 1322 CSS viewport, DPR 1 and WebGPU device class were used
+for the old and updated builds. Each run measured the first 920 ms of
+entry, about two seconds of steady animation and 88 wheel events of
+66 CSS pixels each, reversing halfway through. Each measurement covers
+the browser frame callback through submission. The observed callback
+cadence was about 60 Hz. These numbers exclude physical presentation.
+
+| Phase | Previous callbacks/s | Updated callbacks/s | Previous p95 callback work | Updated p95 callback work |
+| --- | ---: | ---: | ---: | ---: |
+| Entry | 23 | 58 | 37.2 ms | 17.0 ms |
+| Steady stage | 46 | 60 | 23.4 ms | 10.9 ms |
+| Wheel scrolling | 49 | 60 | 23.2 ms | 10.5 ms |
+
+The updated build also handled fractional wheel steps of 3.25 CSS pixels
+at DPR 1.25 over case 09. At 1728 × 1035 and DPR 2 the full stage scroll
+reached 59 callbacks/s with 13.0 ms p95 callback work.
+
+For the glass sidebar, a separate 1280 × 760 offscreen diagnostic at 2×
+replayed 30 selection changes. In debug builds, input through UI paint
+fell from 4.553 ms to 0.682 ms at p95. Input through GPU completion fell
+from 23.312 ms to 17.960 ms. The updated run reused both scenic layers
+on all 30 clicks. The [navigation test](../../crates/oxiview-luminous/tests/stage8_clear_glass_studio.rs)
+asserts the stable layer revisions and zero new layout work.
+
+The macOS links request the current screen's peak cadence. Identical backing
+and screen notifications share one geometry handshake. The [window-free
+test](../../crates/oxiview-platform-macos/src/macos/macos_tests.rs) exercises
+refresh selection and backing-size changes. A live cross-display move and
+sustained 120 Hz presentation remain unverified. No baseline was recorded.
+
+### Case 09 at the end of a real scroll
+
+The earlier aligned placement test missed an important case. With a 1440 × 920
+viewport, the final scroll offset was 2443.8 logical points. At 2× it falls
+between device pixels. Both photographic layers bypassed their raster cache
+on every forced repaint. Even on aligned frames, the controls and filters ran
+again. The embedded studio now uses one [isolated surface](../adr/0083-isolated-filtered-surfaces.md).
+The first placement at a new device-pixel phase repaints the surface. Later
+placements at that phase reuse the completed panel and apply the viewport
+clip in its new location. Moving the glass slider or changing content still
+repaints the panel.
+
+The extended [release probe](../../examples/luminous-precision/src/replay/glass_performance.rs)
+drove the same wheel deltas on the previous and updated builds on an Apple M2
+Pro. It includes a GPU completion wait after every sample, so these durations
+cannot establish display FPS. The table reports p95 milliseconds for 2×
+offscreen targets. The final segment has 22 samples and the forced redraw
+segment has 24. The idle window itself does not continuously repaint.
+
+| Phase | 1440 × 920 before | 1440 × 920 after | 1728 × 1035 before | 1728 × 1035 after |
+| --- | ---: | ---: | ---: | ---: |
+| Integral scroll steps | 13.47 | 9.63 | 14.85 | 11.11 |
+| Half-pixel steps | 13.94 | 9.79 | 15.35 | 11.25 |
+| Scrolling the fully visible panel to the end | 14.04 | 8.17 | 15.32 | 9.27 |
+| Forced redraw at the final offset | 13.27 | 7.35 | 14.51 | 8.65 |
+
+At both sizes the final 24 forced redraws hit the full surface on every frame
+with no new rasterizations or large image uploads. The 48-frame animated glass
+transition had zero additional layout passes or Scene rebuilds. The button
+down and up events are measured separately.
+
+In headless Chrome, the first reveal at 1728 × 1035 exposed a separate
+thumbnail allocation stall. The CPU profile showed repeated scans of a
+fragmented glyph page. The revised atlas protects the current batch and
+reuses standalone textures for overflow. The release replay also covered
+a 1.25× display scale. No native window or baseline update was required.

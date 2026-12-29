@@ -156,63 +156,111 @@ pub fn render_scenic_backdrop(
     pan_x: f64,
     pan_y: f64,
 ) -> RgbaImage {
-    let (width, height) = (size.width as usize, size.height as usize);
-    let Some(count) = width
-        .checked_mul(height)
-        .filter(|n| (1..=32_000_000).contains(n))
-    else {
+    let Some(mut raster) = ScenicRaster::new(preset, size, pan_x, pan_y) else {
         return RgbaImage::external_texture_placeholder().clone();
     };
-    let theme = theme_for(preset);
-    let shift = |a: f64| {
-        if a.is_finite() {
-            a.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        }
-    };
-    let x0 = 0.5 + 0.32 * shift(pan_x) - 0.25 * width as f64 / height as f64;
-    let y0 = 0.09 * shift(pan_y);
-    let dx = 0.5 / height as f64;
-    let columns: Vec<_> = (0..width)
-        .map(|i| Ridge::new(x0 + (i as f64 + 0.5) * dx, theme))
-        .collect();
-    let mut pixels = vec![0; count * 4];
-    let mut seed = 7u32;
-    for py in 0..height {
-        let y = (py as f64 + 0.5) / height as f64 + y0;
-        let row = py * width * 4;
-        let sky = mix(theme.sky_top, theme.sky_horizon, (y / 0.60).clamp(0.0, 1.0));
-        let shimmer = (y * 340.0).sin() * 0.005 + (y * 197.0).cos() * 0.002;
-        for (px, col) in columns.iter().enumerate() {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let grain = f64::from(seed >> 24) / 255.0 - 0.5;
-            let idx = row + px * 4;
-            let rgb = if y < WATER_LINE {
-                col.color(y, &theme, sky, grain)
+    raster.advance(usize::MAX);
+    raster.finish()
+}
+
+// Keep the original scanline order. Reflections read earlier rows and the
+// grain sequence must not restart at a frame boundary.
+pub(super) struct ScenicRaster {
+    size: PixelSize,
+    theme: LandscapeTheme,
+    columns: Vec<Ridge>,
+    y0: f64,
+    pixels: Vec<u8>,
+    seed: u32,
+    next_row: usize,
+}
+
+impl ScenicRaster {
+    pub(super) fn new(
+        preset: ScenicBackdropPreset,
+        size: PixelSize,
+        pan_x: f64,
+        pan_y: f64,
+    ) -> Option<Self> {
+        let (width, height) = (size.width as usize, size.height as usize);
+        let count = width
+            .checked_mul(height)
+            .filter(|n| (1..=32_000_000).contains(n))?;
+        let theme = theme_for(preset);
+        let shift = |a: f64| {
+            if a.is_finite() {
+                a.clamp(-1.0, 1.0)
             } else {
-                let reflect = (WATER_LINE - (y - WATER_LINE) * 1.25 - y0 + shimmer + grain * 0.02)
-                    .clamp(0.0, 1.0);
-                let src = ((reflect * height as f64) as usize).min(py.saturating_sub(1));
-                let p = (src * width + px) * 4;
-                let reflected =
-                    [pixels[p], pixels[p + 1], pixels[p + 2]].map(|v| f64::from(v) / 255.0);
-                let depth = (y - WATER_LINE) * 2.0;
-                let glow = (0.11 + shimmer * 6.0) * col.glare;
-                mix(
-                    mix(reflected, theme.lake_tint, 0.26 + depth * 0.72),
-                    theme.sun_glow,
-                    glow,
-                )
-            };
-            for (k, value) in rgb.into_iter().enumerate() {
-                pixels[idx + k] = (value * 255.0 + grain * 2.8 + 0.5) as u8;
+                0.0
             }
-            pixels[idx + 3] = 255;
-        }
+        };
+        let x0 = 0.5 + 0.32 * shift(pan_x) - 0.25 * width as f64 / height as f64;
+        let y0 = 0.09 * shift(pan_y);
+        let dx = 0.5 / height as f64;
+        let columns: Vec<_> = (0..width)
+            .map(|i| Ridge::new(x0 + (i as f64 + 0.5) * dx, theme))
+            .collect();
+        Some(Self {
+            size,
+            theme,
+            columns,
+            y0,
+            pixels: vec![0; count * 4],
+            seed: 7,
+            next_row: 0,
+        })
     }
-    RgbaImage::new(size, pixels)
-        .unwrap_or_else(|_| RgbaImage::external_texture_placeholder().clone())
+
+    pub(super) fn advance(&mut self, pixel_budget: usize) -> bool {
+        let (width, height) = (self.size.width as usize, self.size.height as usize);
+        let end = self
+            .next_row
+            .saturating_add((pixel_budget / width).max(1))
+            .min(height);
+        let pixels = &mut self.pixels;
+        let theme = &self.theme;
+        let y0 = self.y0;
+        for py in self.next_row..end {
+            let y = (py as f64 + 0.5) / height as f64 + y0;
+            let row = py * width * 4;
+            let sky = mix(theme.sky_top, theme.sky_horizon, (y / 0.60).clamp(0.0, 1.0));
+            let shimmer = (y * 340.0).sin() * 0.005 + (y * 197.0).cos() * 0.002;
+            for (px, col) in self.columns.iter().enumerate() {
+                self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let grain = f64::from(self.seed >> 24) / 255.0 - 0.5;
+                let idx = row + px * 4;
+                let rgb = if y < WATER_LINE {
+                    col.color(y, theme, sky, grain)
+                } else {
+                    let reflect =
+                        (WATER_LINE - (y - WATER_LINE) * 1.25 - y0 + shimmer + grain * 0.02)
+                            .clamp(0.0, 1.0);
+                    let src = ((reflect * height as f64) as usize).min(py.saturating_sub(1));
+                    let p = (src * width + px) * 4;
+                    let reflected =
+                        [pixels[p], pixels[p + 1], pixels[p + 2]].map(|v| f64::from(v) / 255.0);
+                    let depth = (y - WATER_LINE) * 2.0;
+                    let glow = (0.11 + shimmer * 6.0) * col.glare;
+                    mix(
+                        mix(reflected, theme.lake_tint, 0.26 + depth * 0.72),
+                        theme.sun_glow,
+                        glow,
+                    )
+                };
+                for (k, value) in rgb.into_iter().enumerate() {
+                    pixels[idx + k] = (value * 255.0 + grain * 2.8 + 0.5) as u8;
+                }
+                pixels[idx + 3] = 255;
+            }
+        }
+        self.next_row = end;
+        end == height
+    }
+
+    pub(super) fn finish(self) -> RgbaImage {
+        RgbaImage::new(self.size, self.pixels)
+            .unwrap_or_else(|_| RgbaImage::external_texture_placeholder().clone())
+    }
 }
 
 const WATER_LINE: f64 = 0.74;

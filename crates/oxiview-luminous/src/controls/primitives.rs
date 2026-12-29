@@ -107,18 +107,33 @@ impl SquishSwitch {
                         if let Some(knob_id) = pointer_knob.get()
                             && tree.contains(knob_id)
                         {
-                            commands.set_style(knob_id, knob_style(palette, is_on, true));
+                            crate::pointer::set_style(
+                                tree,
+                                commands,
+                                knob_id,
+                                knob_style(palette, is_on, true),
+                            );
                         }
                     }
                     PointerEventKind::Up if event.button == Some(PointerButton::Primary) => {
                         pointer_pressed.set(false);
                         let next = !is_on;
                         let _ = checked.set_if_changed(next);
-                        commands.set_style(target, switch_track_style(palette, next));
+                        crate::pointer::set_style(
+                            tree,
+                            commands,
+                            target,
+                            switch_track_style(palette, next),
+                        );
                         if let Some(knob_id) = pointer_knob.get()
                             && tree.contains(knob_id)
                         {
-                            commands.set_style(knob_id, knob_style(palette, next, false));
+                            crate::pointer::set_style(
+                                tree,
+                                commands,
+                                knob_id,
+                                knob_style(palette, next, false),
+                            );
                         }
                     }
                     PointerEventKind::Leave | PointerEventKind::Cancel => {
@@ -126,7 +141,12 @@ impl SquishSwitch {
                             && let Some(knob_id) = pointer_knob.get()
                             && tree.contains(knob_id)
                         {
-                            commands.set_style(knob_id, knob_style(palette, is_on, false));
+                            crate::pointer::set_style(
+                                tree,
+                                commands,
+                                knob_id,
+                                knob_style(palette, is_on, false),
+                            );
                         }
                     }
                     _ => {}
@@ -216,6 +236,8 @@ fn knob_style(palette: LuminousPalette, checked: bool, pressed: bool) -> Style {
 /// Semantic status tone for [`StatusCapsule`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StatusTone {
+    /// Quiet or inactive state.
+    Neutral,
     /// Verified / healthy status (`emerald`).
     #[default]
     Verified,
@@ -263,6 +285,7 @@ impl StatusCapsule {
     pub fn view(self) -> View {
         let palette = self.palette;
         let accent = match self.tone {
+            StatusTone::Neutral => palette.text_muted,
             StatusTone::Verified => palette.emerald,
             StatusTone::Telemetry => palette.cyan,
             StatusTone::Warning => palette.amber,

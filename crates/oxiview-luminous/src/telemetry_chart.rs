@@ -22,6 +22,10 @@ pub use render::{
     TelemetrySample, decimate_window, generate_telemetry_series,
 };
 
+const FRAME_CELL: crate::readout::Readout =
+    crate::readout::Readout::new(102., 14., oxiview_style::Alignment::Start);
+const DURATION_CELL: crate::readout::Readout =
+    crate::readout::Readout::new(58., 14., oxiview_style::Alignment::End);
 const MODE_MORPH_MS: u64 = 320;
 const MIN_SCRUB_WIDTH: f64 = 0.05;
 
@@ -47,7 +51,9 @@ pub(super) struct TelemetryState {
     pub(super) root_node: Option<NodeId>,
     pub(super) canvas_node: Option<NodeId>,
     pub(super) scrubber_node: Option<NodeId>,
+    pub(super) hud_node: Option<NodeId>,
     pub(super) hud_frame_node: Option<NodeId>,
+    pub(super) wave_phase: Option<f64>,
     pub(super) hud_gpu_node: Option<NodeId>,
     pub(super) hud_encode_node: Option<NodeId>,
 }
@@ -82,7 +88,9 @@ impl TelemetryState {
             root_node: None,
             canvas_node: None,
             scrubber_node: None,
+            hud_node: None,
             hud_frame_node: None,
+            wave_phase: None,
             hud_gpu_node: None,
             hud_encode_node: None,
         }
@@ -99,7 +107,10 @@ impl TelemetryState {
 
     fn sample(&self, frame: usize, t: f64) -> TelemetryHudReadout {
         let value = |series: &[DataPoint]| series.get(frame).map_or(0.0, |point| point.y);
-        let (mut gpu, mut encode) = (value(&self.gpu_series), value(&self.encode_series));
+        let (mut gpu, mut encode) = self.wave_phase.map_or_else(
+            || (value(&self.gpu_series), value(&self.encode_series)),
+            |phase| render::wave_sample(self.mode, self.sample_count, frame, phase),
+        );
         if t < 1.0
             && let Some((prev_gpu, prev_encode)) = &self.previous
         {
@@ -117,7 +128,7 @@ impl TelemetryState {
     // Reuse the same original frame IDs for both traces and both sides of the morph.
     // Preserve the interrupted shape even when LTTB chooses different extrema.
     fn save_previous(&mut self, t: f64) {
-        if t < 1.0 && self.previous.is_some() {
+        if self.wave_phase.is_some() || (t < 1.0 && self.previous.is_some()) {
             for frame in 0..self.sample_count {
                 let sample = self.sample(frame, t);
                 if let Some(point) = self.gpu_series.get_mut(frame) {
@@ -150,7 +161,10 @@ impl TelemetryState {
             self.previous = None;
         }
         self.mode = mode;
-        (self.gpu_series, self.encode_series) = generate_telemetry_series(mode, self.sample_count);
+        (self.gpu_series, self.encode_series) = self.wave_phase.map_or_else(
+            || generate_telemetry_series(mode, self.sample_count),
+            |phase| render::wave_series(mode, self.sample_count, phase),
+        );
         self.recompute_window();
         self.mini_waveform = decimate_window(&self.gpu_series, 0.0, 1.0, SCRUBBER_DECIMATE_POINTS);
 
@@ -376,6 +390,25 @@ impl LuminousTelemetryChart {
         }
     }
 
+    /// Selects the showcase's broad three-profile waveform, with a 52% initial window.
+    /// All HUD values use the same original sample indices as the plotted curves.
+    pub fn waveform(self) -> Self {
+        {
+            let mut state = self.state.borrow_mut();
+            let phase = 1.15;
+            state.wave_phase = Some(phase);
+            let (gpu, encode) = render::wave_series(state.mode, state.sample_count, phase);
+            state.gpu_series = gpu;
+            state.encode_series = encode;
+            state.scrub_start = 0.18;
+            state.scrub_width = 0.52;
+            state.recompute_window();
+            state.mini_waveform =
+                decimate_window(&state.gpu_series, 0., 1., SCRUBBER_DECIMATE_POINTS);
+        }
+        self
+    }
+
     /// Returns a cloneable handle for switching modes, scrubbing, or inspecting readouts.
     pub fn handle(&self) -> TelemetryChartHandle {
         TelemetryChartHandle {
@@ -442,30 +475,40 @@ impl LuminousTelemetryChart {
 
 fn build_hud_overlay(state: &Rc<RefCell<TelemetryState>>, palette: LuminousPalette) -> View {
     let (f_state, g_state, e_state) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-    let mono = |color| luminous_text_style(LuminousTypeRole::MonoMeta, color);
-
+    let mono = |color| {
+        let mut style = luminous_text_style(LuminousTypeRole::MonoMeta, color);
+        style.line_height = 14.0 / 11.;
+        style
+    };
+    let hud_state = Rc::clone(state);
+    let frame = FRAME_CELL
+        .view()
+        .on_mount(move |id| f_state.borrow_mut().hud_frame_node = Some(id));
+    let gpu = DURATION_CELL
+        .view()
+        .on_mount(move |id| g_state.borrow_mut().hud_gpu_node = Some(id));
+    let encode = DURATION_CELL
+        .view()
+        .on_mount(move |id| e_state.borrow_mut().hud_encode_node = Some(id));
     node()
-        .style(hud_glass_style(palette))
+        .style(hud_glass_style(palette, 10.))
+        .on_mount(move |id| hud_state.borrow_mut().hud_node = Some(id))
         .child(
-            text("Sim · 120 Hz · #0", mono(palette.text_primary)).on_mount(move |id| {
-                if let Ok(mut guard) = f_state.try_borrow_mut() {
-                    guard.hud_frame_node = Some(id);
-                }
-            }),
+            node()
+                .style(styles::hud_row())
+                .child(frame)
+                .child(text("120.0 Hz", mono(palette.cyan))),
         )
         .child(
-            text("GPU 2.40 ms", mono(palette.text_primary)).on_mount(move |id| {
-                if let Ok(mut guard) = g_state.try_borrow_mut() {
-                    guard.hud_gpu_node = Some(id);
-                }
-            }),
+            node()
+                .style(styles::hud_row())
+                .child(text("● GPU Frame", mono(palette.text_primary)))
+                .child(gpu),
         )
         .child(
-            text("Encode 0.92 ms", mono(palette.cyan)).on_mount(move |id| {
-                if let Ok(mut guard) = e_state.try_borrow_mut() {
-                    guard.hud_encode_node = Some(id);
-                }
-            }),
+            node()
+                .style(styles::hud_row())
+                .child(text("● Scene Encode", mono(palette.text_secondary)))
+                .child(encode),
         )
-        .child(text("Budget 8.33 ms", mono(palette.text_secondary)))
 }

@@ -23,7 +23,7 @@ use oxiview_style::{
     LayoutPatch, Length, StylePatch,
     motion::{Motion, MotionSpec},
 };
-use oxiview_widgets::TextField;
+use oxiview_widgets::{Icon, IconName, TextField};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -47,6 +47,8 @@ pub struct LuminousCommandItem {
     pub group: Option<String>,
     /// Optional trailing shortcut keycap label.
     pub shortcut: Option<String>,
+    /// Optional decorative vector icon drawn beside the title.
+    pub icon: Option<IconName>,
     /// Activation callback invoked on `Enter` or pointer click.
     pub on_execute: Rc<dyn Fn()>,
 }
@@ -63,8 +65,15 @@ impl LuminousCommandItem {
             title: title.into(),
             group: None,
             shortcut: None,
+            icon: None,
             on_execute: Rc::new(on_execute),
         }
+    }
+
+    /// Sets a font-independent command glyph.
+    pub const fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// Sets an optional category label.
@@ -93,6 +102,8 @@ pub struct OpticalCommandPalette {
     filtered_ids: Rc<RefCell<Vec<usize>>>,
     last_nav_instant: Rc<Cell<bool>>,
     search_node: Rc<Cell<Option<NodeId>>>,
+    hint: String,
+    footer: Option<View>,
 }
 
 impl OpticalCommandPalette {
@@ -121,7 +132,16 @@ impl OpticalCommandPalette {
             filtered_ids: Rc::new(RefCell::new(initial_indices)),
             last_nav_instant: Rc::new(Cell::new(false)),
             search_node: Rc::new(Cell::new(None)),
+            hint: "Search commands…".into(),
+            footer: None,
         })
+    }
+
+    /// Supplies a localized search hint and a keyboard-help row below the scroll viewport.
+    pub fn search_help(mut self, hint: impl Into<String>, footer: View) -> Self {
+        self.hint = hint.into();
+        self.footer = Some(footer);
+        self
     }
 
     /// Returns the currently selected filtered row index.
@@ -176,7 +196,7 @@ impl OpticalCommandPalette {
                 list_node: Cell::new(None),
                 pill_motion: RefCell::new(PillMotion::new()),
             });
-            build_palette_modal(state, search_cell)
+            build_palette_modal(state, search_cell, self.hint, self.footer)
         })
     }
 }
@@ -250,9 +270,9 @@ impl PaletteState {
         }
         let current = self.selected.get().min(len - 1);
         let next = if delta < 0 {
-            current.saturating_sub(1)
+            (current + len - 1) % len
         } else {
-            (current + 1).min(len - 1)
+            (current + 1) % len
         };
         self.selected.set(next);
         // Mandatory 0 ms keyboard iron law.
@@ -300,22 +320,29 @@ impl PaletteState {
 fn build_palette_modal(
     state: Rc<PaletteState>,
     search_cell: Rc<Cell<Option<NodeId>>>,
+    hint: String,
+    footer: Option<View>,
 ) -> Result<View, UiError> {
     let palette = state.palette;
     let open = state.open;
-    let (field, search_view) = build_search_field(&state);
+    let (field, search_view) = build_search_field(&state, hint);
     let list_view = build_palette_list(&state);
     let panel_state = Rc::clone(&state);
-    let panel = node()
+    let has_footer = footer.is_some();
+    let mut panel = node()
         .bind_style(move || {
             panel_state.revision.get()?;
             Ok(panel_glass_style(
                 palette,
                 panel_state.filtered.borrow().len(),
+                has_footer,
             ))
         })
         .child(search_view)
         .child(list_view);
+    if let Some(footer) = footer {
+        panel = panel.child(footer);
+    }
 
     let options = OverlayOptions::modal()
         .placement(OverlayPlacement::Viewport(
@@ -330,6 +357,12 @@ fn build_palette_modal(
 
     Ok(node()
         .style(backdrop_style())
+        .on_layout_change(|tree, id, rect| {
+            let mut style = tree.style(id)?.clone();
+            style.layout.padding.top = Length::Points((0.13 * rect.size().height()).round());
+            tree.set_style(id, style)?;
+            Ok(())
+        })
         .semantics(NodeSemantics::new(SemanticRole::Dialog, "Command palette"))
         .overlay(options)
         .focusable(FocusPolicy::None)
@@ -354,10 +387,16 @@ fn build_palette_modal(
         .child(panel))
 }
 
-fn build_search_field(state: &Rc<PaletteState>) -> (TextField, View) {
+fn build_search_field(state: &Rc<PaletteState>, hint: String) -> (TextField, View) {
     let palette = state.palette;
     let field = TextField::default()
-        .with_placeholder("Search commands…")
+        .with_placeholder(hint)
+        .with_leading(move || {
+            Icon::new(IconName::Command)
+                .size(15.)
+                .color(palette.iris)
+                .view()
+        })
         .with_trailing(move || LuminousKeycap::new(palette, "ESC").view());
     let view = field
         .view(
@@ -562,10 +601,7 @@ fn build_rows_view(state: Rc<PaletteState>) -> View {
                 .map(|_| ())
                 .map_err(|error| UiError::Reactive(error.to_string()))
             })
-            .child(text(
-                &item.title,
-                luminous_text_style(LuminousTypeRole::Body, palette.text_primary),
-            ));
+            .child(styles::command_label(item, palette));
 
         if let Some(shortcut) = &item.shortcut {
             row = row.child(LuminousKeycap::new(palette, shortcut).view());
@@ -647,6 +683,17 @@ fn install_palette_navigation(
             },
         )?;
     }
+    shortcuts.push(KeyBinding::new(
+        "oxiview.luminous.palette.dismiss",
+        [KeyChord::logical(
+            LogicalKey::Character("k".into()),
+            KeyModifiers {
+                meta: cfg!(target_os = "macos"),
+                control: !cfg!(target_os = "macos"),
+                ..Default::default()
+            },
+        )],
+    ));
     if let Some(existing) = tree.keymap(editor)? {
         let preserved = existing
             .effective_bindings()

@@ -182,7 +182,9 @@ impl PrismLampHeader {
                 }
             })
             .child(stage)
-            .on_animation_frame(move |tree, _id, at| step_lamp_driver(tree, at, &driver_ref))
+            .on_animation_frame(crate::controls::scroll_area::visible_frames(
+                move |tree, _id, at| step_lamp_driver(tree, at, &driver_ref),
+            ))
     }
 }
 
@@ -293,7 +295,7 @@ fn handle_lamp_pointer(
                 }
                 guard.settled = false;
                 if let Some(root_id) = target_root {
-                    commands.update(root_id, move |t| t.wake_animation_driver(root_id));
+                    crate::pointer::wake(tree, commands, root_id);
                 }
             }
         }
@@ -303,7 +305,7 @@ fn handle_lamp_pointer(
             }
             guard.settled = false;
             if let Some(root_id) = target_root {
-                commands.update(root_id, move |t| t.wake_animation_driver(root_id));
+                crate::pointer::wake(tree, commands, root_id);
             }
         }
         PointerEventKind::Down | PointerEventKind::Up => {}

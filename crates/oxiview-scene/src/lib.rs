@@ -106,6 +106,14 @@ pub enum NodeKind {
     Opacity(f64),
     /// Isolate the subtree on transparent black and composite its result source-over.
     Layer(LayerId),
+    /// Isolate the subtree on transparent black and mask the result to a local rectangle.
+    /// Descendants sample only pixels painted inside this surface.
+    SurfaceLayer {
+        /// Retained identity shared across placements.
+        id: LayerId,
+        /// Surface bounds in local logical points.
+        rect: Rect,
+    },
     /// Blur the isolated subtree in premultiplied linear light before compositing it.
     /// The standard deviation is in local logical points. Zero passes through.
     LayerBlur(f64),
@@ -532,6 +540,9 @@ impl Scene {
     fn validate_kind(&self, kind: &NodeKind) -> Result<(), Error> {
         match kind {
             NodeKind::LayerBlur(sigma) => blur::validate_sigma(*sigma)?,
+            NodeKind::SurfaceLayer { rect, .. } => {
+                validate_mask_geometry(*rect, CornerRadii::default())?;
+            }
             NodeKind::AlphaMask { rect, radii, brush } => {
                 validate_mask_geometry(*rect, *radii)?;
                 brush.validate()?;

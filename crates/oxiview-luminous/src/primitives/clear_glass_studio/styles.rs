@@ -2,8 +2,8 @@
 
 use oxiview_base::{Color, CornerRadii, PointerCursor};
 use oxiview_style::{
-    Alignment, BackgroundGradient, BoxShadow, ContentAlignment, Edges, FlexDirection, GradientStop,
-    LayoutStyle, Length, Overflow, Position, Style,
+    Alignment, BackgroundGradient, BoxShadow, ContentAlignment, Display, Edges, FlexDirection,
+    GradientStop, GridPlacement, LayoutStyle, Length, Overflow, Position, Style, TrackSize,
 };
 
 /// Frosted Matte Acrylic (`Clear glass = OFF`) backdrop blur radius in points.
@@ -37,6 +37,9 @@ pub(super) fn porcelain_pill_fg() -> Color {
 pub(super) const ICON_RAIL_WIDTH: f64 = 52.0;
 /// Translucent Tier 2 workspace sidebar width (`224pt`).
 pub(super) const SIDEBAR_WIDTH: f64 = 224.0;
+
+// Reserve the longer frosted readout at the original 10/14 pt keycap size.
+pub(super) const SIGMA_LABEL: crate::readout::Readout = crate::readout::Readout::keycap(168.);
 
 /// Workspace navigation items rendered inside Tier 2.
 pub(super) const NAV_ITEMS: [&str; 5] = ["Overview", "Projects", "Inbox", "Files", "Calendar"];
@@ -323,79 +326,59 @@ pub(super) fn reading_shade() -> Style {
     }
 }
 
-pub(super) fn nav_row_style(active: bool, hovered: bool) -> Style {
-    if active {
-        return Style {
-            background: porcelain_pill_bg(),
-            border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x60),
-            border_radii: CornerRadii::uniform(8.0),
-            cursor: Some(PointerCursor::Hand),
-            box_shadow: vec![BoxShadow {
-                color: Color::from_rgba8(0x00, 0x00, 0x00, 0x2E),
-                offset_x: 0.0,
-                offset_y: 4.0,
-                blur: 10.0,
-                spread: -2.0,
-                inset: false,
-            }],
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Center,
-                justify_content: ContentAlignment::SpaceBetween,
-                width: Length::Percent(1.0),
-                height: Length::Points(32.0),
-                padding: Edges::symmetric(Length::Points(10.0), Length::Points(4.0)),
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        };
-    }
-    if hovered {
-        // Translucent liquid-glass hover pill with 1pt top specular catchlight.
-        return Style {
-            background: Color::from_rgba8(0x45, 0x64, 0x8A, 0x4C),
-            border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x36),
-            border_radii: CornerRadii::uniform(8.0),
-            cursor: Some(PointerCursor::Hand),
-            box_shadow: vec![BoxShadow {
-                color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x56),
-                offset_x: 0.0,
-                offset_y: 1.0,
-                blur: 0.0,
-                spread: 0.0,
-                inset: true,
-            }],
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Center,
-                justify_content: ContentAlignment::SpaceBetween,
-                width: Length::Percent(1.0),
-                height: Length::Points(32.0),
-                padding: Edges::symmetric(Length::Points(10.0), Length::Points(4.0)),
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        };
-    }
+// Keep each alternate label a stacking context even at unit opacity. Swapping
+// the visible glyphs then changes only their composite nodes, not sibling order.
+pub(super) fn label_layer(visible: bool) -> Style {
     Style {
+        hit_test: false,
+        opacity: if visible { 1. } else { 0. },
+        z_index: Some(0),
+        layout: LayoutStyle {
+            grid_column_start: GridPlacement::Line(1),
+            grid_row_start: GridPlacement::Line(1),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+pub(super) fn nav_row_style(active: bool, hovered: bool) -> Style {
+    let mut style = Style {
         background: Color::from_rgba8(0, 0, 0, 0),
         border_color: Color::from_rgba8(0, 0, 0, 0),
-        border_radii: CornerRadii::uniform(8.0),
+        border_radii: CornerRadii::uniform(8.),
         cursor: Some(PointerCursor::Hand),
         layout: LayoutStyle {
-            flex_direction: FlexDirection::Row,
+            display: Display::Grid,
+            grid_template_columns: vec![TrackSize::Fr(1.), TrackSize::Auto],
             align_items: Alignment::Center,
-            justify_content: ContentAlignment::SpaceBetween,
-            width: Length::Percent(1.0),
-            height: Length::Points(32.0),
-            padding: Edges::symmetric(Length::Points(10.0), Length::Points(4.0)),
-            border_width: Edges::all(1.0),
-            ..LayoutStyle::default()
+            width: Length::Percent(1.),
+            height: Length::Points(32.),
+            padding: Edges::symmetric(Length::Points(10.), Length::Points(4.)),
+            border_width: Edges::all(1.),
+            ..Default::default()
         },
-        ..Style::default()
+        ..Default::default()
+    };
+    if active {
+        style.background = porcelain_pill_bg();
+        style.border_color = Color::from_rgba8(255, 255, 255, 0x60);
+        style.box_shadow.push(BoxShadow {
+            offset_y: 4.,
+            blur: 10.,
+            spread: -2.,
+            ..BoxShadow::new(Color::from_rgba8(0, 0, 0, 0x2E))
+        });
+    } else if hovered {
+        style.background = Color::from_rgba8(0x45, 0x64, 0x8A, 0x4C);
+        style.border_color = Color::from_rgba8(255, 255, 255, 0x36);
+        style.box_shadow.push(BoxShadow {
+            offset_y: 1.,
+            inset: true,
+            ..BoxShadow::new(Color::from_rgba8(255, 255, 255, 0x56))
+        });
     }
+    style
 }
 
 pub(super) fn project_stage_style() -> Style {

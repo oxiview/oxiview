@@ -266,9 +266,28 @@ impl DynamicStatusIsland {
                     guard.root_node = Some(id);
                 }
             })
-            .child(capsule)
+            .child(
+                node()
+                    .style(Style {
+                        background: palette.well,
+                        border_color: palette.border_hairline,
+                        border_radii: oxiview_base::CornerRadii::uniform(12.),
+                        layout: LayoutStyle {
+                            width: Length::Percent(1.),
+                            height: Length::Points(156.),
+                            justify_content: oxiview_style::ContentAlignment::Center,
+                            align_items: Alignment::Center,
+                            border_width: oxiview_style::Edges::all(1.),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .child(capsule),
+            )
             .child(buttons)
-            .on_animation_frame(move |tree, _id, at| step_island_driver(tree, at, &driver_ref))
+            .on_animation_frame(crate::controls::scroll_area::visible_frames(
+                move |tree, _id, at| step_island_driver(tree, at, &driver_ref),
+            ))
     }
 }
 
@@ -351,10 +370,10 @@ fn build_capsule_view(palette: LuminousPalette, inner: Rc<RefCell<IslandInner>>)
 
 fn build_trigger_buttons(palette: LuminousPalette, inner: Rc<RefCell<IslandInner>>) -> View {
     let entries = [
-        (IslandState::Idle, "Idle"),
-        (IslandState::Compiling, "Compiling"),
-        (IslandState::Profiler, "Profiler"),
-        (IslandState::Verified, "Verified"),
+        (IslandState::Idle, "Idle · 0.0 FPS"),
+        (IslandState::Compiling, "Compiling WGSL"),
+        (IslandState::Profiler, "Frame Profiler"),
+        (IslandState::Verified, "Verified ✓"),
     ];
     let buttons: Vec<View> = entries
         .into_iter()
@@ -375,6 +394,8 @@ fn build_trigger_buttons(palette: LuminousPalette, inner: Rc<RefCell<IslandInner
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Row,
                 column_gap: Length::Points(8.0),
+                flex_wrap: oxiview_style::FlexWrap::Wrap,
+                row_gap: Length::Points(8.),
                 align_items: Alignment::Center,
                 ..LayoutStyle::default()
             },

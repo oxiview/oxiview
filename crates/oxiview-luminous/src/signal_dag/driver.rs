@@ -2,7 +2,7 @@
 
 use super::render::{
     ActivePacketSegment, CARD_HEIGHT, CARD_WIDTH, DagNodeId, OpticalLoupe, STAGE_HEIGHT,
-    dot_grid_primitives, wire_and_pulse_primitives,
+    wire_and_pulse_primitives,
 };
 use super::styles::{dag_card_style, loupe_overlay_style};
 use super::{DagState, FLASH_DURATION_MS, HOP_DURATION_MS};
@@ -252,14 +252,6 @@ pub(super) fn paint_dag(
     at: Duration,
 ) -> Result<(), UiError> {
     let snap = snapshot_dag(state, at)?;
-    if let Some(s_id) = snap.stage_id
-        && tree.contains(s_id)
-    {
-        let size = tree
-            .bounds(s_id)
-            .map_or(Size::new(820.0, STAGE_HEIGHT), |r| r.size());
-        tree.set_content(s_id, dot_grid_primitives(size, snap.palette))?;
-    }
     if let Some(w_id) = snap.wires_id
         && tree.contains(w_id)
     {
@@ -279,16 +271,18 @@ pub(super) fn paint_dag(
             )?;
         }
     }
-    if let Some(id) = snap.memo_text_id
-        && tree.contains(id)
-    {
-        tree.set_text(id, format!("{} rows", snap.filtered_count))?;
-    }
-    if let Some(id) = snap.table_text_id
-        && tree.contains(id)
-    {
-        tree.set_text(id, format!("{} virtual", snap.filtered_count))?;
-    }
+    super::COUNT_CELL.paint(
+        tree,
+        snap.memo_text_id,
+        format!("{} rows", snap.filtered_count),
+        snap.palette.cyan,
+    )?;
+    super::COUNT_CELL.paint(
+        tree,
+        snap.table_text_id,
+        format!("{} virtual", snap.filtered_count),
+        snap.palette.emerald,
+    )?;
     if let Some(ov_id) = snap.loupe_overlay_id
         && tree.contains(ov_id)
     {

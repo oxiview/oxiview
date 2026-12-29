@@ -71,6 +71,8 @@ def xtask_gate(args: list[str]) -> str | None:
     if not positional or positional[0] == "help":
         return None
     subcommand = positional[0]
+    if positional[:2] == ["web", "smoke"]:
+        return "the WebGPU smoke opens a foreground browser window"
     if subcommand == "snapshot" and "--accept" in args:
         return "`snapshot --accept` updates pixel baselines and requires prior human confirmation"
     if subcommand == "verify" and "--full" in args:
@@ -190,6 +192,8 @@ SELF_TEST_CASES = {
     "cargo xtask verify --full": True,
     "cargo xtask bench --m10-fullscreen": True,
     "cargo xtask bench --m10-fullscreen --record": True,
+    "cargo xtask web smoke --release": True,
+    "cargo xtask web verify": False,
     "cargo run --release -p compositing-lab -- --headless": False,
     "cargo run --release -p compositing-lab -- --native-smoke": True,
     "cargo run --release -p oxiview-ui-design -- --headless": False,

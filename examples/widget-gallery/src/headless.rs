@@ -1,4 +1,4 @@
-use crate::{Gallery, Result, app_error, open, view};
+use crate::{Gallery, Result, app_error, assertions, open, view};
 use oxiview::desktop::{
     KeyCode, KeyModifiers, PhysicalSize, PointerButton, TextCommitKind, TextInputEdit,
     TextInputEvent, WindowEvent, WindowWake, WindowWaker,
@@ -77,9 +77,9 @@ fn exercise_script(replay: &mut Replay) -> Result {
         .apply
         .node()
         .ok_or("Missing primary button")?;
-    let replacement = "Design Studio";
+    let replacement = assertions::REPLACEMENT;
     check_appearance_and_edit(replay, field, apply, replacement)?;
-    check_form_actions(replay, field, apply, replacement)?;
+    check_form_actions(replay, field, apply)?;
     check_scrollbar(replay)?;
 
     println!(
@@ -100,19 +100,25 @@ fn check_initial_row(replay: &mut Replay) -> Result {
     let list = replay.window.host().nodes.viewport;
     let viewport_bounds = replay.window.tree().bounds(list)?;
     let row_bounds = replay.window.tree().bounds(row)?;
-    let [left, top, right, bottom] = viewport_bounds.edges();
-    let [row_left, row_top, row_right, row_bottom] = row_bounds.edges();
-    let tolerance = 0.01;
-    require(
-        row_left >= left - tolerance
-            && row_top >= top - tolerance
-            && row_right <= right + tolerance
-            && row_bottom <= bottom + tolerance
-            && row_right > row_left
-            && row_bottom > row_top,
-        "The first virtual row did not lay out inside the viewport",
+    let gallery = replay.window.host();
+    assertions::first_row(
+        gallery.records.len(),
+        gallery.range.start,
+        viewport_bounds.edges(),
+        row_bounds.edges(),
     )?;
+    Ok(())
+}
 
+fn check_form(replay: &Replay, field: NodeId, apply: NodeId, step: &str) -> Result {
+    let gallery = replay.window.host();
+    assertions::form(
+        step,
+        replay.value(field)?,
+        gallery.is_invalid(),
+        replay.busy(apply)?,
+        gallery.pending_name().as_deref(),
+    )?;
     Ok(())
 }
 
@@ -145,10 +151,7 @@ fn check_appearance_and_edit(
     )?;
 
     replay.click(apply)?;
-    require(
-        replay.window.host().is_invalid() && replay.window.host().pending_name().is_none(),
-        "An invalid workspace name was accepted",
-    )?;
+    check_form(replay, field, apply, "invalid")?;
     let size = replay.window.viewport();
     let snapshot = replay
         .window
@@ -176,12 +179,7 @@ fn check_appearance_and_edit(
     Ok(())
 }
 
-fn check_form_actions(
-    replay: &mut Replay,
-    field: NodeId,
-    apply: NodeId,
-    replacement: &str,
-) -> Result {
+fn check_form_actions(replay: &mut Replay, field: NodeId, apply: NodeId) -> Result {
     let finish = replay
         .window
         .host()
@@ -230,21 +228,11 @@ fn check_form_actions(
         "The busy button changed width",
     )?;
     replay.click(apply)?;
-    require(
-        replay.window.host().pending_name().as_deref() == Some(replacement),
-        "Busy activation changed the pending name",
-    )?;
+    check_form(replay, field, apply, "pending")?;
     replay.click(finish)?;
-    require(
-        !replay.busy(apply)? && replay.window.host().pending_name().is_none(),
-        "Finish did not clear the busy state",
-    )?;
+    check_form(replay, field, apply, "finished")?;
     replay.click(reset)?;
-    require(
-        replay.value(field)? == crate::DEFAULT_NAME,
-        "Reset did not restore the default name",
-    )?;
-
+    check_form(replay, field, apply, "reset")?;
     Ok(())
 }
 
@@ -259,6 +247,8 @@ fn check_scrollbar(replay: &mut Replay) -> Result {
 
     replay.click(scrollbar)?;
     replay.key(KeyCode::End)?;
+    let visible = &replay.window.host().range;
+    assertions::last_row(visible.start, visible.end)?;
     require(
         replay.value(scrollbar)? == "100%"
             && replay

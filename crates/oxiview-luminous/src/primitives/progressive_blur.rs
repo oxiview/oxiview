@@ -193,29 +193,7 @@ impl ProgressiveBlurScroll {
             (guard.palette, guard.scroll_area.clone())
         };
 
-        let rows: Vec<View> = RENDER_PASS_ROWS
-            .iter()
-            .map(|&(addr, pass, micros)| build_log_row(palette, addr, pass, micros))
-            .collect();
-
-        let list_content = node()
-            .style(Style {
-                border_color: Color::from_rgba8(0, 0, 0, 0),
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Column,
-                    padding: Edges {
-                        top: Length::Points(14.0),
-                        right: Length::Points(18.0),
-                        bottom: Length::Points(14.0),
-                        left: Length::Points(14.0),
-                    },
-                    row_gap: Length::Points(6.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .children(rows);
-
+        let list_content = build_log_content(palette);
         let top_ref = Rc::clone(&self.inner);
         let top_overlay = node().style(edge_overlay_style(true)).on_mount(move |id| {
             if let Ok(mut guard) = top_ref.try_borrow_mut() {
@@ -231,6 +209,7 @@ impl ProgressiveBlurScroll {
         });
 
         let stage_ref = Rc::clone(&self.inner);
+        let layout_ref = Rc::clone(&self.inner);
         let stage = node()
             .style(Style {
                 background: palette.well,
@@ -250,6 +229,17 @@ impl ProgressiveBlurScroll {
                 if let Ok(mut guard) = stage_ref.try_borrow_mut() {
                     guard.stage_node = Some(id);
                 }
+            })
+            .on_layout_change(move |tree, id, _| {
+                let state = layout_ref.try_borrow().map_err(|_| UiError::HandlerBusy)?;
+                paint_edge_overlays(
+                    tree,
+                    palette,
+                    state.edge_mode,
+                    Some(id),
+                    state.top_overlay_node,
+                    state.bottom_overlay_node,
+                )
             })
             .child(scroll_area.vertical("Render Pass Log", list_content))
             .child(top_overlay)
@@ -321,6 +311,31 @@ fn build_toolbar(palette: LuminousPalette, inner: Rc<RefCell<BlurScrollInner>>) 
         .child(auto_btn)
 }
 
+fn build_log_content(palette: LuminousPalette) -> View {
+    let rows: Vec<View> = RENDER_PASS_ROWS
+        .iter()
+        .map(|&(addr, pass, micros)| build_log_row(palette, addr, pass, micros))
+        .collect();
+
+    node()
+        .style(Style {
+            border_color: Color::from_rgba8(0, 0, 0, 0),
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                padding: Edges {
+                    top: Length::Points(14.0),
+                    right: Length::Points(18.0),
+                    bottom: Length::Points(14.0),
+                    left: Length::Points(14.0),
+                },
+                row_gap: Length::Points(6.0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        })
+        .children(rows)
+}
+
 fn build_log_row(palette: LuminousPalette, addr: &str, pass: &str, micros: u32) -> View {
     let timing_color = if micros >= 300 {
         palette.amber
@@ -362,43 +377,30 @@ fn step_blur_scroll(
     inner: &Rc<RefCell<BlurScrollInner>>,
 ) -> Result<AnimationStatus, UiError> {
     let reduced = tree.reduced_motion();
-    let (palette, mode, auto_scroll, stage_node, top_node, bot_node, viewport, next_y) = {
+    let (viewport, next_y) = {
         let mut guard = inner.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
-        let next_y = if guard.auto_scroll && !reduced {
-            let dt = guard
-                .last_tick
-                .map_or(0.0, |prev| at.saturating_sub(prev).as_secs_f64());
-            guard.last_tick = Some(at);
-            guard.auto_offset_y =
-                (guard.auto_offset_y + dt * AUTO_SCROLL_SPEED_PT_PER_SEC).rem_euclid(360.0);
-            Some(guard.auto_offset_y)
-        } else {
-            guard.last_tick = None;
-            None
+        let Some(root) = guard.root_node else {
+            return Ok(AnimationStatus::Settled);
         };
-        (
-            guard.palette,
-            guard.edge_mode,
-            guard.auto_scroll,
-            guard.stage_node,
-            guard.top_overlay_node,
-            guard.bottom_overlay_node,
-            guard.scroll_area.viewport().clone(),
-            next_y,
-        )
+        if !guard.auto_scroll
+            || reduced
+            || crate::controls::scroll_area::defer_clipped_frame(tree, root)?
+        {
+            guard.last_tick = None;
+            return Ok(AnimationStatus::Settled);
+        }
+        let dt = guard
+            .last_tick
+            .map_or(0.0, |prev| at.saturating_sub(prev).as_secs_f64());
+        guard.last_tick = Some(at);
+        guard.auto_offset_y =
+            (guard.auto_offset_y + dt * AUTO_SCROLL_SPEED_PT_PER_SEC).rem_euclid(360.0);
+        (guard.scroll_area.viewport().node(), guard.auto_offset_y)
     };
-
-    paint_edge_overlays(tree, palette, mode, stage_node, top_node, bot_node)?;
-    if let Some(y) = next_y
-        && let Some(vp_node) = viewport.node()
-    {
-        let _ = tree.set_scroll_offset(vp_node, Point::new(0.0, y));
+    if let Some(vp_node) = viewport {
+        tree.set_scroll_offset(vp_node, Point::new(0.0, next_y))?;
     }
-    Ok(if auto_scroll && !reduced {
-        AnimationStatus::Active
-    } else {
-        AnimationStatus::Settled
-    })
+    Ok(AnimationStatus::Active)
 }
 
 fn paint_edge_overlays(

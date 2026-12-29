@@ -541,7 +541,7 @@ fn island_buttons_after_idle_update_visible_capsule_and_settle() {
     tree.mount(tree.root(), island.view()).unwrap();
     tree.layout(VIEWPORT).unwrap();
     tree.advance_style_transitions(Duration::ZERO).unwrap();
-    activate_button(&mut tree, "Profiler", 5000, false).expect("activate");
+    activate_button(&mut tree, "Frame Profiler", 5000, false).expect("activate");
     step_clock(&mut tree, 5060, 5060, 16);
     let w = handle.current_dimensions().0;
     assert!((153.0..315.0).contains(&w), "{w}");
@@ -551,7 +551,7 @@ fn island_buttons_after_idle_update_visible_capsule_and_settle() {
         tree.bounds(handle.capsule_node().unwrap()).unwrap().size(),
         Size::new(316.0, 74.0)
     );
-    activate_button(&mut tree, "Idle", 7000, true).expect("activate");
+    activate_button(&mut tree, "Idle · 0.0 FPS", 7000, true).expect("activate");
     step_clock(&mut tree, 7050, 8500, 50);
     assert_eq!(handle.current_dimensions(), IslandState::Idle.geometry());
     assert!(!tree.frame_demand().style_animation);
@@ -565,7 +565,7 @@ fn scramble_and_blur_controls_repaint_when_activated_after_idle() {
     tree.mount(tree.root(), lab.view()).unwrap();
     tree.layout(VIEWPORT).unwrap();
     tree.advance_style_transitions(Duration::ZERO).unwrap();
-    activate_button(&mut tree, "Preset 2", 5000, false).expect("activate");
+    activate_button(&mut tree, "120Hz Zero-Drop", 5000, false).expect("activate");
     step_clock(&mut tree, 5100, 5100, 16);
     assert_ne!(handle.displayed_text(), handle.target_text());
     step_clock(&mut tree, 5200, 5800, 100);
@@ -573,7 +573,7 @@ fn scramble_and_blur_controls_repaint_when_activated_after_idle() {
     assert!(!tree.frame_demand().style_animation);
     tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)
         .unwrap();
-    activate_button(&mut tree, "Preset 3", 6000, true).expect("activate");
+    activate_button(&mut tree, "OKLCH Gamut", 6000, true).expect("activate");
     assert_eq!(handle.displayed_text(), "OKLCH(0.72, 0.16, 238°)");
 
     let mut tree = UiTree::new().unwrap();

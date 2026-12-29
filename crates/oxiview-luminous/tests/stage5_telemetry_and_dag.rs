@@ -367,19 +367,24 @@ fn graph_reflows_cards_and_loupe_uses_scrolled_window_coordinates() {
     for width in [960.0, 525.0, 258.0, 1190.0] {
         tree.layout(Size::new(width, 640.0)).unwrap();
         let [left, top, right, bottom] = tree.bounds(stage).unwrap().edges();
-        let mut cards = 0;
-        for &child in tree.children(stage).unwrap() {
-            if child == handle.wires_node().unwrap() {
-                continue;
-            }
+        for dag_id in DagNodeId::ALL {
+            let child = tree
+                .children(stage)
+                .unwrap()
+                .iter()
+                .copied()
+                .find(|&id| {
+                    tree.semantics(id)
+                        .unwrap()
+                        .is_some_and(|sem| sem.label == dag_id.title())
+                })
+                .expect("mounted DAG card");
             let [x, y, x1, y1] = tree.bounds(child).unwrap().edges();
             assert!(
                 x >= left && x1 <= right && y >= top && y1 <= bottom,
                 "{width} / {left},{top}–{right},{bottom}, card {x},{y}–{x1},{y1}"
             );
-            cards += 1;
         }
-        assert_eq!(cards, 4);
     }
     tree.set_scroll_content_extent(tree.root(), Size::new(1190.0, 1400.0))
         .unwrap();

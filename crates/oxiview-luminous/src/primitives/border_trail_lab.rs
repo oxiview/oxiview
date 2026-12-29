@@ -3,7 +3,9 @@
 
 mod styles;
 
-use crate::comet::{CometMode, CometTrailOptions, REDUCED_MOTION_PHASE};
+use crate::comet::{
+    CometMode, CometTrailOptions, HALATION_DIAMETER, REDUCED_MOTION_PHASE, halation_style,
+};
 use crate::controls::{ButtonVariant, LuminousButton};
 use crate::error::Error;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
@@ -18,15 +20,14 @@ use oxiview_style::{
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use styles::{
-    HALATION_DIAMETER, build_mode_segmented, build_sliders_row, halation_style, lab_root_style,
-    overlay_fill_style, paint_specimen,
+    build_mode_segmented, build_sliders_row, lab_root_style, overlay_fill_style, paint_specimen,
 };
 
 const CAPSULE_RADIUS: f64 = 10.0;
 const CARD_RADIUS: f64 = 14.0;
 const DEFAULT_TAIL_FRACTION: f64 = 0.175;
-const DEFAULT_PERIOD_SECS: f64 = 3.8;
-const ONE_SHOT_PERIOD_MS: u64 = 720;
+const DEFAULT_PERIOD_SECS: f64 = 3.6;
+const ONE_SHOT_PERIOD_MS: u64 = 760;
 
 const MODES: [CometMode; 4] = [
     CometMode::SingleComet,
@@ -262,8 +263,7 @@ impl BorderTrailLab {
         };
 
         let segmented_view = build_mode_segmented(palette, mode_signal);
-        let controls_row =
-            build_controls_row(palette, tail_signal, period_signal, Rc::clone(&self.state));
+        let controls_row = build_controls_row(palette, segmented_view, Rc::clone(&self.state));
         let specimens = build_specimens_row(palette, Rc::clone(&self.state));
 
         let mount_state = Rc::clone(&self.state);
@@ -299,9 +299,8 @@ impl BorderTrailLab {
                 .map(|_| ())
                 .map_err(|error| UiError::Reactive(error.to_string()))
             })
-            .child(segmented_view)
-            .child(specimens)
             .child(controls_row)
+            .child(specimens)
             .on_animation_frame(move |tree, _id, at| step_lab_driver(tree, at, &driver_state))
     }
 }
@@ -312,11 +311,10 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
         Rc::clone(&state),
         true,
         SpecimenSpec {
-            width: 480.0,
             height: 40.0,
             radius: CAPSULE_RADIUS,
-            title: "Command row",
-            subtitle: "12:1  /  Constant speed",
+            title: "◎  Toggle Optical Loupe · 12:1 扁长胶囊等弧长测试",
+            subtitle: "",
         },
     );
     let card = build_specimen_view(
@@ -324,11 +322,10 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
         state,
         false,
         SpecimenSpec {
-            width: 240.0,
-            height: 160.0,
+            height: 112.,
             radius: CARD_RADIUS,
             title: "Corner Catchlight",
-            subtitle: "3:2  /  Four passes",
+            subtitle: "观察白炽针尖绕过圆角时的自然聚能反光，再切到「旧 Conic 对比」看长边雨刷加速畸变。",
         },
     );
 
@@ -338,17 +335,22 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
                 row_gap: Length::Points(14.0),
-                align_items: Alignment::Start,
+                align_items: Alignment::Stretch,
+                padding: Edges::all(Length::Points(14.)),
                 ..LayoutStyle::default()
             },
             ..Style::default()
+        })
+        .style_patch(oxiview_style::StylePatch {
+            background: Some(palette.well),
+            border_radii: Some(CornerRadii::uniform(12.)),
+            ..Default::default()
         })
         .child(capsule)
         .child(card)
 }
 
 struct SpecimenSpec<'a> {
-    width: f64,
     height: f64,
     radius: f64,
     title: &'a str,
@@ -409,21 +411,7 @@ fn build_specimen_view(
         }
     };
 
-    let content = node()
-        .style(Style {
-            border_color: Color::from_rgba8(0, 0, 0, 0),
-            layout: label_layout,
-            ..Style::default()
-        })
-        .child(text(
-            spec.title,
-            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-        ))
-        .child(text(
-            spec.subtitle,
-            luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_secondary),
-        ));
-
+    let content = build_labels(palette, &state, &spec, is_capsule, label_layout);
     node()
         .style(Style {
             background: palette.obsidian_core,
@@ -431,7 +419,7 @@ fn build_specimen_view(
             overflow: Overflow::Clip,
             layout: LayoutStyle {
                 position: Position::Relative,
-                width: Length::Points(spec.width),
+                width: Length::Percent(1.0),
                 height: Length::Points(spec.height),
                 padding: Edges {
                     top: Length::Points(if is_capsule { 8.0 } else { 16.0 }),
@@ -463,18 +451,82 @@ fn build_specimen_view(
         .child(stroke)
 }
 
+fn build_labels(
+    p: LuminousPalette,
+    state: &RefCell<LabState>,
+    spec: &SpecimenSpec<'_>,
+    capsule: bool,
+    layout: LayoutStyle,
+) -> View {
+    let labels = node().style(Style {
+        layout,
+        z_index: Some(2),
+        ..Default::default()
+    });
+    if capsule {
+        return labels
+            .child(text(
+                spec.title,
+                luminous_text_style(LuminousTypeRole::Body, p.text_primary),
+            ))
+            .child(crate::LuminousKeycap::new(p, "⇧⌘L").view());
+    }
+    let guard = state.borrow();
+    let mode = guard.mode_signal;
+    let modes = [
+        "MODE: CONSTANT ARC-LENGTH COMET (ds/dt = const)",
+        "MODE: ANTIPODAL DUAL FIBER",
+        "MODE: ONE-SHOT PULSE",
+        "MODE: LEGACY POLAR CONIC",
+    ];
+    let status = node()
+        .style(Style {
+            layout: LayoutStyle {
+                justify_content: ContentAlignment::SpaceBetween,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(
+            text("", luminous_text_style(LuminousTypeRole::MonoMeta, p.cyan))
+                .bind_text(move || Ok(modes[mode.get()?.min(3)].to_owned())),
+        )
+        .child(text(
+            spec.title,
+            luminous_text_style(LuminousTypeRole::Keycap, p.text_muted),
+        ));
+    labels
+        .child(status)
+        .child(text(
+            spec.subtitle,
+            luminous_text_style(LuminousTypeRole::ControlLabel, p.text_secondary),
+        ))
+        .child(build_sliders_row(p, guard.tail_signal, guard.period_signal))
+}
+
 fn build_controls_row(
     palette: LuminousPalette,
-    tail_signal: Signal<f64>,
-    period_signal: Signal<f64>,
+    segmented: View,
     state: Rc<RefCell<LabState>>,
 ) -> View {
     let handle = BorderTrailLabHandle { state };
-    let pulse_button = LuminousButton::new(palette, "Send pulse")
+    let pulse_button = LuminousButton::new(palette, "⚡ 触发单圈脉冲")
         .variant(ButtonVariant::Secondary)
         .on_activate(move |tree, at| handle.trigger_one_shot(tree, at))
         .view();
-    build_sliders_row(palette, tail_signal, period_signal, pulse_button)
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                align_items: Alignment::Center,
+                justify_content: ContentAlignment::SpaceBetween,
+                flex_wrap: oxiview_style::FlexWrap::Wrap,
+                column_gap: Length::Points(8.),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(segmented)
+        .child(pulse_button)
 }
 
 fn step_lab_driver(

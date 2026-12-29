@@ -10,6 +10,7 @@ type FramePaint = Box<dyn FnMut(FrameTiming) -> Vec<Primitive>>;
 #[derive(Default)]
 pub(super) struct Layers {
     pub(super) roots: SparseColumn<LayerId>,
+    pub(super) surfaces: SparseColumn<()>,
     callbacks: Vec<(NodeId, FramePaint)>,
 }
 
@@ -20,6 +21,7 @@ impl Layers {
 
     pub(super) fn remove(&mut self, slot: usize) {
         if self.roots.remove(slot).is_some() {
+            self.surfaces.remove(slot);
             self.callbacks.retain(|(id, _)| id.slot != slot);
         }
     }
@@ -31,10 +33,30 @@ impl View {
         self.layer(LayerId::allocate())
     }
 
+    /// Composites this subtree on a fresh transparent surface, then clips the
+    /// result to the node's rectangular border box before compositing it into
+    /// the parent. Backdrop effects inside the surface sample only its contents.
+    ///
+    /// This is a paint boundary. Use `Overflow::Clip` for descendant clipping
+    /// and hit testing. The last layer or boundary declaration on a node wins.
+    pub fn surface_boundary(self) -> Self {
+        self.layer_root(LayerId::allocate(), true)
+    }
+
     /// Marks this node as a compositing layer root when mounted on the window thread.
     pub fn layer(self, layer: LayerId) -> Self {
+        self.layer_root(layer, false)
+    }
+
+    fn layer_root(self, layer: LayerId, surface: bool) -> Self {
         self.on_setup(move |tree, id| {
-            if tree.visual.layers.roots.insert(id.slot, layer) != Some(layer) {
+            let layers = &mut tree.visual.layers;
+            let changed = if surface {
+                layers.surfaces.insert(id.slot, ()).is_none()
+            } else {
+                layers.surfaces.remove(id.slot).is_some()
+            };
+            if layers.roots.insert(id.slot, layer) != Some(layer) || changed {
                 tree.invalidate_paint_geometry();
             }
             Ok(())

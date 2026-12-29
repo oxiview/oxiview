@@ -84,3 +84,6 @@ Language: **English**
 | [0078](0078-native-windows-installer.md) | Independent Rust Windows installer and early distribution work (amends 0069) | 16 Native integration |
 | [0079](0079-luminous-precision-visual-pack.md) | Opt-in Luminous Precision visual pack (`oxiview-luminous`) and optical rendering primitives | 5 Components and API / 7 Styling and themes / 11 Rendering |
 | [0080](0080-scroll-placement-and-large-image-residency.md) | Retain scroll placement and bound large image residency (amends 0038) | 6 Retained tree / 11 Rendering / 12 Compositing and external content |
+| [0081](0081-opt-in-widget-gallery-webgpu.md) | Opt-in WebGPU target for Widget Gallery (amends 0001, 0003 and 0013) | 2 Platform abstraction / 3 Frame scheduling / 11 Rendering |
+| [0082](0082-luminous-precision-webgpu.md) | Luminous Precision on WebGPU (extends 0081) | 3 Frame scheduling / 11 Rendering |
+| [0083](0083-isolated-filtered-surfaces.md) | Reuse isolated surfaces at matching device-pixel phases (extends 0071 and 0080) | 6 Retained tree / 11 Rendering / 12 Compositing and external content |

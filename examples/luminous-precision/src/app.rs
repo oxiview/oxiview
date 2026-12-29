@@ -1,5 +1,7 @@
 //! Window-owned reactive state, action routing, power policy, and host lifecycle.
 
+mod choreography;
+
 use crate::aurora_gpu::{AuroraSurface, SharedAurora};
 use crate::retained::{Location, Playback};
 use crate::stage_view;
@@ -15,23 +17,14 @@ use oxiview::style::{AppearanceMode, FlexDirection, LayoutStyle, Length, Style};
 use oxiview::text::TextSystem;
 use oxiview::window::{Error, FrameTiming};
 use oxiview::{
-    AppContext, FramePolicy, HostTurn, ReactiveError, Scope, Signal, Size, UiError, UiTree, View,
-    WindowHost, component, effect, node, signal,
+    FramePolicy, HostTurn, ReactiveError, Scope, Signal, Size, UiError, UiTree, View, WindowHost,
+    component, effect, node, signal,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const THEME_SHORTCUT: &str = if cfg!(target_os = "macos") {
-    "Shift Cmd L"
-} else {
-    "Shift Ctrl L"
-};
-pub(crate) const POWER_SHORTCUT: &str = if cfg!(target_os = "macos") {
-    "Shift Cmd P"
-} else {
-    "Shift Ctrl P"
-};
+pub(crate) use choreography::StudioCommand;
 
 pub(crate) const SIZE: Size = Size::new(1440.0, 920.0);
 
@@ -116,6 +109,8 @@ pub(crate) struct StageHandles {
     pub telemetry: Rc<RefCell<Option<TelemetryChartHandle>>>,
     pub oscilloscope: Rc<RefCell<Option<OscilloscopeHandle>>>,
     pub hero: Rc<Cell<Option<oxiview::NodeId>>>,
+    pub viewport: Rc<Cell<Option<oxiview::NodeId>>>,
+    pub matrix: Rc<Cell<Option<oxiview::NodeId>>>,
     pub inspector_dag: Rc<RefCell<Option<SignalDagHandle>>>,
     pub dag: Rc<RefCell<Option<SignalDagHandle>>>,
     pub border_lab: Rc<RefCell<Option<BorderTrailLabHandle>>>,
@@ -130,6 +125,7 @@ pub(crate) struct StageHandles {
 /// Shared reactive model for the entire Luminous Precision studio.
 #[derive(Clone)]
 pub(crate) struct StudioState {
+    pub interactive: bool,
     pub active_view: Signal<usize>,
     pub appearance: Signal<LuminousAppearance>,
     pub accent_hue: Signal<f64>,
@@ -144,13 +140,19 @@ pub(crate) struct StudioState {
     pub flip_key: Signal<String>,
     pub matrix_filter: Signal<usize>,
     pub gallery_screen: Signal<usize>,
+    pub gallery_render_mode: Signal<usize>,
+    pub compare_pair: Signal<usize>,
+    pub chart_mode: Signal<usize>,
+    pub compact: Signal<bool>,
+    pub fps_label: Signal<String>,
+    pub pending: Rc<Cell<Option<StudioCommand>>>,
+
     pub split_ratio: Signal<f64>,
     pub commit_label: Signal<String>,
     pub commit_phase: Signal<u8>,
     pub profile: Signal<usize>,
     pub damping: Signal<bool>,
     pub guides: Signal<bool>,
-    pub tour_label: Signal<String>,
     pub tour_active: Signal<bool>,
     pub frame_time_text: Signal<String>,
     pub rows_text: Signal<String>,
@@ -171,6 +173,7 @@ impl StudioState {
             gpu_enabled,
         )));
         Ok(Self {
+            interactive: gpu_enabled,
             active_view: signal(0)?,
             appearance: signal(LuminousAppearance::ObsidianDark)?,
             accent_hue: signal(DEFAULT_ACCENT_HUE_DEG)?,
@@ -185,18 +188,23 @@ impl StudioState {
             flip_key: signal("bento-telemetry".into())?,
             matrix_filter: signal(0)?,
             gallery_screen: signal(0)?,
-            split_ratio: signal(52.0)?,
-            commit_label: signal("Commit frame".into())?,
+            gallery_render_mode: signal(0)?,
+            compare_pair: signal(0)?,
+            split_ratio: signal(50.0)?,
+            chart_mode: signal(0)?,
+            compact: signal(false)?,
+            fps_label: signal(if gpu_enabled { "— FPS" } else { "SIM FPS" }.into())?,
+            pending: Rc::default(),
+            commit_label: signal("⚡ Commit Frame".into())?,
             commit_phase: signal(0)?,
-            profile: signal(1)?,
+            profile: signal(0)?,
             damping: signal(true)?,
             guides: signal(true)?,
-            tour_label: signal("Start tour".to_owned())?,
             tour_active: signal(false)?,
-            frame_time_text: signal("3.42".into())?,
-            rows_text: signal("100000".into())?,
-            encode_text: signal("412".into())?,
-            dag_query: signal("glass".into())?,
+            frame_time_text: signal("2.14".into())?,
+            rows_text: signal("100,000".into())?,
+            encode_text: signal("420".into())?,
+            dag_query: signal("optical_glass".into())?,
             jitter_step: signal(0)?,
             replay_nonce: signal(0)?,
             aurora_spec,
@@ -242,9 +250,9 @@ impl StudioState {
 
     /// Advances the deterministic rolling odometer metrics for the hero strip.
     pub(crate) fn jitter_odometers(&self) {
-        const FRAMES: [&str; 4] = ["3.42", "2.89", "4.16", "3.08"];
-        const ROWS: [&str; 4] = ["100000", "124800", "108420", "142900"];
-        const ENCODES: [&str; 4] = ["412", "368", "485", "394"];
+        const FRAMES: [&str; 4] = ["2.14", "2.89", "4.16", "3.08"];
+        const ROWS: [&str; 4] = ["100,000", "124,800", "108,420", "142,900"];
+        const ENCODES: [&str; 4] = ["420", "368", "485", "394"];
         let step = self.jitter_step.get().unwrap_or(0).wrapping_add(1);
         let idx = (step as usize) % FRAMES.len();
         let _ = self.jitter_step.set(step);
@@ -259,9 +267,6 @@ impl StudioState {
         if phase == 0 {
             let _ = self.commit_phase.set(1);
             let _ = self.commit_label.set("Compiling WGSL…".to_owned());
-        } else {
-            let _ = self.commit_phase.set(0);
-            let _ = self.commit_label.set("Commit frame".to_owned());
         }
     }
 
@@ -279,25 +284,40 @@ pub(crate) struct Host {
     shift_held: bool,
     last_hue: f64,
     measured: Option<FrameStats>,
+    submitted: Option<FrameStats>,
     last_replay_nonce: u64,
     last_jitter_step: u64,
     commit_deadline: Option<Duration>,
     tour_deadline: Option<Duration>,
     tour_step: usize,
+    intro_deadline: Option<Duration>,
+    pulse_deadline: Option<Duration>,
+    last_query: String,
     aurora_time_secs: f64,
     last_frame_now: Option<Duration>,
     last_pointer: oxiview::Point,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Interactive,
+    Preview,
+    SingleFont,
+}
+
 impl Host {
-    /// Mounts the Luminous Precision showcase onto `tree`.
-    pub(crate) fn mount(
-        context: Option<AppContext>,
-        tree: &mut UiTree,
-        deterministic: bool,
-    ) -> Result<Self, Error> {
-        if deterministic {
-            let mut system = TextSystem::without_system_fonts();
+    /// Mounts the same application tree in the live runners and the offline replay.
+    pub(crate) fn mount(tree: &mut UiTree, mode: Mode) -> Result<Self, Error> {
+        let deterministic = mode == Mode::SingleFont;
+        let gpu_enabled = mode == Mode::Interactive;
+        if deterministic || (mode == Mode::Preview && !cfg!(target_os = "macos")) {
+            // Prefer installed CJK faces in exported artwork. The explicit text
+            // fixture keeps layout valid even when the host has no font service.
+            let mut system = if deterministic {
+                TextSystem::without_system_fonts()
+            } else {
+                TextSystem::new()
+            };
             system
                 .register_font(
                     include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf")
@@ -306,11 +326,25 @@ impl Host {
                 .map_err(failure)?;
             tree.set_text_system(Rc::new(RefCell::new(system)));
         }
+        if !deterministic {
+            let system = tree.text_system();
+            for bytes in [
+                include_bytes!("../fonts/Inter.ttf").as_slice(),
+                include_bytes!("../fonts/JetBrainsMono.ttf").as_slice(),
+            ] {
+                system
+                    .borrow_mut()
+                    .register_font(bytes.to_vec())
+                    .map_err(failure)?;
+            }
+        }
+        let theme = oxiview::style::Theme::from_toml(include_str!("stage_view/controls.toml"))
+            .map_err(failure)?;
+        tree.set_theme(theme)?;
         install_root_keymap(tree)?;
         tree.set_state_transitions_enabled(true)?;
         tree.set_appearance_mode(AppearanceMode::Dark)?;
         let scope = Scope::new().map_err(failure)?;
-        let gpu_enabled = context.is_some();
         let state = scope
             .owner()
             .run(|| StudioState::new(gpu_enabled))
@@ -346,13 +380,19 @@ impl Host {
             _scope: scope,
             shift_held: false,
             last_hue: DEFAULT_ACCENT_HUE_DEG,
-            measured: (gpu_enabled && std::env::var_os("OXIVIEW_FRAME_STATS").is_some())
-                .then(FrameStats::default),
-            last_replay_nonce: 0,
+            submitted: gpu_enabled.then(FrameStats::default),
+            measured: (!cfg!(target_arch = "wasm32")
+                && gpu_enabled
+                && std::env::var_os("OXIVIEW_FRAME_STATS").is_some())
+            .then(FrameStats::default),
+            last_replay_nonce: u64::MAX,
             last_jitter_step: 0,
             commit_deadline: None,
             tour_deadline: None,
             tour_step: 0,
+            intro_deadline: None,
+            pulse_deadline: None,
+            last_query: "optical_glass".into(),
             aurora_time_secs: 0.0,
             last_frame_now: None,
             last_pointer: oxiview::Point::new(200.0, 120.0),
@@ -366,6 +406,10 @@ impl Host {
         is_frame: bool,
         viewport: Size,
     ) -> Result<(), Error> {
+        self.state
+            .compact
+            .set_if_changed(viewport.width() < 1360.)
+            .map_err(failure)?;
         let appearance = self.state.appearance.get().map_err(failure)?;
         let mode = match appearance {
             LuminousAppearance::ObsidianDark => AppearanceMode::Dark,
@@ -396,7 +440,7 @@ impl Host {
             &self.state.beam_playback,
         ] {
             playback
-                .update(tree, playing, viewport.height() - 80.)
+                .update(tree, playing, viewport.height())
                 .map_err(failure)?;
         }
         let animate = playing && self.hero_visible(tree);
@@ -418,7 +462,7 @@ impl Host {
                 chart.set_iris(tree, self.state.palette().iris)?;
             }
         }
-        self.sync_choreography(tree, now)?;
+        self.sync_choreography(tree, now, playing)?;
         self.update_aurora_spec(appearance, animate, now, is_frame)?;
         Ok(())
     }
@@ -430,85 +474,6 @@ impl Host {
             .get()
             .and_then(|id| tree.bounds(id).ok())
             .is_some_and(|bounds| bounds.edges()[3] > 56.0)
-    }
-
-    fn sync_choreography(&mut self, tree: &mut UiTree, now: Duration) -> Result<(), Error> {
-        let replay_nonce = self.state.replay_nonce.get().map_err(failure)?;
-        if replay_nonce != self.last_replay_nonce {
-            self.last_replay_nonce = replay_nonce;
-            if let Some(headline) = self.state.handles.blur_headline.borrow().as_ref() {
-                let _ = headline.replay(tree);
-            }
-        }
-
-        let jitter = self.state.jitter_step.get().map_err(failure)?;
-        if jitter != self.last_jitter_step {
-            self.last_jitter_step = jitter;
-            for handle_cell in [
-                &self.state.handles.frame_odometer,
-                &self.state.handles.rows_odometer,
-                &self.state.handles.encode_odometer,
-            ] {
-                if let Some(handle) = handle_cell.borrow().as_ref() {
-                    let _ = handle.flash(tree, now);
-                }
-            }
-        }
-
-        let commit_phase = self.state.commit_phase.get().map_err(failure)?;
-        if commit_phase == 1 {
-            let deadline = self
-                .commit_deadline
-                .get_or_insert(now + Duration::from_millis(620));
-            if now >= *deadline {
-                let _ = self.state.commit_phase.set(2);
-                let _ = self.state.commit_label.set("Frame committed".to_owned());
-                self.commit_deadline = Some(now + Duration::from_millis(1200));
-            }
-        } else if commit_phase == 2 {
-            if self.commit_deadline.is_some_and(|d| now >= d) {
-                let _ = self.state.commit_phase.set(0);
-                let _ = self.state.commit_label.set("Commit frame".to_owned());
-                self.commit_deadline = None;
-            }
-        } else {
-            self.commit_deadline = None;
-        }
-
-        if self.state.tour_active.get().map_err(failure)? {
-            let deadline = self
-                .tour_deadline
-                .get_or_insert(now + Duration::from_millis(1600));
-            if now >= *deadline {
-                self.advance_tour(tree, now);
-                self.tour_deadline = Some(now + Duration::from_millis(1800));
-            }
-        } else {
-            self.tour_deadline = None;
-        }
-        Ok(())
-    }
-
-    fn advance_tour(&mut self, tree: &mut UiTree, now: Duration) {
-        match self.tour_step % 4 {
-            0 => self.state.jitter_odometers(),
-            1 => {
-                if let Some(island) = self.state.handles.island.borrow().as_ref() {
-                    let _ = island.cycle(tree, now);
-                }
-            }
-            2 => {
-                if let Some(dag) = self.state.handles.dag.borrow().as_ref() {
-                    let _ = dag.fire_pulse(tree, now);
-                }
-            }
-            _ => {
-                if let Some(beam) = self.state.handles.beam_hub.borrow().as_ref() {
-                    let _ = beam.trigger_burst(tree, self.tour_step % 3, now);
-                }
-            }
-        }
-        self.tour_step = self.tour_step.wrapping_add(1);
     }
 
     fn update_aurora_spec(
@@ -545,6 +510,7 @@ impl Host {
             code,
             modifiers,
             pressed,
+            repeat,
             ..
         } = event
         {
@@ -552,7 +518,7 @@ impl Host {
                 self.shift_held = *pressed;
                 self.sync_loupe(tree, now)?;
             }
-            if !pressed {
+            if !pressed || *repeat {
                 return Ok(());
             }
             let editing = tree
@@ -568,18 +534,18 @@ impl Host {
                 && !modifiers.alt
             {
                 match code {
-                    KeyCode::Digit1 => {
-                        let _ = self.state.active_view.set_if_changed(0);
-                    }
-                    KeyCode::Digit2 => {
-                        let _ = self.state.active_view.set_if_changed(1);
-                    }
-                    KeyCode::Digit3 => {
-                        let _ = self.state.active_view.set_if_changed(2);
-                    }
-                    KeyCode::Digit4 => {
-                        let _ = self.state.active_view.set_if_changed(3);
-                    }
+                    KeyCode::Digit1 => self.state.navigate(StudioCommand::Gallery(0)),
+                    KeyCode::Digit2 => self.state.navigate(StudioCommand::Gallery(1)),
+                    KeyCode::Digit3 => self.state.navigate(StudioCommand::Gallery(2)),
+                    KeyCode::Digit4 => self.state.navigate(StudioCommand::Glass),
+                    KeyCode::KeyM => self.state.navigate(StudioCommand::Matrix),
+                    KeyCode::KeyB => self.state.navigate(StudioCommand::Comet),
+                    KeyCode::KeyI => self.state.navigate(StudioCommand::Island),
+                    KeyCode::KeyA => self.state.navigate(StudioCommand::Tour),
+                    KeyCode::KeyR => self.state.navigate(StudioCommand::Replay),
+                    KeyCode::KeyP => self.state.navigate(StudioCommand::Pulse),
+                    KeyCode::KeyC => self.state.navigate(StudioCommand::Compare),
+                    KeyCode::KeyT => self.state.navigate(StudioCommand::Theme),
                     _ => {}
                 }
             }
@@ -606,7 +572,10 @@ impl Host {
         }
         if matches!(
             event,
-            WindowEvent::PointerLeft { .. } | WindowEvent::ActivationChanged { active: false, .. }
+            WindowEvent::PointerLeft { .. }
+                | WindowEvent::PointerInterrupted { .. }
+                | WindowEvent::VisibilityChanged { visible: false, .. }
+                | WindowEvent::ActivationChanged { active: false, .. }
         ) && self.shift_held
         {
             self.shift_held = false;
@@ -638,6 +607,7 @@ impl Host {
 #[derive(Default)]
 struct FrameStats {
     start: Option<Duration>,
+    idle_since: Option<Duration>,
     count: usize,
 }
 
@@ -648,9 +618,25 @@ impl WindowHost for Host {
         tree: &mut UiTree,
         turn: &mut HostTurn<'_>,
     ) -> Result<(), Error> {
+        if matches!(
+            event,
+            WindowEvent::Resized { .. }
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::VisibilityChanged { .. }
+        ) {
+            self.last_frame_now = None;
+            if let Some(stats) = self.submitted.as_mut() {
+                *stats = FrameStats::default();
+            }
+        }
         let old_deadline = self.next_deadline();
         check_dispatch(turn.dispatch)?;
         self.handle_shortcuts(event, tree, turn.now)?;
+        // A command from the gallery can target a stage tile mounted in this turn.
+        if self.state.pending.get().is_some() {
+            check_dispatch(&tree.flush_updates(turn.viewport, |_, _, _| {})?)?;
+            tree.layout(turn.viewport)?;
+        }
         self.sync_state(
             tree,
             turn.now,
@@ -687,6 +673,33 @@ impl WindowHost for Host {
         reason = "explicitly requested diagnostic sample of submitted frames"
     )]
     fn frame_submitted(&mut self, tree: &UiTree, frame: oxiview::window::FrameSubmission) {
+        if let Some(stats) = &mut self.submitted {
+            if self.state.live_stream.get().unwrap_or(false) && !tree.reduced_motion() {
+                let now = frame.submission_timestamp;
+                // An on-demand window can sleep for seconds between input
+                // bursts. Do not charge that sleep to the next animation.
+                if stats
+                    .idle_since
+                    .is_some_and(|idle| now.saturating_sub(idle) > Duration::from_millis(250))
+                {
+                    *stats = FrameStats::default();
+                }
+                stats.idle_since = (!tree.frame_policy().is_continuous()
+                    && !tree.frame_demand().needs_frame())
+                .then_some(now);
+                let since = *stats.start.get_or_insert(now);
+                let elapsed = now.saturating_sub(since).as_secs_f64();
+                if elapsed >= 1.0 {
+                    let fps = stats.count as f64 / elapsed;
+                    let _ = self.state.fps_label.set_if_changed(format!("{fps:.1} FPS"));
+                    stats.start = Some(now);
+                    stats.count = 0;
+                }
+                stats.count += 1;
+            } else {
+                *stats = FrameStats::default();
+            }
+        }
         if let Some(stats) = &mut self.measured {
             let now = frame.submission_timestamp;
             let start = *stats.start.get_or_insert(now);
@@ -717,6 +730,8 @@ impl WindowHost for Host {
         self.commit_deadline
             .into_iter()
             .chain(self.tour_deadline)
+            .chain(self.intro_deadline)
+            .chain(self.pulse_deadline)
             .min()
     }
 }

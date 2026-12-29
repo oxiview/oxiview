@@ -69,8 +69,9 @@ impl Paint<'_> {
             }
             self.set_clips(&[], clips)?;
             let id = self.frame.bind_view(view.clone());
-            self.scene
-                .set_transform(kurbo::Affine::translate(tile.bounds.origin().to_vec2()));
+            self.scene.set_transform(
+                self.shift * kurbo::Affine::translate(tile.bounds.origin().to_vec2()),
+            );
             self.scene.reset_paint_transform();
             self.scene.set_paint(Image {
                 image: vello_gpu::ImageSource::external_texture(

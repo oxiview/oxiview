@@ -103,9 +103,13 @@ impl TextField {
                 },
                 ..Default::default()
             })
-            .on_focus(|event, _, commands| {
-                let editor = event.target;
-                commands.update(editor, move |tree| sync_focus(tree, editor));
+            .on_setup(|tree, editor| {
+                // A focus loss can be delivered while a conditional branch is being
+                // removed. Its outline update must end with the editor's lifetime.
+                let sender = tree.scoped_command_sender(editor)?;
+                tree.set_focus_handler(editor, move |_, _, _| {
+                    let _ = sender.update(editor, move |tree| sync_focus(tree, editor));
+                })
             });
         if !register_reveal {
             return view;

@@ -9,17 +9,26 @@ struct Kernel {
 @group(0) @binding(2) var output_color: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(0) var<storage, read> kernel: Kernel;
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(16, 4)
 fn convolve(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= textureDimensions(output_color)) { return; }
     let pixel = vec2<i32>(id.xy) + kernel.origin;
     let last = vec2<i32>(textureDimensions(input_color)) - 1;
     var result = textureLoad(input_color, pixel, 0) * kernel.weights[0];
-    for (var i = 1u; i < arrayLength(&kernel.weights); i++) {
-        let offset = kernel.axis * i32(i);
-        let left = textureLoad(input_color, clamp(pixel - offset, vec2<i32>(0), last), 0);
-        let right = textureLoad(input_color, clamp(pixel + offset, vec2<i32>(0), last), 0);
-        result += (left + right) * kernel.weights[i];
+    // The axis is constant across the dispatch. Clamp only the coordinate
+    // that can leave the source, keeping the symmetric tap order unchanged.
+    if kernel.axis.x != 0 {
+        for (var i = 1u; i < arrayLength(&kernel.weights); i++) {
+            let left = textureLoad(input_color, vec2(max(pixel.x - i32(i), 0), pixel.y), 0);
+            let right = textureLoad(input_color, vec2(min(pixel.x + i32(i), last.x), pixel.y), 0);
+            result += (left + right) * kernel.weights[i];
+        }
+    } else {
+        for (var i = 1u; i < arrayLength(&kernel.weights); i++) {
+            let top = textureLoad(input_color, vec2(pixel.x, max(pixel.y - i32(i), 0)), 0);
+            let bottom = textureLoad(input_color, vec2(pixel.x, min(pixel.y + i32(i), last.y)), 0);
+            result += (top + bottom) * kernel.weights[i];
+        }
     }
     textureStore(output_color, id.xy, result);
 }
@@ -29,6 +38,7 @@ struct Composite {
     mode: u32,
     has_mask: u32,
     opacity: f32,
+    source_origin: vec2<u32>,
 }
 @group(0) @binding(0) var<storage, read> composition: Composite;
 @group(0) @binding(3) var backdrop: texture_2d<f32>;
@@ -51,11 +61,11 @@ fn over(s: vec4<f32>, d: vec4<f32>, mode: u32) -> vec4<f32> {
     return vec4<f32>((1.0 - d.a) * s.rgb + (1.0 - s.a) * d.rgb + s.a * d.a * blend,
                      s.a + d.a - s.a * d.a);
 }
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(16, 4)
 fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= textureDimensions(output_color)) { return; }
     let old = textureLoad(backdrop, id.xy + composition.origin, 0);
-    let filtered = textureLoad(input_color, id.xy, 0);
+    let filtered = textureLoad(input_color, id.xy + composition.source_origin, 0);
     var coverage = 1.0;
     if composition.has_mask != 0u { coverage = textureLoad(mask, id.xy, 0).a; }
     var result = filtered;

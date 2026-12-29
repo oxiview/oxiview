@@ -491,6 +491,9 @@ impl Link {
         let link =
             CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), &window.layer);
         link.setPaused(true);
+        if let Some(range) = window.refresh_cadence() {
+            link.setPreferredFrameRateRange(range);
+        }
         link.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         // SAFETY: Constant run-loop mode and registration on the main thread.
         unsafe {

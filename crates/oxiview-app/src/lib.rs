@@ -20,19 +20,25 @@ pub mod media {
 
 /// Shared GPU access for application and window threads.
 #[cfg(feature = "gpu")]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
 
 /// Opt-in Rust binary hot patching via `subsecond` (`hot-patch` feature).
 #[cfg(feature = "hot-patch")]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod hot {
     pub use oxiview_hotpatch::*;
 }
 
 #[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 mod devtools;
+#[cfg(not(target_arch = "wasm32"))]
 mod file_watch;
 #[cfg(feature = "hot-patch")]
+#[cfg(not(target_arch = "wasm32"))]
 mod hot_patch;
+#[cfg(not(target_arch = "wasm32"))]
 mod underlay;
 #[cfg(windows)]
 mod windows;
@@ -40,14 +46,20 @@ mod windows;
 pub use multi_window::{run_windows_multi_window, run_windows_multi_window_with_options};
 pub use oxiview_base::UnderlayContent;
 mod host;
+#[cfg(not(target_arch = "wasm32"))]
 mod multi_window;
 #[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 mod replay;
+#[cfg(not(target_arch = "wasm32"))]
 mod theme_file;
 #[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 pub use devtools::{DevtoolsOptions, TOGGLE_INSPECTOR_MENU_ID};
+#[cfg(not(target_arch = "wasm32"))]
 pub use file_watch::FileWatch;
 pub use host::{HostTurn, ManagedWindow, WindowHost, ui_error};
+#[cfg(not(target_arch = "wasm32"))]
 pub use multi_window::{
     AppContext, AppError, AppWindow, WindowOpen, WindowOpenError, run_headless_multi_window,
     run_headless_multi_window_with_options, run_multi_window, run_multi_window_with_options,
@@ -56,23 +68,32 @@ pub use multi_window::{
 pub use multi_window::{run_macos_multi_window, run_macos_multi_window_with_options};
 pub use oxiview_platform::{FramePolicy, FramePolicyKind, LayerId};
 #[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 pub use replay::{
     ReplayError, ReplayOptions, ReplayReport, replay_headless, replay_headless_with_options,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use theme_file::{ThemeFile, ThemeReloadError};
 
 pub use oxiview_core::{
     RichText, TextAlign, TextSpan, TextSpanStyle, TextStyle, TextSystem, rich_text, text,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use oxiview_core::{UiTree, View};
+#[cfg(not(target_arch = "wasm32"))]
 use oxiview_platform::{EventLoopContext, PhysicalSize, Platform, WindowAttributes, WindowId};
 /// Headless platform backend paired with [`HeadlessControl`].
+#[cfg(not(target_arch = "wasm32"))]
 pub use oxiview_platform_headless::HeadlessPlatform;
 /// Deterministic controller for a headless event loop.
+#[cfg(not(target_arch = "wasm32"))]
 pub use oxiview_platform_headless::{Driver as HeadlessControl, NativeChildViewState};
+#[cfg(not(target_arch = "wasm32"))]
 use oxiview_render_cpu::CpuRenderer;
 pub use oxiview_scene::{PixelSize, RgbaImage};
+#[cfg(not(target_arch = "wasm32"))]
 use oxiview_window::{Application, PaintedScene, PresentationOutcome, Presenter};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     sync::{Arc, Condvar, Mutex},
     thread,
@@ -82,6 +103,7 @@ use std::{
 /// Options inherited by all windows and newly constructed UI trees in an application run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct AppRunOptions {
     /// Whether new trees enable automatic interaction-state transitions. Defaults to true.
     pub state_transitions_enabled: bool,
@@ -95,6 +117,7 @@ pub struct AppRunOptions {
     gpu_requirements: Option<oxiview_render_wgpu::GpuRequirements>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AppRunOptions {
     /// Starts with automatic interaction-state transitions enabled and default GPU capabilities.
     pub const fn new() -> Self {
@@ -172,12 +195,14 @@ impl AppRunOptions {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for AppRunOptions {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
     fn from(options: oxiview_window::WindowRunOptions) -> Self {
         Self {
@@ -192,6 +217,7 @@ impl From<oxiview_window::WindowRunOptions> for AppRunOptions {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
     fn from(options: AppRunOptions) -> Self {
         Self {
@@ -205,6 +231,7 @@ impl From<AppRunOptions> for oxiview_window::WindowRunOptions {
 
 /// Composition failures.
 #[derive(Debug, thiserror::Error)]
+#[cfg(not(target_arch = "wasm32"))]
 pub enum Error {
     /// GPU requirements or device initialization failed before window creation.
     #[cfg(feature = "gpu")]
@@ -222,6 +249,7 @@ pub enum Error {
 }
 /// CPU presentation state, copied on demand by tests.
 #[derive(Clone, Default)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Output {
     /// Last successfully rendered physical-pixel image.
     pub image: Option<RgbaImage>,
@@ -230,6 +258,7 @@ pub struct Output {
 }
 
 #[cfg(feature = "devtools")]
+#[cfg(not(target_arch = "wasm32"))]
 impl Output {
     /// Computes the deterministic scene digest of the last rendered image, if any.
     pub fn scene_digest(&self) -> Option<oxiview_devtools::recording::SceneDigest> {
@@ -240,18 +269,22 @@ impl Output {
 }
 /// Cloneable observation handle. Does not keep the window alive.
 #[derive(Clone, Default)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct HeadlessOutput(Arc<HeadlessFrames>);
 
 #[derive(Default)]
+#[cfg(not(target_arch = "wasm32"))]
 struct HeadlessFrames {
     output: Mutex<Output>,
     published: Condvar,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn output_lock_error<T>(_: std::sync::PoisonError<T>) -> Error {
     Error::Operation("output lock poisoned".into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HeadlessOutput {
     /// Copies the current image and count; poisoned state is an explicit error.
     pub fn snapshot(&self) -> Result<Output, Error> {
@@ -282,11 +315,13 @@ impl HeadlessOutput {
         Ok((output.presents > after).then(|| output.clone()))
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 struct CpuPresenter {
     renderer: CpuRenderer,
     size: PhysicalSize,
     output: HeadlessOutput,
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl CpuPresenter {
     fn new(output: HeadlessOutput) -> Self {
         Self {
@@ -299,6 +334,7 @@ impl CpuPresenter {
         }
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl Presenter for CpuPresenter {
     fn configure(
         &mut self,
@@ -343,6 +379,7 @@ impl Presenter for CpuPresenter {
 /// the main thread during initialization and can publish identity/output to a
 /// driver thread or request exit. It must return before initial resize delivery.
 /// Scene coordinates are physical pixels; the application applies scale in paint.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_headless<A: Application>(
     platform: HeadlessPlatform,
     attributes: WindowAttributes,
@@ -364,6 +401,7 @@ pub fn run_headless<A: Application>(
 
 /// Runs one headless window with the supplied options for new UI trees.
 /// See [`run_headless`] for the factory and readiness contract.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_headless_with_options<A: Application>(
     platform: HeadlessPlatform,
     options: AppRunOptions,
@@ -409,6 +447,7 @@ pub fn run_headless_with_options<A: Application>(
 }
 
 /// Opens one declarative view and runs until its window closes.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_view(
     config: WindowAttributes,
     build: impl FnOnce(AppContext, &mut UiTree) -> Result<View, oxiview_window::Error> + Send + 'static,
@@ -417,6 +456,7 @@ pub fn run_view(
 }
 
 /// Opens one declarative view with options inherited by trees created during the run.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_view_with_options(
     options: AppRunOptions,
     config: WindowAttributes,
@@ -426,6 +466,7 @@ pub fn run_view_with_options(
 }
 
 /// Opens one hosted window and runs until it closes.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_hosted<H: WindowHost + 'static>(
     config: WindowAttributes,
     build: impl FnOnce(AppContext, &mut UiTree) -> Result<H, oxiview_window::Error> + Send + 'static,
@@ -434,6 +475,7 @@ pub fn run_hosted<H: WindowHost + 'static>(
 }
 
 /// Opens one hosted window with options inherited by trees created during the run.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_hosted_with_options<H: WindowHost + 'static>(
     options: AppRunOptions,
     config: WindowAttributes,
@@ -443,6 +485,7 @@ pub fn run_hosted_with_options<H: WindowHost + 'static>(
 }
 
 /// Opens one application window and runs until it closes.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<A: Application + 'static>(
     config: WindowAttributes,
     factory: impl FnOnce(AppContext) -> Result<A, oxiview_window::Error> + Send + 'static,
@@ -451,6 +494,7 @@ pub fn run_app<A: Application + 'static>(
 }
 
 /// Opens one application window with options inherited by trees created during the run.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_app_with_options<A: Application + 'static>(
     options: AppRunOptions,
     config: WindowAttributes,
@@ -460,16 +504,19 @@ pub fn run_app_with_options<A: Application + 'static>(
 }
 
 /// Rasterizes one painted scene with the CPU renderer.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_headless_scene(scene: &PaintedScene, size: PixelSize) -> Result<RgbaImage, Error> {
     Ok(underlay::render(&mut CpuRenderer, scene, size)?)
 }
 
 #[cfg(any(not(windows), feature = "renderer-wgpu"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct SurfacePresenter {
     surface: oxiview_render_wgpu::WindowSurface,
     sync_windowed: bool,
 }
 #[cfg(any(not(windows), feature = "renderer-wgpu"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl Presenter for SurfacePresenter {
     fn prepare_frame(
         &mut self,
@@ -526,6 +573,7 @@ impl Presenter for SurfacePresenter {
     }
 }
 #[cfg(any(not(windows), feature = "renderer-wgpu"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl SurfacePresenter {
     pub(crate) fn new(
         endpoint: &mut dyn oxiview_platform::WindowEndpoint,
@@ -631,3 +679,7 @@ fn run_macos_window<A: Application>(
     result?;
     joined
 }
+
+/// Single-canvas WebGPU application sessions on the browser event loop.
+#[cfg(target_arch = "wasm32")]
+pub mod web;

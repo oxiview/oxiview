@@ -1,487 +1,432 @@
-//! View ②: Self-drawn Workbench gallery.
+//! Three independent desktop compositions, with an alternate view of their original artwork.
+
+pub(crate) mod art;
+mod chart;
+mod controls;
+mod overview;
+mod telemetry;
 
 use crate::app::{StudioState, reactive_col, to_ui_err};
-use oxiview::input::{NodeSemantics, SemanticRole};
+use oxiview::input::{Action, FocusPolicy, NodeSemantics, SemanticRole};
 use oxiview::luminous::{
-    ButtonVariant, CometBorderTrail, CometMode, CometTrailOptions, DualSpeedSegmented,
-    LuminousButton, LuminousPalette, LuminousScrollArea, LuminousSegmentOption,
-    LuminousTelemetryChart, LuminousTypeRole, ProximityRimCard, SignalPulseDag, SquishSwitch,
-    StatusCapsule, StatusTone, TelemetryChartHandle, TelemetryMode, luminous_text_style,
+    DualSpeedSegmented, LuminousAppearance, LuminousPalette, LuminousScrollArea,
+    LuminousSegmentOption, LuminousTypeRole, luminous_text_style, with_alpha,
 };
 use oxiview::style::{
-    Alignment, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length, Overflow,
-    Style,
+    Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
+    Overflow, StateVariant, Style, StylePatch,
 };
-use oxiview::{CornerRadii, UiError, View, node, signal, text};
+use oxiview::{
+    Color, CornerRadii, Icon, IconName, PointerCursor, Signal, UiError, View, node, text,
+};
 
-/// Renders View ② with a 3-screen `DualSpeedSegmented` selector.
-pub(crate) fn view(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
-    let switcher = DualSpeedSegmented::new(
-        palette,
+pub(crate) fn view(state: &StudioState, outer: LuminousPalette) -> Result<View, UiError> {
+    let screen = state.gallery_screen;
+    let mode = state.gallery_render_mode;
+    let switcher = segments(
+        outer,
         "Gallery screen selector",
-        state.gallery_screen,
-        vec![
-            LuminousSegmentOption::new("showcase", "Overview"),
-            LuminousSegmentOption::new("workbench", "Telemetry"),
-            LuminousSegmentOption::new("matrix", "Controls"),
+        screen,
+        &[
+            "1 · 首屏剧场与 Bento 舞台",
+            "2 · 10万点遥测与节点工作台",
+            "3 · 光学毛玻璃 ⌘K 与控件矩阵",
         ],
-    )
-    .map_err(to_ui_err)?
-    .view();
-
-    let header = node()
+    )?;
+    let toolbar = node()
         .style(Style {
             layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Center,
-                justify_content: ContentAlignment::SpaceBetween,
-                width: Length::Percent(1.0),
-                column_gap: Length::Points(12.0),
                 flex_wrap: FlexWrap::Wrap,
-                ..LayoutStyle::default()
+                justify_content: ContentAlignment::SpaceBetween,
+                column_gap: Length::Points(12.),
+                row_gap: Length::Points(8.),
+                align_items: Alignment::Center,
+                flex_shrink: 0.,
+                ..Default::default()
             },
-            ..Style::default()
+            ..Default::default()
         })
-        .child(text(
-            "Workbench gallery",
-            luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
-        ))
-        .child(switcher);
-
-    let screen_signal = state.gallery_screen;
-    let body_state = state.clone();
-    let content = reactive_col(
-        false,
-        {
-            let live = state.live_stream;
-            move || {
-                let screen = screen_signal.get()?;
-                Ok((screen, screen == 0 && live.get()?))
-            }
-        },
-        move |(screen, _)| match screen {
-            1 => telemetry_workbench_screen(&body_state, palette),
-            2 => control_matrix_screen(&body_state, palette),
-            _ => showcase_stage_screen(&body_state, palette),
+        .child(switcher)
+        .child(
+            row(10.)
+                .child(label("1  2  3  切屏", 11., 500, outer.text_secondary))
+                .child(segments(
+                    outer,
+                    "Gallery render mode",
+                    mode,
+                    &["动态演示", "高清渲染图"],
+                )?),
+        );
+    let studio = state.clone();
+    let frame = reactive_col(
+        true,
+        move || Ok((screen.get()?, mode.get()?)),
+        move |(index, display)| {
+            let p = screen_palette(outer);
+            let content = if display == 1 {
+                let frame = node()
+                    .style(Style {
+                        layout: LayoutStyle {
+                            padding: Edges::all(Length::Points(16.)),
+                            width: Length::Percent(1.),
+                            flex_direction: FlexDirection::Column,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .child(art::still(index)?);
+                LuminousScrollArea::new(p).vertical("Original gallery artwork", frame)
+            } else {
+                live_screen(&studio, p, index)?
+            };
+            Ok(node()
+                .style(Style {
+                    background: p.canvas,
+                    border_color: outer.border_hairline,
+                    border_radii: CornerRadii::uniform(14.),
+                    overflow: Overflow::Clip,
+                    layout: LayoutStyle {
+                        flex_grow: 1.,
+                        min_height: Length::Points(0.),
+                        flex_direction: FlexDirection::Column,
+                        border_width: Edges::all(1.),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .child(content))
         },
     );
-
-    let stack = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                padding: Edges {
-                    left: Length::Points(24.0),
-                    right: Length::Points(24.0),
-                    top: Length::Points(20.0),
-                    bottom: Length::Points(24.0),
-                },
-                row_gap: Length::Points(18.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(header)
-        .child(content);
-
-    Ok(node()
-        .semantics(NodeSemantics::new(
-            SemanticRole::Region,
-            "3-Screen desktop gallery",
-        ))
-        .style(Style {
-            layout: LayoutStyle {
-                flex_grow: 1.0,
-                width: Length::Percent(1.0),
-                height: Length::Percent(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(LuminousScrollArea::new(palette).vertical("Gallery scroll", stack)))
-}
-
-fn showcase_stage_screen(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
-    let live = state.live_stream.get().unwrap_or(true);
-    let comet_card = CometBorderTrail::new(
-        palette,
-        node()
-            .style(Style {
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Length::Points(8.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(
-                StatusCapsule::new(palette, "ORBIT PREVIEW")
-                    .tone(StatusTone::Telemetry)
-                    .pulsing(live)
-                    .view(),
-            )
-            .child(text(
-                "Constant-speed border trail",
-                luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
-            ))
-            .child(text(
-                "Follow the bright tip around each corner. Pause playback to freeze the highlight.",
-                luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
-            )),
-    )
-    .options(CometTrailOptions::default().mode(if live {
-        CometMode::SingleComet
-    } else {
-        CometMode::OneShot
-    }))
-    .padding(20.0)
-    .view();
-
-    let kpi = |label: &str, value: &str, tone: StatusTone| {
-        ProximityRimCard::new(
-            palette,
-            node()
-                .style(Style {
-                    layout: LayoutStyle {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Length::Points(6.0),
-                        ..LayoutStyle::default()
-                    },
-                    ..Style::default()
-                })
-                .child(text(
-                    label,
-                    luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_muted),
-                ))
-                .child(text(
-                    value,
-                    luminous_text_style(LuminousTypeRole::OdometerDigit, palette.text_primary),
-                ))
-                .child(
-                    StatusCapsule::new(palette, "DESIGN TARGET")
-                        .tone(tone)
-                        .pulsing(false)
-                        .view(),
-                ),
-        )
-        .view()
-    };
-
-    let row = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                column_gap: Length::Points(16.0),
-                width: Length::Percent(1.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(kpi("FRAME BUDGET", "8.33 ms", StatusTone::Verified))
-        .child(kpi("SPRING SOLVER", "240 Hz", StatusTone::Telemetry))
-        .child(kpi("IDLE DEMAND", "0.0 FPS", StatusTone::Verified));
-
     Ok(node()
         .style(Style {
             layout: LayoutStyle {
+                width: Length::Percent(1.),
+                height: Length::Percent(1.),
                 flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                row_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(comet_card)
-        .child(row))
-}
-
-fn workbench_sidebar(
-    palette: LuminousPalette,
-    chart: &TelemetryChartHandle,
-) -> Result<View, UiError> {
-    let mode = signal("Live".to_owned()).map_err(to_ui_err)?;
-    let mut rail = node()
-        .semantics(NodeSemantics::new(
-            SemanticRole::Region,
-            "Telemetry playback",
-        ))
-        .style(Style {
-            background: palette.base,
-            border_radii: CornerRadii::uniform(14.),
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Points(192.),
-                padding: Edges::all(Length::Points(16.)),
+                padding: Edges::symmetric(Length::Points(20.), Length::Points(14.)),
                 row_gap: Length::Points(12.),
                 ..Default::default()
             },
             ..Default::default()
         })
-        .child(text(
-            "Signal preset",
-            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-        ))
-        .child(
-            text(
-                "",
-                luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
-            )
-            .bind_text(move || Ok(format!("Preset  /  {}", mode.get()?))),
-        );
-    for (name, preset) in [
-        ("Live", TelemetryMode::Live),
-        ("Burst", TelemetryMode::Burst),
-        ("Calm", TelemetryMode::Calm),
-    ] {
-        let chart = chart.clone();
-        rail = rail.child(
-            LuminousButton::new(palette, name)
-                .variant(ButtonVariant::Secondary)
-                .on_activate(move |tree, at| {
-                    chart.set_mode(tree, preset, at)?;
-                    mode.set_if_changed(name.to_owned()).map_err(to_ui_err)?;
-                    Ok(())
-                })
-                .view(),
-        );
-    }
-    Ok(rail.child(text(
-        "Drag the range below the chart to inspect another part of the stream.",
-        luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
-    )))
-}
-
-fn telemetry_workbench_screen(
-    state: &StudioState,
-    palette: LuminousPalette,
-) -> Result<View, UiError> {
-    let chart = LuminousTelemetryChart::new(palette, state.chart_playback.enabled);
-    let handle = chart.handle();
-    let sidebar = workbench_sidebar(palette, &handle)?;
-    *state.handles.telemetry.borrow_mut() = Some(handle);
-    let dag = SignalPulseDag::new(palette, state.dag_query);
-    *state.handles.dag.borrow_mut() = Some(dag.handle());
-
-    let main_pane = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                row_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(
-            ProximityRimCard::new(
-                palette,
-                node()
-                    .style(Style {
-                        layout: LayoutStyle {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Length::Points(10.0),
-                            ..LayoutStyle::default()
-                        },
-                        ..Style::default()
-                    })
-                    .child(text(
-                        "Frame telemetry   /   100k simulated samples",
-                        luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-                    ))
-                    .child(state.chart_playback.track(chart.view())),
-            )
-            .view(),
-        )
-        .child(ProximityRimCard::new(palette, dag.view()).view());
-
-    Ok(node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Stretch,
-                width: Length::Percent(1.0),
-                column_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(sidebar)
-        .child(main_pane))
-}
-
-fn control_matrix_screen(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
-    let commit = state.clone();
-    let inspect = state.clone();
-
-    let command_card = CometBorderTrail::new(
-        palette,
-        node()
-            .style(Style {
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Row,
-                    align_items: Alignment::Center,
-                    justify_content: ContentAlignment::SpaceBetween,
-                    width: Length::Percent(1.0),
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(text(
-                "Keyboard and pointer controls",
-                luminous_text_style(LuminousTypeRole::Body, palette.text_primary),
-            )),
-    )
-    .options(CometTrailOptions::default().mode(CometMode::OneShot))
-    .padding(14.0)
-    .view();
-
-    let controls_row = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Row,
-                align_items: Alignment::Center,
-                column_gap: Length::Points(12.0),
-                flex_wrap: FlexWrap::Wrap,
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(
-            LuminousButton::reactive(palette, state.commit_label)
-                .on_click(move || commit.trigger_commit())
-                .variant(ButtonVariant::Primary)
-                .view(),
-        )
-        .child(
-            LuminousButton::new(palette, "Inspect chart")
-                .on_click(move || inspect.open_flip("bento-telemetry", "Frame telemetry"))
-                .variant(ButtonVariant::Secondary)
-                .view(),
-        )
-        .child(text(
-            "Play stream",
-            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
-        ))
-        .child(SquishSwitch::new(palette, "Play stream", state.live_stream).view())
-        .child(text(
-            "Reduce motion",
-            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
-        ))
-        .child(SquishSwitch::new(palette, "Reduce motion", state.reduced_motion).view())
-        .child(
-            StatusCapsule::new(palette, "SIMULATED PASSES")
-                .tone(StatusTone::Verified)
-                .pulsing(false)
-                .view(),
-        );
-
-    let table = virtual_telemetry_table(palette);
-
-    Ok(node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                row_gap: Length::Points(16.0),
-                ..LayoutStyle::default()
-            },
-            ..Style::default()
-        })
-        .child(command_card)
-        .child(ProximityRimCard::new(palette, controls_row).view())
-        .child(table))
-}
-
-fn virtual_telemetry_table(palette: LuminousPalette) -> View {
-    const ROWS: [(&str, &str, &str, &str); 6] = [
-        ("PASS-001", "AuroraLightField (WGSL)", "0.42 ms", "SETTLED"),
-        (
-            "PASS-002",
-            "CometBorderTrail (TrimOffset)",
-            "0.18 ms",
-            "ACTIVE",
-        ),
-        (
-            "PASS-003",
-            "MaskedBackdropBlur (4-band)",
-            "0.64 ms",
-            "ACTIVE",
-        ),
-        (
-            "PASS-004",
-            "SubtreeReference Loupe 2.5×",
-            "0.11 ms",
-            "ZERO-COPY",
-        ),
-        (
-            "PASS-005",
-            "LTTB Telemetry Decimator",
-            "0.29 ms",
-            "100K PTS",
-        ),
-        ("PASS-006", "Vello GPU Scene Composite", "1.78 ms", "120 Hz"),
-    ];
-
-    let mut table = node()
         .semantics(NodeSemantics::new(
-            SemanticRole::Table,
-            "Virtual telemetry pass table",
+            SemanticRole::Region,
+            "3-Screen desktop gallery",
         ))
+        .child(toolbar)
+        .child(frame))
+}
+
+pub(crate) fn segments(
+    p: LuminousPalette,
+    name: &str,
+    selected: Signal<usize>,
+    labels: &[&str],
+) -> Result<View, UiError> {
+    let options = labels
+        .iter()
+        .map(|&s| LuminousSegmentOption::new(s, s))
+        .collect();
+    DualSpeedSegmented::new(p, name, selected, options)
+        .map(|widget| widget.view())
+        .map_err(to_ui_err)
+}
+
+// The three design exports use a cooler graphite palette inside their desktop frame.
+fn screen_palette(mut p: LuminousPalette) -> LuminousPalette {
+    if p.appearance == LuminousAppearance::ObsidianDark {
+        let rgb = |r, g, b| Color::from_rgba8(r, g, b, 255);
+        p.canvas = rgb(13, 14, 17);
+        p.base = rgb(18, 19, 24);
+        p.plate = rgb(23, 25, 31);
+        p.well = rgb(0, 0, 0);
+        p.iris = rgb(138, 149, 255);
+        p.cyan = rgb(125, 233, 255);
+        p.text_primary = rgb(227, 229, 241);
+        p.text_secondary = rgb(168, 171, 182);
+        p.border_hairline = Color::from_rgba8(130, 136, 159, 52);
+        p.glass_fill = with_alpha(p.plate, 0.84);
+    }
+    p
+}
+
+fn live_screen(state: &StudioState, p: LuminousPalette, index: usize) -> Result<View, UiError> {
+    let dialog = oxiview::signal(index == 2).map_err(to_ui_err)?;
+    let content = match index {
+        1 => telemetry::view(state, p)?,
+        2 => controls::view(state, p, dialog)?,
+        _ => overview::view(state, p)?,
+    };
+    let header = navigation(state, p, index, dialog);
+    let footer = bar(p, 38.)
+        .child(mono(
+            "oxiview Luminous Precision  ·  wgpu  ·  Simulated telemetry",
+            p.text_secondary,
+        ))
+        .child(spacer())
+        .child(mono("Cmd K  Command", p.text_secondary))
+        .child(mono("↔  0 ms Nav", p.text_secondary))
+        .child(mono("Telemetry", p.cyan));
+    Ok(node()
         .style(Style {
-            background: palette.plate,
-            border_color: palette.border_strong,
-            border_radii: CornerRadii::uniform(14.0),
-            overflow: Overflow::Clip,
             layout: LayoutStyle {
                 flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.0),
-                border_width: Edges::all(1.0),
-                ..LayoutStyle::default()
+                flex_grow: 1.,
+                min_height: Length::Points(0.),
+                ..Default::default()
             },
-            ..Style::default()
-        });
-
-    for (idx, (id, pass, cost, status)) in ROWS.iter().enumerate() {
-        let row = node()
-            .style(Style {
-                background: if idx % 2 == 0 {
-                    palette.plate
-                } else {
-                    palette.well
-                },
-                border_color: palette.border_hairline,
-                layout: LayoutStyle {
-                    flex_direction: FlexDirection::Row,
-                    align_items: Alignment::Center,
-                    justify_content: ContentAlignment::SpaceBetween,
-                    width: Length::Percent(1.0),
-                    padding: Edges::symmetric(Length::Points(16.0), Length::Points(10.0)),
-                    border_width: Edges {
-                        bottom: 1.0,
-                        ..Edges::all(0.0)
-                    },
-                    ..LayoutStyle::default()
-                },
-                ..Style::default()
-            })
-            .child(text(
-                *id,
-                luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
-            ))
-            .child(text(
-                *pass,
-                luminous_text_style(LuminousTypeRole::Body, palette.text_primary),
-            ))
-            .child(text(
-                *cost,
-                luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_secondary),
-            ))
-            .child(text(
-                *status,
-                luminous_text_style(LuminousTypeRole::MonoMeta, palette.emerald),
-            ));
-        table = table.child(row);
-    }
-    table
+            ..Default::default()
+        })
+        .child(header)
+        .child(content)
+        .child(footer))
 }
+
+fn navigation(state: &StudioState, p: LuminousPalette, index: usize, dialog: Signal<bool>) -> View {
+    let mut header = bar(p, 48.).child(brand(p, index));
+    let screen = state.gallery_screen;
+    for (id, name) in [(0, "Stage"), (2, "Components"), (1, "Telemetry & Graph")] {
+        let selected = id == index;
+        let nav = node()
+            .style(Style {
+                border_color: p.iris,
+                cursor: Some(PointerCursor::Hand),
+                layout: LayoutStyle {
+                    align_items: Alignment::Center,
+                    padding: Edges::symmetric(Length::Points(4.), Length::Points(6.)),
+                    border_width: Edges {
+                        bottom: if selected { 2. } else { 0. },
+                        ..Edges::all(0.)
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .child(label(
+                name,
+                12.,
+                if selected { 600 } else { 400 },
+                if selected {
+                    p.text_primary
+                } else {
+                    p.text_secondary
+                },
+            ));
+        header = header.child(action(nav, name, move || {
+            let _ = screen.set_if_changed(id);
+        }));
+    }
+    let active = state.active_view;
+    let palette = state.palette_open;
+    let theme = state.clone();
+    let live = state.live_stream;
+    header = header
+        .child(action(
+            label("Compositing", 12., 400, p.text_secondary),
+            "Compositing",
+            move || {
+                let _ = active.set_if_changed(3);
+            },
+        ))
+        .child(action(
+            label("Patterns", 12., 400, p.text_secondary),
+            "Patterns",
+            move || {
+                let _ = active.set_if_changed(0);
+            },
+        ))
+        .child(spacer())
+        .child(
+            pill(p)
+                .child(dot(p.cyan))
+                .child(mono("", p.text_secondary).bind_text(move || {
+                    Ok(if live.get()? {
+                        "wgpu · 120 Hz sample"
+                    } else {
+                        "wgpu · Paused"
+                    }
+                    .to_owned())
+                })),
+        );
+    if index != 1 {
+        let search = pill(p)
+            .child(icon(IconName::Search, p.text_secondary))
+            .child(label("Quick Find…", 12., 400, p.text_secondary))
+            .child(mono("Cmd K", p.text_secondary));
+        header = header.child(action(search, "Quick Find", move || {
+            let _ = if index == 2 {
+                dialog.set(true)
+            } else {
+                palette.set(true)
+            };
+        }));
+    }
+    header = header.child(action(
+        icon(IconName::Sparkles, p.text_primary),
+        "Toggle appearance",
+        move || theme.toggle_appearance(),
+    ));
+    header
+}
+fn brand(p: LuminousPalette, index: usize) -> View {
+    let mut brand = row(8.);
+    if index == 0 {
+        for color in [p.rose, p.cyan, p.iris] {
+            brand = brand.child(dot(color));
+        }
+    }
+    brand
+        .child(icon(IconName::Sparkles, p.iris))
+        .child(label("oxiview", 14., 650, p.text_primary))
+}
+
+fn bar(p: LuminousPalette, height: f64) -> View {
+    node().style(Style {
+        background: p.canvas,
+        border_color: p.border_hairline,
+        layout: LayoutStyle {
+            flex_shrink: 0.,
+            align_items: Alignment::Center,
+            column_gap: Length::Points(20.),
+            height: Length::Points(height),
+            padding: Edges::symmetric(Length::Points(16.), Length::Points(0.)),
+            border_width: Edges {
+                bottom: 1.,
+                ..Edges::all(0.)
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+fn label(source: impl Into<String>, size: f64, weight: u16, color: Color) -> View {
+    let mut style = luminous_text_style(LuminousTypeRole::Body, color);
+    style.font_size = size;
+    style.weight = weight;
+    style.line_height = 1.35;
+    text(source, style)
+}
+
+fn mono(source: impl Into<String>, color: Color) -> View {
+    text(
+        source,
+        luminous_text_style(LuminousTypeRole::MonoMeta, color),
+    )
+}
+
+fn action(view: View, name: &str, run: impl Fn() + 'static) -> View {
+    view.focusable(FocusPolicy::Tab)
+        .semantics(NodeSemantics::new(SemanticRole::Button, name))
+        .style_variant(
+            StateVariant::Hovered,
+            StylePatch {
+                background: Some(Color::from_rgba8(128, 132, 161, 36)),
+                ..Default::default()
+            },
+        )
+        .style_variant(
+            StateVariant::Focused,
+            StylePatch {
+                focus_ring: Some(oxiview::style::FocusRing {
+                    color: Color::from_rgba8(138, 149, 255, 255),
+                    width: 2.,
+                }),
+                ..Default::default()
+            },
+        )
+        .on_action(Action::new("gallery.activate", name), move |_, _, _| run())
+        .activate_with("gallery.activate")
+}
+
+fn row(gap: f64) -> View {
+    node().style(Style {
+        layout: LayoutStyle {
+            align_items: Alignment::Center,
+            column_gap: Length::Points(gap),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+fn column(gap: f64) -> View {
+    node().style(Style {
+        layout: LayoutStyle {
+            flex_direction: FlexDirection::Column,
+            row_gap: Length::Points(gap),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+fn spacer() -> View {
+    node().style(Style {
+        layout: LayoutStyle {
+            flex_grow: 1.,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+fn icon(name: IconName, color: Color) -> View {
+    Icon::new(name).color(color).view()
+}
+
+fn pill(p: LuminousPalette) -> View {
+    node().style(Style {
+        background: p.well,
+        border_color: p.border_hairline,
+        border_radii: CornerRadii::uniform(14.),
+        layout: LayoutStyle {
+            align_items: Alignment::Center,
+            column_gap: Length::Points(7.),
+            padding: Edges::symmetric(Length::Points(10.), Length::Points(4.)),
+            border_width: Edges::all(1.),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+fn dot(color: Color) -> View {
+    node().style(Style {
+        background: color,
+        border_radii: CornerRadii::uniform(4.),
+        layout: LayoutStyle {
+            width: Length::Points(7.),
+            height: Length::Points(7.),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+fn plate(p: LuminousPalette, weight: f64, padding: f64, gap: f64) -> View {
+    node().style(Style {
+        background: p.plate,
+        border_color: p.border_hairline,
+        border_radii: CornerRadii::uniform(12.),
+        box_shadow: vec![BoxShadow {
+            offset_y: 1.,
+            inset: true,
+            ..BoxShadow::new(p.catchlight)
+        }],
+        layout: LayoutStyle {
+            flex_direction: FlexDirection::Column,
+            flex_grow: weight,
+            flex_basis: if weight > 0. {
+                Length::Points(0.)
+            } else {
+                Length::Auto
+            },
+            min_width: Length::Points(0.),
+            border_width: Edges::all(1.),
+            padding: Edges::all(Length::Points(padding)),
+            row_gap: Length::Points(gap),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests;

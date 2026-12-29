@@ -26,6 +26,8 @@ pub struct FlipMorphDialog {
     shared_layout_key: Option<String>,
     width: f64,
     dismissible: bool,
+    close_label: Option<String>,
+    overline: Option<String>,
     body_factory: Rc<dyn Fn() -> Result<View, UiError>>,
 }
 
@@ -44,6 +46,8 @@ impl FlipMorphDialog {
             shared_layout_key: None,
             width: 520.0,
             dismissible: true,
+            close_label: None,
+            overline: None,
             body_factory: Rc::new(body_factory),
         }
     }
@@ -57,6 +61,18 @@ impl FlipMorphDialog {
     /// Sets the dialog card maximum width in logical points (default `520.0`).
     pub const fn width(mut self, width: f64) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Adds a localized dismiss button in the title bar in place of the passive keycap.
+    pub fn close_button(mut self, label: impl Into<String>) -> Self {
+        self.close_label = Some(label.into());
+        self
+    }
+
+    /// Displays a short technical caption above the dialog title.
+    pub fn overline(mut self, caption: impl Into<String>) -> Self {
+        self.overline = Some(caption.into());
         self
     }
 
@@ -75,12 +91,13 @@ impl FlipMorphDialog {
         let width = self.width;
         let dismissible = self.dismissible;
         let body_factory = self.body_factory;
+        let close_label = self.close_label;
 
         let presence = PresenceSpec::new(
-            MotionSpec::Spring(LuminousSprings::DYNAMIC_ISLAND),
+            MotionSpec::Spring(LuminousSprings::CARD_MORPH),
             MotionSpec::Timed {
-                duration: Duration::from_millis(140),
-                easing: Easing::EaseIn,
+                duration: Duration::from_millis(160),
+                easing: Easing::cubic_bezier([0.23, 1., 0.32, 1.]).unwrap_or(Easing::EaseOut),
             },
         )
         .with_hidden_opacity(0.0)
@@ -101,14 +118,17 @@ impl FlipMorphDialog {
         presence_show(open, presence, move || {
             let header = node()
                 .style(header_style())
-                .child(
-                    text(
-                        &title,
-                        luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
-                    )
-                    .semantics(NodeSemantics::new(SemanticRole::Heading, &title)),
-                )
-                .child(LuminousKeycap::new(palette, "ESC").view());
+                .child(heading(palette, &title, self.overline.as_deref()))
+                .child(if let Some(label) = &close_label {
+                    crate::LuminousButton::new(palette, label)
+                        .variant(crate::ButtonVariant::Secondary)
+                        .on_click(move || {
+                            let _ = open.set_if_changed(false);
+                        })
+                        .view()
+                } else {
+                    LuminousKeycap::new(palette, "ESC").view()
+                });
 
             let body = (body_factory)()?;
             let mut card = node()
@@ -116,10 +136,8 @@ impl FlipMorphDialog {
                 .child(header)
                 .child(body);
             if let Some(key) = &shared_key {
-                card = card.shared_layout(
-                    key.clone(),
-                    MotionSpec::Spring(LuminousSprings::DYNAMIC_ISLAND),
-                );
+                card = card
+                    .shared_layout(key.clone(), MotionSpec::Spring(LuminousSprings::CARD_MORPH));
             }
 
             Ok(card.focusable(FocusPolicy::Programmatic))
@@ -159,6 +177,36 @@ fn dialog_glass_style(palette: LuminousPalette, width: f64) -> Style {
         },
         ..Style::default()
     }
+}
+
+fn heading(palette: LuminousPalette, title: &str, caption: Option<&str>) -> View {
+    let mut label = luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary);
+    if caption.is_some() {
+        label.font_size = 20.;
+    }
+    let heading = text(title, label).semantics(NodeSemantics::new(SemanticRole::Heading, title));
+    let Some(caption) = caption else {
+        return heading;
+    };
+    let mut tint = palette;
+    tint.text_secondary = palette.cyan;
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                align_items: Alignment::Start,
+                row_gap: Length::Points(8.),
+                min_width: Length::Points(0.),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(
+            crate::StatusCapsule::new(tint, caption)
+                .pulsing(false)
+                .view(),
+        )
+        .child(heading)
 }
 
 fn header_style() -> Style {

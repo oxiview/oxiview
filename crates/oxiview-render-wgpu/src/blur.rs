@@ -5,7 +5,7 @@ use oxiview_scene::{BlendMode, GaussianKernel};
 use wgpu::util::DeviceExt;
 
 /// Integer device-pixel coordinates in the isolated compositing target.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Region {
     pub(super) x: u32,
     pub(super) y: u32,
@@ -20,13 +20,16 @@ impl Region {
 
 pub(super) enum Composite {
     Backdrop,
+    Mask([u32; 2]),
     Layer(BlendMode, f64),
 }
 
 impl Composite {
     fn parameters(&self) -> (u32, f32) {
-        let Self::Layer(mode, opacity) = self else {
-            return (7, 1.0);
+        let (mode, opacity) = match self {
+            Self::Backdrop => return (7, 1.),
+            Self::Mask(_) => return (0, 1.),
+            Self::Layer(mode, opacity) => (mode, opacity),
         };
         let mode = match mode {
             BlendMode::Normal => 0,
@@ -72,11 +75,13 @@ impl Filters {
         &'a self,
         device: &'a wgpu::Device,
         encoder: &'a mut wgpu::CommandEncoder,
+        scratch: &'a mut Pool,
     ) -> Passes<'a> {
         Passes {
             filters: self,
             device,
             encoder,
+            scratch,
         }
     }
 }
@@ -85,6 +90,7 @@ pub(super) struct Passes<'a> {
     filters: &'a Filters,
     device: &'a wgpu::Device,
     encoder: &'a mut wgpu::CommandEncoder,
+    scratch: &'a mut Pool,
 }
 
 impl Passes<'_> {
@@ -120,7 +126,9 @@ impl Passes<'_> {
             y: region.y - top,
             size: region.size,
         };
-        self.convolve(&horizontal, center, [0, 1], &kernels[1])
+        let output = self.convolve(&horizontal, center, [0, 1], &kernels[1]);
+        self.scratch.release(horizontal);
+        output
     }
 
     fn convolve(
@@ -130,7 +138,7 @@ impl Passes<'_> {
         axis: [u32; 2],
         kernel: &GaussianKernel,
     ) -> wgpu::Texture {
-        let output = work_texture(self.device, area.size);
+        let output = self.scratch.work(self.device, area.size);
         let params = [area.x, area.y, axis[0], axis[1]]
             .into_iter()
             .chain(kernel.weights().iter().map(|weight| weight.to_bits()));
@@ -152,8 +160,13 @@ impl Passes<'_> {
             self.copy_region(target, source, region);
             return;
         }
-        let output = work_texture(self.device, region.size);
+        let output = self.scratch.work(self.device, region.size);
         let (mode, opacity) = composition.parameters();
+        let origin = if let Composite::Mask(origin) = composition {
+            origin
+        } else {
+            [0; 2]
+        };
         let params = [
             region.x,
             region.y,
@@ -161,6 +174,8 @@ impl Passes<'_> {
             u32::from(mask.is_some()),
             opacity.to_bits(),
             0,
+            origin[0],
+            origin[1],
         ];
         self.dispatch(
             &self.filters.composite,
@@ -170,6 +185,7 @@ impl Passes<'_> {
             &[target, mask.unwrap_or(source)],
         );
         self.copy_region(target, &output, region);
+        self.scratch.release(output);
     }
 
     fn copy_region(&mut self, target: &wgpu::Texture, output: &wgpu::Texture, region: Region) {
@@ -233,26 +249,84 @@ impl Passes<'_> {
             .begin_compute_pass(&wgpu::ComputePassDescriptor::default());
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(output.width().div_ceil(8), output.height().div_ceil(8), 1);
+        // A wider row improves texture locality on both axes. Both kernels
+        // keep the same 64-invocation workgroup limit as the rasterizer.
+        pass.dispatch_workgroups(output.width().div_ceil(16), output.height().div_ceil(4), 1);
     }
 }
 
-pub(super) fn canvas(device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
-    texture(
-        device,
-        size,
-        wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::COPY_SRC,
-    )
+fn attachment() -> wgpu::TextureUsages {
+    wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::COPY_DST
+        | wgpu::TextureUsages::COPY_SRC
 }
 
-fn work_texture(device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
-    texture(
-        device,
-        size,
-        wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-    )
+pub(super) fn canvas(device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
+    texture(device, size, attachment())
+}
+
+/// Exact extents preserve sampling at texture edges. Command order allows
+/// recycling after the last encoded read, even before the queue completes.
+#[derive(Default)]
+pub(super) struct Pool {
+    free: Vec<wgpu::Texture>,
+    pub(crate) bytes: u64,
+    #[cfg(test)]
+    pub(crate) allocations: usize,
+}
+
+impl Pool {
+    const BUDGET: u64 = 64 << 20;
+
+    pub(super) fn canvas(&mut self, device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
+        self.acquire(device, size, attachment())
+    }
+
+    fn work(&mut self, device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
+        self.acquire(
+            device,
+            size,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        )
+    }
+
+    fn acquire(
+        &mut self,
+        device: &wgpu::Device,
+        size: PixelSize,
+        usage: wgpu::TextureUsages,
+    ) -> wgpu::Texture {
+        if let Some(index) = self.free.iter().rposition(|texture| {
+            texture.width() == size.width
+                && texture.height() == size.height
+                && texture.usage().contains(usage)
+        }) {
+            let target = self.free.remove(index);
+            self.bytes -= bytes(&target);
+            return target;
+        }
+        #[cfg(test)]
+        {
+            self.allocations += 1;
+        }
+        texture(device, size, usage)
+    }
+
+    pub(super) fn release(&mut self, texture: wgpu::Texture) {
+        let cost = bytes(&texture);
+        if cost > Self::BUDGET {
+            return;
+        }
+        while self.bytes + cost > Self::BUDGET || self.free.len() >= 64 {
+            self.bytes -= bytes(&self.free.remove(0));
+        }
+        self.bytes += cost;
+        self.free.push(texture);
+    }
+}
+
+fn bytes(texture: &wgpu::Texture) -> u64 {
+    u64::from(texture.width()) * u64::from(texture.height()) * 8
 }
 
 fn texture(device: &wgpu::Device, size: PixelSize, usage: wgpu::TextureUsages) -> wgpu::Texture {

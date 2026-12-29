@@ -127,21 +127,40 @@ fn build_stage_top_bar(state: Rc<RefCell<StudioState>>) -> View {
             },
             ..Style::default()
         })
-        .child(
+        .child(breadcrumbs(state))
+        .child(avatars)
+}
+
+fn breadcrumbs(state: Rc<RefCell<StudioState>>) -> View {
+    let active = state.borrow().active_nav;
+    let labels = super::styles::NAV_ITEMS
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mount = Rc::clone(&state);
             text(
-                "Projects  /  Spring launch",
+                format!("{name}  /  Spring launch"),
                 luminous_text_style(
                     LuminousTypeRole::ControlLabel,
-                    Color::from_rgba8(0x9C, 0xA3, 0xAF, 0xFF),
+                    Color::from_rgba8(0x9C, 0xA3, 0xAF, 255),
                 ),
             )
+            .style(super::styles::label_layer(index == active))
             .on_mount(move |id| {
-                if let Ok(mut g) = state.try_borrow_mut() {
-                    g.breadcrumb_node = Some(id);
+                if let Ok(mut guard) = mount.try_borrow_mut() {
+                    guard.breadcrumbs[index] = Some(id);
                 }
-            }),
-        )
-        .child(avatars)
+            })
+        });
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                display: oxiview_style::Display::Grid,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .children(labels)
 }
 
 fn avatar_badge(letter: &'static str, bg: Color, overlap: bool) -> View {

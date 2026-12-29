@@ -531,6 +531,7 @@ impl<H: WindowHost> Application for ManagedWindow<H> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn mount_host_with_context<H: WindowHost>(
     logical_size: Size,
     context: crate::AppContext,
@@ -544,6 +545,7 @@ pub(crate) fn mount_host_with_context<H: WindowHost>(
     Ok(window)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn mount_view_with_context(
     logical_size: Size,
     context: crate::AppContext,

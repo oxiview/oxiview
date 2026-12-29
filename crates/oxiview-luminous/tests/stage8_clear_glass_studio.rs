@@ -342,3 +342,138 @@ fn navigation_shade_preserves_contrast_even_over_white_wallpaper() {
         assert!(ratio >= 4.5, "{hover:?} {ratio}");
     }
 }
+
+#[test]
+fn sidebar_clicks_retain_layout_and_both_scenic_revisions() {
+    use oxiview_platform::PointerButton;
+    let mut tree = UiTree::new().unwrap();
+    tree.set_state_transitions_enabled(true).unwrap();
+    let studio = ClearGlassStudio::new(LuminousPalette::default()).unwrap();
+    let handle = studio.handle();
+    tree.mount(tree.root(), studio.view()).unwrap();
+    tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    let frame = |tree: &mut UiTree| {
+        let painted = tree.paint(VIEWPORT, 2.).unwrap();
+        painted
+            .scene
+            .encode(painted.root)
+            .unwrap()
+            .repaint_boundaries()
+            .iter()
+            .map(|layer| (layer.id, layer.subtree_revision))
+            .collect::<Vec<_>>()
+    };
+    let stable = frame(&mut tree);
+    assert_eq!(stable.len(), 2);
+    let baseline = tree.diagnostics();
+    for (step, index) in [0, 2, 4, 1, 3, 3].into_iter().enumerate() {
+        let row = handle.nav_node(index).unwrap();
+        let [a, b, c, d] = tree.bounds(row).unwrap().edges();
+        let position = Point::new((a + c) * 0.5, (b + d) * 0.5);
+        let timestamp = Duration::from_millis(100 + step as u64 * 100);
+        tree.dispatch(
+            &WindowEvent::PointerMoved {
+                position,
+                timestamp,
+            },
+            VIEWPORT,
+            |_, _, _| {},
+        )
+        .unwrap();
+        for pressed in [true, false] {
+            tree.dispatch(
+                &WindowEvent::PointerButton {
+                    button: PointerButton::Primary,
+                    pressed,
+                    position,
+                    timestamp,
+                },
+                VIEWPORT,
+                |_, _, _| {},
+            )
+            .unwrap();
+        }
+        tree.advance_style_transitions(timestamp + Duration::from_millis(16))
+            .unwrap();
+        assert_eq!(handle.active_nav(), index);
+        assert_eq!(frame(&mut tree), stable);
+        for candidate in 0..5 {
+            let node = handle.nav_node(candidate).unwrap();
+            assert_eq!(
+                tree.semantics(node).unwrap().unwrap().selected,
+                Some(candidate == index)
+            );
+        }
+    }
+    let after = tree.diagnostics();
+    assert_eq!(
+        (
+            after.layout_passes,
+            after.measured_nodes,
+            after.scene_builds
+        ),
+        (
+            baseline.layout_passes,
+            baseline.measured_nodes,
+            baseline.scene_builds
+        ),
+        "before {baseline:?}, after {after:?}"
+    );
+}
+
+#[test]
+fn progressive_scenery_finishes_exact_pixels_after_resize_and_reuses_them_at_rest() {
+    use oxiview_scene::{NodeKind, Primitive};
+    let wallpaper = |tree: &mut UiTree| {
+        let paint = tree.paint(VIEWPORT, 2.).unwrap();
+        let mut stack = vec![paint.root];
+        while let Some(id) = stack.pop() {
+            if let NodeKind::Draw(Primitive::Image(rect, image)) = paint.scene.content(id).unwrap()
+                && rect.size().width() > VIEWPORT.width()
+            {
+                return (rect.size(), image.clone());
+            }
+            stack.extend(paint.scene.children(Some(id)).unwrap().iter().copied());
+        }
+        panic!("missing panoramic wallpaper")
+    };
+    let mut tree = UiTree::new().unwrap();
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)
+        .unwrap();
+    let studio = ClearGlassStudio::new(LuminousPalette::default())
+        .unwrap()
+        .prewarm_scenery(None);
+    let handle = studio.handle();
+    tree.mount(tree.root(), studio.view()).unwrap();
+    tree.flush_updates(Size::new(1040., 720.), |_, _, _| {})
+        .unwrap();
+    step_clock(&mut tree, 0, 32, 16);
+    assert!(!handle.is_settled());
+    tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    let (_, preview) = wallpaper(&mut tree);
+    assert!(preview.width() <= 320);
+    step_clock(&mut tree, 48, 1600, 16);
+    assert!(handle.is_settled());
+    assert!(!tree.frame_demand().style_animation);
+    let (bounds, full) = wallpaper(&mut tree);
+    let size = PixelSize {
+        width: (bounds.width() * 2.).ceil() as u32,
+        height: (bounds.height() * 2.).ceil() as u32,
+    };
+    let expected = render_scenic_backdrop(handle.preset(), size, 0., 0.);
+    assert!(full.pixels() == expected.pixels());
+
+    let mut next = UiTree::new().unwrap();
+    let studio = ClearGlassStudio::new(LuminousPalette::default())
+        .unwrap()
+        .prewarm_scenery(Some(&handle));
+    let next_handle = studio.handle();
+    next.mount(next.root(), studio.view()).unwrap();
+    next.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    step_clock(&mut next, 0, 16, 16);
+    assert!(next_handle.is_settled());
+    assert!(!next.frame_demand().style_animation);
+    let (_, reused) = wallpaper(&mut next);
+    assert_eq!(full.pixels().as_ptr(), reused.pixels().as_ptr());
+}

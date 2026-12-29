@@ -77,3 +77,22 @@ fn rejects_worker_before_appkit_access() {
         Err(Error::MainThreadRequired)
     ));
 }
+
+#[test]
+fn screen_change_resamples_refresh_and_configures_each_geometry_once() {
+    use super::resize::{display_resize_needed, frame_rate};
+    assert!(frame_rate(0).is_none());
+    for peak in [24, 60, 120, 144] {
+        let rate = frame_rate(peak).unwrap();
+        assert_eq!(rate.maximum, peak as f32);
+        assert_eq!(rate.preferred, rate.maximum);
+        assert!(rate.minimum <= rate.preferred);
+    }
+    let first = physical(NSSize::new(1440., 920.), 1.);
+    let next = physical(NSSize::new(1440., 920.), 2.);
+    assert!(display_resize_needed(None, 1., first, 1.));
+    assert!(!display_resize_needed(Some(first), 1., first, 1.));
+    assert!(display_resize_needed(Some(first), 1., next, 2.));
+    assert!(display_resize_needed(Some(next), 1., next, 2.));
+    assert!(!display_resize_needed(Some(next), 2., next, 2.));
+}

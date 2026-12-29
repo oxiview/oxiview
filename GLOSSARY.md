@@ -313,3 +313,19 @@ The signed release manifest and the local slot and shortcut selections that iden
 
 **Maintenance executable**
 The installed application-specific tool that verifies, restores, updates or removes a deployment owned by the EXE installer.
+
+
+## WebGPU examples
+
+**Browser session**:
+One mounted application and the lifetime of its input, scheduling and presentation resources on the browser event loop.
+
+**Canvas ID**:
+An owned identifier used to resolve the rendering surface without transporting browser objects through a framework port.
+
+## Isolated surface
+
+A bounded repaint layer whose internal filters can see its own earlier draws.
+The outer rectangular mask and enclosing clips apply when the panel is
+composited. The device-pixel phase is the fractional part of its translation
+at the current scale. See [ADR-0083](docs/adr/0083-isolated-filtered-surfaces.md).

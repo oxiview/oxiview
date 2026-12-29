@@ -1,7 +1,7 @@
 //! Encodes retained scenes into painter-order commands without mutating the source tree.
 
 use crate::{BlendMode, Brush, Clip, Error, LayerId, NodeId, NodeKind, Primitive, Scene};
-use oxiview_base::{Affine, CornerRadii, Rect};
+use oxiview_base::{Affine, Color, CornerRadii, Rect};
 
 /// A clip with its complete local-to-scene transform.
 ///
@@ -108,6 +108,8 @@ pub struct EncodedNodes {
 pub struct EncodedLayerBoundary {
     /// Retained identity, shared by references to the same layer.
     pub id: LayerId,
+    /// Local bounds of an isolated surface, or `None` for an ordinary repaint boundary.
+    pub surface: Option<Rect>,
     /// Version of all content inside this placement, including referenced definitions.
     pub subtree_revision: u64,
     /// Number of enclosing clips already owned by an enclosing filter.
@@ -145,10 +147,7 @@ impl EncodedNodes {
     }
 
     fn draw(&mut self, primitive: &Primitive, transform: Affine, clips: &[ResolvedClip]) {
-        self.has_backdrop_blur |= matches!(
-            primitive,
-            Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. }
-        );
+        self.has_backdrop_blur |= is_backdrop_blur(primitive);
         self.items.push(EncodedNode::Draw {
             primitive: resolve_primitive(primitive),
             transform,
@@ -189,29 +188,6 @@ impl EncodedNodes {
             },
         ));
         self.begin_layer(1.0, BlendMode::Normal);
-    }
-
-    fn begin_boundary(
-        &mut self,
-        id: LayerId,
-        subtree_revision: u64,
-        transform: Affine,
-        clips: &[ResolvedClip],
-        filter_clip_count: usize,
-    ) -> usize {
-        let index = self.boundaries.len();
-        let opening = self.items.len();
-        self.boundaries.push(EncodedLayerBoundary {
-            id,
-            subtree_revision,
-            filter_clip_count,
-            transform,
-            clips: clips.to_vec(),
-            opening,
-            closing: opening,
-        });
-        self.begin_layer(1.0, BlendMode::Normal);
-        index
     }
 
     fn begin_layer(&mut self, opacity: f64, blend_mode: BlendMode) {
@@ -261,6 +237,65 @@ impl EncodedScene {
             .binary_search_by_key(&opening, |boundary| boundary.opening)
             .ok()?;
         boundaries.get(index)
+    }
+
+    /// Copies the contents of a surface without its isolation layer or rectangular mask.
+    /// Composes `offset` after every resolved scene transform. Enclosing clips stay
+    /// with the outer mask. Nested boundaries retain their local IDs and revisions.
+    ///
+    /// Returns `None` unless `opening` starts a surface. Skipped surfaces are empty.
+    pub fn surface_content(&self, opening: usize, offset: Affine) -> Option<Self> {
+        let surface = self.repaint_boundary_at(opening)?;
+        surface.surface?;
+        // The layer and its mask each occupy one slot at either end.
+        let start = opening + 2;
+        let end = surface.closing - 1;
+        let mut nodes = EncodedNodes {
+            items: self.nodes.items.get(start..end)?.to_vec(),
+            blends: local_entries(&self.nodes.blends, start, end),
+            blurs: local_entries(&self.nodes.blurs, start, end),
+            masks: local_entries(&self.nodes.masks, start, end),
+            ..Default::default()
+        };
+        let rebase = |transform: &mut Affine, clips: &mut [ResolvedClip]| {
+            *transform = transform.then(offset);
+            for clip in clips {
+                clip.transform = clip.transform.then(offset);
+            }
+        };
+        for item in &mut nodes.items {
+            if let EncodedNode::Draw {
+                primitive,
+                transform,
+                clips,
+            } = item
+            {
+                rebase(transform, clips);
+                nodes.has_backdrop_blur |= is_backdrop_blur(primitive);
+            }
+        }
+        for (_, blur) in &mut nodes.blurs {
+            rebase(&mut blur.transform, &mut blur.clips);
+        }
+        for (_, mask) in &mut nodes.masks {
+            rebase(&mut mask.transform, &mut mask.clips);
+        }
+        // Only repaint metadata carries the complete clip stack across filters.
+        let inherited = surface.clips.len();
+        let boundaries = self.repaint_boundaries();
+        let first = boundaries.partition_point(|b| b.opening < start);
+        for b in boundaries[first..].iter().take_while(|b| b.opening < end) {
+            let mut nested = EncodedLayerBoundary {
+                opening: b.opening - start,
+                closing: b.closing - start,
+                clips: b.clips[inherited..].to_vec(),
+                filter_clip_count: b.filter_clip_count - inherited,
+                ..*b
+            };
+            rebase(&mut nested.transform, &mut nested.clips);
+            nodes.boundaries.push(nested);
+        }
+        Some(Self { nodes })
     }
 
     /// Whether rendering requires repaint-boundary isolation.
@@ -330,6 +365,22 @@ impl EncodedScene {
     }
 }
 
+fn local_entries<T: Clone>(entries: &[(usize, T)], start: usize, end: usize) -> Vec<(usize, T)> {
+    let first = entries.partition_point(|(index, _)| *index < start);
+    entries[first..]
+        .iter()
+        .take_while(|(index, _)| *index < end)
+        .map(|(index, value)| (index - start, value.clone()))
+        .collect()
+}
+
+fn is_backdrop_blur(primitive: &Primitive) -> bool {
+    matches!(
+        primitive,
+        Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. }
+    )
+}
+
 enum Work {
     Visit(NodeId),
     RestoreTransform(Affine),
@@ -396,6 +447,8 @@ impl Scene {
 
     /// Encodes a placement without visiting its descendants when the filter returns true.
     /// A skipped boundary retains its opening, closing, placement and revision metadata.
+    /// A surface retains its mask even when skipped. Its descendants always encode
+    /// together so a surface miss can render independently of the outer cache.
     ///
     /// # Errors
     /// Returns an error for an absent root or subtree node.
@@ -410,6 +463,7 @@ impl Scene {
             transform: Affine::IDENTITY,
             clips: Vec::new(),
             clip_start: 0,
+            surface_depth: 0,
             stack: vec![Work::Visit(root)],
         };
         while let Some(work) = encoder.stack.pop() {
@@ -423,6 +477,9 @@ impl Scene {
                 Work::EndBoundary(index) => {
                     if let Some(boundary) = encoder.output.nodes.boundaries.get_mut(index) {
                         boundary.closing = encoder.output.nodes.items.len();
+                        if boundary.surface.is_some() {
+                            encoder.surface_depth -= 1;
+                        }
                     }
                     encoder.output.nodes.items.push(EncodedNode::EndOpacity);
                 }
@@ -441,10 +498,57 @@ struct Encoder {
     transform: Affine,
     clips: Vec<ResolvedClip>,
     clip_start: usize,
+    surface_depth: usize,
     stack: Vec<Work>,
 }
 
 impl Encoder {
+    fn begin_boundary(
+        &mut self,
+        id: LayerId,
+        surface: Option<Rect>,
+        subtree_revision: u64,
+        skip: &mut impl FnMut(&EncodedLayerBoundary) -> bool,
+    ) -> bool {
+        let nodes = &mut self.output.nodes;
+        let opening = nodes.items.len();
+        let boundary = EncodedLayerBoundary {
+            id,
+            surface,
+            subtree_revision,
+            filter_clip_count: self.clip_start,
+            transform: self.transform,
+            clips: self.clips.clone(),
+            opening,
+            closing: opening,
+        };
+        let skipped = self.surface_depth == 0 && skip(&boundary);
+        self.stack.push(Work::EndBoundary(nodes.boundaries.len()));
+        nodes.boundaries.push(boundary);
+        nodes.begin_layer(1., BlendMode::Normal);
+        if let Some(rect) = surface {
+            self.surface_depth += 1;
+            self.begin_mask(
+                rect,
+                CornerRadii::default(),
+                &Brush::Solid(Color::from_rgba8(255, 255, 255, 255)),
+            );
+        }
+        skipped
+    }
+
+    fn begin_mask(&mut self, rect: Rect, radii: CornerRadii, brush: &Brush) {
+        self.output.nodes.begin_alpha_mask(
+            rect,
+            radii,
+            brush,
+            self.transform,
+            &self.clips[self.clip_start..],
+        );
+        self.stack.push(Work::EndBlur(self.clip_start));
+        self.clip_start = self.clips.len();
+    }
+
     fn visit(
         &mut self,
         scene: &Scene,
@@ -478,16 +582,13 @@ impl Encoder {
                 self.output.nodes.begin_layer(*opacity, BlendMode::Normal);
                 self.stack.push(Work::EndOpacity);
             }
-            NodeKind::Layer(id) => {
-                let index = self.output.nodes.begin_boundary(
-                    *id,
-                    scene.edits.resolve(entry.subtree_revision),
-                    self.transform,
-                    &self.clips,
-                    self.clip_start,
-                );
-                self.stack.push(Work::EndBoundary(index));
-                if skip(&self.output.nodes.boundaries[index]) {
+            NodeKind::Layer(id) | NodeKind::SurfaceLayer { id, .. } => {
+                let surface = match node.kind {
+                    NodeKind::SurfaceLayer { rect, .. } => Some(rect),
+                    _ => None,
+                };
+                let revision = scene.edits.resolve(entry.subtree_revision);
+                if self.begin_boundary(*id, surface, revision, skip) {
                     return Ok(());
                 }
             }
@@ -502,15 +603,7 @@ impl Encoder {
                 self.clip_start = self.clips.len();
             }
             NodeKind::AlphaMask { rect, radii, brush } => {
-                self.output.nodes.begin_alpha_mask(
-                    *rect,
-                    *radii,
-                    brush,
-                    self.transform,
-                    &self.clips[self.clip_start..],
-                );
-                self.stack.push(Work::EndBlur(self.clip_start));
-                self.clip_start = self.clips.len();
+                self.begin_mask(*rect, *radii, brush);
             }
             NodeKind::Composite {
                 transform: local,

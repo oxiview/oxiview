@@ -49,6 +49,7 @@ struct BeamInner {
     node_ids: [Option<NodeId>; 7],
     positions: [oxiview_base::Point; 7],
     hub_counter_node: Option<NodeId>,
+    displayed_hub: Option<(usize, bool)>,
 }
 
 /// Handle controlling a mounted [`AnimatedBeamHub`].
@@ -167,6 +168,7 @@ impl AnimatedBeamHub {
                 node_ids: [None; 7],
                 positions: node_positions(640.0),
                 hub_counter_node: None,
+                displayed_hub: None,
             })),
         }
     }
@@ -241,6 +243,7 @@ impl AnimatedBeamHub {
                     let mut guard = layout_ref
                         .try_borrow_mut()
                         .map_err(|_| UiError::HandlerBusy)?;
+                    guard.displayed_hub = None;
                     guard.positions = node_positions((bounds.size().width() - 2.0).max(458.0));
                     (guard.positions, guard.node_ids, guard.last_tick)
                 };
@@ -266,7 +269,9 @@ impl AnimatedBeamHub {
             })
             .child(fibers_layer)
             .children(node_views)
-            .on_animation_frame(move |tree, _id, at| step_beam_driver(tree, at, &driver_ref))
+            .on_animation_frame(crate::controls::scroll_area::visible_frames(
+                move |tree, _id, at| step_beam_driver(tree, at, &driver_ref),
+            ))
     }
 }
 
@@ -388,6 +393,7 @@ fn step_beam_driver(
         let live = !reduced && guard.live_stream.get().unwrap_or(false);
 
         let mut arrived_count = 0usize;
+        let mut flash_until = guard.hub_flash_until;
         let dur_secs = (BURST_DURATION_MS as f64) / 1000.0;
         let mut active_packets: Vec<(usize, f64)> = Vec::new();
         for pkt in &mut guard.packets {
@@ -399,6 +405,10 @@ fn step_beam_driver(
                 if !pkt.counted {
                     pkt.counted = true;
                     arrived_count = arrived_count.saturating_add(1);
+                    let until = pkt
+                        .launch_at
+                        .saturating_add(Duration::from_millis(BURST_DURATION_MS + HUB_FLASH_MS));
+                    flash_until = flash_until.max(Some(until));
                 }
             } else {
                 active_packets.push((pkt.fiber_idx, t.clamp(0.0, 1.0)));
@@ -408,31 +418,33 @@ fn step_beam_driver(
         guard.packets.retain(|pkt| {
             at < pkt.launch_at || at.saturating_sub(pkt.launch_at).as_secs_f64() < dur_secs
         });
-        if arrived_count > 0 {
-            guard.hub_flash_until = Some(at.saturating_add(Duration::from_millis(HUB_FLASH_MS)));
-        }
-        let hub_flashing = guard.hub_flash_until.is_some_and(|until| at < until);
-        if !hub_flashing {
-            guard.hub_flash_until = None;
-        }
+        guard.hub_flash_until = flash_until.filter(|&until| at < until);
+        let hub_flashing = guard.hub_flash_until.is_some();
 
         let ambient_phase = if live {
             Some((at.saturating_sub(origin).as_secs_f64() / AMBIENT_PERIOD_SECS).rem_euclid(1.0))
         } else {
             None
         };
-        let primitives = build_fiber_primitives(
+        let mut primitives = build_fiber_primitives(
             guard.palette,
             &guard.positions,
             ambient_phase,
             &active_packets,
         );
+        // Each fiber has one track and two ambient strokes. Keep those slots
+        // plus one two-packet burst when the viewport crosses the live boundary.
+        crate::readout::reserve_draws(&mut primitives, render::FIBER_ENDPOINTS.len() * 3 + 4);
         let active = live || !guard.packets.is_empty() || hub_flashing;
+        let count = guard.burst_count;
+        let previous = guard.displayed_hub.replace((count, hub_flashing));
         (
             guard.palette,
             primitives,
-            guard.node_ids[4],
-            guard.hub_counter_node,
+            guard.node_ids[4].filter(|_| previous.is_none_or(|(_, flash)| flash != hub_flashing)),
+            guard
+                .hub_counter_node
+                .filter(|_| previous.is_none_or(|(n, _)| n != count)),
             guard.fibers_node,
             guard.burst_count,
             hub_flashing,

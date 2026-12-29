@@ -54,3 +54,9 @@ animation API, and [Compositing Lab](../examples/compositing-lab/README.md)
 exercises M10 continuous layer policies, external 3D textures, independent
 underlay surfaces, and native video child views.
 [Native frame pacing](adr/0036-fifo-drawable-readiness.md)
+
+## Independent increments
+
+[WASM and WebGPU for Widget Gallery](plans/wasm-webgpu.md) is an
+independent, WebGPU-only browser target. It has no delivery slot or dependency
+in the desktop sequence. [ADR-0081](adr/0081-opt-in-widget-gallery-webgpu.md) covers the Gallery and its probes. [ADR-0082](adr/0082-luminous-precision-webgpu.md) adds a separate Luminous Precision preview.

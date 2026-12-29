@@ -29,7 +29,7 @@ pub const TRACE_CAPACITY: usize = 140;
 const SEGMENT_POSITIONS: [f64; 3] = [0.0, 120.0, 240.0];
 
 /// Mode banner text when driven by a pointer spring glide.
-pub const POINTER_SPRING_HEADER: &str = "POINTER SPRING";
+pub const POINTER_SPRING_HEADER: &str = "LIVE SPRING TRACE · stiffness 320 / damping 22";
 
 /// Mode banner text when driven by `0 ms` keyboard arrow snap.
 pub const KEYBOARD_LOCK_HEADER: &str = "KEYBOARD ARROW LOCK · 0ms";
@@ -166,9 +166,11 @@ impl OscilloscopeState {
         }
         self.mode = OscilloscopeMode::PointerSpring;
         let mut spring = LuminousSprings::SEGMENTED_PILL;
-        if !self.squish_vsync.get().unwrap_or(true) {
-            spring.damping = 9.0;
-        }
+        spring.damping = if self.squish_vsync.get().unwrap_or(true) {
+            22.
+        } else {
+            9.
+        };
         if let Some(m) = &mut self.motion {
             let _ = m.retarget(target, MotionSpec::Spring(spring), now);
         }
@@ -375,7 +377,7 @@ impl SpringOscilloscope {
             .child(
                 text(
                     POINTER_SPRING_HEADER,
-                    luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
+                    luminous_text_style(LuminousTypeRole::Keycap, palette.text_muted),
                 )
                 .on_mount(move |id| {
                     if let Ok(mut guard) = mount_header.try_borrow_mut() {
@@ -386,7 +388,7 @@ impl SpringOscilloscope {
             .child(
                 text(
                     "v = 0.0 px/s",
-                    luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_secondary),
+                    luminous_text_style(LuminousTypeRole::Keycap, palette.cyan),
                 )
                 .on_mount(move |id| {
                     if let Ok(mut guard) = mount_vel.try_borrow_mut() {
@@ -397,7 +399,7 @@ impl SpringOscilloscope {
 
         let layout_state = Rc::clone(&self.state);
         let canvas_view = node()
-            .style(canvas_style(palette))
+            .style(canvas_style())
             .on_layout_change(move |tree, _, _| paint_oscilloscope(tree, &layout_state))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
@@ -409,20 +411,16 @@ impl SpringOscilloscope {
                 }
             });
 
-        let segmented_view = self.segmented.view().on_mount(move |id| {
+        let segmented_view = self.segmented.equal_widths().view().on_mount(move |id| {
             if let Ok(mut guard) = mount_seg.try_borrow_mut() {
                 guard.segmented_node = Some(id);
             }
         });
 
-        let switches_row = node()
-            .style(controls_row_style())
-            .child(segmented_view)
-            .child(labeled_switch(palette, "Damping", squish_vsync))
-            .child(labeled_switch(palette, "Guides", optical_rim));
+        let switches_row = trace_controls(palette, squish_vsync, optical_rim);
 
         node()
-            .style(root_style(palette))
+            .style(root_style())
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_root.try_borrow_mut() {
                     guard.root_node = Some(id);
@@ -450,10 +448,37 @@ impl SpringOscilloscope {
             .on_animation_frame(move |tree, _root_id, at| {
                 step_oscilloscope_driver(tree, at, &driver_state)
             })
-            .child(header_row)
-            .child(canvas_view)
+            .child(segmented_view)
+            .child(
+                node()
+                    .style(render::well_style(palette))
+                    .child(header_row)
+                    .child(canvas_view),
+            )
             .child(switches_row)
     }
+}
+
+fn trace_controls(
+    palette: LuminousPalette,
+    squish_vsync: Signal<bool>,
+    optical_rim: Signal<bool>,
+) -> View {
+    node()
+        .style(controls_row_style(palette))
+        .child(labeled_switch(palette, "Squish VSync", squish_vsync))
+        .child(labeled_switch(palette, "Optical Rim", optical_rim))
+        .child(node().style(oxiview_style::Style {
+            layout: oxiview_style::LayoutStyle {
+                flex_grow: 1.,
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .child(text(
+            "120 Hz",
+            luminous_text_style(LuminousTypeRole::MonoMeta, palette.emerald),
+        ))
 }
 
 fn bind_selection(
@@ -475,11 +500,11 @@ fn bind_selection(
 fn labeled_switch(palette: LuminousPalette, label: &str, checked: Signal<bool>) -> View {
     node()
         .style(switch_group_style())
-        .child(SquishSwitch::new(palette, label, checked).view())
         .child(text(
             label,
-            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_secondary),
+            luminous_text_style(LuminousTypeRole::ControlLabel, palette.text_primary),
         ))
+        .child(SquishSwitch::new(palette, label, checked).view())
 }
 
 fn step_oscilloscope_driver(

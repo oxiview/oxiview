@@ -198,6 +198,7 @@ impl BlurTextHeadline {
                 flex_direction: FlexDirection::Row,
                 align_items: Alignment::Center,
                 column_gap: Length::Points(9.0),
+                flex_wrap: oxiview_style::FlexWrap::Wrap,
                 ..LayoutStyle::default()
             },
             ..Style::default()
@@ -235,6 +236,9 @@ fn step_blur_headline(
         let origin = *guard.origin.get_or_insert(at);
 
         for track in &mut guard.tracks {
+            if track.settled {
+                continue;
+            }
             if reduced {
                 track.started = true;
                 track.settled = true;
@@ -268,9 +272,12 @@ fn step_blur_headline(
                 track.settled = true;
             }
             if let Some(id) = track.node {
-                let blur = WORD_START_BLUR * (1.0 - progress);
+                // A sub-quarter-point blur has effectively reached the sharp
+                // word. Release the filter while the translation finishes.
+                let sigma = WORD_START_BLUR * (1.0 - progress);
+                let blur = if sigma < 0.25 { 0. } else { sigma };
                 let dy = WORD_START_OFFSET_Y * (1.0 - progress);
-                updates.push((id, word_span_style(progress, blur, dy)));
+                updates.push((id, word_span_style((progress / 0.95).min(1.), blur, dy)));
             }
         }
         guard.settled = !any_active;

@@ -55,7 +55,7 @@ fn fbm4(p_in: vec2<f32>) -> f32 {
     var amp = 0.5;
     for (var i = 0; i < 4; i = i + 1) {
         sum = sum + amp * value_noise(p);
-        p = p * 2.03 + vec2<f32>(13.7, 7.3);
+        p = p * 2.02;
         amp = amp * 0.5;
     }
     return sum;
@@ -78,26 +78,30 @@ fn oklch_to_linear_srgb(l: f32, c: f32, h_deg: f32) -> vec3<f32> {
     ), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn to_srgb(v: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(v,vec3<f32>(1.0/2.4))-0.055,12.92*v,v<=vec3<f32>(0.0031308));
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    let p = vec2<f32>(in.uv.x * 4.0, in.uv.y);
-    let t = u.time_secs * 0.18;
-    let n = fbm4(p * vec2<f32>(1.6, 0.9) + vec2<f32>(t, -t * 0.6));
-    let delta = p - vec2<f32>(u.mx * 4.0, u.my);
-    let glow = exp(-dot(delta, delta) * 2.5);
-    let rise = smoothstep(0.24, 0.78, in.uv.x);
-    let wave = p.y - 0.5 - 0.22 * sin(p.x * 2.5 + t) - 0.42 * (n - 0.46);
-    let iris_gain = 0.008 + rise * (0.075 + 0.52 * exp(-abs(wave) * 5.5) + 0.26 * glow);
-    let edge = wave + 0.15 + 0.13 * cos(p.x * 3.0 - t);
-    let cyan_gain = rise * (0.34 * exp(-abs(edge) * 9.0) + 0.52 * exp(-abs(edge) * 95.0));
-    let light = u.is_light > 0.5;
-    let rotation = u.accent_hue_deg - 238.0;
-    let iris = select(oklch_to_linear_srgb(0.631434, 0.176447, 275.452 + rotation),
-                      oklch_to_linear_srgb(0.543780, 0.197598, 273.253 + rotation), light);
-    let cyan = oklch_to_linear_srgb(0.78, 0.14, u.accent_hue_deg - 28.0);
-    let dark_base = vec3<f32>(0.004025, 0.004777, 0.006995);
-    let light_base = vec3<f32>(0.955973, 0.964686, 0.982251);
-    let rgb = select(dark_base + iris * iris_gain + cyan * cyan_gain,
-                     light_base - (1.0 - iris) * iris_gain * 0.62 - (1.0 - cyan) * cyan_gain * 0.48, light);
-    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    let uv=vec2<f32>(in.uv.x,1.0-in.uv.y);
+    let t=u.time_secs*0.28;
+    let q=vec2<f32>(fbm4(uv*2.4+vec2<f32>(t,-t*0.6)),fbm4(uv*2.4+vec2<f32>(-t*0.5,t*0.8)));
+    let f=fbm4(uv*2.8+q*1.45);
+    let delta=in.uv-vec2<f32>(u.mx,u.my);
+    let ptr=exp(-dot(delta,delta)*9.5);
+    let vignette=1.0-smoothstep(0.15,1.15,length((uv-vec2<f32>(0.5,0.45))*vec2<f32>(1.15,1.45)));
+    let light=u.is_light>0.5;
+    let strength=smoothstep(0.28,0.82,f)*(0.28+0.34*ptr)*vignette*select(0.85,0.32,light);
+    let rotation=u.accent_hue_deg-238.0;
+    let hue_mix=sin(rotation*0.04)*0.5+0.5;
+    let iris=to_srgb(select(oklch_to_linear_srgb(0.631434,0.176447,275.452+rotation),
+                            oklch_to_linear_srgb(0.543780,0.197598,273.253+rotation),light));
+    let cold=mix(iris,vec3<f32>(0.13,0.82,0.93),smoothstep(0.22,0.78,f+hue_mix*0.18));
+    let col=mix(cold,vec3<f32>(0.06,0.72,0.50),smoothstep(0.55,0.95,q.x)*0.45);
+    let base=select(vec3<f32>(13.0,15.0,20.0),vec3<f32>(250.0,251.0,253.0),light)/255.0;
+    let grain=(hash21(floor(in.clip_pos.xy))-0.5)*0.016;
+    let rgb=clamp(base*(1.0-0.95*strength)+col*strength+grain,vec3<f32>(0.0),vec3<f32>(1.0));
+    let linear=select(pow((rgb+0.055)/1.055,vec3<f32>(2.4)),rgb/12.92,rgb<=vec3<f32>(0.04045));
+    return vec4<f32>(linear,1.0);
 }

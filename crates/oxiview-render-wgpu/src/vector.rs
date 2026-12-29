@@ -3,6 +3,7 @@
 mod effects;
 mod layer_cache;
 mod raster_cache;
+mod surface_cache;
 pub(crate) use layer_cache::LayerCache;
 pub use layer_cache::LayerCacheStats;
 use layer_cache::{Item, Tile};
@@ -73,6 +74,8 @@ pub(crate) struct Backend {
     glyphs: GlyphPainter,
     pub(crate) atlas: Atlas,
     filters: Option<crate::blur::Filters>,
+    layers: effects::Layout,
+    pub(crate) scratch: crate::blur::Pool,
 }
 
 impl Backend {
@@ -93,6 +96,8 @@ impl Backend {
             glyphs: GlyphPainter::default(),
             atlas: Atlas::new(device),
             filters: None,
+            layers: Default::default(),
+            scratch: Default::default(),
         }
     }
 
@@ -112,7 +117,7 @@ impl Backend {
         } = target;
         let width = u16::try_from(size.width).map_err(|_| Error::InvalidSize(size))?;
         let height = u16::try_from(size.height).map_err(|_| Error::InvalidSize(size))?;
-        let tiles = self.prepare_tiles(gpu, cache, input, external, size)?;
+        let tiles = self.prepare_tiles(gpu, cache, input, external, target)?;
         self.scene.reset_and_resize(width, height);
         self.glyphs.maintain();
 
@@ -155,11 +160,26 @@ impl Backend {
             match item {
                 Item::Cached(tile, boundary) => {
                     let clips = &boundary.clips[boundary.filter_clip_count..];
+                    let Some(inherited) = effects::visible_ink(
+                        crate::blur::Region::full(size),
+                        Some(tile.bounds),
+                        clips,
+                    )?
+                    else {
+                        continue;
+                    };
+                    let clips = &clips[inherited..];
                     paint.set_clips(active_clips, &[])?;
                     active_clips = &[];
                     paint.tile(tile, clips)?;
                 }
-                Item::Operation(op) => paint.operation(op, &mut active_clips, 0)?,
+                Item::Operation(op) => {
+                    if let Some(inherited) =
+                        effects::visible_draw(crate::blur::Region::full(size), op)?
+                    {
+                        paint.operation(op, &mut active_clips, inherited)?;
+                    }
+                }
             }
         }
         paint.set_clips(active_clips, &[])?;

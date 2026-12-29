@@ -44,6 +44,10 @@ pub mod devtools {
     pub use oxiview_devtools::*;
 }
 
+#[cfg(target_arch = "wasm32")]
+pub use oxiview_app::{HostTurn, ManagedWindow, WindowHost, ui_error, web};
+
+#[cfg(not(target_arch = "wasm32"))]
 pub use oxiview_app::{
     AppContext, AppError, AppRunOptions, AppWindow, HostTurn, ManagedWindow, WindowHost,
     WindowOpen, WindowOpenError, run_app, run_app_with_options, run_hosted,
@@ -198,6 +202,7 @@ pub mod luminous {
 
 /// Platform-neutral window events, menus, file panels, clipboard, and theme watching.
 pub mod desktop {
+    #[cfg(not(target_arch = "wasm32"))]
     pub use oxiview_app::{FileWatch, ThemeFile, ThemeReloadError};
     pub use oxiview_platform::*;
 }
@@ -215,6 +220,7 @@ pub mod window {
 }
 
 /// Deterministic headless event loop and CPU scene rasterization for tests.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod headless {
     pub use oxiview_app::{
         HeadlessControl, HeadlessOutput, HeadlessPlatform, NativeChildViewState, Output, PixelSize,

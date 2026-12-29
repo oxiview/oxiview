@@ -31,15 +31,19 @@ pub(super) fn odometer_shell_style(palette: LuminousPalette, flash_intensity: f6
         Vec::new()
     };
     Style {
-        background: palette.obsidian_core,
+        background: palette.plate,
+        backdrop_blur: if palette.plate.to_srgb()[3] < 1. {
+            14.
+        } else {
+            0.
+        },
         border_color,
-        border_radii: CornerRadii::uniform(10.0),
+        border_radii: CornerRadii::uniform(12.0),
         box_shadow,
         layout: LayoutStyle {
-            flex_direction: FlexDirection::Row,
-            align_items: Alignment::Center,
-            column_gap: Length::Points(5.0),
-            padding: Edges::symmetric(Length::Points(12.0), Length::Points(6.0)),
+            flex_direction: FlexDirection::Column,
+            row_gap: Length::Points(4.0),
+            padding: Edges::symmetric(Length::Points(15.0), Length::Points(13.0)),
             border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },

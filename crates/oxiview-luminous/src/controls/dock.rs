@@ -34,6 +34,7 @@ pub struct DockItem {
     pub glyph: String,
     /// Vector artwork taking precedence over the text glyph.
     pub icon: Option<IconName>,
+    custom: Option<Icon>,
     /// Tooltip label shown above the item on hover.
     pub label: String,
     /// Callback invoked on click.
@@ -52,9 +53,16 @@ impl DockItem {
             id: id.into(),
             glyph: glyph.into(),
             icon: None,
+            custom: None,
             label: label.into(),
             on_activate: Rc::new(on_activate),
         }
+    }
+
+    /// Sets a custom vector icon instead of a font-dependent symbol.
+    pub fn artwork(mut self, icon: Icon) -> Self {
+        self.custom = Some(icon);
+        self
     }
 
     /// Uses platform-independent vector artwork for the tile.
@@ -140,7 +148,7 @@ impl OpticalDock {
                     }
                     guard.hovered_index = closest
                         .and_then(|(idx, dist)| (dist <= BASE_TILE_SIZE * 0.75).then_some(idx));
-                    commands.update(target, move |tree| tree.wake_animation_driver(target));
+                    crate::pointer::wake(tree, commands, target);
                 }
                 PointerEventKind::Leave | PointerEventKind::Cancel => {
                     guard.hovered_index = None;
@@ -148,7 +156,7 @@ impl OpticalDock {
                     for motion in guard.scales.iter_mut().flatten() {
                         let _ = motion.retarget(1.0, spec, event.timestamp);
                     }
-                    commands.update(target, move |tree| tree.wake_animation_driver(target));
+                    crate::pointer::wake(tree, commands, target);
                 }
                 PointerEventKind::Down | PointerEventKind::Up => {}
             }
@@ -187,15 +195,19 @@ fn build_tile(
             }),
         );
 
-    let artwork = match item.icon {
-        Some(name) => Icon::new(name)
-            .color(palette.text_primary)
-            .size(18.0)
-            .view(),
-        None => text(
-            item.glyph,
-            luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
-        ),
+    let artwork = if let Some(custom) = item.custom {
+        custom.view()
+    } else {
+        match item.icon {
+            Some(name) => Icon::new(name)
+                .color(palette.text_primary)
+                .size(18.0)
+                .view(),
+            None => text(
+                item.glyph,
+                luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
+            ),
+        }
     };
     let tile = node()
         .style(tile_style(palette, 1.0))
@@ -293,7 +305,7 @@ fn step_dock_wave(
 fn dock_glass_style(palette: LuminousPalette) -> Style {
     Style {
         background: palette.glass_fill,
-        backdrop_blur: 22.0,
+        backdrop_blur: 24.0,
         border_color: palette.border_strong,
         border_radii: CornerRadii::uniform(18.0),
         box_shadow: vec![BoxShadow {
@@ -308,8 +320,8 @@ fn dock_glass_style(palette: LuminousPalette) -> Style {
             flex_direction: FlexDirection::Row,
             align_items: Alignment::End,
             justify_content: ContentAlignment::Center,
-            column_gap: Length::Points(16.0),
-            padding: Edges::symmetric(Length::Points(14.0), Length::Points(10.0)),
+            column_gap: Length::Points(8.0),
+            padding: Edges::symmetric(Length::Points(12.0), Length::Points(8.0)),
             border_width: Edges::all(1.0),
             ..LayoutStyle::default()
         },
@@ -321,8 +333,9 @@ fn tile_style(palette: LuminousPalette, scale: f64) -> Style {
     Style {
         background: palette.plate,
         border_color: palette.border_strong,
-        border_radii: CornerRadii::uniform(12.0),
+        border_radii: CornerRadii::uniform(11.0),
         scale: scale.clamp(1.0, 1.6),
+        transform: oxiview_base::Affine::new([1., 0., 0., 1., 0., -(scale - 1.) * 14.]),
         transform_origin: TransformOrigin::new(Length::Percent(0.5), Length::Percent(1.0)),
         cursor: Some(PointerCursor::Hand),
         layout: LayoutStyle {

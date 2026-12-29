@@ -28,6 +28,8 @@ pub(crate) use render::port_curve;
 pub use render::{DagNodeId, DagNodeState, LOUPE_MAGNIFICATION, OpticalLoupe, edge_bezier_path};
 
 const PACKET_COUNT: usize = 3;
+const COUNT_CELL: crate::readout::Readout =
+    crate::readout::Readout::new(108., 16., oxiview_style::Alignment::Start);
 const PACKET_STAGGER_MS: u64 = 110;
 pub(super) const HOP_DURATION_MS: u64 = 280;
 pub(super) const FLASH_DURATION_MS: u64 = 240;
@@ -148,6 +150,21 @@ impl SignalDagHandle {
             tree.wake_animation_driver(root)?;
         }
         Ok(())
+    }
+
+    /// Completes in-flight deliveries when a viewport stops showing this graph.
+    /// The next pending tick draws its settled state without scheduling another frame.
+    pub fn settle_pulses(&self) {
+        if let Ok(mut graph) = self.state.try_borrow_mut() {
+            let pending = graph
+                .packets
+                .iter()
+                .filter(|packet| !packet.delivered_hops[0])
+                .count();
+            graph.memo_hits = graph.memo_hits.saturating_add(pending);
+            graph.packets.clear();
+            graph.node_flashes = [None; 4];
+        }
     }
 
     /// Moves a DAG node card to `position` (stage-local) and recomputes cubic Bézier wires.
@@ -402,6 +419,7 @@ impl SignalPulseDag {
             .on_pointer(move |event, tree, commands| {
                 handle_stage_pointer(event, tree, commands, &pointer_stage);
             })
+            .child(crate::DotGrid::Diagram.view(palette))
             .child(wires_layer)
             .children(cards);
 
@@ -487,18 +505,16 @@ fn build_dag_card(
         }
         DagNodeId::Memo => {
             let st = Rc::clone(state);
-            let initial = format!("{} rows", state.borrow().current_filtered_count());
-            text(initial, mono(palette.cyan)).on_mount(move |id| {
+            COUNT_CELL.view().on_mount(move |id| {
                 if let Ok(mut guard) = st.try_borrow_mut() {
                     guard.memo_text_node = Some(id);
                 }
             })
         }
-        DagNodeId::GlassPass => text("backdrop 18pt · cached", mono(palette.text_secondary)),
+        DagNodeId::GlassPass => text("σ=18pt · Squircle SDF", mono(palette.text_secondary)),
         DagNodeId::VirtualTable => {
             let st = Rc::clone(state);
-            let initial = format!("{} virtual", state.borrow().current_filtered_count());
-            text(initial, mono(palette.emerald)).on_mount(move |id| {
+            COUNT_CELL.view().on_mount(move |id| {
                 if let Ok(mut guard) = st.try_borrow_mut() {
                     guard.table_text_node = Some(id);
                 }
@@ -526,7 +542,15 @@ fn build_dag_card(
                 commands.stop_propagation();
             }
         })
-        .child(text(dag_id.title(), mono(palette.text_primary)))
+        .child(text(
+            dag_id.title(),
+            mono(match dag_id {
+                DagNodeId::Query => palette.text_primary,
+                DagNodeId::Memo => palette.iris,
+                DagNodeId::GlassPass => palette.cyan,
+                DagNodeId::VirtualTable => palette.emerald,
+            }),
+        ))
         .child(body_view)
 }
 

@@ -351,13 +351,15 @@ impl TextScrambleLab {
             .child(header)
             .child(readout_box)
             .child(presets_row)
-            .on_animation_frame(move |tree, _id, at| step_scramble_driver(tree, at, &driver_ref))
+            .on_animation_frame(crate::controls::scroll_area::visible_frames(
+                move |tree, _id, at| step_scramble_driver(tree, at, &driver_ref),
+            ))
     }
 }
 
 fn build_mode_toggle(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInner>>) -> View {
     let handle = TextScrambleHandle { inner };
-    LuminousButton::new(palette, "Toggle Mode")
+    LuminousButton::new(palette, "切换模式")
         .variant(ButtonVariant::Ghost)
         .on_activate(move |tree, at| {
             let mode = match handle.mode() {
@@ -377,10 +379,13 @@ fn build_preset_buttons(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInne
             let handle = TextScrambleHandle {
                 inner: Rc::clone(&inner),
             };
-            LuminousButton::new(palette, format!("Preset {}", idx + 1))
-                .variant(ButtonVariant::Secondary)
-                .on_activate(move |tree, at| handle.trigger_preset(tree, idx, at))
-                .view()
+            LuminousButton::new(
+                palette,
+                ["Pipeline", "120Hz Zero-Drop", "OKLCH Gamut", "Vello 412µs"][idx],
+            )
+            .variant(ButtonVariant::Secondary)
+            .on_activate(move |tree, at| handle.trigger_preset(tree, idx, at))
+            .view()
         })
         .collect();
 

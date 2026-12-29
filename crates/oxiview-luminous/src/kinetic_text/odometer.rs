@@ -323,7 +323,7 @@ impl RollingOdometer {
         self
     }
 
-    /// Sets an accessible metric label.
+    /// Sets the visible, accessible metric label above the digit reels.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
@@ -368,16 +368,25 @@ impl RollingOdometer {
                 if let Ok(mut guard) = mount_root.try_borrow_mut() {
                     guard.root = Some(id);
                 }
-            })
-            .child(slots_row);
-
+            });
+        if let Some(title) = self.label {
+            let mut style = luminous_text_style(LuminousTypeRole::Body, palette.text_muted);
+            style.font_size = 11.;
+            style.line_height = 14. / 11.;
+            root = root.child(text(title, style));
+        }
+        let mut row = slots_row_style();
+        row.layout.column_gap = oxiview_style::Length::Points(6.);
+        row.layout.align_items = oxiview_style::Alignment::Baseline;
+        let mut value = node().style(row).child(slots_row);
         if let Some(unit) = self.unit {
-            root = root.child(text(
+            value = value.child(text(
                 unit,
                 luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_secondary),
             ));
         }
 
+        root = root.child(value);
         if let Some(sig) = self.bound_signal {
             let handle = OdometerHandle {
                 state: Rc::clone(&state),

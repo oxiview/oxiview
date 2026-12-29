@@ -44,25 +44,17 @@ impl GlowingGridTile {
     /// Returns the default 4-tile obsidian Bento cluster.
     pub fn defaults() -> [Self; 4] {
         [
-            Self::new(
-                "01 · GPU PASS",
-                "Vello Compute",
-                "Zero-copy analytical vector strips",
-            ),
-            Self::new(
-                "02 · TEXT",
-                "Parley Glyph Atlas",
-                "Subpixel crisp SDF & COLR glyphs",
-            ),
+            Self::new("01 · GPU PASS", "Vello Compute", "Fine raster + prefix sum"),
+            Self::new("02 · TEXT", "Parley Glyph Atlas", "HarfBuzz + Swash cache"),
             Self::new(
                 "03 · MOTION",
                 "Interruptible Spring",
-                "240 Hz velocity-preserving retarget",
+                "Velocity-preserving retarget",
             ),
             Self::new(
                 "04 · COLOR",
                 "OKLCH Optical LUT",
-                "Perceptual hue-locked luminance",
+                "Perceptually uniform ramps",
             ),
         ]
     }
@@ -129,7 +121,10 @@ impl CursorGlowingGrid {
                     })
                     .child(text(
                         tile.tag,
-                        luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
+                        luminous_text_style(
+                            LuminousTypeRole::MonoMeta,
+                            [palette.cyan, palette.iris, palette.emerald, palette.amber][idx],
+                        ),
                     ))
                     .child(text(
                         tile.title,
@@ -168,14 +163,19 @@ impl CursorGlowingGrid {
                             if let Ok(bounds) = tree.bounds(tile_id) {
                                 let [tx0, ty0, _, _] = bounds.edges();
                                 let local = Point::new(global.x() - tx0, global.y() - ty0);
-                                commands.set_style(tile_id, lit_tile_style(palette, local));
+                                crate::pointer::set_style(
+                                    tree,
+                                    commands,
+                                    tile_id,
+                                    lit_tile_style(palette, local),
+                                );
                             }
                         }
                     }
                     PointerEventKind::Leave | PointerEventKind::Cancel => {
                         let resting = resting_tile_style(palette);
                         for tile_id in tiles.iter().flatten().copied() {
-                            commands.set_style(tile_id, resting.clone());
+                            crate::pointer::set_style(tree, commands, tile_id, resting.clone());
                         }
                     }
                     PointerEventKind::Down | PointerEventKind::Up => {}

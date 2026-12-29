@@ -40,7 +40,7 @@ pub(super) fn handle_canvas_pointer(
     if changed {
         let st = Rc::clone(state);
         let at = event.timestamp;
-        commands.update(target, move |tree| {
+        crate::pointer::update(tree, commands, target, move |tree| {
             paint_telemetry(tree, &st, at)?;
             if let Some(root) = root_id
                 && tree.contains(root)
@@ -93,7 +93,9 @@ pub(super) fn handle_scrubber_pointer(
                 }
             }
             PointerEventKind::Up | PointerEventKind::Cancel if guard.dragging_scrubber => {
-                commands.release_capture(target);
+                if event.kind == PointerEventKind::Up {
+                    commands.release_capture(target);
+                }
                 guard.dragging_scrubber = false;
                 false
             }
@@ -115,6 +117,13 @@ pub(super) fn step_telemetry_driver(
     let reduced = tree.reduced_motion();
     let active = {
         let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
+        let elapsed = at.saturating_sub(guard.last_tick).as_secs_f64().min(0.05);
+        if !reduced
+            && guard.live_stream.get().unwrap_or(false)
+            && let Some(phase) = guard.wave_phase.as_mut()
+        {
+            *phase += elapsed * 1.92;
+        }
         guard.last_tick = at;
         let morph_active = !reduced
             && guard
@@ -163,7 +172,7 @@ pub(super) fn paint_telemetry(
         .and_then(|id| tree.bounds(id).ok())
         .map_or(Size::new(520.0, SCRUBBER_HEIGHT), |r| r.size());
 
-    let (chart_prims, scrubber_prims, hud) = {
+    let (chart_prims, scrubber_prims, hud, hud_position) = {
         let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
         let morph_t = guard
             .morph_motion
@@ -171,8 +180,12 @@ pub(super) fn paint_telemetry(
             .map_or(1.0, |m| m.sample(at).value);
         let live = !tree.reduced_motion() && guard.live_stream.get().unwrap_or(false);
         let (start, span) = domain(&guard.target_gpu_decimated);
-        let mut ratio = 0.68;
-        if live {
+        let mut ratio = if guard.wave_phase.is_some() {
+            28. / 37.
+        } else {
+            0.68
+        };
+        if live && guard.wave_phase.is_none() {
             let origin = *guard.stream_origin.get_or_insert(at);
             ratio = (ratio + at.saturating_sub(origin).as_secs_f64() * 120.0 / span).fract();
         } else {
@@ -195,7 +208,8 @@ pub(super) fn paint_telemetry(
             size: canvas_size,
             gpu: &gpu,
             encode: &enc,
-            cursor: (live || guard.hover_ratio.is_some()).then_some(hud),
+            cursor: (live || guard.hover_ratio.is_some() || guard.wave_phase.is_some())
+                .then_some(hud),
             pulse_phase: if live { at.as_secs_f64() * 1.4 } else { 0.0 },
             palette,
         });
@@ -207,9 +221,25 @@ pub(super) fn paint_telemetry(
             palette,
         );
         guard.hud = hud;
-        (chart, scrub, hud)
+        let width = canvas_size.width();
+        let hud_position = guard.hud_node.map(|node| {
+            let left = guard
+                .hover_ratio
+                .map_or(10., |r| (r * width + 16.).min(width - 205.).max(10.));
+            (node, left)
+        });
+        (chart, scrub, hud, hud_position)
     };
 
+    if let Some((id, x)) = hud_position
+        && tree.contains(id)
+    {
+        tree.set_composite(
+            id,
+            oxiview_base::Affine::new([1., 0., 0., 1., x - 10., 0.]),
+            1.,
+        )?;
+    }
     if let Some(id) = canvas_id
         && tree.contains(id)
     {
@@ -220,23 +250,35 @@ pub(super) fn paint_telemetry(
     {
         tree.set_content(id, scrubber_prims)?;
     }
-    if let Some(id) = hud_nodes.0
-        && tree.contains(id)
-    {
-        tree.set_text(
-            id,
-            format!("Sim · {:.0} Hz · #{}", hud.refresh_hz, hud.frame),
-        )?;
-    }
-    if let Some(id) = hud_nodes.1
-        && tree.contains(id)
-    {
-        tree.set_text(id, format!("GPU {:.2} ms", hud.gpu_ms))?;
-    }
-    if let Some(id) = hud_nodes.2
-        && tree.contains(id)
-    {
-        tree.set_text(id, format!("Encode {:.2} ms", hud.encode_ms))?;
-    }
-    Ok(())
+    update_hud(tree, hud_nodes, hud, palette)
+}
+
+fn update_hud(
+    tree: &mut UiTree,
+    nodes: (
+        Option<oxiview_core::NodeId>,
+        Option<oxiview_core::NodeId>,
+        Option<oxiview_core::NodeId>,
+    ),
+    hud: super::TelemetryHudReadout,
+    palette: crate::LuminousPalette,
+) -> Result<(), UiError> {
+    let frame = if hud.frame >= 1000 {
+        format!("Frame #{},{:03}", hud.frame / 1000, hud.frame % 1000)
+    } else {
+        format!("Frame #{}", hud.frame)
+    };
+    super::FRAME_CELL.paint(tree, nodes.0, frame, palette.text_secondary)?;
+    super::DURATION_CELL.paint(
+        tree,
+        nodes.1,
+        format!("{:.2} ms", hud.gpu_ms),
+        palette.text_primary,
+    )?;
+    super::DURATION_CELL.paint(
+        tree,
+        nodes.2,
+        format!("{:.2} ms", hud.encode_ms),
+        palette.text_secondary,
+    )
 }

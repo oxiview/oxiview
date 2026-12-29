@@ -16,8 +16,8 @@ use oxiview_style::{
 use oxiview_widgets::{Icon, IconName};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-const PROXIMITY_RADIUS: f64 = 180.0;
-const SUBSURFACE_RADIUS: f64 = 220.0;
+const PROXIMITY_RADIUS: f64 = 260.0;
+const SUBSURFACE_RADIUS: f64 = 340.0;
 const MAX_TILT_SKEW: f64 = 0.014;
 const MAX_TILT_SHIFT: f64 = 3.0;
 
@@ -29,6 +29,7 @@ pub struct ProximityRimCard {
     radius: f64,
     padding: f64,
     tilt_enabled: bool,
+    rim: Option<oxiview_reactive::Signal<bool>>,
     shared_layout_key: Option<String>,
     on_inspect: Option<Rc<dyn Fn()>>,
     child: View,
@@ -42,6 +43,7 @@ impl ProximityRimCard {
             radius: 14.0,
             padding: 18.0,
             tilt_enabled: false,
+            rim: None,
             shared_layout_key: None,
             on_inspect: None,
             child,
@@ -57,6 +59,12 @@ impl ProximityRimCard {
     /// Sets uniform inner padding in logical points (default `18.0`).
     pub const fn padding(mut self, padding: f64) -> Self {
         self.padding = padding;
+        self
+    }
+
+    /// Gates cursor lighting independently from the optional tilt sample.
+    pub const fn rim_signal(mut self, enabled: oxiview_reactive::Signal<bool>) -> Self {
+        self.rim = Some(enabled);
         self
     }
 
@@ -88,6 +96,7 @@ impl ProximityRimCard {
             .tilt_enabled
             .then(|| Rc::new(RefCell::new(RimTiltState::new())));
         let pointer_tilt = tilt.clone();
+        let rim = self.rim;
 
         let mut root = node()
             .style(resting_card_style(palette, radius, padding))
@@ -99,8 +108,10 @@ impl ProximityRimCard {
                     PointerEventKind::Down | PointerEventKind::Up => return,
                 };
                 let mut style = match pointer {
-                    Some(local) => active_card_style(palette, radius, padding, local),
-                    None => resting_card_style(palette, radius, padding),
+                    Some(local) if rim.is_none_or(|s| s.get().unwrap_or(true)) => {
+                        active_card_style(palette, radius, padding, local)
+                    }
+                    _ => resting_card_style(palette, radius, padding),
                 };
                 if let Some(tilt) = &pointer_tilt
                     && let Ok(mut state) = tilt.try_borrow_mut()
@@ -113,15 +124,17 @@ impl ProximityRimCard {
                         if let Ok(current) = tree.style(target) {
                             style.transform = current.transform;
                         }
-                        commands.wake_animation_driver(target);
+                        crate::pointer::wake(tree, commands, target);
                     }
                 }
-                commands.set_style(target, style);
+                crate::pointer::set_style(tree, commands, target, style);
             })
             .child(self.child);
 
         if let Some(tilt) = tilt {
-            root = root.on_animation_frame(move |tree, id, at| step_rim_tilt(tree, id, at, &tilt));
+            root = root.on_animation_frame(crate::controls::scroll_area::visible_frames(
+                move |tree, id, at| step_rim_tilt(tree, id, at, &tilt),
+            ));
         }
 
         if let Some(callback) = self.on_inspect {
@@ -129,7 +142,7 @@ impl ProximityRimCard {
         }
 
         if let Some(key) = self.shared_layout_key {
-            root = root.shared_layout(key, MotionSpec::Spring(LuminousSprings::DYNAMIC_ISLAND));
+            root = root.shared_layout(key, MotionSpec::Spring(LuminousSprings::CARD_MORPH));
         }
         root
     }
@@ -214,14 +227,24 @@ fn resting_card_style(palette: LuminousPalette, radius: f64, padding: f64) -> St
         border_radii: CornerRadii::uniform(radius),
         transform_origin: TransformOrigin::CENTER,
         overflow: Overflow::Clip,
-        box_shadow: vec![BoxShadow {
-            color: palette.catchlight,
-            offset_x: 0.0,
-            offset_y: 1.0,
-            blur: 0.0,
-            spread: 0.0,
-            inset: true,
-        }],
+        box_shadow: vec![
+            BoxShadow {
+                color: palette.catchlight,
+                offset_x: 0.0,
+                offset_y: 1.0,
+                blur: 0.0,
+                spread: 0.0,
+                inset: true,
+            },
+            BoxShadow {
+                color: Color::from_rgba8(0, 0, 0, 60),
+                offset_x: 0.,
+                offset_y: 14.,
+                blur: 36.,
+                spread: -14.,
+                inset: false,
+            },
+        ],
         layout: LayoutStyle {
             position: Position::Relative,
             flex_direction: FlexDirection::Column,
@@ -292,8 +315,8 @@ fn inspect_trigger(palette: LuminousPalette, on_inspect: Rc<dyn Fn()>) -> View {
             align_items: Alignment::Center,
             justify_content: ContentAlignment::Center,
             inset: Edges {
-                top: Length::Points(12.0),
-                right: Length::Points(12.0),
+                top: Length::Points(18.0),
+                right: Length::Points(18.0),
                 left: Length::Auto,
                 bottom: Length::Auto,
             },
