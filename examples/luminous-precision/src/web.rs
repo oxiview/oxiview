@@ -25,8 +25,7 @@ pub async fn start(
     canvas: String,
     id: u32,
     current: js_sys::Function,
-    width: f64,
-    height: f64,
+    options: JsValue,
     set_language: js_sys::Function,
 ) -> Result<Studio, JsValue> {
     let session = web::mount(canvas, WindowId::new(u64::from(id)), move || {
@@ -45,7 +44,24 @@ pub async fn start(
             )
             .map_err(failure)?;
         let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).map_err(ui_error)?;
-        let host = Host::mount(&mut tree, Mode::Interactive)?;
+        let option = |name: &str| {
+            js_sys::Reflect::get(&options, &JsValue::from_str(name)).unwrap_or_default()
+        };
+        let width = option("width").as_f64().unwrap_or_default();
+        let height = option("height").as_f64().unwrap_or_default();
+        let size = if width.is_finite() && height.is_finite() && width > 0. && height > 0. {
+            oxiview::Size::new(width, height)
+        } else {
+            SIZE
+        };
+        let id = option("case").as_string().unwrap_or_default();
+        let lang = option("lang").as_string().unwrap_or_default();
+        let theme = option("theme").as_string().unwrap_or_default();
+        let host = if id.is_empty() && lang.is_empty() && theme.is_empty() {
+            Host::mount(&mut tree, Mode::Interactive)?
+        } else {
+            Host::mount_case(&mut tree, Mode::Interactive, size, &id, &lang, &theme)?
+        };
         host.observe_language(move |lang| {
             let locale = JsValue::from_str(lang.text("en", "zh-CN"));
             set_language
@@ -56,13 +72,6 @@ pub async fn start(
             Ok(())
         })
         .map_err(failure)?;
-        // Dispatching preferences before the first browser frame can already
-        // cause layout. Start at the CSS viewport to avoid doing the work twice.
-        let size = if width.is_finite() && height.is_finite() && width > 0. && height > 0. {
-            oxiview::Size::new(width, height)
-        } else {
-            SIZE
-        };
         Ok(Box::new(ManagedWindow::new(tree, size, host)))
     })
     .await

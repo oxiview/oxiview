@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The [oxiview website](website/README.md) brings the design guides, component source, application previews and two on-demand WebGPU demos into a searchable English and Simplified Chinese catalog.
 - Widget Gallery and Luminous Precision can run on a WebGPU canvas. The [WebGPU preview guide](examples/luminous-precision/README.md#webgpu-preview) covers building and serving the static files.
 - Luminous Precision opens in English and offers Simplified Chinese through the top bar and command palette. The [showcase](examples/luminous-precision/README.md#views-and-input) includes three interactive gallery screens, their original artwork and a dedicated hover tilt sample.
 - `View::surface_boundary()` lets a self-contained panel reuse its filtered contents while scrolling.

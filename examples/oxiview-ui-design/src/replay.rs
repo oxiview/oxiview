@@ -1,6 +1,7 @@
 //! Deterministic managed-window input, scene auditing and offscreen PNG export.
 mod compositing;
 mod devtools;
+mod export;
 mod workflows;
 use crate::{
     Result,
@@ -8,6 +9,7 @@ use crate::{
     catalog::{DevTool, Kind, Page, Showcase},
     i18n::Locale,
 };
+pub use export::render_catalog;
 use oxiview::desktop::{
     KeyCode, KeyModifiers, PhysicalSize, PointerButton, TextCommitKind, TextInputEdit,
     TextInputEvent, WindowEvent, WindowWake, WindowWaker,
@@ -624,15 +626,15 @@ fn write_png(path: &Path, scene: &PaintedScene) -> Result<()> {
             height: 840,
         },
     )?;
-    let mut encoder = png::Encoder::new(
-        BufWriter::new(File::create(path)?),
-        image.width(),
-        image.height(),
-    );
+    encode_png(path, image.width(), image.height(), image.pixels())
+}
+
+fn encode_png(path: &Path, width: u32, height: u32, pixels: &[u8]) -> Result<()> {
+    let mut encoder = png::Encoder::new(BufWriter::new(File::create(path)?), width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(image.pixels())?;
+    writer.write_image_data(pixels)?;
     writer.finish()?;
     Ok(())
 }

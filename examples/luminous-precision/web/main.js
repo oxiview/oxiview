@@ -40,15 +40,24 @@ async function launch() {
     if (!isSecureContext || !navigator.gpu) {
         throw Error('Use a WebGPU-enabled browser on localhost or HTTPS with hardware acceleration.');
     }
+    const query = new URLSearchParams(location.search);
+    const lang = query.get('lang');
+    if (lang === 'zh' || lang === 'zh-CN') {
+        setLanguage('zh-CN');
+        status.textContent = '正在加载 Luminous Precision…';
+    }
     await init();
     await attach(canvas, (id, current) => {
         const {width, height} = canvas.getBoundingClientRect();
-        return start(canvas.id, id, current, width, height, setLanguage);
+        return start(canvas.id, id, current, {
+            width, height, lang, case: query.get('case'), theme: query.get('theme'),
+        }, setLanguage);
     }, {
         signal: lifetime.signal,
         onError: fail,
         onReady: () => { status.dataset.started = "true"; status.hidden = true; },
-        editorLabel: 'Luminous Precision text input',
+        editorLabel: document.documentElement.lang === 'zh-CN'
+            ? 'Luminous Precision 文本输入' : 'Luminous Precision text input',
         shortcut,
     });
 }

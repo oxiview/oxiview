@@ -2,6 +2,8 @@
 
 mod choreography;
 mod language;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod launch;
 
 use crate::aurora_gpu::{AuroraSurface, SharedAurora};
 use crate::retained::{Location, Playback};
@@ -305,6 +307,14 @@ pub(crate) enum Mode {
 impl Host {
     /// Mounts the same application tree in the live runners and the offline replay.
     pub(crate) fn mount(tree: &mut UiTree, mode: Mode) -> Result<Self, Error> {
+        Self::mount_configured(tree, mode, |_| Ok(()))
+    }
+
+    fn mount_configured(
+        tree: &mut UiTree,
+        mode: Mode,
+        configure: impl FnOnce(&StudioState) -> Result<(), ReactiveError>,
+    ) -> Result<Self, Error> {
         let deterministic = mode == Mode::SingleFont;
         let gpu_enabled = mode == Mode::Interactive;
         if deterministic || (mode == Mode::Preview && !cfg!(target_os = "macos")) {
@@ -347,6 +357,7 @@ impl Host {
             .owner()
             .run(|| StudioState::new(gpu_enabled))
             .map_err(failure)?;
+        configure(&state).map_err(failure)?;
         let palette_toggle = state.palette_open;
         tree.register_action(
             tree.root(),

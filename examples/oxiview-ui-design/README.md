@@ -26,7 +26,22 @@ cargo run -p oxiview-ui-design -- --headless
 
 # Export representative 1280×840 review PNGs without opening a native window
 cargo run -p oxiview-ui-design -- --render ~/.tmp/ui-review
+
+# Export the entire website catalog at 2×, without opening a window
+cargo run --release -p oxiview-ui-design -- --render ~/.tmp/ui-catalog --catalog
 ```
+
+## Website catalog
+
+From the repository root, run `sh website/scripts/linear.sh` with `cwebp`
+available on your path to refresh the checked-in [catalog](../../website/content/linear.mjs)
+and its lossless WebP images. Serving the website uses these files directly.
+
+The exporter visits all 51 content pages, excluding the component index. It
+uses the app's English and Chinese captions and copies the full Rust and
+`.oxi` examples for each component. Each English screenshot shows the page
+without the surrounding navigation. The viewport expands for long documents.
+The replay opens transient controls such as dialogs and menus before capture.
 
 ## External content
 

@@ -1,0 +1,13 @@
+{
+  "name": "oxiview-website",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "node scripts/serve.mjs --build",
+    "start": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs",
+    "build:static": "node scripts/build.mjs --static",
+    "test": "node scripts/check.mjs"
+  }
+}

@@ -28,7 +28,7 @@ mod ui;
 mod video;
 #[path = "../../compositing-lab/src/viewport.rs"]
 mod viewport;
-pub use replay::{audit_chinese_pages, audit_pages, exercise, render};
+pub use replay::{audit_chinese_pages, audit_pages, exercise, render, render_catalog};
 use std::time::Duration;
 /// Errors from the UI, image encoder, or platform runner.
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

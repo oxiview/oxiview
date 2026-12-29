@@ -1,0 +1,32 @@
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {resolve,sep,extname} from 'node:path';
+import {createReadStream,existsSync,statSync} from 'node:fs';
+
+if(process.argv.includes('--build')) await import('./build.mjs');
+const root=fileURLToPath(new URL('../dist/',import.meta.url));
+if(!existsSync(root+'index.html')) throw Error('Run npm run build or npm run build:static first.');
+const port=Number(process.env.PORT||4173);
+const types={html:'text/html',css:'text/css',js:'text/javascript',webp:'image/webp',svg:'image/svg+xml',ttf:'font/ttf',wasm:'application/wasm',txt:'text/plain',json:'application/json',otf:'font/otf'};
+createServer((req,res)=>{
+  const fail=(code)=>res.writeHead(code).end();
+  if(!['GET','HEAD'].includes(req.method))return fail(405);
+  try{
+    const url=new URL(req.url,'http://localhost');
+    const path=decodeURIComponent(url.pathname);
+    if(path.includes('\0') || path.includes('\\'))return fail(400);
+    let file=resolve(root,'.'+path);
+    if(file+sep!==root&&!file.startsWith(root))return fail(403);
+    if(statSync(file).isDirectory()){
+      if(!path.endsWith('/')){
+        if(!/^\/[^/]/.test(url.pathname))return fail(400);
+        return res.writeHead(301,{Location:url.pathname+'/'+url.search}).end();
+      }
+      file=resolve(file,'index.html');
+    }
+    const type=types[extname(file).slice(1)]||'application/octet-stream';
+    res.writeHead(200,{'Content-Type':type+(type.startsWith('text/')?'; charset=utf-8':''),'Content-Length':statSync(file).size,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
+    if(req.method==='HEAD')return res.end();
+    createReadStream(file).on('error',()=>res.destroy()).pipe(res);
+  }catch(err){fail(err.code==='ENOENT'?404:400)}
+}).listen(port,'127.0.0.1',()=>console.log('oxiview website · http://127.0.0.1:'+port+'/'));
