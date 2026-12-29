@@ -4,6 +4,11 @@ Deliver the opt-in **Luminous Precision** optical design system, its six support
 
 ## Delivery plan
 
+The table records the original eight stages and their view numbers. The
+[current showcase](../../examples/luminous-precision/README.md#views-and-input)
+has three pages. Main Stage and Motion Gallery are followed by Clear Glass
+Studio, which retains shortcut `4`. The Before/After page was retired.
+
 | Stage | Implementation | Acceptance |
 | --- | --- | --- |
 | 1 · Specification & ADR | Author [luminous-precision.md](../conventions/luminous-precision.md), [ADR-0079](../adr/0079-luminous-precision-visual-pack.md), ADR index update, glossary terms, and this delivery plan. | `cargo xtask verify` passes (`docs` links, ADR index, symlinks, formatting). |

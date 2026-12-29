@@ -30,6 +30,7 @@ const MODE_MORPH_MS: u64 = 320;
 const MIN_SCRUB_WIDTH: f64 = 0.05;
 
 pub(super) struct TelemetryState {
+    language: crate::LuminousLanguage,
     pub(super) palette: LuminousPalette,
     pub(super) mode: TelemetryMode,
     pub(super) live_stream: Signal<bool>,
@@ -67,6 +68,7 @@ impl TelemetryState {
             decimate_window(&gpu_series, scrub_start, scrub_width, CHART_DECIMATE_POINTS);
         let mini_waveform = decimate_window(&gpu_series, 0.0, 1.0, SCRUBBER_DECIMATE_POINTS);
         Self {
+            language: crate::LuminousLanguage::default(),
             palette,
             mode: TelemetryMode::Live,
             live_stream,
@@ -390,6 +392,12 @@ impl LuminousTelemetryChart {
         }
     }
 
+    /// Selects the language of the telemetry HUD and chart controls.
+    pub fn language(self, lang: crate::LuminousLanguage) -> Self {
+        self.state.borrow_mut().language = lang;
+        self
+    }
+
     /// Selects the showcase's broad three-profile waveform, with a 52% initial window.
     /// All HUD values use the same original sample indices as the plotted curves.
     pub fn waveform(self) -> Self {
@@ -432,7 +440,10 @@ impl LuminousTelemetryChart {
             .style(canvas_style(palette))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "GPU frame time telemetry chart",
+                self.state
+                    .borrow()
+                    .language
+                    .text("GPU frame time telemetry chart", "GPU 帧耗时遥测图"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_canvas.try_borrow_mut() {
@@ -474,6 +485,7 @@ impl LuminousTelemetryChart {
 }
 
 fn build_hud_overlay(state: &Rc<RefCell<TelemetryState>>, palette: LuminousPalette) -> View {
+    let lang = state.borrow().language;
     let (f_state, g_state, e_state) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
     let mono = |color| {
         let mut style = luminous_text_style(LuminousTypeRole::MonoMeta, color);
@@ -502,13 +514,19 @@ fn build_hud_overlay(state: &Rc<RefCell<TelemetryState>>, palette: LuminousPalet
         .child(
             node()
                 .style(styles::hud_row())
-                .child(text("● GPU Frame", mono(palette.text_primary)))
+                .child(text(
+                    lang.text("● GPU Frame", "● GPU 帧"),
+                    mono(palette.text_primary),
+                ))
                 .child(gpu),
         )
         .child(
             node()
                 .style(styles::hud_row())
-                .child(text("● Scene Encode", mono(palette.text_secondary)))
+                .child(text(
+                    lang.text("● Scene Encode", "● 场景编码"),
+                    mono(palette.text_secondary),
+                ))
                 .child(encode),
         )
 }

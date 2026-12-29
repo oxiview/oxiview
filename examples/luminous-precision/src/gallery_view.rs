@@ -1,15 +1,15 @@
 //! Three independent desktop compositions, with an alternate view of their original artwork.
 
-pub(crate) mod art;
+mod art;
 mod chart;
 mod controls;
 mod overview;
 mod telemetry;
 
-use crate::app::{StudioState, reactive_col, to_ui_err};
+use crate::app::{StudioCommand, StudioState, reactive_col, to_ui_err};
 use oxiview::input::{Action, FocusPolicy, NodeSemantics, SemanticRole};
 use oxiview::luminous::{
-    DualSpeedSegmented, LuminousAppearance, LuminousPalette, LuminousScrollArea,
+    DualSpeedSegmented, LuminousAppearance, LuminousLanguage, LuminousPalette, LuminousScrollArea,
     LuminousSegmentOption, LuminousTypeRole, luminous_text_style, with_alpha,
 };
 use oxiview::style::{
@@ -17,46 +17,48 @@ use oxiview::style::{
     Overflow, StateVariant, Style, StylePatch,
 };
 use oxiview::{
-    Color, CornerRadii, Icon, IconName, PointerCursor, Signal, UiError, View, node, text,
+    Color, CornerRadii, Icon, IconName, PointerCursor, ReactiveError, Signal, UiError, View, node,
+    signal, text,
+};
+
+// The stage rebuilds its gallery on a language or theme change. Keep committed
+// values in the studio's scope and give each new editor its own input session.
+#[derive(Clone, Copy)]
+pub(crate) struct GalleryState {
+    search_open: Signal<bool>,
+    search_query: Signal<String>,
+    density: Signal<bool>,
+    hdr: Signal<bool>,
+    selected_pass: Signal<usize>,
+    pass_filter: Signal<String>,
+    address: Signal<String>,
+}
+
+impl GalleryState {
+    pub(crate) fn new() -> Result<Self, ReactiveError> {
+        Ok(Self {
+            search_open: signal(true)?,
+            search_query: signal(String::new())?,
+            density: signal(false)?,
+            hdr: signal(false)?,
+            selected_pass: signal(1)?,
+            pass_filter: signal("wgpu::RenderPass".to_owned())?,
+            address: signal("0xFF_D3A1_21_FF9_72".to_owned())?,
+        })
+    }
+}
+
+const COMMAND_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘K"
+} else {
+    "Ctrl K"
 };
 
 pub(crate) fn view(state: &StudioState, outer: LuminousPalette) -> Result<View, UiError> {
+    let lang = state.lang();
     let screen = state.gallery_screen;
     let mode = state.gallery_render_mode;
-    let switcher = segments(
-        outer,
-        "Gallery screen selector",
-        screen,
-        &[
-            "1 · 首屏剧场与 Bento 舞台",
-            "2 · 10万点遥测与节点工作台",
-            "3 · 光学毛玻璃 ⌘K 与控件矩阵",
-        ],
-    )?;
-    let toolbar = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_wrap: FlexWrap::Wrap,
-                justify_content: ContentAlignment::SpaceBetween,
-                column_gap: Length::Points(12.),
-                row_gap: Length::Points(8.),
-                align_items: Alignment::Center,
-                flex_shrink: 0.,
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .child(switcher)
-        .child(
-            row(10.)
-                .child(label("1  2  3  切屏", 11., 500, outer.text_secondary))
-                .child(segments(
-                    outer,
-                    "Gallery render mode",
-                    mode,
-                    &["动态演示", "高清渲染图"],
-                )?),
-        );
+    let toolbar = toolbar(outer, lang, screen, mode)?;
     let studio = state.clone();
     let frame = reactive_col(
         true,
@@ -75,9 +77,10 @@ pub(crate) fn view(state: &StudioState, outer: LuminousPalette) -> Result<View, 
                         ..Default::default()
                     })
                     .child(art::still(index)?);
-                LuminousScrollArea::new(p).vertical("Original gallery artwork", frame)
+                LuminousScrollArea::new(p)
+                    .vertical(lang.text("Original gallery artwork", "画廊原稿"), frame)
             } else {
-                live_screen(&studio, p, index)?
+                live_screen(&studio, p, index, lang)?
             };
             Ok(node()
                 .style(Style {
@@ -111,13 +114,63 @@ pub(crate) fn view(state: &StudioState, outer: LuminousPalette) -> Result<View, 
         })
         .semantics(NodeSemantics::new(
             SemanticRole::Region,
-            "3-Screen desktop gallery",
+            lang.text("3-Screen desktop gallery", "三屏桌面画廊"),
         ))
         .child(toolbar)
         .child(frame))
 }
 
-pub(crate) fn segments(
+fn toolbar(
+    outer: LuminousPalette,
+    lang: LuminousLanguage,
+    screen: Signal<usize>,
+    mode: Signal<usize>,
+) -> Result<View, UiError> {
+    let switcher = segments(
+        outer,
+        lang.text("Gallery screen selector", "选择画廊画面"),
+        screen,
+        &[
+            lang.text("1 · Stage & Bento", "1 · 首屏剧场与 Bento 舞台"),
+            lang.text("2 · Telemetry & graph", "2 · 10.8 万点遥测与节点图"),
+            lang.text("3 · Commands & controls", "3 · 命令与控件矩阵"),
+        ],
+    )?;
+    Ok(node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: ContentAlignment::SpaceBetween,
+                column_gap: Length::Points(12.),
+                row_gap: Length::Points(8.),
+                align_items: Alignment::Center,
+                flex_shrink: 0.,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(switcher)
+        .child(
+            row(10.)
+                .child(label(
+                    lang.text("1  2  3  Switch screens", "1  2  3  切屏"),
+                    11.,
+                    500,
+                    outer.text_secondary,
+                ))
+                .child(segments(
+                    outer,
+                    lang.text("Gallery render mode", "画廊显示模式"),
+                    mode,
+                    &[
+                        lang.text("Live demo", "动态演示"),
+                        lang.text("Original artwork", "高清原稿"),
+                    ],
+                )?),
+        ))
+}
+
+fn segments(
     p: LuminousPalette,
     name: &str,
     selected: Signal<usize>,
@@ -125,7 +178,8 @@ pub(crate) fn segments(
 ) -> Result<View, UiError> {
     let options = labels
         .iter()
-        .map(|&s| LuminousSegmentOption::new(s, s))
+        .enumerate()
+        .map(|(index, &label)| LuminousSegmentOption::new(index.to_string(), label))
         .collect();
     DualSpeedSegmented::new(p, name, selected, options)
         .map(|widget| widget.view())
@@ -150,23 +204,40 @@ fn screen_palette(mut p: LuminousPalette) -> LuminousPalette {
     p
 }
 
-fn live_screen(state: &StudioState, p: LuminousPalette, index: usize) -> Result<View, UiError> {
-    let dialog = oxiview::signal(index == 2).map_err(to_ui_err)?;
+fn live_screen(
+    state: &StudioState,
+    p: LuminousPalette,
+    index: usize,
+    lang: LuminousLanguage,
+) -> Result<View, UiError> {
+    let dialog = state.gallery.search_open;
     let content = match index {
-        1 => telemetry::view(state, p)?,
-        2 => controls::view(state, p, dialog)?,
-        _ => overview::view(state, p)?,
+        1 => telemetry::view(state, p, lang)?,
+        2 => controls::view(state, p, dialog, lang)?,
+        _ => overview::view(state, p, lang)?,
     };
-    let header = navigation(state, p, index, dialog);
+    let header = navigation(state, p, index, lang);
     let footer = bar(p, 38.)
         .child(mono(
-            "oxiview Luminous Precision  ·  wgpu  ·  Simulated telemetry",
+            lang.text(
+                "oxiview Luminous Precision  ·  wgpu  ·  Simulated telemetry",
+                "oxiview Luminous Precision  ·  wgpu  ·  模拟遥测",
+            ),
             p.text_secondary,
         ))
         .child(spacer())
-        .child(mono("Cmd K  Command", p.text_secondary))
-        .child(mono("↔  0 ms Nav", p.text_secondary))
-        .child(mono("Telemetry", p.cyan));
+        .child(mono(
+            format!(
+                "{COMMAND_KEY}  {}",
+                lang.text("Command palette", "命令面板")
+            ),
+            p.text_secondary,
+        ))
+        .child(mono(
+            lang.text("↔  0 ms Nav", "↔  0 ms 导航"),
+            p.text_secondary,
+        ))
+        .child(mono(lang.text("Telemetry", "遥测"), p.cyan));
     Ok(node()
         .style(Style {
             layout: LayoutStyle {
@@ -182,10 +253,19 @@ fn live_screen(state: &StudioState, p: LuminousPalette, index: usize) -> Result<
         .child(footer))
 }
 
-fn navigation(state: &StudioState, p: LuminousPalette, index: usize, dialog: Signal<bool>) -> View {
+fn navigation(
+    state: &StudioState,
+    p: LuminousPalette,
+    index: usize,
+    lang: LuminousLanguage,
+) -> View {
     let mut header = bar(p, 48.).child(brand(p, index));
     let screen = state.gallery_screen;
-    for (id, name) in [(0, "Stage"), (2, "Components"), (1, "Telemetry & Graph")] {
+    for (id, name) in [
+        (0, lang.text("Stage", "舞台")),
+        (2, lang.text("Components", "组件")),
+        (1, lang.text("Telemetry & Graph", "遥测与节点图")),
+    ] {
         let selected = id == index;
         let nav = node()
             .style(Style {
@@ -216,58 +296,81 @@ fn navigation(state: &StudioState, p: LuminousPalette, index: usize, dialog: Sig
             let _ = screen.set_if_changed(id);
         }));
     }
-    let active = state.active_view;
-    let palette = state.palette_open;
+    for (name, command) in [
+        (lang.text("Compositing", "合成"), StudioCommand::Glass),
+        (lang.text("Patterns", "设计模式"), StudioCommand::Stage),
+    ] {
+        let studio = state.clone();
+        header = header.child(action(
+            label(name, 12., 400, p.text_secondary),
+            name,
+            move || {
+                studio.navigate(command);
+            },
+        ));
+    }
     let theme = state.clone();
     let live = state.live_stream;
     header = header
-        .child(action(
-            label("Compositing", 12., 400, p.text_secondary),
-            "Compositing",
-            move || {
-                let _ = active.set_if_changed(3);
-            },
-        ))
-        .child(action(
-            label("Patterns", 12., 400, p.text_secondary),
-            "Patterns",
-            move || {
-                let _ = active.set_if_changed(0);
-            },
-        ))
         .child(spacer())
         .child(
             pill(p)
                 .child(dot(p.cyan))
                 .child(mono("", p.text_secondary).bind_text(move || {
                     Ok(if live.get()? {
-                        "wgpu · 120 Hz sample"
+                        lang.text("wgpu · 120 Hz sample", "wgpu · 120 Hz 采样")
                     } else {
-                        "wgpu · Paused"
+                        lang.text("wgpu · Paused", "wgpu · 已暂停")
                     }
                     .to_owned())
                 })),
         );
     if index != 1 {
-        let search = pill(p)
-            .child(icon(IconName::Search, p.text_secondary))
-            .child(label("Quick Find…", 12., 400, p.text_secondary))
-            .child(mono("Cmd K", p.text_secondary));
-        header = header.child(action(search, "Quick Find", move || {
-            let _ = if index == 2 {
-                dialog.set(true)
-            } else {
-                palette.set(true)
-            };
-        }));
+        header = header.child(quick_find(state, p, index == 2, lang));
     }
-    header = header.child(action(
+    header.child(action(
         icon(IconName::Sparkles, p.text_primary),
-        "Toggle appearance",
+        lang.text("Toggle appearance", "切换外观"),
         move || theme.toggle_appearance(),
-    ));
-    header
+    ))
 }
+
+fn quick_find(
+    state: &StudioState,
+    p: LuminousPalette,
+    local: bool,
+    lang: LuminousLanguage,
+) -> View {
+    let search = pill(p)
+        .child(icon(IconName::Search, p.text_secondary))
+        .child(label(
+            lang.text("Quick Find…", "快速查找…"),
+            12.,
+            400,
+            p.text_secondary,
+        ));
+    let name = lang.text("Quick Find", "快速查找");
+    // The matrix has its own search. The keyboard shortcut opens the global palette.
+    if local {
+        let dialog = state.gallery.search_open;
+        let query = state.gallery.search_query;
+        return action(search, name, move || {
+            if matches!(dialog.get(), Ok(false)) {
+                let _ = query.set_if_changed(String::new());
+                let _ = dialog.set(true);
+            }
+        });
+    }
+    let palette = state.palette_open;
+    action(
+        search.child(mono(COMMAND_KEY, p.text_secondary)),
+        name,
+        move || {
+            let _ = palette.set(true);
+        },
+    )
+}
+
 fn brand(p: LuminousPalette, index: usize) -> View {
     let mut brand = row(8.);
     if index == 0 {

@@ -10,8 +10,8 @@ The showcase bundles three fonts for local registration with `TextSystem`. Rende
 
 ## Luminous CJK subset
 
-FontTools 4.60.2 produced the renamed **Luminous CJK** family from Noto Sans SC 2.004. The subset keeps weights 400–700 with a default of 400. It includes 482 Han characters, CJK punctuation, fullwidth forms and selected symbols. Eleven additional monochrome outlines from the two Symbols families and Noto Emoji were decomposed and scaled to the base font's 1,000-unit em. Their copyright notices are preserved in the font. The two Symbols licenses are byte-identical.
+FontTools 4.60.2 produced the renamed **Luminous CJK** family from Noto Sans SC 2.004. The subset keeps weights 400–700 with a default of 400. It includes 644 Han characters, CJK punctuation, fullwidth forms and selected symbols. Eleven additional monochrome outlines from the two Symbols families and Noto Emoji were decomposed and scaled to the base font's 1,000-unit em. Their copyright notices are preserved in the font. The two Symbols licenses are byte-identical.
 
-The subset contains 635 Unicode mappings and occupies 249,300 bytes. Its SHA-256 is `eb6db438c5b77e36480327018716b6ad030f6d19aeabb5c2994d4969a3ce9613`.
+The subset contains 797 Unicode mappings and occupies 325,820 bytes. Its SHA-256 is `97cff745cad646a21cfd3784bebb1420bef97ec8bc860b96943dca9c7f9cbeef`.
 
 The character list covers the showcase and component library strings, plus a small set of editing and search terms. Arbitrary user input can require a larger fallback font. When adding labels, check both stacks from [the palette](../../../crates/oxiview-luminous/src/palette.rs) against the updated strings with `TextSystem::without_system_fonts()` and the three files above. At weights 400, 500, 600 and 700, `TextLayout::missing_glyph_count()` should be zero. The separate single-font geometry test still uses its isolated Noto Sans fixture.

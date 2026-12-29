@@ -7,8 +7,15 @@ use oxiview::{
 };
 
 pub(super) fn hero_shell(state: &StudioState, p: LuminousPalette) -> Result<View, UiError> {
+    let lang = state.lang();
     let aurora = state.aurora.borrow().mount_on(node().style(fill()));
-    let headline = BlurTextHeadline::new(p, "Native Desktop UI with Optical Precision");
+    let headline = BlurTextHeadline::new(
+        p,
+        lang.text(
+            "Native Desktop UI with Optical Precision",
+            "原生桌面 UI · 精准光影与动效",
+        ),
+    );
     *state.handles.blur_headline.borrow_mut() = Some(headline.handle());
     let mut intro = column(10.);
     intro.layout.max_width = Length::Points(740.);
@@ -18,7 +25,10 @@ pub(super) fn hero_shell(state: &StudioState, p: LuminousPalette) -> Result<View
     badge_palette.text_secondary = p.cyan;
     let badge = StatusCapsule::new(
         badge_palette,
-        "Optical Pack v0.1 · WGSL OKLCH Shader · 240Hz Spring · Real FLIP Morph",
+        lang.text(
+            "Optical Pack v0.1 · WGSL · 240 Hz springs · FLIP",
+            "光学组件包 v0.1 · WGSL · 240 Hz 弹簧 · FLIP",
+        ),
     )
     .pulsing(false)
     .tone(StatusTone::Verified)
@@ -27,7 +37,7 @@ pub(super) fn hero_shell(state: &StudioState, p: LuminousPalette) -> Result<View
         .style(intro)
         .child(stagger(badge, state, 0))
         .child(headline.view())
-        .child(stagger(summary(p)?, state, 140));
+        .child(stagger(summary(p, lang)?, state, 140));
     let mut top = row(14.);
     top.layout.justify_content = ContentAlignment::SpaceBetween;
     top.layout.flex_wrap = FlexWrap::Wrap;
@@ -51,7 +61,10 @@ pub(super) fn hero_shell(state: &StudioState, p: LuminousPalette) -> Result<View
         .child(metrics(state, p));
     let id = state.handles.hero.clone();
     Ok(node()
-        .semantics(NodeSemantics::new(SemanticRole::Region, "Hero stage"))
+        .semantics(NodeSemantics::new(
+            SemanticRole::Region,
+            lang.text("Hero stage", "主舞台概览"),
+        ))
         .on_mount(move |hero| id.set(Some(hero)))
         .style(Style {
             background: p.base,
@@ -94,22 +107,28 @@ fn fill() -> Style {
     }
 }
 
-fn summary(p: LuminousPalette) -> Result<View, UiError> {
+fn summary(p: LuminousPalette, lang: LuminousLanguage) -> Result<View, UiError> {
     let mut copy = String::new();
     let mut spans = Vec::new();
     for (chunk, bold) in [
-        ("融合 ", false),
-        ("WGSL OKLCH 光学流场", true),
-        ("、", false),
-        ("240Hz 可打断物理弹簧", true),
-        ("、", false),
-        ("真几何 FLIP 卡片变形", true),
-        ("、", false),
-        ("120Hz 流式 10 万点遥测", true),
-        (" 与 ", false),
-        ("事件驱动脉冲节点图", true),
+        (lang.text("Explore ", "体验 "), false),
+        (lang.text("OKLCH lighting", "OKLCH 光场"), true),
+        (lang.text(", ", "、"), false),
+        (lang.text("interruptible springs", "可打断的弹簧动画"), true),
+        (lang.text(" and ", "和 "), false),
+        (lang.text("FLIP transitions", "FLIP 卡片变形"), true),
+        (lang.text(". Inspect ", "。查看 "), false),
         (
-            "。点击右上角胶囊可随时切换为 0.0 FPS 桌面零帧节能态。",
+            lang.text("100,000 telemetry samples", "10 万个遥测采样点"),
+            true,
+        ),
+        (lang.text(" and trace ", "，追踪"), false),
+        (lang.text("signal pulses", "信号脉冲"), true),
+        (
+            lang.text(
+                ". Click the FPS indicator to pause streaming.",
+                "。点击右上角的帧率指示器可暂停实时更新。",
+            ),
             false,
         ),
     ] {
@@ -132,6 +151,7 @@ fn summary(p: LuminousPalette) -> Result<View, UiError> {
 }
 
 fn hero_actions(state: &StudioState, p: LuminousPalette) -> View {
+    let lang = state.lang();
     let commit = state.clone();
     let tour = state.clone();
     let jitter = state.clone();
@@ -139,10 +159,10 @@ fn hero_actions(state: &StudioState, p: LuminousPalette) -> View {
         LuminousButton::reactive(p, state.commit_label)
             .variant(ButtonVariant::Primary)
             .on_click(move || commit.trigger_commit()),
-        LuminousButton::new(p, "▶ 自动编排巡礼")
+        LuminousButton::new(p, lang.text("▶ Start Tour", "▶ 自动编排巡礼"))
             .variant(ButtonVariant::Secondary)
             .on_click(move || tour.start_tour()),
-        LuminousButton::new(p, "🎲 波动滚轮数字")
+        LuminousButton::new(p, lang.text("🎲 Shuffle Digits", "🎲 波动滚轮数字"))
             .variant(ButtonVariant::Secondary)
             .on_click(move || jitter.jitter_odometers()),
     ];
@@ -155,6 +175,7 @@ fn hero_actions(state: &StudioState, p: LuminousPalette) -> View {
 }
 
 fn metrics(state: &StudioState, p: LuminousPalette) -> View {
+    let lang = state.lang();
     let mut grid = column(12.);
     grid.layout.display = Display::Grid;
     grid.layout.grid_template_columns = tracks(4);
@@ -170,21 +191,21 @@ fn metrics(state: &StudioState, p: LuminousPalette) -> View {
     });
     for (metric, unit, value, handle, delay) in [
         (
-            "FRAME TIME (p95)",
+            lang.text("FRAME TIME (p95)", "帧耗时 (p95)"),
             "ms",
             state.frame_time_text,
             &state.handles.frame_odometer,
             210,
         ),
         (
-            "VIRTUAL ROWS @ 120Hz",
+            lang.text("VIRTUAL ROWS @ 120Hz", "虚拟行数 · 120 Hz"),
             "",
             state.rows_text,
             &state.handles.rows_odometer,
             260,
         ),
         (
-            "SCENE ENCODE (µs)",
+            lang.text("SCENE ENCODE (µs)", "场景编码 (µs)"),
             "µs",
             state.encode_text,
             &state.handles.encode_odometer,
@@ -222,7 +243,7 @@ fn metrics(state: &StudioState, p: LuminousPalette) -> View {
             node()
                 .style(caption)
                 .child(text(
-                    "OKLCH ACCENT HUE",
+                    lang.text("OKLCH ACCENT HUE", "OKLCH 强调色相"),
                     label(LuminousTypeRole::Body, p.text_muted, 11., 14.),
                 ))
                 .child(
@@ -233,7 +254,7 @@ fn metrics(state: &StudioState, p: LuminousPalette) -> View {
         .child(
             Slider::new(hue, 175.0..=320.0)
                 .step(1.)
-                .label("OKLCH Accent Hue")
+                .label(lang.text("OKLCH Accent Hue", "OKLCH 强调色相"))
                 .view()
                 .style_patch(StylePatch {
                     layout: LayoutPatch {

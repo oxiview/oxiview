@@ -4,6 +4,7 @@
 
 mod render;
 
+use crate::LuminousLanguage;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii};
 use oxiview_core::{
@@ -20,15 +21,21 @@ const BURST_DURATION_MS: u64 = 460;
 const HUB_FLASH_MS: u64 = 260;
 const AMBIENT_PERIOD_SECS: f64 = 2.6;
 
-const NODE_LABELS: [&str; 7] = [
-    "AppKit 120Hz",
-    "Win32 DirectComp",
-    "Wayland Vulkan",
-    "Subsecond Patch",
-    "Vello Hub",
-    "Metal Swapchain",
-    "Snapshot Diff",
-];
+fn node_labels(lang: LuminousLanguage) -> [&'static str; 7] {
+    [
+        "AppKit 120Hz",
+        "Win32 DirectComp",
+        "Wayland Vulkan",
+        lang.text("Subsecond Patch", "亚秒级热更新"),
+        lang.text("Vello Hub", "Vello 枢纽"),
+        lang.text("Metal Swapchain", "Metal 交换链"),
+        lang.text("Snapshot Diff", "快照差异"),
+    ]
+}
+
+fn burst_label(lang: LuminousLanguage, count: usize) -> String {
+    format!("{}{count}", lang.text("Bursts: ", "脉冲次数："))
+}
 
 struct BurstPacket {
     fiber_idx: usize,
@@ -37,6 +44,7 @@ struct BurstPacket {
 }
 
 struct BeamInner {
+    lang: LuminousLanguage,
     palette: LuminousPalette,
     live_stream: Signal<bool>,
     packets: Vec<BurstPacket>,
@@ -72,7 +80,7 @@ impl AnimatedBeamHandle {
         at: Duration,
     ) -> Result<(), UiError> {
         let reduced = tree.reduced_motion();
-        let (root, hub_counter, count) = {
+        let (root, hub_counter, count, lang) = {
             let mut guard = self
                 .inner
                 .try_borrow_mut()
@@ -83,12 +91,17 @@ impl AnimatedBeamHandle {
             } else {
                 enqueue_node_burst(&mut guard, node_index, at);
             }
-            (guard.root_node, guard.hub_counter_node, guard.burst_count)
+            (
+                guard.root_node,
+                guard.hub_counter_node,
+                guard.burst_count,
+                guard.lang,
+            )
         };
         if let Some(counter_id) = hub_counter
             && tree.contains(counter_id)
         {
-            tree.set_text(counter_id, format!("Bursts: {count}"))?;
+            tree.set_text(counter_id, burst_label(lang, count))?;
         }
         if let Some(root_id) = root
             && tree.contains(root_id)
@@ -157,6 +170,7 @@ impl AnimatedBeamHub {
         Self {
             inner: Rc::new(RefCell::new(BeamInner {
                 palette,
+                lang: LuminousLanguage::default(),
                 live_stream,
                 packets: Vec::new(),
                 burst_count: 0,
@@ -173,6 +187,12 @@ impl AnimatedBeamHub {
         }
     }
 
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(self, lang: LuminousLanguage) -> Self {
+        self.inner.borrow_mut().lang = lang;
+        self
+    }
+
     /// Returns a cloneable handle for triggering bursts and inspecting state.
     pub fn handle(&self) -> AnimatedBeamHandle {
         AnimatedBeamHandle {
@@ -182,9 +202,9 @@ impl AnimatedBeamHub {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
-        let (palette, live_stream) = {
+        let (palette, live_stream, lang) = {
             let guard = self.inner.borrow();
-            (guard.palette, guard.live_stream)
+            (guard.palette, guard.live_stream, guard.lang)
         };
 
         let fibers_ref = Rc::clone(&self.inner);
@@ -231,7 +251,7 @@ impl AnimatedBeamHub {
             })
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Animated Beam Hub",
+                lang.text("Animated Beam Hub", "动态光束枢纽"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = root_ref.try_borrow_mut() {
@@ -277,7 +297,8 @@ impl AnimatedBeamHub {
 
 fn build_bus_node(palette: LuminousPalette, idx: usize, inner: Rc<RefCell<BeamInner>>) -> View {
     let is_hub = idx == 4;
-    let label = NODE_LABELS[idx];
+    let lang = inner.borrow().lang;
+    let label = node_labels(lang)[idx];
     let pos = inner.borrow().positions[idx];
     let mount_ref = Rc::clone(&inner);
     let click_ref = Rc::clone(&inner);
@@ -322,7 +343,7 @@ fn build_bus_node(palette: LuminousPalette, idx: usize, inner: Rc<RefCell<BeamIn
         let counter_ref = Rc::clone(&inner);
         card = card.child(
             text(
-                "Bursts: 0",
+                burst_label(lang, 0),
                 luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
             )
             .on_mount(move |id| {
@@ -468,7 +489,7 @@ fn step_beam_driver(
     if let Some(id) = hub_counter
         && tree.contains(id)
     {
-        tree.set_text(id, format!("Bursts: {burst_count}"))?;
+        tree.set_text(id, burst_label(inner.borrow().lang, burst_count))?;
     }
 
     Ok(if active {

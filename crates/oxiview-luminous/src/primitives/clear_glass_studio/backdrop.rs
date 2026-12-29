@@ -21,6 +21,34 @@ pub enum ScenicBackdropPreset {
 }
 
 impl ScenicBackdropPreset {
+    /// Returns the localized short label for preset controls.
+    #[must_use]
+    pub const fn localized_label(self, lang: crate::LuminousLanguage) -> &'static str {
+        lang.text(
+            self.label(),
+            match self {
+                Self::AlpinePineRidge => "高山松岭",
+                Self::GlacialLakeMist => "冰湖薄雾",
+                Self::SunsetDolomites => "多洛米蒂",
+                Self::NorthernTwilight => "北境暮光",
+            },
+        )
+    }
+
+    /// Returns the localized shot number and scenic title.
+    #[must_use]
+    pub const fn localized_shot_title(self, lang: crate::LuminousLanguage) -> &'static str {
+        lang.text(
+            self.shot_title(),
+            match self {
+                Self::AlpinePineRidge => "01 · 高山松岭",
+                Self::GlacialLakeMist => "02 · 冰湖薄雾",
+                Self::SunsetDolomites => "03 · 多洛米蒂日落",
+                Self::NorthernTwilight => "04 · 北境暮光",
+            },
+        )
+    }
+
     /// All four scenic presets in display order.
     pub const ALL: [Self; 4] = [
         Self::AlpinePineRidge,

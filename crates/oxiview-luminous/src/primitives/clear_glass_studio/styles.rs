@@ -42,7 +42,15 @@ pub(super) const SIDEBAR_WIDTH: f64 = 224.0;
 pub(super) const SIGMA_LABEL: crate::readout::Readout = crate::readout::Readout::keycap(168.);
 
 /// Workspace navigation items rendered inside Tier 2.
-pub(super) const NAV_ITEMS: [&str; 5] = ["Overview", "Projects", "Inbox", "Files", "Calendar"];
+pub(super) fn nav_items(lang: crate::LuminousLanguage) -> [&'static str; 5] {
+    [
+        lang.text("Overview", "概览"),
+        lang.text("Projects", "项目"),
+        lang.text("Inbox", "收件箱"),
+        lang.text("Files", "文件"),
+        lang.text("Calendar", "日历"),
+    ]
+}
 
 /// Linearly interpolates `a` to `b` by `t` clamped to `0.0..=1.0`.
 pub(super) fn lerp(a: f64, b: f64, t: f64) -> f64 {

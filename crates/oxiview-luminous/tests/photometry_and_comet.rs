@@ -2,10 +2,10 @@
 
 use oxiview_base::{PixelSize, Point, Rect, Size};
 use oxiview_luminous::{
-    AURORA_LIGHT_FIELD_WGSL, AuroraLightFieldSpec, CometMode, CometTrailOptions,
-    DEFAULT_ACCENT_HUE_DEG, LuminousAppearance, LuminousPalette, comet_primitives, contrast_ratio,
-    controls::dock::dock_gaussian_scale, oklch_to_srgb, point_on_rounded_rect, render_aurora_cpu,
-    rounded_rect_path,
+    AURORA_LIGHT_FIELD_WGSL, AuroraLightFieldSpec, CometBorderTrail, CometFrame, CometMode,
+    CometPreset, CometTrailOptions, DEFAULT_ACCENT_HUE_DEG, LuminousAppearance, LuminousPalette,
+    comet_primitives, contrast_ratio, controls::dock::dock_gaussian_scale, oklch_to_srgb,
+    point_on_rounded_rect, render_aurora_cpu, rounded_rect_path,
 };
 use oxiview_scene::{Brush, Primitive};
 
@@ -98,18 +98,20 @@ fn comet_primitives_emit_expected_passes_and_validate_geometry() {
 
     let single = comet_primitives(rect, 0.25, &CometTrailOptions::default(), &palette)
         .expect("single comet primitives");
-    let opacity: Vec<_> = single
-        .iter()
-        .filter_map(|p| match p {
-            Primitive::StrokePath(_, _, Brush::LinearGradient(_, _, stops)) => {
-                stops.last().map(|stop| stop.color.to_srgb()[3])
-            }
-            _ => None,
-        })
-        .collect();
+    // A straight span has one continuous gradient with a rising wake, a
+    // small peak and a fading leading edge. Turns split only at tangencies.
+    let Some(Primitive::StrokePath(_, _, Brush::LinearGradient(_, _, stops))) = single.last()
+    else {
+        panic!("missing rim gradient");
+    };
+    let opacity: Vec<_> = stops.iter().map(|s| s.color.to_srgb()[3]).collect();
     assert!(opacity.len() >= 8);
-    assert!(opacity[..8].windows(2).all(|p| p[0] < p[1]));
-    assert!(opacity[3] < opacity[7] / 3.0);
+    let peak = opacity.len() - 3;
+    assert!(opacity[..=peak].windows(2).all(|p| p[0] < p[1]));
+    assert!(opacity[peak..].windows(2).all(|p| p[0] > p[1]));
+    assert!(opacity[2] < opacity[peak] / 3.0);
+    assert_eq!(opacity[0], 0.);
+    assert!(opacity[peak + 2] < 1e-5);
     assert!(matches!(single[0], Primitive::StrokePath(_, _, _)));
 
     let dual = comet_primitives(
@@ -226,5 +228,89 @@ fn iris_default_hue_is_continuous_in_both_appearances() {
                     .all(|(a, b)| (a - b).abs() < 0.03)
             );
         }
+    }
+}
+
+#[test]
+fn comet_profiles_bound_the_inner_light_and_keep_both_heads_on_the_rim() {
+    let p = LuminousPalette::default();
+    let rect = Rect::new(20., 100., 660., 140.);
+    assert_eq!(CometTrailOptions::default().preset, CometPreset::Subtle);
+    let mut last = 0.;
+    for (profile, depth) in [
+        (CometPreset::Subtle, 6.),
+        (CometPreset::Standard, 9.),
+        (CometPreset::Showcase, 12.),
+    ] {
+        let opts = CometTrailOptions::default()
+            .preset(profile)
+            .mode(CometMode::DualFiber);
+        let mut brightest = 0_f32;
+        for phase in [0., 0.28, 0.46, 0.49, 0.5, 0.995] {
+            let draws = comet_primitives(rect, phase, &opts, &p).unwrap();
+            let mut peaks = 0;
+            for draw in &draws[1..] {
+                let Primitive::StrokePath(path, style, Brush::LinearGradient(_, _, stops)) = draw
+                else {
+                    panic!("the glow must stay on the perimeter")
+                };
+                assert!(style.width <= depth);
+                assert!(!style.trimmed_commands(path).unwrap().is_empty());
+                assert!(
+                    stops
+                        .windows(2)
+                        .all(|pair| pair[0].position < pair[1].position)
+                );
+                for stop in stops {
+                    let alpha = stop.color.to_srgb()[3];
+                    brightest = brightest.max(alpha);
+                    if stop.color.to_srgb()[0] > 0.9 && alpha > 0.7 {
+                        peaks += 1;
+                    }
+                }
+            }
+            assert!(peaks >= 2);
+        }
+        assert!(brightest > last);
+        last = brightest;
+    }
+    let off = CometFrame {
+        phase: 0.4,
+        intensity: 0.,
+        active: false,
+    };
+    let options = CometTrailOptions::default().mode(CometMode::OneShot);
+    let out = CometBorderTrail::primitives(rect, off, &options, &p).unwrap();
+    assert!(matches!(
+        &out[..],
+        [Primitive::StrokePath(_, _, Brush::Solid(_))]
+    ));
+}
+
+#[test]
+fn peak_remains_visible_on_both_surfaces_and_respects_custom_ink() {
+    let rect = Rect::new(0., 0., 554., 36.);
+    let opts = CometTrailOptions::default().radius(8.);
+    for theme in [
+        LuminousAppearance::PorcelainLight,
+        LuminousAppearance::ObsidianDark,
+    ] {
+        let p = LuminousPalette::for_appearance(theme, DEFAULT_ACCENT_HUE_DEG);
+        let peak = |options| {
+            let draws = comet_primitives(rect, 0.25, &options, &p).unwrap();
+            let Some(Primitive::StrokePath(_, _, Brush::LinearGradient(_, _, stops))) =
+                draws.last()
+            else {
+                panic!("missing border")
+            };
+            stops
+                .iter()
+                .map(|stop| stop.color)
+                .max_by(|a, b| a.to_srgb()[3].total_cmp(&b.to_srgb()[3]))
+                .unwrap()
+        };
+        assert!(contrast_ratio(peak(opts), p.obsidian_core) > 3.);
+        let custom = peak(opts.with_colors(p.cyan, p.iris, p.rose));
+        assert_eq!(custom.to_srgb()[..3], p.rose.to_srgb()[..3]);
     }
 }

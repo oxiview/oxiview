@@ -3,7 +3,6 @@
 mod app;
 #[cfg_attr(target_arch = "wasm32", path = "aurora_web.rs")]
 mod aurora_gpu;
-mod compare_view;
 mod gallery_view;
 #[cfg(not(target_arch = "wasm32"))]
 mod replay;

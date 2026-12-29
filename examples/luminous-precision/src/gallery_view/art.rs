@@ -1,4 +1,4 @@
-//! Lossless reference artwork for the still gallery and the two comparison curtains.
+//! Lossless reference artwork for the still gallery.
 
 use crate::app::to_ui_err;
 use oxiview::style::{LayoutStyle, Length, Style};
@@ -10,11 +10,6 @@ const SCREENS: [&[u8]; 3] = [
     include_bytes!("art/02-telemetry-workbench.png"),
     include_bytes!("art/03-command-and-controls.png"),
 ];
-const BASELINES: [&[u8]; 2] = [
-    include_bytes!("../../../desktop-workbench/tests/snapshots/m9-workbench-extended-sidebar.png"),
-    include_bytes!("../../../devtools-lab/tests/snapshots/m11-devtools-lab-board.png"),
-];
-
 type Asset = OnceLock<Result<RgbaImage, String>>;
 
 pub(super) fn still(screen: usize) -> Result<View, UiError> {
@@ -25,28 +20,6 @@ pub(super) fn still(screen: usize) -> Result<View, UiError> {
             width: Length::Percent(1.0),
             aspect_ratio: Some(ratio),
             flex_shrink: 0.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    }))
-}
-
-pub(crate) fn comparison(pair: usize, before: bool) -> Result<View, UiError> {
-    static CACHE: [Asset; 2] = [const { OnceLock::new() }; 2];
-    let index = pair.min(1);
-    let pixels = if before {
-        CACHE[index]
-            .get_or_init(|| decode(BASELINES[index]))
-            .clone()
-            .map_err(to_ui_err)?
-    } else {
-        gallery(1 - index)?
-    };
-    Ok(image(pixels).contain().build().style(Style {
-        hit_test: false,
-        layout: LayoutStyle {
-            width: Length::Percent(1.),
-            height: Length::Percent(1.),
             ..Default::default()
         },
         ..Default::default()
@@ -111,10 +84,6 @@ mod tests {
                     .iter()
                     .all(|pixel| pixel[3] == 255)
             );
-        }
-        for (index, size) in [(900, 650), (820, 560)].into_iter().enumerate() {
-            let source = decode(BASELINES[index]).expect("decode baseline");
-            assert_eq!((source.width(), source.height()), size);
         }
     }
 }

@@ -2,22 +2,23 @@
 //! list, 240 Hz spring-gliding `obsidian_core` `CometBorderTrail` active row pill, and
 //! `0 ms` `ArrowUp` / `ArrowDown` keyboard snap.
 
+mod navigation;
 mod styles;
 
-use crate::comet::{
-    CometMode, CometTrailOptions, HALATION_DIAMETER, comet_primitives, halation_style,
-    point_on_rounded_rect,
-};
+use crate::LuminousLanguage;
+use navigation::install_palette_navigation;
+
+use crate::comet::{CometBorderTrail, CometClock, CometFrame, CometTrailOptions};
 use crate::controls::primitives::LuminousKeycap;
 use crate::error::Error;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
-use oxiview_base::{Point, Rect};
+use oxiview_base::{Point, Rect, Size};
 use oxiview_core::{
-    Action, AnimationStatus, FocusPolicy, KeyBinding, KeyChord, Keymap, NodeId, NodeSemantics,
-    OverlayOptions, OverlayPlacement, PointerEventKind, ScrollAxes, SemanticRole, UiError, UiTree,
-    View, ViewportPlacement, component, node, text,
+    AnimationStatus, FocusPolicy, NodeId, NodeSemantics, OverlayOptions, OverlayPlacement,
+    PointerEventKind, ScrollAxes, SemanticRole, UiError, UiTree, View, ViewportPlacement,
+    component, node, text,
 };
-use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
+use oxiview_platform::PointerButton;
 use oxiview_reactive::{ReactiveError, Signal, effect, signal};
 use oxiview_style::{
     LayoutPatch, Length, StylePatch,
@@ -31,8 +32,8 @@ use std::{
     time::Duration,
 };
 use styles::{
-    FIELD_HEIGHT, ROW_HEIGHT, ROW_RADIUS, active_pill_style, backdrop_style, comet_layer_style,
-    edge_fade_alpha_mask, list_style, panel_glass_style, row_style, rows_stack_style,
+    FIELD_HEIGHT, ROW_HEIGHT, ROW_RADIUS, active_pill_style, backdrop_style, edge_fade_alpha_mask,
+    list_style, panel_glass_style, row_style, rows_stack_style,
 };
 
 /// One searchable command entry inside [`OpticalCommandPalette`].
@@ -102,7 +103,8 @@ pub struct OpticalCommandPalette {
     filtered_ids: Rc<RefCell<Vec<usize>>>,
     last_nav_instant: Rc<Cell<bool>>,
     search_node: Rc<Cell<Option<NodeId>>>,
-    hint: String,
+    language: LuminousLanguage,
+    hint: Option<String>,
     footer: Option<View>,
 }
 
@@ -132,14 +134,21 @@ impl OpticalCommandPalette {
             filtered_ids: Rc::new(RefCell::new(initial_indices)),
             last_nav_instant: Rc::new(Cell::new(false)),
             search_node: Rc::new(Cell::new(None)),
-            hint: "Search commands…".into(),
+            language: LuminousLanguage::default(),
+            hint: None,
             footer: None,
         })
     }
 
+    /// Selects the built-in search, navigation and empty state labels.
+    pub const fn language(mut self, language: LuminousLanguage) -> Self {
+        self.language = language;
+        self
+    }
+
     /// Supplies a localized search hint and a keyboard-help row below the scroll viewport.
     pub fn search_help(mut self, hint: impl Into<String>, footer: View) -> Self {
-        self.hint = hint.into();
+        self.hint = Some(hint.into());
         self.footer = Some(footer);
         self
     }
@@ -182,6 +191,7 @@ impl OpticalCommandPalette {
         component(move || {
             let revision = signal(0u64).map_err(|e| UiError::Reactive(e.to_string()))?;
             let state = Rc::new(PaletteState {
+                language: self.language,
                 palette,
                 open,
                 items,
@@ -191,12 +201,14 @@ impl OpticalCommandPalette {
                 last_instant: instant_cell,
                 revision,
                 pill_node: Cell::new(None),
-                comet_node: Cell::new(None),
-                glow_node: Cell::new(None),
+                trail: CometTrailOptions::default().radius(ROW_RADIUS),
                 list_node: Cell::new(None),
                 pill_motion: RefCell::new(PillMotion::new()),
             });
-            build_palette_modal(state, search_cell, self.hint, self.footer)
+            let hint = self
+                .hint
+                .unwrap_or_else(|| self.language.text("Search commands…", "搜索命令…").into());
+            build_palette_modal(state, search_cell, hint, self.footer)
         })
     }
 }
@@ -204,7 +216,7 @@ impl OpticalCommandPalette {
 struct PillMotion {
     y_motion: Option<Motion>,
     current_y: f64,
-    comet_start: Option<Duration>,
+    clock: CometClock,
 }
 
 impl PillMotion {
@@ -212,12 +224,13 @@ impl PillMotion {
         Self {
             y_motion: Motion::new(0.0).ok(),
             current_y: 0.0,
-            comet_start: None,
+            clock: CometClock::default(),
         }
     }
 }
 
 struct PaletteState {
+    language: LuminousLanguage,
     palette: LuminousPalette,
     open: Signal<bool>,
     items: Rc<[LuminousCommandItem]>,
@@ -227,8 +240,7 @@ struct PaletteState {
     last_instant: Rc<Cell<bool>>,
     revision: Signal<u64>,
     pill_node: Cell<Option<NodeId>>,
-    comet_node: Cell<Option<NodeId>>,
-    glow_node: Cell<Option<NodeId>>,
+    trail: CometTrailOptions,
     list_node: Cell<Option<NodeId>>,
     pill_motion: RefCell<PillMotion>,
 }
@@ -363,7 +375,10 @@ fn build_palette_modal(
             tree.set_style(id, style)?;
             Ok(())
         })
-        .semantics(NodeSemantics::new(SemanticRole::Dialog, "Command palette"))
+        .semantics(NodeSemantics::new(
+            SemanticRole::Dialog,
+            state.language.text("Command palette", "命令面板"),
+        ))
         .overlay(options)
         .focusable(FocusPolicy::None)
         .on_setup(move |tree, backdrop_id| {
@@ -400,7 +415,7 @@ fn build_search_field(state: &Rc<PaletteState>, hint: String) -> (TextField, Vie
         .with_trailing(move || LuminousKeycap::new(palette, "ESC").view());
     let view = field
         .view(
-            "Search commands",
+            state.language.text("Search commands", "搜索命令"),
             luminous_text_style(LuminousTypeRole::Body, palette.text_primary),
         )
         .style_patch(StylePatch {
@@ -428,24 +443,26 @@ fn build_search_field(state: &Rc<PaletteState>, hint: String) -> (TextField, Vie
 
 fn build_palette_list(state: &Rc<PaletteState>) -> View {
     let pill_state = Rc::clone(state);
-    let comet_state = Rc::clone(state);
-    let glow_state = Rc::clone(state);
+    let layout_state = Rc::clone(state);
+    let mut painted_size = Size::default();
     let active_pill = node()
         .style(active_pill_style(state.palette, 0.0, true))
         .on_mount(move |id| pill_state.pill_node.set(Some(id)))
-        .child(
-            node()
-                .style(halation_style(
-                    state.palette,
-                    Point::new(-HALATION_DIAMETER, -HALATION_DIAMETER),
-                ))
-                .on_mount(move |id| glow_state.glow_node.set(Some(id))),
-        )
-        .child(
-            node()
-                .style(comet_layer_style())
-                .on_mount(move |id| comet_state.comet_node.set(Some(id))),
-        );
+        .on_layout_change(move |tree, id, bounds| {
+            // The border is local to the pill. A keyboard snap or spring step
+            // moves its existing draws without changing the orbit.
+            if bounds.size() != painted_size {
+                let frame = layout_state
+                    .pill_motion
+                    .try_borrow()
+                    .map_err(|_| UiError::HandlerBusy)?
+                    .clock
+                    .current();
+                paint_border(tree, id, bounds.size(), &layout_state, frame)?;
+                painted_size = bounds.size();
+            }
+            Ok(())
+        });
 
     let list_mount_state = Rc::clone(state);
     let driver_state = Rc::clone(state);
@@ -482,7 +499,7 @@ fn setup_palette_overlay(
             editor_id,
             Some(NodeSemantics::new(
                 SemanticRole::SearchBox,
-                "Search commands",
+                state.language.text("Search commands", "搜索命令"),
             )),
         )?;
         install_palette_navigation(tree, editor_id, state, field)?;
@@ -524,6 +541,11 @@ fn bind_palette_visibility(
                         tree.wake_animation_driver(list_id)?;
                     }
                 } else {
+                    st.pill_motion
+                        .try_borrow_mut()
+                        .map_err(|_| UiError::HandlerBusy)?
+                        .clock
+                        .pause();
                     if let Some(editor_id) = editor_handle.node()
                         && tree.contains(editor_id)
                     {
@@ -543,7 +565,9 @@ fn build_rows_view(state: Rc<PaletteState>) -> View {
     let palette = state.palette;
     let empty_state = Rc::clone(&state);
     let empty = text(
-        "No matching commands",
+        state
+            .language
+            .text("No matching commands", "没有匹配的命令"),
         luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
     )
     .on_binding(move |id, sender| {
@@ -611,105 +635,6 @@ fn build_rows_view(state: Rc<PaletteState>) -> View {
     container.child(empty)
 }
 
-fn install_palette_navigation(
-    tree: &mut UiTree,
-    editor: NodeId,
-    state: Rc<PaletteState>,
-    field: &TextField,
-) -> Result<(), UiError> {
-    let mut shortcuts = Vec::new();
-    for (key, action_id, desc) in [
-        (
-            KeyCode::ArrowDown,
-            "oxiview.luminous.palette.next",
-            "Next command",
-        ),
-        (
-            KeyCode::ArrowUp,
-            "oxiview.luminous.palette.prev",
-            "Previous command",
-        ),
-        (
-            KeyCode::Enter,
-            "oxiview.luminous.palette.execute",
-            "Execute command",
-        ),
-        (
-            KeyCode::Escape,
-            "oxiview.luminous.palette.dismiss",
-            "Dismiss palette",
-        ),
-    ] {
-        let chord = KeyChord::logical(LogicalKey::Named(key), KeyModifiers::default());
-        let binding = KeyBinding::new(action_id, [chord]);
-        shortcuts.push(if matches!(key, KeyCode::ArrowDown | KeyCode::ArrowUp) {
-            binding.repeatable()
-        } else {
-            binding
-        });
-        let st = Rc::clone(&state);
-        let input = field.editor();
-        tree.register_action(
-            editor,
-            Action::new(action_id, desc),
-            move |_, _, commands| {
-                if input
-                    .try_borrow()
-                    .is_ok_and(|e| e.presentation().marked.is_some())
-                {
-                    return;
-                }
-                match key {
-                    KeyCode::ArrowDown => {
-                        st.navigate_keyboard(1);
-                        if let Some(list_id) = st.list_node.get() {
-                            let sync = Rc::clone(&st);
-                            commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync));
-                        }
-                    }
-                    KeyCode::ArrowUp => {
-                        st.navigate_keyboard(-1);
-                        if let Some(list_id) = st.list_node.get() {
-                            let sync = Rc::clone(&st);
-                            commands.update(list_id, move |tree| sync_pill_and_rows(tree, &sync));
-                        }
-                    }
-                    KeyCode::Enter => st.execute_selected(),
-                    KeyCode::Escape => {
-                        let _ = st.open.set_if_changed(false);
-                    }
-                    _ => {}
-                }
-            },
-        )?;
-    }
-    shortcuts.push(KeyBinding::new(
-        "oxiview.luminous.palette.dismiss",
-        [KeyChord::logical(
-            LogicalKey::Character("k".into()),
-            KeyModifiers {
-                meta: cfg!(target_os = "macos"),
-                control: !cfg!(target_os = "macos"),
-                ..Default::default()
-            },
-        )],
-    ));
-    if let Some(existing) = tree.keymap(editor)? {
-        let preserved = existing
-            .effective_bindings()
-            .filter(|binding| {
-                !shortcuts
-                    .iter()
-                    .any(|new| binding.sequence.starts_with(&new.sequence))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        shortcuts.extend(preserved);
-    }
-    let keymap = Keymap::new(shortcuts).map_err(|error| UiError::View(error.to_string()))?;
-    tree.set_keymap(editor, keymap)
-}
-
 fn sync_pill_and_rows(tree: &mut UiTree, state: &PaletteState) -> Result<(), UiError> {
     let has_rows = !state.filtered.borrow().is_empty();
     let y = (state.selected.get() as f64) * ROW_HEIGHT;
@@ -754,47 +679,39 @@ fn step_palette_driver(
     let sample = motion.y_motion.as_ref().map(|m| m.sample(at));
     let y = sample.map_or(motion.current_y, |s| s.value);
     motion.current_y = y;
-    let mut active = !reduced && sample.is_some_and(|s| s.active);
-
-    let phase = if reduced || !has_rows {
-        crate::comet::REDUCED_MOTION_PHASE
-    } else {
-        let start = *motion.comet_start.get_or_insert(at);
-        active = true;
-        (at.saturating_sub(start).as_secs_f64() / 3.8).rem_euclid(1.0)
-    };
+    let moving = !reduced && sample.is_some_and(|s| s.active);
+    let frame = motion.clock.sample(at, &state.trail, has_rows && !reduced);
+    let active = has_rows && (moving || frame.active);
     drop(motion);
 
     if let Some(pill_id) = state.pill_node.get()
         && tree.contains(pill_id)
     {
         tree.set_style(pill_id, active_pill_style(state.palette, y, has_rows))?;
-        if let Some(comet_id) = state.comet_node.get()
-            && tree.contains(comet_id)
-            && has_rows
-        {
-            let bounds = tree.bounds(pill_id)?;
-            if bounds.size().width() > 2.0 && bounds.size().height() > 2.0 {
-                let rect = Rect::from_origin_size(Point::new(0.0, 0.0), bounds.size());
-                let opts = CometTrailOptions::default()
-                    .mode(CometMode::SingleComet)
-                    .radius(ROW_RADIUS);
-                if let Ok(prims) = comet_primitives(rect, phase, &opts, &state.palette) {
-                    tree.set_content(comet_id, prims)?;
-                    if let Some(glow) = state.glow_node.get() {
-                        let head = point_on_rounded_rect(rect, ROW_RADIUS, phase);
-                        let half = HALATION_DIAMETER * 0.5;
-                        let origin = Point::new(head.x() - half, head.y() - half);
-                        tree.set_style(glow, halation_style(state.palette, origin))?;
-                    }
-                }
-            }
+        if has_rows {
+            let size = tree.bounds(pill_id)?.size();
+            paint_border(tree, pill_id, size, state, frame)?;
         }
     }
-
     Ok(if active {
         AnimationStatus::Active
     } else {
         AnimationStatus::Settled
     })
+}
+
+fn paint_border(
+    tree: &mut UiTree,
+    id: NodeId,
+    size: Size,
+    state: &PaletteState,
+    frame: CometFrame,
+) -> Result<(), UiError> {
+    if size.width() <= 2. || size.height() <= 2. {
+        return Ok(());
+    }
+    let rect = Rect::from_origin_size(Point::default(), size);
+    let border = CometBorderTrail::primitives(rect, frame, &state.trail, &state.palette)
+        .map_err(|error| UiError::View(error.to_string()))?;
+    tree.set_content(id, border)
 }

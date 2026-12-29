@@ -614,3 +614,141 @@ fn border_lab_paused_mount_and_live_toggle_respect_frame_demand() {
         assert_eq!(tree.frame_demand().style_animation, active);
     }
 }
+
+#[test]
+fn chinese_readouts_keep_their_language_after_mode_changes_and_preserve_custom_text() {
+    use oxiview_luminous::LuminousLanguage;
+    let mut tree = UiTree::new().unwrap();
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)
+        .unwrap();
+    let lab = TextScrambleLab::new(LuminousPalette::default()).language(LuminousLanguage::Chinese);
+    let handle = lab.handle();
+    tree.mount(tree.root(), lab.view()).unwrap();
+    assert_eq!(handle.displayed_text(), "0x8F4A · 渲染管线就绪");
+    activate_button(&mut tree, "120Hz 零丢帧", 20, true).unwrap();
+    assert_eq!(handle.displayed_text(), "120.0 FPS · 卡顿 0.00");
+    handle
+        .set_text(&mut tree, "Main render pass", Duration::from_millis(40))
+        .unwrap();
+    activate_button(&mut tree, "切换模式", 60, true).unwrap();
+    tree.advance_style_transitions(Duration::from_millis(80))
+        .unwrap();
+    assert_eq!(handle.mode(), TextTransitionMode::GraphemeBlurMorph);
+    assert_eq!(handle.displayed_text(), "Main render pass");
+}
+
+#[test]
+fn narrow_border_lab_keeps_both_localized_selectors_and_the_pulse_button_in_view() {
+    use oxiview_core::SemanticRole;
+    use oxiview_luminous::{CometPreset, LuminousLanguage};
+    use oxiview_platform::{KeyCode, KeyModifiers, LogicalKey};
+
+    let viewport = Size::new(360., 560.);
+    for lang in [LuminousLanguage::English, LuminousLanguage::Chinese] {
+        let mut tree = UiTree::new().unwrap();
+        let lab = BorderTrailLab::new(LuminousPalette::default())
+            .unwrap()
+            .language(lang);
+        let handle = lab.handle();
+        tree.mount(tree.root(), lab.view()).unwrap();
+        tree.flush_updates(viewport, |_, _, _| {}).unwrap();
+        assert_eq!(handle.preset(), CometPreset::Standard);
+        assert!((handle.period_secs() - 4.6).abs() < 1e-9);
+
+        let mut stack = vec![tree.root()];
+        let mut presets = None;
+        let mut options = Vec::new();
+        let mut pulse = false;
+        while let Some(id) = stack.pop() {
+            stack.extend_from_slice(tree.children(id).unwrap());
+            let Some(sem) = tree.semantics(id).unwrap() else {
+                continue;
+            };
+            if sem.role == SemanticRole::RadioGroup
+                && sem.label == lang.text("Trail intensity", "光迹强度")
+            {
+                presets = Some(id);
+            }
+            match sem.role {
+                SemanticRole::Radio => options.push(sem.label.clone()),
+                SemanticRole::Button => pulse = true,
+                _ => continue,
+            }
+            let [left, top, right, bottom] = tree.bounds(id).unwrap().edges();
+            assert!(
+                left >= 0.
+                    && right <= viewport.width()
+                    && top >= 0.
+                    && bottom <= viewport.height()
+                    && left < right
+                    && top < bottom,
+                "clipped control {} in {lang:?} at [{left}, {top}, {right}, {bottom}]",
+                sem.label
+            );
+        }
+        assert!(pulse);
+        assert_eq!(options.len(), 7);
+        for label in [
+            lang.text("Subtle", "柔和"),
+            lang.text("Standard", "标准"),
+            lang.text("Showcase", "展示"),
+        ] {
+            assert!(options.iter().any(|option| option == label));
+        }
+        tree.focus(presets.unwrap()).unwrap();
+        tree.dispatch(
+            &WindowEvent::Key {
+                code: KeyCode::ArrowRight,
+                logical: LogicalKey::Named(KeyCode::ArrowRight),
+                modifiers: KeyModifiers::default(),
+                pressed: true,
+                repeat: false,
+                timestamp: Duration::from_millis(10),
+            },
+            viewport,
+            |_, _, _| {},
+        )
+        .unwrap();
+        assert_eq!(handle.preset(), CometPreset::Showcase);
+        assert_eq!(handle.mode(), CometMode::SingleComet);
+    }
+}
+
+#[test]
+fn paused_border_lab_allows_one_orbit_and_only_explicit_replay_restarts_it() {
+    use oxiview_luminous::CometPreset;
+    let mut tree = UiTree::new().unwrap();
+    let lab = BorderTrailLab::new(LuminousPalette::default())
+        .unwrap()
+        .live_stream(signal(false).unwrap());
+    let handle = lab.handle();
+    tree.mount(tree.root(), lab.view()).unwrap();
+    tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    tree.advance_style_transitions(Duration::ZERO).unwrap();
+    assert!(handle.is_settled());
+    handle.set_mode(&mut tree, CometMode::OneShot).unwrap();
+    step_clock(&mut tree, 1000, 1600, 100);
+    assert!(!handle.is_settled());
+    handle.set_preset(&mut tree, CometPreset::Subtle).unwrap();
+    tree.advance_style_transitions(Duration::from_millis(1770))
+        .unwrap();
+    assert!(handle.is_settled());
+    activate_button(&mut tree, "⚡ Fire pulse", 2000, true).unwrap();
+    tree.advance_style_transitions(Duration::from_millis(2500))
+        .unwrap();
+    assert!(!handle.is_settled());
+    activate_button(&mut tree, "⚡ Fire pulse", 2600, true).unwrap();
+    tree.advance_style_transitions(Duration::from_millis(2900))
+        .unwrap();
+    assert!(!handle.is_settled());
+    step_clock(&mut tree, 3000, 3600, 100);
+    assert!(handle.is_settled());
+    tree.set_reduced_motion_policy(ReducedMotionPolicy::Always)
+        .unwrap();
+    handle
+        .trigger_one_shot(&mut tree, Duration::from_millis(4000))
+        .unwrap();
+    tree.advance_style_transitions(Duration::from_millis(4016))
+        .unwrap();
+    assert!(handle.is_settled());
+}

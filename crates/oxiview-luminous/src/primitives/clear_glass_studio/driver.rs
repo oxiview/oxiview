@@ -126,7 +126,7 @@ pub(super) fn apply_glass_styles(
     tree: &mut UiTree,
     state: &Rc<RefCell<StudioState>>,
 ) -> Result<(), UiError> {
-    let (clear_t, focus_t, sigma, win_id, rail_id, side_id, scrim_id, sigma_lbl) = {
+    let (clear_t, focus_t, sigma, win_id, rail_id, side_id, scrim_id, sigma_lbl, lang) = {
         let g = state.borrow();
         (
             g.current_clear_t,
@@ -137,6 +137,7 @@ pub(super) fn apply_glass_styles(
             g.sidebar_node,
             g.scrim_node,
             g.sigma_label_node,
+            g.lang,
         )
     };
     let tint_a = sidebar_tint_alpha_for(clear_t);
@@ -160,11 +161,15 @@ pub(super) fn apply_glass_styles(
     {
         tree.set_style(id, focus_dim_scrim_style(focus_t))?;
     }
-    let mode = if clear_t >= 0.5 { "Clear" } else { "Frosted" };
+    let mode = if clear_t >= 0.5 {
+        lang.text("Clear", "清透")
+    } else {
+        lang.text("Frosted", "磨砂")
+    };
     SIGMA_LABEL.paint(
         tree,
         sigma_lbl,
-        format!("Blur σ · {sigma:.0}pt ({mode})"),
+        format!("{} σ · {sigma:.0}pt ({mode})", lang.text("Blur", "模糊")),
         Color::from_rgba8(0xEF, 0xF5, 0xFF, 0xFF),
     )
 }

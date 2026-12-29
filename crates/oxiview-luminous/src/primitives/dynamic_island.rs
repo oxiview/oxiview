@@ -3,7 +3,8 @@
 
 mod render;
 
-use crate::comet::{REDUCED_MOTION_PHASE, comet_primitives};
+use crate::LuminousLanguage;
+use crate::comet::{CometBorderTrail, CometClock, CometFrame, CometTrailOptions};
 use crate::controls::{ButtonVariant, LuminousButton};
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, Point, Rect, Size};
@@ -62,6 +63,7 @@ impl IslandState {
 }
 
 struct IslandInner {
+    lang: LuminousLanguage,
     palette: LuminousPalette,
     state: IslandState,
     width_motion: Option<Motion>,
@@ -72,7 +74,7 @@ struct IslandInner {
     current_h: f64,
     current_r: f64,
     morph_settled: bool,
-    origin: Option<Duration>,
+    clock: CometClock,
     last_tick: Duration,
     root_node: Option<NodeId>,
     capsule_node: Option<NodeId>,
@@ -88,6 +90,7 @@ impl IslandInner {
         let (w, h, r) = IslandState::Idle.geometry();
         Self {
             palette,
+            lang: LuminousLanguage::default(),
             state: IslandState::Idle,
             width_motion: Motion::new(w).ok(),
             height_motion: Motion::new(h).ok(),
@@ -97,7 +100,7 @@ impl IslandInner {
             current_h: h,
             current_r: r,
             morph_settled: true,
-            origin: None,
+            clock: CometClock::default(),
             last_tick: Duration::ZERO,
             root_node: None,
             capsule_node: None,
@@ -164,15 +167,20 @@ impl DynamicIslandHandle {
         at: Duration,
     ) -> Result<(), UiError> {
         let reduced = tree.reduced_motion();
-        let (root, title_node, meta_node) = {
+        let (root, title_node, meta_node, lang) = {
             let mut guard = self
                 .inner
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
             guard.retarget(state, at, reduced);
-            (guard.root_node, guard.title_node, guard.meta_node)
+            (
+                guard.root_node,
+                guard.title_node,
+                guard.meta_node,
+                guard.lang,
+            )
         };
-        apply_state_copy(tree, state, title_node, meta_node)?;
+        apply_state_copy(tree, state, lang, title_node, meta_node)?;
         if let Some(root_id) = root
             && tree.contains(root_id)
         {
@@ -231,6 +239,12 @@ impl DynamicStatusIsland {
         }
     }
 
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(self, lang: LuminousLanguage) -> Self {
+        self.inner.borrow_mut().lang = lang;
+        self
+    }
+
     /// Returns a cloneable handle for controlling and inspecting the island.
     pub fn handle(&self) -> DynamicIslandHandle {
         DynamicIslandHandle {
@@ -241,6 +255,7 @@ impl DynamicStatusIsland {
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
         let palette = self.inner.borrow().palette;
+        let lang = self.inner.borrow().lang;
         let capsule = build_capsule_view(palette, Rc::clone(&self.inner));
         let buttons = build_trigger_buttons(palette, Rc::clone(&self.inner));
         let mount_ref = Rc::clone(&self.inner);
@@ -259,7 +274,7 @@ impl DynamicStatusIsland {
             })
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Dynamic Status Island",
+                lang.text("Dynamic Status Island", "动态状态岛"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_ref.try_borrow_mut() {
@@ -300,7 +315,7 @@ fn build_capsule_view(palette: LuminousPalette, inner: Rc<RefCell<IslandInner>>)
     let meta_ref = Rc::clone(&inner);
 
     let (w, h, r) = IslandState::Idle.geometry();
-    let (init_title, init_meta) = state_copy(IslandState::Idle);
+    let (init_title, init_meta) = state_copy(IslandState::Idle, inner.borrow().lang);
 
     let stroke = node().style(overlay_fill_style()).on_mount(move |id| {
         if let Ok(mut guard) = stroke_ref.try_borrow_mut() {
@@ -369,11 +384,21 @@ fn build_capsule_view(palette: LuminousPalette, inner: Rc<RefCell<IslandInner>>)
 }
 
 fn build_trigger_buttons(palette: LuminousPalette, inner: Rc<RefCell<IslandInner>>) -> View {
+    let lang = inner.borrow().lang;
     let entries = [
-        (IslandState::Idle, "Idle · 0.0 FPS"),
-        (IslandState::Compiling, "Compiling WGSL"),
-        (IslandState::Profiler, "Frame Profiler"),
-        (IslandState::Verified, "Verified ✓"),
+        (
+            IslandState::Idle,
+            lang.text("Idle · 0.0 FPS", "空闲 · 0.0 FPS"),
+        ),
+        (
+            IslandState::Compiling,
+            lang.text("Compiling WGSL", "正在编译 WGSL"),
+        ),
+        (
+            IslandState::Profiler,
+            lang.text("Frame Profiler", "帧性能分析"),
+        ),
+        (IslandState::Verified, lang.text("Verified ✓", "已验证 ✓")),
     ];
     let buttons: Vec<View> = entries
         .into_iter()
@@ -405,13 +430,15 @@ fn build_trigger_buttons(palette: LuminousPalette, inner: Rc<RefCell<IslandInner
 }
 
 struct IslandFrame {
+    lang: LuminousLanguage,
     palette: LuminousPalette,
     state: IslandState,
     w: f64,
     h: f64,
     r: f64,
     fade: f64,
-    phase: f64,
+    light: CometFrame,
+    options: CometTrailOptions,
     reduced: bool,
     capsule_node: Option<NodeId>,
     stroke_node: Option<NodeId>,
@@ -430,7 +457,6 @@ fn step_island_driver(
     let (frame, morph_active) = {
         let mut guard = inner.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
         guard.last_tick = at;
-        let origin = *guard.origin.get_or_insert(at);
         let sw = guard.width_motion.as_ref().map(|m| m.sample(at));
         let sh = guard.height_motion.as_ref().map(|m| m.sample(at));
         let sr = guard.radius_motion.as_ref().map(|m| m.sample(at));
@@ -449,20 +475,19 @@ fn step_island_driver(
                 || sf.is_some_and(|s| s.active));
         guard.morph_settled = !morph_active;
 
-        let elapsed = at.saturating_sub(origin).as_secs_f64();
-        let phase = if reduced {
-            REDUCED_MOTION_PHASE
-        } else {
-            (elapsed / 3.2).rem_euclid(1.0)
-        };
+        let options = comet_options(guard.palette, guard.state, guard.current_r);
+        let running = !reduced && guard.state != IslandState::Idle;
+        let light = guard.clock.sample(at, &options, running);
         let frame = IslandFrame {
+            lang: guard.lang,
             palette: guard.palette,
             state: guard.state,
             w: guard.current_w,
             h: guard.current_h,
             r: guard.current_r,
             fade,
-            phase,
+            light,
+            options,
             reduced,
             capsule_node: guard.capsule_node,
             stroke_node: guard.stroke_node,
@@ -474,7 +499,7 @@ fn step_island_driver(
         (frame, morph_active)
     };
 
-    let comet_active = !reduced && frame.state != IslandState::Idle;
+    let comet_active = frame.light.active;
     paint_island_frame(tree, frame)?;
     Ok(if morph_active || comet_active {
         AnimationStatus::Active
@@ -484,7 +509,13 @@ fn step_island_driver(
 }
 
 fn paint_island_frame(tree: &mut UiTree, frame: IslandFrame) -> Result<(), UiError> {
-    apply_state_copy(tree, frame.state, frame.title_node, frame.meta_node)?;
+    apply_state_copy(
+        tree,
+        frame.state,
+        frame.lang,
+        frame.title_node,
+        frame.meta_node,
+    )?;
     if let Some(id) = frame.capsule_node
         && tree.contains(id)
     {
@@ -506,12 +537,9 @@ fn paint_island_frame(tree: &mut UiTree, frame: IslandFrame) -> Result<(), UiErr
         let rect = Rect::from_origin_size(Point::new(0.0, 0.0), Size::new(frame.w, frame.h));
         if frame.state == IslandState::Idle {
             tree.set_content(id, Vec::new())?;
-        } else if let Ok(prims) = comet_primitives(
-            rect,
-            frame.phase,
-            &comet_options(frame.palette, frame.state, frame.r),
-            &frame.palette,
-        ) {
+        } else if let Ok(prims) =
+            CometBorderTrail::primitives(rect, frame.light, &frame.options, &frame.palette)
+        {
             tree.set_content(id, prims)?;
         }
     }
@@ -524,7 +552,10 @@ fn paint_island_frame(tree: &mut UiTree, frame: IslandFrame) -> Result<(), UiErr
             (18.0, 18.0)
         };
         tree.set_style(id, graphic_box_style(gw, gh))?;
-        tree.set_content(id, state_graphic(frame.palette, frame.state, frame.phase))?;
+        tree.set_content(
+            id,
+            state_graphic(frame.palette, frame.state, frame.light.phase),
+        )?;
     }
     Ok(())
 }
@@ -532,10 +563,11 @@ fn paint_island_frame(tree: &mut UiTree, frame: IslandFrame) -> Result<(), UiErr
 fn apply_state_copy(
     tree: &mut UiTree,
     state: IslandState,
+    lang: LuminousLanguage,
     title_node: Option<NodeId>,
     meta_node: Option<NodeId>,
 ) -> Result<(), UiError> {
-    let (title, meta) = state_copy(state);
+    let (title, meta) = state_copy(state, lang);
     if let Some(id) = title_node
         && tree.contains(id)
     {

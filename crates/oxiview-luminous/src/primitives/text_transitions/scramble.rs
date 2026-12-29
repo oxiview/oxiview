@@ -30,10 +30,19 @@ pub(super) fn scramble_frame(target: &str, progress: f64, tick_bucket: u64) -> S
     out
 }
 
-pub(super) const fn mode_caption(mode: TextTransitionMode) -> &'static str {
+pub(super) const fn mode_caption(
+    mode: TextTransitionMode,
+    lang: crate::LuminousLanguage,
+) -> &'static str {
     match mode {
-        TextTransitionMode::CryptographicScramble => "MODE · CRYPTOGRAPHIC SCRAMBLE (480ms)",
-        TextTransitionMode::GraphemeBlurMorph => "MODE · GRAPHEME BLUR MORPH (18ms stagger)",
+        TextTransitionMode::CryptographicScramble => lang.text(
+            "MODE · CRYPTOGRAPHIC SCRAMBLE (480ms)",
+            "模式 · 乱码解码（480ms）",
+        ),
+        TextTransitionMode::GraphemeBlurMorph => lang.text(
+            "MODE · GRAPHEME BLUR MORPH (18ms stagger)",
+            "模式 · 逐字模糊过渡（间隔 18ms）",
+        ),
     }
 }
 

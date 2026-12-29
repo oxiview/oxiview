@@ -1,6 +1,7 @@
 //! Shared-cursor `2x2` pitch-dark obsidian Bento grid with simultaneous cross-seam rim lighting
 //! and `0.0 FPS` idle discipline.
 
+use crate::LuminousLanguage;
 use crate::oklch::with_alpha;
 use crate::palette::{LuminousAppearance, LuminousPalette, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii, Point};
@@ -43,18 +44,30 @@ impl GlowingGridTile {
 
     /// Returns the default 4-tile obsidian Bento cluster.
     pub fn defaults() -> [Self; 4] {
+        Self::localized_defaults(LuminousLanguage::default())
+    }
+
+    fn localized_defaults(lang: LuminousLanguage) -> [Self; 4] {
         [
-            Self::new("01 · GPU PASS", "Vello Compute", "Fine raster + prefix sum"),
-            Self::new("02 · TEXT", "Parley Glyph Atlas", "HarfBuzz + Swash cache"),
             Self::new(
-                "03 · MOTION",
-                "Interruptible Spring",
-                "Velocity-preserving retarget",
+                lang.text("01 · GPU PASS", "01 · GPU 通道"),
+                lang.text("Vello Compute", "Vello 计算"),
+                lang.text("Fine raster + prefix sum", "精细光栅化与前缀和"),
             ),
             Self::new(
-                "04 · COLOR",
-                "OKLCH Optical LUT",
-                "Perceptually uniform ramps",
+                lang.text("02 · TEXT", "02 · 文本"),
+                lang.text("Parley Glyph Atlas", "Parley 字形图集"),
+                lang.text("HarfBuzz + Swash cache", "HarfBuzz 与 Swash 缓存"),
+            ),
+            Self::new(
+                lang.text("03 · MOTION", "03 · 动效"),
+                lang.text("Interruptible Spring", "可中断弹簧动画"),
+                lang.text("Velocity-preserving retarget", "切换目标时保持速度"),
+            ),
+            Self::new(
+                lang.text("04 · COLOR", "04 · 色彩"),
+                lang.text("OKLCH Optical LUT", "OKLCH 光学查找表"),
+                lang.text("Perceptually uniform ramps", "感知均匀的色阶"),
             ),
         ]
     }
@@ -67,7 +80,8 @@ impl GlowingGridTile {
 #[must_use]
 pub struct CursorGlowingGrid {
     palette: LuminousPalette,
-    tiles: [GlowingGridTile; 4],
+    tiles: Option<[GlowingGridTile; 4]>,
+    lang: LuminousLanguage,
     container_node: Rc<RefCell<Option<NodeId>>>,
     tile_nodes: Rc<RefCell<[Option<NodeId>; 4]>>,
 }
@@ -75,17 +89,27 @@ pub struct CursorGlowingGrid {
 impl CursorGlowingGrid {
     /// Creates a `2x2` cursor-glowing grid populated with the default four optical tiles.
     pub fn new(palette: LuminousPalette) -> Self {
-        Self::with_tiles(palette, GlowingGridTile::defaults())
+        Self {
+            palette,
+            tiles: None,
+            lang: LuminousLanguage::default(),
+            container_node: Rc::new(RefCell::new(None)),
+            tile_nodes: Rc::new(RefCell::new([None; 4])),
+        }
     }
 
     /// Creates a `2x2` cursor-glowing grid with custom tile descriptors.
     pub fn with_tiles(palette: LuminousPalette, tiles: [GlowingGridTile; 4]) -> Self {
         Self {
-            palette,
-            tiles,
-            container_node: Rc::new(RefCell::new(None)),
-            tile_nodes: Rc::new(RefCell::new([None; 4])),
+            tiles: Some(tiles),
+            ..Self::new(palette)
         }
+    }
+
+    /// Sets the language of the default tiles and region label. Custom tiles keep their text.
+    pub fn language(mut self, lang: LuminousLanguage) -> Self {
+        self.lang = lang;
+        self
     }
 
     /// Returns the mounted enclosing container node identity, if mounted.
@@ -103,11 +127,13 @@ impl CursorGlowingGrid {
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
         let palette = self.palette;
+        let lang = self.lang;
         let container_ref = Rc::clone(&self.container_node);
         let pointer_tiles = Rc::clone(&self.tile_nodes);
 
         let tile_views: Vec<View> = self
             .tiles
+            .unwrap_or_else(|| GlowingGridTile::localized_defaults(lang))
             .into_iter()
             .enumerate()
             .map(|(idx, tile)| {
@@ -145,7 +171,7 @@ impl CursorGlowingGrid {
             .style(grid_container_style())
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Cursor Glowing Grid",
+                lang.text("Cursor Glowing Grid", "光标辉光网格"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = container_ref.try_borrow_mut() {

@@ -2,6 +2,7 @@
 //! incandescent emitter slit, dual opposing `Brush::SweepGradient` cones in `BlendMode::Screen`
 //! (`LayerBlur(22.0)`), damped horizontal pointer spring steering, and color-temperature controls.
 
+use crate::LuminousLanguage;
 use crate::controls::{ButtonVariant, LuminousButton};
 use crate::oklch::with_alpha;
 use crate::palette::{
@@ -128,6 +129,7 @@ impl PrismLampHandle {
 /// pointer-steered horizontal spring (`24%..76%`), and 3 color-temperature controls.
 #[must_use]
 pub struct PrismLampHeader {
+    lang: LuminousLanguage,
     inner: Rc<RefCell<LampInner>>,
 }
 
@@ -135,6 +137,7 @@ impl PrismLampHeader {
     /// Creates a new [`PrismLampHeader`] centered at `50%` in [`LampTemperature::Cyan6500K`].
     pub fn new(palette: LuminousPalette) -> Self {
         Self {
+            lang: LuminousLanguage::default(),
             inner: Rc::new(RefCell::new(LampInner {
                 palette,
                 temperature: LampTemperature::Cyan6500K,
@@ -149,6 +152,12 @@ impl PrismLampHeader {
         }
     }
 
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(mut self, lang: LuminousLanguage) -> Self {
+        self.lang = lang;
+        self
+    }
+
     /// Returns a cloneable handle for controlling and inspecting the lamp header.
     pub fn handle(&self) -> PrismLampHandle {
         PrismLampHandle {
@@ -158,10 +167,11 @@ impl PrismLampHeader {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
+        let lang = self.lang;
         let palette = self.inner.borrow().palette;
         let root_ref = Rc::clone(&self.inner);
         let driver_ref = Rc::clone(&self.inner);
-        let stage = build_lamp_stage(palette, self.inner);
+        let stage = build_lamp_stage(palette, self.inner, lang);
 
         node()
             .style(Style {
@@ -174,7 +184,7 @@ impl PrismLampHeader {
             })
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Prism Lamp Header",
+                lang.text("Prism Lamp Header", "棱镜灯标题"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = root_ref.try_borrow_mut() {
@@ -188,7 +198,11 @@ impl PrismLampHeader {
     }
 }
 
-fn build_lamp_stage(palette: LuminousPalette, inner: Rc<RefCell<LampInner>>) -> View {
+fn build_lamp_stage(
+    palette: LuminousPalette,
+    inner: Rc<RefCell<LampInner>>,
+    lang: LuminousLanguage,
+) -> View {
     let cones_ref = Rc::clone(&inner);
     let slit_ref = Rc::clone(&inner);
     let stage_ref = Rc::clone(&inner);
@@ -245,10 +259,10 @@ fn build_lamp_stage(palette: LuminousPalette, inner: Rc<RefCell<LampInner>>) -> 
             ..Style::default()
         })
         .child(text(
-            "oxiview Optical Pack",
+            lang.text("oxiview Optical Pack", "oxiview 光学组件包"),
             luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
         ))
-        .child(build_temperature_controls(palette, inner));
+        .child(build_temperature_controls(palette, inner, lang));
 
     node()
         .style(stage_style(palette))
@@ -312,11 +326,24 @@ fn handle_lamp_pointer(
     }
 }
 
-fn build_temperature_controls(palette: LuminousPalette, inner: Rc<RefCell<LampInner>>) -> View {
+fn build_temperature_controls(
+    palette: LuminousPalette,
+    inner: Rc<RefCell<LampInner>>,
+    lang: LuminousLanguage,
+) -> View {
     let presets = [
-        (LampTemperature::Cyan6500K, "6500K Cyan"),
-        (LampTemperature::Iris5400K, "5400K Iris"),
-        (LampTemperature::Emerald5000K, "5000K Emerald"),
+        (
+            LampTemperature::Cyan6500K,
+            lang.text("6500K Cyan", "6500K 青色"),
+        ),
+        (
+            LampTemperature::Iris5400K,
+            lang.text("5400K Iris", "5400K 鸢尾紫"),
+        ),
+        (
+            LampTemperature::Emerald5000K,
+            lang.text("5000K Emerald", "5000K 翠绿"),
+        ),
     ];
     let buttons: Vec<View> = presets
         .into_iter()

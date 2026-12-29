@@ -33,8 +33,8 @@ Luminous Precision defines 28 paired semantic and optical roles across `Obsidian
 | `cta_fg` | `#090A0D` | `#FFFFFF` | Label on monochrome primary action |
 | `iris` | `#6E7BF2` | `#4F5DE0` | Primary optical accent (OKLCH hue-driven, default 238 deg) |
 | `cyan` | `#22D3EE` | `#0891B2` | Secondary chromatic dispersion and telemetry highlight |
-| `incandescent` | `#F8FAFC` | `#FFFFFF` | Leading white-hot needle core of comet trails and specular arcs |
-| `indigo_tail` | `#6366F1` | `#4338CA` | Exponential trailing tail of constant-arc-length comets |
+| `incandescent` | `#F8FAFC` | `#FFFFFF` | Focal highlight of comet trails and specular arcs |
+| `indigo_tail` | `#6366F1` | `#4338CA` | Tapered indigo tail of comet trails |
 | `emerald` | `#10B981` | `#059669` | Verified state, healthy status dot, and output bus pulses |
 | `amber` | `#F59E0B` | `#D97706` | 120 Hz frame-budget threshold (8.33 ms) and warnings |
 | `rose` | `#F87171` | `#DC2626` | Validation errors and destructive actions |
@@ -83,17 +83,47 @@ Every scrollable surface (`LuminousScrollArea`) replaces thick native gutters wi
 
 ### 1. Constant-arc-length `CometBorderTrail`
 
-Active command rows, compiling islands, and spotlight cards must **never** use center-origin polar `SweepGradient` (`conic-gradient`) rotation on rectangular aspect ratios, because constant angular velocity distorts linear speed by up to `225x` on `12:1` rows and dilutes energy at corners.
+Measure the highlight's clockwise position by distance along the rounded
+rectangle. At a fixed period, continuous trails cover equal arc lengths in
+equal time through both straight edges and corners. Reserve the center-origin
+`SweepGradient` for `LegacyPolarCompare` in `BorderTrailLab`, where it demonstrates
+how constant angular speed changes the apparent speed along a long edge.
 
-Instead, parameterize the rounded-rectangle perimeter by **constant arc length (`ds/dt = const`)** via `StrokeStyle::with_trim` and `StrokeStyle::with_trim_offset` over a clockwise rounded-rectangle `BezierPath`, layered in four coupled passes:
+Draw a quiet `1pt` hairline around the full perimeter. Build the glow from up
+to five rounded paths, each inset by half its stroke width. Align their peaks
+at the same fractional position on the current edge or corner. Draw the
+tapered indigo tail, cyan body and short highlight over the glow. Use an
+incandescent white tip on dark surfaces and a deep indigo tip on porcelain.
+Split the gradients at each turn and wrap across the path origin without an
+extra cap. Keep the reflection inside the border. Avoid a separate blurred
+disk, which forms a visible semicircle when clipped at the edge.
 
-1. **Quiet Base Hairline**: `1.0pt` full perimeter stroke in `border_hairline`.
-2. **Exponential Indigo Tail**: arc span `17.5%` (`0.175`), `1.2pt` round-capped stroke in `indigo_tail` at `0.44` opacity.
-3. **Chromatic Cyan Body**: arc span `7.4%` (`0.074`), leading head aligned with tail, `1.4pt` round-capped stroke in `cyan` at `0.90` opacity.
-4. **Incandescent White-Hot Core**: arc span `1.8%` (`0.018`), leading head aligned with body, `1.65pt` round-capped stroke in `incandescent` at `1.0` opacity.
-5. **Coupled Localized Edge Halation**: A `54pt x 54pt` radial glow (`cyan` `0.34` -> `iris` `0.16` -> transparent) filtered by `NodeKind::LayerBlur(8.0)` and clipped inside the card, positioned at the exact analytical perimeter point `point_on_rounded_rect(rect, radius, t)` of the leading white-hot core.
+The default `CometTrailOptions` uses perimeter fractions of `0.175` for the
+tail, `0.074` for the body and `0.006` for the core. Cap the core length by
+preset so a wider control keeps a short highlight.
 
-Supported modes: `SingleComet` (default focal orbit, `3600–4200 ms`), `DualFiber` (two antipodal comets separated by `0.5` arc fraction), `OneShot` (damped `680–760 ms` single orbit settling to `0.0 FPS`), and `LegacyPolarCompare` (educational comparison mode in `BorderTrailLab` only).
+Choose the intensity independently of the playback mode. The
+[optical profiles](../../crates/oxiview-luminous/src/comet/optics.rs) use
+logical points and limit the glow depth to fit the available space.
+
+| `CometPreset` | Nominal stroke width | Maximum glow depth | Intended use |
+| --- | ---: | ---: | --- |
+| `Subtle` | 1.2 pt | 6 pt | Default for controls and command rows |
+| `Standard` | 1.45 pt | 9 pt | Interactive cards and the initial setting in case 01 |
+| `Showcase` | 1.8 pt | 12 pt | A broader, brighter demonstration |
+
+Use one [`CometClock`](../../crates/oxiview-luminous/src/comet/clock.rs) per
+independent animation. Share its `CometFrame` across the highlight and glow.
+`SingleComet` defaults to a 4600 ms orbit. `DualFiber` places the second tip
+half a turn away. Changing the period affects subsequent frame intervals
+without resetting the phase.
+
+Entering `OneShot` starts a single decelerating lap. The default duration is
+760 ms and callers can override it with `period_ms` after selecting the mode.
+Fade in over the first tenth and out over the last quarter. At completion
+leave only the hairline and release frame demand. Use `restart(at)` to replay
+from the input timestamp. Editing a slider or preset must leave a completed
+pulse at rest.
 
 ### 2. Cursor-steered specular rims (`ProximityRimCard` and `CursorGlowingGrid`)
 
@@ -132,8 +162,8 @@ All pointer-initiated transitions use analytical closed-form damped springs from
 ### Mandatory desktop motion contracts
 
 1. **Dual-speed keyboard iron law (`0 ms` lock):** Repeated `ArrowLeft` / `ArrowRight` in `DualSpeedSegmented` and `ArrowUp` / `ArrowDown` in `OpticalCommandPalette` MUST snap immediately (`Duration::ZERO`), bypassing spring lag while pointer hover/clicks retain full spring glide.
-2. **Zero-frame idle settlement (`0.0 FPS`):** Every animation driver registers through `UiTree`'s frame-clock driver and returns `Settled` as soon as curves rest or live-stream showcase mode is toggled off, dropping window `FrameDemand` to zero.
-3. **Reduce Motion compliance:** Under `ReducedMotionPolicy::Reduce`, continuous comet orbits freeze at a static subtle corner catchlight (`t = 0.08`), FLIP and `Presence` transitions settle immediately or crossfade opacity within `<= 60 ms`, and parallax/dock magnification disable translation and scale.
+2. **Zero-frame idle settlement (`0.0 FPS`).** Use the `UiTree` frame clock and return `Settled` when no animation remains. Pausing live playback holds continuous trails at their current phase and dims the highlight. The border lab still allows an explicit pulse to finish. When hiding a panel, call `CometClock::pause()` to preserve both phase and brightness. Resuming excludes the inactive interval.
+3. **Reduce Motion.** Under `ReducedMotionPolicy::Reduce`, suppress comet movement, including lab pulses. Hold the current phase with reduced intensity. A newly mounted trail starts at `REDUCED_MOTION_PHASE` (`0.08` turns). FLIP and `Presence` transitions settle immediately or crossfade opacity within 60 ms. Disable translation and scale for parallax and dock magnification.
 
 ## Component recipes (16 primitives and controls)
 
@@ -145,11 +175,11 @@ All pointer-initiated transitions use analytical closed-form damped springs from
 6. **`LuminousScrollArea`**: `ScrollViewport` paired with the `10pt` floating optical capsule scrollbar.
 7. **`ProximityRimCard` & `FlipMorphDialog`**: Bento card with colorful fluid radial `border_gradient`, stationary content by default, and `⤢` trigger opening a `shared_layout` FLIP modal with `Presence` exit and `ESC` focus restoration.
 8. **`OpticalDock`**: Bottom-centered `OpticalGlass` dock applying Gaussian magnification `1 + 0.46 * exp(-d^2 / (2 * 56^2))` and tooltip popovers.
-9. **`OpticalCommandPalette` (`⌘K`)**: `580pt` `OpticalGlass` modal with search `TextField`, `AlphaMask` edge-faded list, 240 Hz spring-gliding `obsidian_core` `CometBorderTrail` active pill, and `0 ms` `↑/↓` navigation.
+9. **`OpticalCommandPalette` (`⌘K`)** uses an `OpticalGlass` modal up to `580pt` wide with a search `TextField`, an `AlphaMask` edge fade and an `obsidian_core` active pill with a `Subtle` comet. Pointer selection glides on a spring and `↑/↓` selection snaps immediately.
 10. **`LuminousTelemetryChart` & `RangeScrubber`**: 100k-point LTTB streaming spline chart (`Live` / `Burst` / `Calm` interpolation), gradient area fade, `8.33 ms` dashed budget line, pulsing 3-ring cursor halo, `OpticalGlass` HUD, and draggable mini-waveform scrubber.
 11. **`SpringOscilloscope`**: 140-sample live spring displacement and velocity (`px/s`) trace paired with `DualSpeedSegmented`.
 12. **`SignalPulseDag` & `OpticalLoupe`**: Draggable reactive node cards (`Signal<Query>` inline `TextField`, `Memo`, `OpticalGlassPass`, `VirtualTable`), cubic Bézier wires with multi-hop trimmed light pulses, and `Shift`-activated `2.5x` circular zero-copy `NodeKind::Reference` magnifier.
-13. **`BorderTrailLab` & `CursorGlowingGrid`**: Interactive constant-arc-length comet workbench (4 modes + sliders on `12:1` row and `3:2` card) and `2x2` shared-cursor obsidian grid.
+13. **`BorderTrailLab` & `CursorGlowingGrid`** pair a border workbench with a `2×2` shared-cursor obsidian grid. The lab's capsule and card share a clock with a fixed phase offset. Both respond to the four playback modes, three intensity presets, tail and cycle sliders, and pulse replay.
 14. **`DynamicStatusIsland`**: 4-state (`Idle`, `Compiling WGSL`, `Frame Profiler` 18-bar sparkline, `Verified ✓`) spring-morphed hardware capsule with velocity-preserving interruption.
 15. **`ProgressiveBlurScroll` & `PrismLampHeader`**: 4-layer `MaskedBackdropBlur` render-pass log with legacy-fade comparison toggle, and spring-steered dual-cone prism lamp header.
 16. **`AnimatedBeamHub`, `TextScrambleLab`, `MultiPlaneParallaxCard`**: Bidirectional asynchronous cubic Bézier fiber bus into `Vello Hub`, cryptographic scramble / grapheme blur morph readout, and 4-plane (`Z = 0, +12, +26, +42pt`) subpixel-safe 2D affine parallax card.

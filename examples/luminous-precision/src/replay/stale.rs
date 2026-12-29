@@ -53,7 +53,7 @@ fn hover_grid(r: &mut Replay, grid: NodeId) -> Result<()> {
 fn replacing_the_hovered_stage_and_filter_keeps_the_new_grid_live() -> Result<()> {
     let mut r = large_stage()?;
     for _ in 0..2 {
-        r.click(r.region("浅/深色")?)?;
+        r.click(r.region("Theme")?)?;
         r.advance_frames(64)?;
     }
     let pointer = Point::new(1732., 430.);
@@ -94,10 +94,10 @@ fn replacing_the_hovered_stage_and_filter_keeps_the_new_grid_live() -> Result<()
 fn dismissing_a_hovered_grid_inspector_leaves_command_search_usable() -> Result<()> {
     let mut r = large_stage()?;
     for name in [
-        "RM: 关",
-        "RM: 开",
-        "浅/深色",
-        "浅/深色",
+        "RM: Off",
+        "RM: On",
+        "Theme",
+        "Theme",
         "Power mode",
         "Power mode",
     ] {
@@ -106,12 +106,7 @@ fn dismissing_a_hovered_grid_inspector_leaves_command_search_usable() -> Result<
     }
     let keys = KeyModifiers::default();
     r.key(KeyCode::KeyM, keys)?;
-    for name in [
-        "光学边框 & 聚光",
-        "灵动形态 & 模糊",
-        "拓扑光束 & 字符",
-        "全部 (8)",
-    ] {
+    for name in ["Light & Edges", "Motion & Blur", "Beams & Text", "All (9)"] {
         r.click(r.region(name)?)?;
         r.advance_frames(4)?;
     }
@@ -162,8 +157,7 @@ fn switching_views_cancels_a_drag_before_removing_its_target() -> Result<()> {
     let keys = KeyModifiers::default();
     for (label, destination) in [
         ("Telemetry time range scrubber", KeyCode::Digit2),
-        ("Gallery time range", KeyCode::KeyC),
-        ("Split curtain divider", KeyCode::Digit4),
+        ("Gallery time range", KeyCode::Digit4),
     ] {
         let id = r.region(label)?;
         let [x, y, right, bottom] = r.window.tree().bounds(id)?.edges();

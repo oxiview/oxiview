@@ -3,6 +3,7 @@
 
 mod scramble;
 
+use crate::LuminousLanguage;
 use crate::controls::{ButtonVariant, LuminousButton};
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Color, CornerRadii};
@@ -22,12 +23,14 @@ const GRAPHEME_FADE_MS: u64 = 220;
 const GRAPHEME_START_BLUR: f64 = 4.0;
 const GRAPHEME_START_OFFSET_Y: f64 = 6.0;
 
-const PRESET_READOUTS: [&str; 4] = [
-    "0x8F4A · Pipeline Ready",
-    "120.0 FPS · 0.00 Hitch",
-    "OKLCH(0.72, 0.16, 238°)",
-    "Vello Compute · 412 µs",
-];
+fn preset_readouts(lang: LuminousLanguage) -> [&'static str; 4] {
+    [
+        lang.text("0x8F4A · Pipeline Ready", "0x8F4A · 渲染管线就绪"),
+        lang.text("120.0 FPS · 0.00 Hitch", "120.0 FPS · 卡顿 0.00"),
+        "OKLCH(0.72, 0.16, 238°)",
+        lang.text("Vello Compute · 412 µs", "Vello 计算 · 412 µs"),
+    ]
+}
 
 /// Text reveal transition mode for [`TextScrambleLab`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -40,6 +43,7 @@ pub enum TextTransitionMode {
 }
 
 struct ScrambleInner {
+    lang: LuminousLanguage,
     palette: LuminousPalette,
     mode: TextTransitionMode,
     target_text: String,
@@ -110,7 +114,7 @@ impl TextScrambleHandle {
         at: Duration,
     ) -> Result<(), UiError> {
         let reduced = tree.reduced_motion();
-        let (root, mode_label, readout_node, displayed) = {
+        let (root, mode_label, readout_node, displayed, lang) = {
             let mut guard = self
                 .inner
                 .try_borrow_mut()
@@ -123,12 +127,13 @@ impl TextScrambleHandle {
                 guard.mode_label_node,
                 guard.readout_text_node,
                 guard.displayed_text.clone(),
+                guard.lang,
             )
         };
         if let Some(id) = mode_label
             && tree.contains(id)
         {
-            tree.set_text(id, mode_caption(mode))?;
+            tree.set_text(id, mode_caption(mode, lang))?;
         }
         if let Some(id) = readout_node
             && tree.contains(id)
@@ -159,10 +164,13 @@ impl TextScrambleHandle {
         index: usize,
         at: Duration,
     ) -> Result<(), UiError> {
-        let preset = PRESET_READOUTS
-            .get(index)
-            .copied()
-            .unwrap_or(PRESET_READOUTS[0]);
+        let lang = self
+            .inner
+            .try_borrow()
+            .map_err(|_| UiError::HandlerBusy)?
+            .lang;
+        let presets = preset_readouts(lang);
+        let preset = presets.get(index).copied().unwrap_or(presets[0]);
         self.set_text(tree, preset, at)
     }
 
@@ -241,9 +249,11 @@ pub struct TextScrambleLab {
 impl TextScrambleLab {
     /// Creates a new [`TextScrambleLab`] resting on the first preset readout.
     pub fn new(palette: LuminousPalette) -> Self {
-        let initial = PRESET_READOUTS[0].to_owned();
+        let lang = LuminousLanguage::default();
+        let initial = preset_readouts(lang)[0].to_owned();
         Self {
             inner: Rc::new(RefCell::new(ScrambleInner {
+                lang,
                 palette,
                 mode: TextTransitionMode::CryptographicScramble,
                 target_text: initial.clone(),
@@ -260,6 +270,20 @@ impl TextScrambleLab {
         }
     }
 
+    /// Sets the language of the controls and built-in readouts.
+    pub fn language(self, lang: LuminousLanguage) -> Self {
+        {
+            let mut state = self.inner.borrow_mut();
+            if state.origin.is_none() && state.lang != lang {
+                let initial = preset_readouts(lang)[0];
+                initial.clone_into(&mut state.displayed_text);
+                initial.clone_into(&mut state.target_text);
+            }
+            state.lang = lang;
+        }
+        self
+    }
+
     /// Returns a cloneable handle for triggering presets, toggling modes, and inspecting text.
     pub fn handle(&self) -> TextScrambleHandle {
         TextScrambleHandle {
@@ -269,9 +293,14 @@ impl TextScrambleLab {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
-        let (palette, initial_text, mode) = {
+        let (palette, initial_text, mode, lang) = {
             let guard = self.inner.borrow();
-            (guard.palette, guard.displayed_text.clone(), guard.mode)
+            (
+                guard.palette,
+                guard.displayed_text.clone(),
+                guard.mode,
+                guard.lang,
+            )
         };
 
         let container_ref = Rc::clone(&self.inner);
@@ -312,7 +341,7 @@ impl TextScrambleLab {
             })
             .child(
                 text(
-                    mode_caption(mode),
+                    mode_caption(mode, lang),
                     luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
                 )
                 .on_mount(move |id| {
@@ -341,7 +370,7 @@ impl TextScrambleLab {
             })
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Text Scramble Lab",
+                lang.text("Text Scramble Lab", "文字解码实验室"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = root_ref.try_borrow_mut() {
@@ -358,8 +387,9 @@ impl TextScrambleLab {
 }
 
 fn build_mode_toggle(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInner>>) -> View {
+    let lang = inner.borrow().lang;
     let handle = TextScrambleHandle { inner };
-    LuminousButton::new(palette, "切换模式")
+    LuminousButton::new(palette, lang.text("Toggle Mode", "切换模式"))
         .variant(ButtonVariant::Ghost)
         .on_activate(move |tree, at| {
             let mode = match handle.mode() {
@@ -372,7 +402,8 @@ fn build_mode_toggle(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInner>>
 }
 
 fn build_preset_buttons(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInner>>) -> View {
-    let buttons: Vec<View> = PRESET_READOUTS
+    let lang = inner.borrow().lang;
+    let buttons: Vec<View> = preset_readouts(lang)
         .iter()
         .enumerate()
         .map(|(idx, _)| {
@@ -381,7 +412,12 @@ fn build_preset_buttons(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInne
             };
             LuminousButton::new(
                 palette,
-                ["Pipeline", "120Hz Zero-Drop", "OKLCH Gamut", "Vello 412µs"][idx],
+                [
+                    lang.text("Pipeline", "渲染管线"),
+                    lang.text("120Hz Zero-Drop", "120Hz 零丢帧"),
+                    lang.text("OKLCH Gamut", "OKLCH 色域"),
+                    "Vello 412µs",
+                ][idx],
             )
             .variant(ButtonVariant::Secondary)
             .on_activate(move |tree, at| handle.trigger_preset(tree, idx, at))
@@ -404,7 +440,7 @@ fn build_preset_buttons(palette: LuminousPalette, inner: Rc<RefCell<ScrambleInne
 }
 
 struct ScrambleFrame {
-    mode: TextTransitionMode,
+    caption: &'static str,
     displayed: String,
     container_style: Style,
     readout_node: Option<NodeId>,
@@ -437,7 +473,7 @@ fn step_scramble_driver(
     if let Some(id) = frame.mode_label_node
         && tree.contains(id)
     {
-        tree.set_text(id, mode_caption(frame.mode))?;
+        tree.set_text(id, frame.caption)?;
     }
     Ok(if frame.active {
         AnimationStatus::Active
@@ -456,7 +492,7 @@ fn evaluate_scramble_frame(
         guard.displayed_text = guard.target_text.clone();
         guard.settled = true;
         return ScrambleFrame {
-            mode: guard.mode,
+            caption: mode_caption(guard.mode, guard.lang),
             displayed: guard.displayed_text.clone(),
             container_style: readout_box_style(guard.palette, 1.0, 0.0, 0.0),
             readout_node: guard.readout_text_node,
@@ -481,7 +517,7 @@ fn evaluate_scramble_frame(
             };
             guard.displayed_text = text_val.clone();
             ScrambleFrame {
-                mode: guard.mode,
+                caption: mode_caption(guard.mode, guard.lang),
                 displayed: text_val,
                 container_style: readout_box_style(guard.palette, 1.0, 0.0, 0.0),
                 readout_node: guard.readout_text_node,
@@ -506,7 +542,7 @@ fn evaluate_scramble_frame(
             let blur = GRAPHEME_START_BLUR * (1.0 - p);
             let dy = GRAPHEME_START_OFFSET_Y * (1.0 - p);
             ScrambleFrame {
-                mode: guard.mode,
+                caption: mode_caption(guard.mode, guard.lang),
                 displayed: text_val,
                 container_style: readout_box_style(guard.palette, 0.35 + 0.65 * p, blur, dy),
                 readout_node: guard.readout_text_node,

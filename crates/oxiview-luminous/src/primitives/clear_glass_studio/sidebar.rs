@@ -3,8 +3,8 @@
 use super::StudioState;
 use super::backdrop::ScenicBackdropPreset;
 use super::styles::{
-    FROSTED_BLUR_SIGMA, NAV_ITEMS, SIGMA_LABEL, icon_rail_style, nav_row_style, porcelain_pill_fg,
-    rail_brand_tile_style, rail_icon_style, reading_shade, sidebar_style,
+    SIGMA_LABEL, icon_rail_style, nav_items, nav_row_style, porcelain_pill_fg,
+    rail_brand_tile_style, rail_icon_style, reading_shade, sidebar_style, sidebar_tint_alpha_for,
 };
 use crate::controls::SquishSwitch;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
@@ -39,7 +39,14 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
         })
         .child(brand);
 
-    let active = state.borrow().active_nav;
+    let (active, lang, style) = {
+        let s = state.borrow();
+        (
+            s.active_nav,
+            s.lang,
+            icon_rail_style(s.current_sigma, s.current_clear_t, s.current_focus_t),
+        )
+    };
     let icons = [
         IconName::Eye,
         IconName::Folder,
@@ -73,12 +80,15 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
     let focus = node()
         .semantics(NodeSemantics::new(
             SemanticRole::Button,
-            "Toggle focus mode",
+            lang.text("Toggle focus mode", "切换专注模式"),
         ))
         .style(rail_icon_style(false))
         .focusable(FocusPolicy::Tab)
         .on_action(
-            Action::new("studio.focus", "Toggle focus mode"),
+            Action::new(
+                "studio.focus",
+                lang.text("Toggle focus mode", "切换专注模式"),
+            ),
             move |event, _, commands| {
                 let handle = handle.clone();
                 let at = event.timestamp.unwrap_or_default();
@@ -96,8 +106,11 @@ pub(super) fn build_icon_rail(state: Rc<RefCell<StudioState>>) -> View {
 
     let mount_ref = Rc::clone(&state);
     node()
-        .semantics(NodeSemantics::new(SemanticRole::Region, "Icon rail"))
-        .style(icon_rail_style(FROSTED_BLUR_SIGMA, 0.0, 0.0))
+        .semantics(NodeSemantics::new(
+            SemanticRole::Region,
+            lang.text("Icon rail", "图标栏"),
+        ))
+        .style(style)
         .on_mount(move |id| {
             if let Ok(mut guard) = mount_ref.try_borrow_mut() {
                 guard.icon_rail_node = Some(id);
@@ -133,7 +146,7 @@ pub(super) fn build_glass_sidebar(
     palette: LuminousPalette,
     state: Rc<RefCell<StudioState>>,
 ) -> View {
-    let (clear_sig, focus_sig, blur_sig, pan_sig, active_nav) = {
+    let (clear_sig, focus_sig, blur_sig, pan_sig, active_nav, lang, style) = {
         let g = state.borrow();
         (
             g.clear_glass,
@@ -141,6 +154,13 @@ pub(super) fn build_glass_sidebar(
             g.blur_slider,
             g.pan_slider,
             g.active_nav,
+            g.lang,
+            sidebar_style(
+                g.current_sigma,
+                sidebar_tint_alpha_for(g.current_clear_t),
+                g.current_clear_t,
+                g.current_focus_t,
+            ),
         )
     };
 
@@ -154,7 +174,7 @@ pub(super) fn build_glass_sidebar(
         },
         ..Style::default()
     });
-    for (idx, &label) in NAV_ITEMS.iter().enumerate() {
+    for (idx, &label) in nav_items(lang).iter().enumerate() {
         nav_list = nav_list.child(build_nav_item(
             Rc::clone(&state),
             idx,
@@ -175,14 +195,14 @@ pub(super) fn build_glass_sidebar(
             ..Style::default()
         })
         .child(text(
-            "Studio",
+            lang.text("Studio", "工作室"),
             luminous_text_style(
                 LuminousTypeRole::SectionTitle,
                 Color::from_rgba8(0xF8, 0xFA, 0xFC, 0xFF),
             ),
         ))
         .child(text(
-            "WORKSPACE",
+            lang.text("WORKSPACE", "工作区"),
             luminous_text_style(
                 LuminousTypeRole::Keycap,
                 Color::from_rgba8(0xEB, 0xF2, 0xFF, 0xFF),
@@ -190,19 +210,19 @@ pub(super) fn build_glass_sidebar(
         ))
         .child(nav_list)
         .child(text(
-            "PREFERENCES",
+            lang.text("PREFERENCES", "偏好设置"),
             luminous_text_style(
                 LuminousTypeRole::Keycap,
                 Color::from_rgba8(0xEB, 0xF2, 0xFF, 0xFF),
             ),
         ))
         .child(preference_toggle_row(
-            "Clear glass",
-            SquishSwitch::new(palette, "Clear glass", clear_sig).view(),
+            lang.text("Clear glass", "清透玻璃"),
+            SquishSwitch::new(palette, lang.text("Clear glass", "清透玻璃"), clear_sig).view(),
         ))
         .child(preference_toggle_row(
-            "Focus mode",
-            SquishSwitch::new(palette, "Focus mode", focus_sig).view(),
+            lang.text("Focus mode", "专注模式"),
+            SquishSwitch::new(palette, lang.text("Focus mode", "专注模式"), focus_sig).view(),
         ));
 
     let bottom_controls = build_glass_controls(Rc::clone(&state), blur_sig, pan_sig);
@@ -211,9 +231,9 @@ pub(super) fn build_glass_sidebar(
     node()
         .semantics(NodeSemantics::new(
             SemanticRole::Region,
-            "Workspace glass sidebar",
+            lang.text("Workspace glass sidebar", "工作区玻璃侧边栏"),
         ))
-        .style(sidebar_style(FROSTED_BLUR_SIGMA, 0.58, 0.0, 0.0))
+        .style(style)
         .on_mount(move |id| {
             if let Ok(mut guard) = mount_ref.try_borrow_mut() {
                 guard.sidebar_node = Some(id);
@@ -228,7 +248,7 @@ fn navigation_button(state: &Rc<RefCell<StudioState>>, index: usize) -> View {
     let handle = super::ClearGlassStudioHandle {
         state: Rc::clone(state),
     };
-    let name = NAV_ITEMS[index];
+    let name = nav_items(state.borrow().lang)[index];
     node()
         .semantics(
             NodeSemantics::new(SemanticRole::Button, name)
@@ -389,7 +409,10 @@ fn build_preset_chips(state: &Rc<RefCell<StudioState>>) -> View {
         let idx = preset.index();
 
         let chip = node()
-            .semantics(NodeSemantics::new(SemanticRole::Button, preset.label()))
+            .semantics(NodeSemantics::new(
+                SemanticRole::Button,
+                preset.localized_label(state.borrow().lang),
+            ))
             .style(Style {
                 background: Color::from_rgba8(0x0B, 0x0E, 0x14, 0xB4),
                 border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0x24),
@@ -422,6 +445,7 @@ fn build_glass_controls(
     blur_sig: oxiview_reactive::Signal<f64>,
     pan_sig: oxiview_reactive::Signal<f64>,
 ) -> View {
+    let lang = state.borrow().lang;
     let preset_row = build_preset_chips(&state);
     let sigma_label_ref = Rc::clone(&state);
     let sigma_label = SIGMA_LABEL.view().on_mount(move |id| {
@@ -450,11 +474,11 @@ fn build_glass_controls(
         .child(
             Slider::new(blur_sig, 6.0..=42.0)
                 .step(1.0)
-                .label("Blur sigma")
+                .label(lang.text("Blur sigma", "模糊强度"))
                 .view(),
         )
         .child(text(
-            "Backdrop Pan",
+            lang.text("Backdrop Pan", "背景平移"),
             luminous_text_style(
                 LuminousTypeRole::Keycap,
                 Color::from_rgba8(0xEF, 0xF5, 0xFF, 0xFF),
@@ -463,7 +487,7 @@ fn build_glass_controls(
         .child(
             Slider::new(pan_sig, -1.0..=1.0)
                 .step(0.05)
-                .label("Backdrop pan")
+                .label(lang.text("Backdrop pan", "背景平移"))
                 .view(),
         )
 }

@@ -1,7 +1,7 @@
 //! Graphics, comet options, and capsule styles for [`super::DynamicStatusIsland`].
 
 use super::IslandState;
-use crate::comet::{CometMode, CometTrailOptions};
+use crate::comet::CometTrailOptions;
 use crate::oklch::with_alpha;
 use crate::palette::{LuminousAppearance, LuminousPalette};
 use oxiview_base::{BezierPath, Color, CornerRadii, PathCommand, Point, Rect, Size};
@@ -22,26 +22,36 @@ pub(super) fn comet_options(
     state: IslandState,
     radius: f64,
 ) -> CometTrailOptions {
-    let base = CometTrailOptions::default()
-        .mode(CometMode::SingleComet)
-        .radius(radius);
+    let base = CometTrailOptions::default().radius(radius);
     match state {
-        IslandState::Idle | IslandState::Compiling => {
-            base.with_colors(palette.indigo_tail, palette.cyan, palette.incandescent)
-        }
-        IslandState::Profiler => base.with_colors(palette.iris, palette.cyan, palette.incandescent),
-        IslandState::Verified => {
-            base.with_colors(palette.emerald, palette.emerald, palette.incandescent)
-        }
+        IslandState::Idle | IslandState::Compiling => base,
+        IslandState::Profiler => CometTrailOptions {
+            tail_color: Some(palette.iris),
+            ..base
+        },
+        IslandState::Verified => CometTrailOptions {
+            tail_color: Some(palette.emerald),
+            body_color: Some(palette.emerald),
+            ..base
+        },
     }
 }
 
-pub(super) fn state_copy(state: IslandState) -> (&'static str, &'static str) {
+pub(super) fn state_copy(
+    state: IslandState,
+    lang: crate::LuminousLanguage,
+) -> (&'static str, &'static str) {
     match state {
-        IslandState::Idle => ("Idle", "0.0 FPS"),
-        IslandState::Compiling => ("Compiling WGSL", "42/128"),
-        IslandState::Profiler => ("GPU FRAME PROFILER", "p95 2.18ms"),
-        IslandState::Verified => ("✓ Verified", "0 Drops"),
+        IslandState::Idle => (lang.text("Idle", "空闲"), "0.0 FPS"),
+        IslandState::Compiling => (lang.text("Compiling WGSL", "正在编译 WGSL"), "42/128"),
+        IslandState::Profiler => (
+            lang.text("GPU FRAME PROFILER", "GPU 帧性能分析"),
+            "p95 2.18ms",
+        ),
+        IslandState::Verified => (
+            lang.text("✓ Verified", "✓ 已验证"),
+            lang.text("0 Drops", "丢帧 0"),
+        ),
     }
 }
 

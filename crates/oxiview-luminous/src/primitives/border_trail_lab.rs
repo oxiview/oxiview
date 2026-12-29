@@ -1,15 +1,14 @@
-//! Interactive constant-arc-length [`CometBorderTrail`](crate::CometBorderTrail) workbench
-//! comparing a `12:1` command capsule and a `3:2` obsidian card across all four comet modes.
+//! Two differently shaped border specimens share an orbit clock and intensity preset.
+//! Changing the controls preserves the phase. Only the pulse trigger requests a restart.
 
 mod styles;
 
-use crate::comet::{
-    CometMode, CometTrailOptions, HALATION_DIAMETER, REDUCED_MOTION_PHASE, halation_style,
-};
+use crate::LuminousLanguage;
+use crate::comet::{CometClock, CometMode, CometPreset, CometTrailOptions};
 use crate::controls::{ButtonVariant, LuminousButton};
 use crate::error::Error;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
-use oxiview_base::{Color, CornerRadii, Point};
+use oxiview_base::{Color, CornerRadii};
 use oxiview_core::{
     AnimationStatus, NodeId, NodeSemantics, SemanticRole, UiError, UiTree, View, node, text,
 };
@@ -20,14 +19,21 @@ use oxiview_style::{
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use styles::{
-    build_mode_segmented, build_sliders_row, lab_root_style, overlay_fill_style, paint_specimen,
+    build_mode_segmented, build_preset_segmented, build_sliders_row, lab_root_style,
+    overlay_fill_style, paint_specimen,
 };
 
 const CAPSULE_RADIUS: f64 = 10.0;
 const CARD_RADIUS: f64 = 14.0;
 const DEFAULT_TAIL_FRACTION: f64 = 0.175;
-const DEFAULT_PERIOD_SECS: f64 = 3.6;
+const DEFAULT_PERIOD_SECS: f64 = 4.6;
 const ONE_SHOT_PERIOD_MS: u64 = 760;
+const CARD_PHASE_OFFSET: f64 = 0.27;
+const PRESETS: [CometPreset; 3] = [
+    CometPreset::Subtle,
+    CometPreset::Standard,
+    CometPreset::Showcase,
+];
 
 const MODES: [CometMode; 4] = [
     CometMode::SingleComet,
@@ -36,25 +42,24 @@ const MODES: [CometMode; 4] = [
     CometMode::LegacyPolarCompare,
 ];
 
+#[derive(Clone, Copy, Default)]
 struct SpecimenNodes {
     root: Option<NodeId>,
     stroke: Option<NodeId>,
-    halation: Option<NodeId>,
-    radius: f64,
 }
 
 struct LabState {
+    lang: LuminousLanguage,
     palette: LuminousPalette,
     mode_signal: Signal<usize>,
+    preset_signal: Signal<usize>,
     live: Option<Signal<bool>>,
     tail_signal: Signal<f64>,
     period_signal: Signal<f64>,
     root_node: Option<NodeId>,
     capsule: SpecimenNodes,
     card: SpecimenNodes,
-    origin: Option<Duration>,
-    last_tick: Duration,
-    one_shot_finished: bool,
+    clock: CometClock,
     settled: bool,
 }
 
@@ -62,6 +67,11 @@ impl LabState {
     fn mode(&self) -> CometMode {
         let idx = self.mode_signal.get().unwrap_or(0);
         MODES.get(idx).copied().unwrap_or(CometMode::SingleComet)
+    }
+
+    fn preset(&self) -> CometPreset {
+        let index = self.preset_signal.get().unwrap_or(1);
+        PRESETS.get(index).copied().unwrap_or(CometPreset::Standard)
     }
 
     fn tail_fraction(&self) -> f64 {
@@ -78,19 +88,19 @@ impl LabState {
             .clamp(1.6, 6.5)
     }
 
-    fn comet_options(&self, radius: f64) -> CometTrailOptions {
+    fn comet_options(&self) -> CometTrailOptions {
         let mode = self.mode();
         let period_ms = if mode == CometMode::OneShot {
             ONE_SHOT_PERIOD_MS
         } else {
             (self.period_secs() * 1000.0).round() as u64
         };
-        let tail = self.tail_fraction();
         CometTrailOptions::default()
+            .preset(self.preset())
             .mode(mode)
-            .tail_fraction(tail)
             .period_ms(period_ms)
-            .radius(radius)
+            .radius(CAPSULE_RADIUS)
+            .tail_fraction(self.tail_fraction())
     }
 }
 
@@ -107,49 +117,62 @@ impl BorderTrailLabHandle {
     /// # Errors
     /// Returns a tree error if updating the mode signal or waking the driver fails.
     pub fn set_mode(&self, tree: &mut UiTree, mode: CometMode) -> Result<(), UiError> {
-        let idx = mode_to_index(mode);
+        self.change(tree, |state| state.mode_signal.set(mode_to_index(mode)))
+    }
+
+    /// Changes both specimens' intensity while preserving the current orbit.
+    ///
+    /// # Errors
+    /// Returns a tree error if the selection or animation driver cannot be updated.
+    pub fn set_preset(&self, tree: &mut UiTree, preset: CometPreset) -> Result<(), UiError> {
+        let index = match preset {
+            CometPreset::Subtle => 0,
+            CometPreset::Standard => 1,
+            CometPreset::Showcase => 2,
+        };
+        self.change(tree, |state| {
+            state.preset_signal.set_if_changed(index).map(|_| ())
+        })
+    }
+
+    /// Starts a new pulse even when the previous single orbit has not finished.
+    ///
+    /// # Errors
+    /// Returns a tree error if the selection or animation driver cannot be updated.
+    pub fn trigger_one_shot(&self, tree: &mut UiTree, at: Duration) -> Result<(), UiError> {
+        self.change(tree, |state| {
+            state
+                .mode_signal
+                .set_if_changed(mode_to_index(CometMode::OneShot))?;
+            state.clock.restart(at);
+            Ok(())
+        })
+    }
+
+    fn change(
+        &self,
+        tree: &mut UiTree,
+        update: impl FnOnce(&mut LabState) -> Result<(), ReactiveError>,
+    ) -> Result<(), UiError> {
         let root = {
-            let mut guard = self
+            let mut state = self
                 .state
                 .try_borrow_mut()
                 .map_err(|_| UiError::HandlerBusy)?;
-            let _ = guard.mode_signal.set(idx);
-            guard.origin = Some(guard.last_tick);
-            guard.one_shot_finished = false;
-            guard.settled = false;
-            guard.root_node
+            update(&mut state).map_err(|e| UiError::Reactive(e.to_string()))?;
+            state.settled = false;
+            state.root_node
         };
-        if let Some(root_id) = root
-            && tree.contains(root_id)
-        {
-            tree.wake_animation_driver(root_id)?;
+        if let Some(id) = root.filter(|&id| tree.contains(id)) {
+            tree.wake_animation_driver(id)?;
         }
         Ok(())
     }
 
-    /// Triggers a single-orbit [`CometMode::OneShot`] pulse starting at `at`.
-    ///
-    /// # Errors
-    /// Returns a tree error if waking the animation driver fails.
-    pub fn trigger_one_shot(&self, tree: &mut UiTree, at: Duration) -> Result<(), UiError> {
-        let root = {
-            let mut guard = self
-                .state
-                .try_borrow_mut()
-                .map_err(|_| UiError::HandlerBusy)?;
-            let _ = guard.mode_signal.set(mode_to_index(CometMode::OneShot));
-            guard.origin = Some(at);
-            guard.last_tick = at;
-            guard.one_shot_finished = false;
-            guard.settled = false;
-            guard.root_node
-        };
-        if let Some(root_id) = root
-            && tree.contains(root_id)
-        {
-            tree.wake_animation_driver(root_id)?;
-        }
-        Ok(())
+    /// Returns the current border intensity preset.
+    #[must_use]
+    pub fn preset(&self) -> CometPreset {
+        self.state.borrow().preset()
     }
 
     /// Returns the active [`CometMode`].
@@ -176,63 +199,59 @@ impl BorderTrailLabHandle {
         self.state.borrow().settled
     }
 
-    /// Returns the mounted `12:1` command capsule node identity, if mounted.
+    /// Returns the mounted command capsule node identity, if mounted.
     #[must_use]
     pub fn capsule_node(&self) -> Option<NodeId> {
         self.state.borrow().capsule.root
     }
 
-    /// Returns the mounted `3:2` obsidian card node identity, if mounted.
+    /// Returns the mounted obsidian card node identity, if mounted.
     #[must_use]
     pub fn card_node(&self) -> Option<NodeId> {
         self.state.borrow().card.root
     }
 }
 
-/// Interactive workbench pairing a `12:1` command capsule and a `3:2` obsidian card
-/// driven by [`CometBorderTrail`](crate::CometBorderTrail) across 4 selectable modes,
-/// tail-fraction and cycle-period sliders, and a one-shot pulse trigger.
+/// A command capsule and a rounded card driven by one [`CometBorderTrail`](crate::CometBorderTrail)
+/// clock. The toolbar selects one of four modes and three intensity presets. The two
+/// sliders control tail length and continuous orbit period independently.
 #[must_use]
 pub struct BorderTrailLab {
     state: Rc<RefCell<LabState>>,
 }
 
 impl BorderTrailLab {
-    /// Creates a new [`BorderTrailLab`] in `SingleComet` mode.
+    /// Starts a single comet with standard intensity and a 4.6-second orbit.
     ///
     /// # Errors
-    /// Returns [`Error::Reactive`] if reactive signals cannot be initialized.
+    /// Returns [`Error::Ui`] if reactive signals cannot be initialized.
     pub fn new(palette: LuminousPalette) -> Result<Self, Error> {
         let mode_signal = signal(0usize)?;
         let tail_signal = signal(DEFAULT_TAIL_FRACTION)?;
         let period_signal = signal(DEFAULT_PERIOD_SECS)?;
         let state = LabState {
+            lang: LuminousLanguage::default(),
             palette,
             mode_signal,
+            preset_signal: signal(1usize)?,
             live: None,
             tail_signal,
             period_signal,
             root_node: None,
-            capsule: SpecimenNodes {
-                root: None,
-                stroke: None,
-                halation: None,
-                radius: CAPSULE_RADIUS,
-            },
-            card: SpecimenNodes {
-                root: None,
-                stroke: None,
-                halation: None,
-                radius: CARD_RADIUS,
-            },
-            origin: None,
-            last_tick: Duration::ZERO,
-            one_shot_finished: false,
+            capsule: SpecimenNodes::default(),
+            card: SpecimenNodes::default(),
+            clock: CometClock::default(),
             settled: false,
         };
         Ok(Self {
             state: Rc::new(RefCell::new(state)),
         })
+    }
+
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(self, lang: LuminousLanguage) -> Self {
+        self.state.borrow_mut().lang = lang;
+        self
     }
 
     /// Binds continuous orbits to the host's live playback switch. Explicit one-shot
@@ -251,19 +270,25 @@ impl BorderTrailLab {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
-        let (palette, mode_signal, tail_signal, period_signal, live_stream) = {
+        let (palette, lang, mode_signal, preset_signal, tail_signal, period_signal, live_stream) = {
             let guard = self.state.borrow();
             (
                 guard.palette,
+                guard.lang,
                 guard.mode_signal,
+                guard.preset_signal,
                 guard.tail_signal,
                 guard.period_signal,
                 guard.live,
             )
         };
 
-        let segmented_view = build_mode_segmented(palette, mode_signal);
-        let controls_row = build_controls_row(palette, segmented_view, Rc::clone(&self.state));
+        let controls_row = build_controls_row(
+            palette,
+            build_mode_segmented(palette, mode_signal, lang),
+            build_preset_segmented(palette, preset_signal, lang),
+            Rc::clone(&self.state),
+        );
         let specimens = build_specimens_row(palette, Rc::clone(&self.state));
 
         let mount_state = Rc::clone(&self.state);
@@ -272,7 +297,10 @@ impl BorderTrailLab {
 
         node()
             .style(lab_root_style(palette))
-            .semantics(NodeSemantics::new(SemanticRole::Region, "Border Trail Lab"))
+            .semantics(NodeSemantics::new(
+                SemanticRole::Region,
+                lang.text("Border Trail Lab", "边框光迹实验室"),
+            ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_state.try_borrow_mut() {
                     guard.root_node = Some(id);
@@ -282,14 +310,13 @@ impl BorderTrailLab {
                 let state = Rc::clone(&eff_state);
                 effect(move || {
                     let _ = mode_signal.get()?;
+                    let _ = preset_signal.get()?;
                     if let Some(live) = live_stream {
                         let _ = live.get()?;
                     }
                     let _ = tail_signal.get()?;
                     let _ = period_signal.get()?;
                     if let Ok(mut guard) = state.try_borrow_mut() {
-                        guard.origin = Some(guard.last_tick);
-                        guard.one_shot_finished = false;
                         guard.settled = false;
                     }
                     sender
@@ -299,6 +326,7 @@ impl BorderTrailLab {
                 .map(|_| ())
                 .map_err(|error| UiError::Reactive(error.to_string()))
             })
+            .on_layout_change(|tree, id, _| tree.wake_animation_driver(id))
             .child(controls_row)
             .child(specimens)
             .on_animation_frame(move |tree, _id, at| step_lab_driver(tree, at, &driver_state))
@@ -306,6 +334,7 @@ impl BorderTrailLab {
 }
 
 fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -> View {
+    let lang = state.borrow().lang;
     let capsule = build_specimen_view(
         palette,
         Rc::clone(&state),
@@ -313,7 +342,7 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
         SpecimenSpec {
             height: 40.0,
             radius: CAPSULE_RADIUS,
-            title: "◎  Toggle Optical Loupe · 12:1 扁长胶囊等弧长测试",
+            title: lang.text("◎  Optical loupe · Command bar", "◎  光学放大镜 · 命令栏"),
             subtitle: "",
         },
     );
@@ -324,8 +353,11 @@ fn build_specimens_row(palette: LuminousPalette, state: Rc<RefCell<LabState>>) -
         SpecimenSpec {
             height: 112.,
             radius: CARD_RADIUS,
-            title: "Corner Catchlight",
-            subtitle: "观察白炽针尖绕过圆角时的自然聚能反光，再切到「旧 Conic 对比」看长边雨刷加速畸变。",
+            title: lang.text("Corner Catchlight", "圆角高光"),
+            subtitle: lang.text(
+                "Watch the tip turn. In Conic mode it speeds up on straight edges.",
+                "观察光点绕过圆角时的高光。切换到锥形渐变，比较光点在长边上的加速效果。",
+            ),
         },
     );
 
@@ -365,23 +397,6 @@ fn build_specimen_view(
 ) -> View {
     let root_state = Rc::clone(&state);
     let stroke_state = Rc::clone(&state);
-    let hal_state = Rc::clone(&state);
-
-    let halation = node()
-        .style(halation_style(
-            palette,
-            Point::new(-HALATION_DIAMETER, -HALATION_DIAMETER),
-        ))
-        .on_mount(move |id| {
-            if let Ok(mut guard) = hal_state.try_borrow_mut() {
-                if is_capsule {
-                    guard.capsule.halation = Some(id);
-                } else {
-                    guard.card.halation = Some(id);
-                }
-            }
-        });
-
     let stroke = node().style(overlay_fill_style()).on_mount(move |id| {
         if let Ok(mut guard) = stroke_state.try_borrow_mut() {
             if is_capsule {
@@ -398,6 +413,9 @@ fn build_specimen_view(
             align_items: Alignment::Center,
             justify_content: ContentAlignment::SpaceBetween,
             flex_grow: 1.0,
+            min_width: Length::Points(0.),
+            flex_wrap: oxiview_style::FlexWrap::Wrap,
+            row_gap: Length::Points(4.),
             column_gap: Length::Points(12.0),
             ..LayoutStyle::default()
         }
@@ -406,6 +424,7 @@ fn build_specimen_view(
             flex_direction: FlexDirection::Column,
             justify_content: ContentAlignment::SpaceBetween,
             flex_grow: 1.0,
+            min_width: Length::Points(0.),
             row_gap: Length::Points(6.0),
             ..LayoutStyle::default()
         }
@@ -420,7 +439,7 @@ fn build_specimen_view(
             layout: LayoutStyle {
                 position: Position::Relative,
                 width: Length::Percent(1.0),
-                height: Length::Points(spec.height),
+                min_height: Length::Points(spec.height),
                 padding: Edges {
                     top: Length::Points(if is_capsule { 8.0 } else { 16.0 }),
                     right: Length::Points(16.0),
@@ -446,7 +465,6 @@ fn build_specimen_view(
                 }
             }
         })
-        .child(halation)
         .child(content)
         .child(stroke)
 }
@@ -473,16 +491,23 @@ fn build_labels(
     }
     let guard = state.borrow();
     let mode = guard.mode_signal;
+    let lang = guard.lang;
     let modes = [
-        "MODE: CONSTANT ARC-LENGTH COMET (ds/dt = const)",
-        "MODE: ANTIPODAL DUAL FIBER",
-        "MODE: ONE-SHOT PULSE",
-        "MODE: LEGACY POLAR CONIC",
+        lang.text(
+            "COMET · CONSTANT ARC SPEED",
+            "模式 · 等弧长彗星（ds/dt = 常数）",
+        ),
+        lang.text("TWIN FIBERS · OPPOSITE TIPS", "模式 · 对向双光纤"),
+        lang.text("PULSE · ONE LAP", "模式 · 单圈脉冲"),
+        lang.text("CONIC · CONSTANT ANGULAR SPEED", "模式 · 传统锥形渐变"),
     ];
     let status = node()
         .style(Style {
             layout: LayoutStyle {
                 justify_content: ContentAlignment::SpaceBetween,
+                flex_wrap: oxiview_style::FlexWrap::Wrap,
+                row_gap: Length::Points(4.),
+                column_gap: Length::Points(8.),
                 ..Default::default()
             },
             ..Default::default()
@@ -501,31 +526,43 @@ fn build_labels(
             spec.subtitle,
             luminous_text_style(LuminousTypeRole::ControlLabel, p.text_secondary),
         ))
-        .child(build_sliders_row(p, guard.tail_signal, guard.period_signal))
+        .child(build_sliders_row(
+            p,
+            guard.tail_signal,
+            guard.period_signal,
+            lang,
+        ))
 }
 
 fn build_controls_row(
     palette: LuminousPalette,
-    segmented: View,
+    modes: View,
+    presets: View,
     state: Rc<RefCell<LabState>>,
 ) -> View {
+    let lang = state.borrow().lang;
     let handle = BorderTrailLabHandle { state };
-    let pulse_button = LuminousButton::new(palette, "⚡ 触发单圈脉冲")
+    let pulse_button = LuminousButton::new(palette, lang.text("⚡ Fire pulse", "⚡ 触发单圈脉冲"))
         .variant(ButtonVariant::Secondary)
         .on_activate(move |tree, at| handle.trigger_one_shot(tree, at))
         .view();
     node()
         .style(Style {
             layout: LayoutStyle {
+                // Leave room for the segmented controls' and button's focus rings
+                // even when a wrapped line uses the full width.
+                padding: Edges::symmetric(Length::Points(2.), Length::Points(0.)),
                 align_items: Alignment::Center,
                 justify_content: ContentAlignment::SpaceBetween,
                 flex_wrap: oxiview_style::FlexWrap::Wrap,
+                row_gap: Length::Points(8.),
                 column_gap: Length::Points(8.),
                 ..Default::default()
             },
             ..Default::default()
         })
-        .child(segmented)
+        .child(modes)
+        .child(presets)
         .child(pulse_button)
 }
 
@@ -535,55 +572,28 @@ fn step_lab_driver(
     state: &Rc<RefCell<LabState>>,
 ) -> Result<AnimationStatus, UiError> {
     let reduced = tree.reduced_motion();
-    let (palette, capsule_opts, card_opts, phase, status, capsule_nodes, card_nodes) = {
-        let mut guard = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
-        guard.last_tick = at;
-        let mode = guard.mode();
-        let capsule_opts = guard.comet_options(guard.capsule.radius);
-        let card_opts = guard.comet_options(guard.card.radius);
-        let period_secs = (capsule_opts.period_ms.max(1) as f64) / 1000.0;
-
-        let paused = guard.live.is_some_and(|live| !live.get().unwrap_or(false));
-        let (phase, status) = if reduced || (paused && mode != CometMode::OneShot) {
-            guard.settled = true;
-            (REDUCED_MOTION_PHASE, AnimationStatus::Settled)
-        } else {
-            let origin = *guard.origin.get_or_insert(at);
-            let elapsed = at.saturating_sub(origin).as_secs_f64();
-            let raw = elapsed / period_secs;
-            if mode == CometMode::OneShot && raw >= 1.0 {
-                guard.one_shot_finished = true;
-                guard.settled = true;
-                (0.0, AnimationStatus::Settled)
-            } else {
-                guard.settled = false;
-                (raw.rem_euclid(1.0), AnimationStatus::Active)
-            }
-        };
-        (
-            guard.palette,
-            capsule_opts,
-            card_opts,
-            phase,
-            status,
-            (
-                guard.capsule.root,
-                guard.capsule.stroke,
-                guard.capsule.halation,
-                guard.capsule.radius,
-            ),
-            (
-                guard.card.root,
-                guard.card.stroke,
-                guard.card.halation,
-                guard.card.radius,
-            ),
-        )
+    let (palette, options, frame, capsule, card) = {
+        let mut state = state.try_borrow_mut().map_err(|_| UiError::HandlerBusy)?;
+        let options = state.comet_options();
+        let paused = state.live.is_some_and(|live| !live.get().unwrap_or(false));
+        let running = !reduced && (!paused || options.mode == CometMode::OneShot);
+        let frame = state.clock.sample(at, &options, running);
+        state.settled = !frame.active;
+        (state.palette, options, frame, state.capsule, state.card)
     };
-
-    paint_specimen(tree, palette, phase, &capsule_opts, capsule_nodes)?;
-    paint_specimen(tree, palette, phase, &card_opts, card_nodes)?;
-    Ok(status)
+    paint_specimen(tree, palette, frame, &options, capsule)?;
+    paint_specimen(
+        tree,
+        palette,
+        frame.shifted(CARD_PHASE_OFFSET),
+        &options.radius(CARD_RADIUS),
+        card,
+    )?;
+    Ok(if frame.active {
+        AnimationStatus::Active
+    } else {
+        AnimationStatus::Settled
+    })
 }
 
 const fn mode_to_index(mode: CometMode) -> usize {
@@ -592,5 +602,48 @@ const fn mode_to_index(mode: CometMode) -> usize {
         CometMode::DualFiber => 1,
         CometMode::OneShot => 2,
         CometMode::LegacyPolarCompare => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxiview_base::Size;
+
+    #[test]
+    fn changing_orbit_controls_preserves_phase_and_ignores_time_spent_paused() {
+        let mut tree = UiTree::new().unwrap();
+        let live = signal(true).unwrap();
+        let lab = BorderTrailLab::new(LuminousPalette::default())
+            .unwrap()
+            .live_stream(live);
+        let handle = lab.handle();
+        let tail = lab.state.borrow().tail_signal;
+        let period = lab.state.borrow().period_signal;
+        tree.mount(tree.root(), lab.view()).unwrap();
+        let sample = |tree: &mut UiTree, ms| {
+            tree.flush_updates(Size::new(720., 480.), |_, _, _| {})
+                .unwrap();
+            tree.advance_style_transitions(Duration::from_millis(ms))
+                .unwrap();
+            handle.state.borrow().clock.current()
+        };
+        let initial = sample(&mut tree, 0);
+        let before = sample(&mut tree, 1150);
+        assert!((before.phase - (initial.phase + 0.25).fract()).abs() < 1e-9);
+        handle.set_mode(&mut tree, CometMode::DualFiber).unwrap();
+        handle.set_preset(&mut tree, CometPreset::Showcase).unwrap();
+        period.set(2.).unwrap();
+        tail.set(0.12).unwrap();
+        let after = sample(&mut tree, 1350);
+        assert!((after.phase - (before.phase + 0.1).fract()).abs() < 1e-9);
+        live.set(false).unwrap();
+        let paused = sample(&mut tree, 1450);
+        assert!(!paused.active);
+        assert_eq!(paused.phase, after.phase);
+        live.set(true).unwrap();
+        let resumed = sample(&mut tree, 9000);
+        assert_eq!(resumed.phase, paused.phase);
+        assert!(resumed.active);
     }
 }

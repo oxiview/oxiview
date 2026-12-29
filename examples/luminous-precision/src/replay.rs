@@ -2,6 +2,8 @@
 
 mod checks;
 #[cfg(test)]
+mod fonts;
+#[cfg(test)]
 mod glass_performance;
 #[cfg(test)]
 mod scroll;
@@ -328,7 +330,7 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     if !r.window.host().state.palette_open.get()? {
         return Err("⌘K shortcut did not open OpticalCommandPalette".into());
     }
-    r.text_input("Stitch")
+    r.text_input("Gallery")
         .map_err(|e| format!("step 8 input: {e}"))?;
     r.key(KeyCode::ArrowDown, KeyModifiers::default())
         .map_err(|e| format!("step 8 down: {e}"))?;
@@ -338,24 +340,16 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
         return Err("ESC did not close OpticalCommandPalette".into());
     }
 
-    // 9. Views ② (3-Screen Gallery) and ③ (Before/After Split Comparison).
+    // 9. View ② (3-Screen Gallery).
     r.window.host().state.active_view.set(1)?;
     for screen in [0usize, 1, 2] {
         r.window.host().state.gallery_screen.set(screen)?;
         r.frame()
             .map_err(|e| format!("step 9 gallery {screen}: {e}"))?;
     }
-    r.window.host().state.active_view.set(2)?;
-    r.advance_frames(2)?;
-    r.check_compare()?;
-    for split in [25.0, 75.0, 52.0] {
-        r.window.host().state.split_ratio.set(split)?;
-        r.frame()
-            .map_err(|e| format!("step 9 compare {split}: {e}"))?;
-    }
 
-    // 10. View ④ (Clear Glass Studio): toggle Clear glass OFF -> ON, Focus mode, and assert 0.0 FPS settle.
-    r.window.host().state.active_view.set(3)?;
+    // 10. View ③ (Clear Glass Studio): toggle Clear glass OFF -> ON, Focus mode, and assert 0.0 FPS settle.
+    r.window.host().state.active_view.set(2)?;
     r.advance_frames(3)
         .map_err(|e| format!("step 10 glass mount: {e}"))?;
     let glass = r
@@ -366,7 +360,7 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
         .clear_glass
         .borrow()
         .clone()
-        .ok_or("ClearGlassStudioHandle was not mounted on View ④")?;
+        .ok_or("ClearGlassStudioHandle was not mounted on View ③")?;
     let now = r.time;
     glass
         .set_clear_glass(r.window.tree_mut(), true, now)
@@ -391,14 +385,14 @@ fn exercise_overlays_and_views(r: &mut Replay) -> Result<()> {
     let sched = r.scheduler.schedule();
     if demand.needs_frame() || sched.request_frame {
         return Err(format!(
-            "Expected zero frame demand after View ④ ClearGlassStudio settled (demand={demand:?}, sched={sched:?})"
+            "Expected zero frame demand after View ③ ClearGlassStudio settled (demand={demand:?}, sched={sched:?})"
         )
         .into());
     }
     Ok(())
 }
 
-/// Renders fourteen representative `1440 x 920` offscreen `vello_cpu` PNG frames into `directory`.
+/// Renders thirteen representative `1440 x 920` offscreen `vello_cpu` PNG frames into `directory`.
 ///
 /// # Errors
 /// Returns rendering, encoding, or filesystem errors.
@@ -417,6 +411,16 @@ pub fn render(directory: &Path) -> Result<()> {
     let s1 = r.paint()?;
     write_png(&directory.join("01-main-stage-dark.png"), &s1)?;
 
+    r.window
+        .host()
+        .state
+        .navigate(crate::app::StudioCommand::Language);
+    r.advance_frames(65)?;
+    write_png(&directory.join("06-main-stage-zh.png"), &r.paint()?)?;
+    r.window
+        .host()
+        .state
+        .navigate(crate::app::StudioCommand::Language);
     // 02: Main Stage (PorcelainLight)
     r.window
         .host()
@@ -477,19 +481,8 @@ pub fn render(directory: &Path) -> Result<()> {
         write_png(&directory.join(name), &r.paint()?)?;
     }
 
-    // 06: View ③ Before / After Split Comparison
+    // 07: View ③ Clear Glass Studio — Frosted Matte Acrylic (Clear glass = OFF)
     r.window.host().state.active_view.set(2)?;
-    r.window.host().state.split_ratio.set(50.0)?;
-    r.advance_frames(3)?;
-    let s6 = r.paint()?;
-    write_png(&directory.join("06-before-after-split.png"), &s6)?;
-
-    r.window.host().state.compare_pair.set(1)?;
-    r.advance_frames(3)?;
-    write_png(&directory.join("14-compare-controls.png"), &r.paint()?)?;
-
-    // 07: View ④ Clear Glass Studio — Frosted Matte Acrylic (Clear glass = OFF)
-    r.window.host().state.active_view.set(3)?;
     r.advance_frames(4)?;
     let glass = r
         .window
@@ -581,20 +574,17 @@ mod tests {
     }
 
     #[test]
-    fn single_font_stage_gallery_and_comparison_have_finite_geometry() -> Result<()> {
+    fn single_font_stage_gallery_and_glass_have_finite_geometry() -> Result<()> {
         let mut r = Replay::new(true)?;
         r.window.host().state.live_stream.set(false)?;
         r.advance_frames(65)?;
         r.paint()?;
         r.check_stage_layout()?;
-        for (view, max) in [(1, 3), (2, 2), (3, 1)] {
+        for (view, max) in [(1, 3), (2, 1)] {
             r.window.host().state.active_view.set(view)?;
             for index in 0..max {
                 if view == 1 {
                     r.window.host().state.gallery_screen.set(index)?;
-                }
-                if view == 2 {
-                    r.window.host().state.compare_pair.set(index)?;
                 }
                 r.advance_frames(4)
                     .map_err(|e| format!("view={view} index={index}: {e}"))?;

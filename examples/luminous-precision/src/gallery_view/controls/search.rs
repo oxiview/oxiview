@@ -4,7 +4,8 @@ mod highlight;
 use highlight::Selection;
 
 use super::{
-    LuminousPalette, StudioState, action, column, icon, label, mono, row, spacer, to_ui_err,
+    LuminousLanguage, LuminousPalette, StudioState, action, column, icon, label, mono, row, spacer,
+    to_ui_err,
 };
 use crate::app::reactive_col;
 use oxiview::desktop::{KeyCode, KeyModifiers, LogicalKey, PointerButton};
@@ -20,16 +21,36 @@ use oxiview::{
     Color, CornerRadii, IconName, Signal, TextField, UiError, UiTree, View, node, signal,
 };
 
-const ROWS: [(&str, IconName); 5] = [
-    ("Open Optical Loupe", IconName::Search),
-    ("Switch Density · Precision / Airy", IconName::Sliders),
-    ("Inspect WGSL Glass Surface", IconName::File),
-    ("Toggle Reduce Motion", IconName::Eye),
-    ("Open Frame Telemetry", IconName::ExternalLink),
+const ROWS: [(&str, &str, IconName); 5] = [
+    ("Open Optical Loupe", "打开光学放大镜", IconName::Search),
+    (
+        "Switch Density · Precision / Airy",
+        "切换密度 · 紧凑 / 宽松",
+        IconName::Sliders,
+    ),
+    (
+        "Inspect WGSL Glass Surface",
+        "查看 WGSL 玻璃表面",
+        IconName::File,
+    ),
+    ("Toggle Reduce Motion", "切换减少动态效果", IconName::Eye),
+    ("Open Frame Telemetry", "打开帧遥测", IconName::ExternalLink),
 ];
+
+// Keep both spellings searchable when switching the interface language.
+fn matching_commands(query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    ROWS.iter()
+        .enumerate()
+        .filter_map(|(id, (en, zh, _))| {
+            (en.to_lowercase().contains(&query) || zh.to_lowercase().contains(&query)).then_some(id)
+        })
+        .collect()
+}
 
 #[derive(Clone)]
 struct Search {
+    lang: LuminousLanguage,
     state: StudioState,
     open: Signal<bool>,
     density: Signal<bool>,
@@ -41,13 +62,13 @@ impl Search {
         let _ = self.open.set(false);
         match idx {
             0 => {
-                self.state.open_flip("bento-dag", "Optical Loupe");
+                self.state.open_flip("bento-dag");
             }
             1 => {
                 let _ = self.density.set(!self.density.get().unwrap_or(false));
             }
             2 => {
-                let _ = self.state.active_view.set(3);
+                self.state.navigate(crate::app::StudioCommand::Glass);
             }
             3 => self.state.toggle_reduced_motion(),
             4 => {
@@ -98,73 +119,60 @@ pub(super) fn sheet(
     p: LuminousPalette,
     open: Signal<bool>,
     density: Signal<bool>,
+    lang: LuminousLanguage,
 ) -> Result<View, UiError> {
-    let matches = signal((0..ROWS.len()).collect::<Vec<_>>()).map_err(to_ui_err)?;
+    let query_text = state.gallery.search_query;
+    let initial = query_text.get().map_err(to_ui_err)?;
+    let matches = signal(matching_commands(&initial)).map_err(to_ui_err)?;
     let active = signal(Selection::default()).map_err(to_ui_err)?;
     let model = Search {
+        lang,
         state: state.clone(),
         open,
         density,
         matches,
         active,
     };
-    let editor = TextField::new("")
-        .with_placeholder("optical")
+    let editor = TextField::new(initial)
+        .with_placeholder(lang.text("optical", "光学"))
         .with_leading(move || icon(IconName::Search, p.iris));
     let input = editor.view(
-        "Search optical commands",
+        lang.text("Search optical commands", "搜索光学命令"),
         luminous_text_style(LuminousTypeRole::Body, p.text_primary),
     );
     let input = editor.on_change(input, move |query, _, _| {
-        let q = query.trim().to_lowercase();
-        let hits = ROWS
-            .iter()
-            .enumerate()
-            .filter_map(|(id, (title, _))| title.to_lowercase().contains(&q).then_some(id))
-            .collect();
+        let _ = query_text.set_if_changed(query.to_owned());
+        let hits = matching_commands(query);
         let _ = active.set_if_changed(Selection::default());
         let _ = matches.set_if_changed(hits);
     });
     let search = row(10.).child(input).child(action(
         mono("ESC", p.text_secondary),
-        "Close optical search",
+        lang.text("Close optical search", "关闭光学搜索"),
         move || {
             let _ = open.set(false);
         },
     ));
-    let items = model.clone();
-    let list = reactive_col(
-        false,
-        move || matches.get(),
-        move |ids| {
-            let mut list = column(3.);
-            if ids.is_empty() {
-                return Ok(list.child(label("No matching commands", 13., 450, p.text_secondary)));
-            }
-            for (pos, &idx) in ids.iter().enumerate() {
-                if pos == 0 || (idx >= 3 && ids[pos - 1] < 3) {
-                    let group = if idx < 3 {
-                        "OPTICAL PRIMITIVES"
-                    } else {
-                        "WORKSPACE ACTIONS"
-                    };
-                    list = list.child(mono(group, p.text_secondary));
-                }
-                list = list.child(entry(p, &items, pos, idx));
-            }
-            Ok(highlight::follow(list, p, &items))
-        },
-    );
+    let list = results(p, &model);
     let footer = row(14.)
-        .child(mono("↑↓  Navigate · 0 ms", p.text_secondary))
-        .child(mono("Enter  Execute", p.text_secondary))
+        .child(mono(
+            lang.text("↑↓  Navigate · 0 ms", "↑↓  切换 · 0 ms"),
+            p.text_secondary,
+        ))
+        .child(mono(
+            lang.text("Enter  Execute", "Enter  执行"),
+            p.text_secondary,
+        ))
         .child(spacer())
-        .child(mono("ESC  Dismiss", p.text_secondary));
+        .child(mono(
+            lang.text("ESC  Dismiss", "ESC  关闭"),
+            p.text_secondary,
+        ));
     let panel = node()
         .style(sheet_style(p))
         .semantics(NodeSemantics::new(
             SemanticRole::Dialog,
-            "Optical command search",
+            lang.text("Optical command search", "光学命令搜索"),
         ))
         .child(search)
         .child(list)
@@ -192,6 +200,39 @@ pub(super) fn sheet(
             }
         })
         .child(panel))
+}
+
+fn results(p: LuminousPalette, model: &Search) -> View {
+    let items = model.clone();
+    let lang = model.lang;
+    let matches = model.matches;
+    reactive_col(
+        false,
+        move || matches.get(),
+        move |ids| {
+            let mut list = column(3.);
+            if ids.is_empty() {
+                return Ok(list.child(label(
+                    lang.text("No matching commands", "没有匹配的命令"),
+                    13.,
+                    450,
+                    p.text_secondary,
+                )));
+            }
+            for (pos, &idx) in ids.iter().enumerate() {
+                if pos == 0 || (idx >= 3 && ids[pos - 1] < 3) {
+                    let group = if idx < 3 {
+                        lang.text("OPTICAL PRIMITIVES", "光学原语")
+                    } else {
+                        lang.text("WORKSPACE ACTIONS", "工作区操作")
+                    };
+                    list = list.child(mono(group, p.text_secondary));
+                }
+                list = list.child(entry(p, &items, pos, idx));
+            }
+            Ok(highlight::follow(list, p, &items))
+        },
+    )
 }
 
 fn sheet_style(p: LuminousPalette) -> Style {
@@ -229,7 +270,8 @@ fn sheet_style(p: LuminousPalette) -> Style {
 
 fn entry(p: LuminousPalette, model: &Search, pos: usize, idx: usize) -> View {
     let active = model.active;
-    let (name, glyph) = ROWS[idx];
+    let (en, zh, glyph) = ROWS[idx];
+    let name = model.lang.text(en, zh);
     let row = node()
         .style(Style {
             cursor: Some(oxiview::PointerCursor::Hand),
@@ -275,11 +317,28 @@ fn install_keys(tree: &mut UiTree, field: TextField, model: Search) -> Result<()
         .node()
         .ok_or_else(|| to_ui_err("No optical command editor"))?;
     let mut shortcuts = Vec::new();
-    for (code, id) in [
-        (KeyCode::ArrowDown, "gallery.next"),
-        (KeyCode::ArrowUp, "gallery.previous"),
-        (KeyCode::Enter, "gallery.execute"),
-        (KeyCode::Escape, "gallery.close"),
+    let lang = model.lang;
+    for (code, id, label) in [
+        (
+            KeyCode::ArrowDown,
+            "gallery.next",
+            lang.text("Next command", "下一条命令"),
+        ),
+        (
+            KeyCode::ArrowUp,
+            "gallery.previous",
+            lang.text("Previous command", "上一条命令"),
+        ),
+        (
+            KeyCode::Enter,
+            "gallery.execute",
+            lang.text("Execute command", "执行命令"),
+        ),
+        (
+            KeyCode::Escape,
+            "gallery.close",
+            lang.text("Dismiss search", "关闭搜索"),
+        ),
     ] {
         let chord = KeyChord::logical(LogicalKey::Named(code), KeyModifiers::default());
         let bind = KeyBinding::new(id, [chord]);
@@ -290,7 +349,7 @@ fn install_keys(tree: &mut UiTree, field: TextField, model: Search) -> Result<()
         });
         let input = field.editor();
         let model = model.clone();
-        tree.register_action(editor, Action::new(id, id), move |_, _, _| {
+        tree.register_action(editor, Action::new(id, label), move |_, _, _| {
             if input
                 .try_borrow()
                 .is_ok_and(|e| e.presentation().marked.is_none())
@@ -314,4 +373,18 @@ fn install_keys(tree: &mut UiTree, field: TextField, model: Search) -> Result<()
     tree.set_keymap(editor, Keymap::new(shortcuts).map_err(to_ui_err)?)?;
     // Visibility is committed after the new search subtree mounts.
     tree.scoped_command_sender(editor)?.focus(editor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matching_commands;
+
+    #[test]
+    fn either_language_keeps_the_same_command_indices() {
+        assert_eq!(matching_commands("  密度 "), [1]);
+        assert_eq!(matching_commands("AIRY"), [1]);
+        assert_eq!(matching_commands("WGSL"), [2]);
+        assert_eq!(matching_commands("打开"), [0, 4]);
+        assert!(matching_commands("不存在").is_empty());
+    }
 }

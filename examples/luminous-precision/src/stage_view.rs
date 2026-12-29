@@ -13,16 +13,16 @@ use inspector::stage_overlays;
 use timeline::stagger;
 
 use crate::app::{StudioState, reactive_col, reactive_slot, to_ui_err};
-use crate::{compare_view, gallery_view};
+use crate::gallery_view;
 use oxiview::input::{NodeSemantics, SemanticRole};
 use oxiview::luminous::{
     AnimatedBeamHub, BlurTextHeadline, BorderTrailLab, ButtonVariant, ClearGlassStudio,
     CursorGlowingGrid, DockItem, DualSpeedSegmented, DynamicStatusIsland, FlipMorphDialog,
-    LuminousAppearance, LuminousButton, LuminousCommandItem, LuminousPalette, LuminousScrollArea,
-    LuminousSegmentOption, LuminousTelemetryChart, LuminousTypeRole, MultiPlaneParallaxCard,
-    OpticalCommandPalette, OpticalDock, PrismLampHeader, ProgressiveBlurScroll, ProximityRimCard,
-    RollingOdometer, SignalPulseDag, SpringOscilloscope, StatusCapsule, StatusTone,
-    TextScrambleLab, luminous_text_style,
+    LuminousAppearance, LuminousButton, LuminousCommandItem, LuminousLanguage, LuminousPalette,
+    LuminousScrollArea, LuminousSegmentOption, LuminousTelemetryChart, LuminousTypeRole,
+    MultiPlaneParallaxCard, OpticalCommandPalette, OpticalDock, PrismLampHeader,
+    ProgressiveBlurScroll, ProximityRimCard, RollingOdometer, SignalPulseDag, SpringOscilloscope,
+    StatusCapsule, StatusTone, TextScrambleLab, luminous_text_style,
 };
 use oxiview::style::{
     Alignment, BoxShadow, ContentAlignment, Edges, FlexDirection, FlexWrap, LayoutStyle, Length,
@@ -99,11 +99,11 @@ fn tracks(count: usize) -> Vec<TrackSize> {
 /// Builds the complete root view: top studio bar, active view switcher, and overlays.
 pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
     let app_signal = state.appearance;
+    let language = state.language;
     let hue_signal = state.accent_hue;
     let view_signal = state.active_view;
     let live_signal = state.live_stream;
     let rm_signal = state.reduced_motion;
-    let flip_title_sig = state.flip_title;
     let flip_key_sig = state.flip_key;
 
     let compact = state.compact;
@@ -116,6 +116,7 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
                 live_signal.get()?,
                 rm_signal.get()?,
                 compact.get()?,
+                language.get()?,
             ))
         },
         move |_| top_studio_bar(&bar_state),
@@ -124,13 +125,12 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
     let body_state = state.clone();
     let body = reactive_col(
         true,
-        move || Ok((app_signal.get()?, view_signal.get()?)),
-        move |(_, active)| {
+        move || Ok((app_signal.get()?, view_signal.get()?, language.get()?)),
+        move |(_, active, _)| {
             let pal = body_state.palette();
             match active {
                 1 => gallery_view::view(&body_state, pal),
-                2 => compare_view::view(&body_state, pal),
-                3 => clear_glass_studio_view(&body_state, pal),
+                2 => clear_glass_studio_view(&body_state, pal),
                 _ => main_stage_view(&body_state, pal),
             }
         },
@@ -147,13 +147,7 @@ pub(crate) fn root_view(state: StudioState) -> Result<View, UiError> {
             },
             ..Style::default()
         },
-        move || {
-            Ok((
-                app_signal.get()?,
-                flip_title_sig.get()?,
-                flip_key_sig.get()?,
-            ))
-        },
+        move || Ok((app_signal.get()?, flip_key_sig.get()?, language.get()?)),
         move |_| stage_overlays(&overlay_state, overlay_state.palette()),
     );
 
@@ -233,7 +227,7 @@ fn main_stage_view(state: &StudioState, palette: LuminousPalette) -> Result<View
         .child(scroller))
 }
 
-fn motion_samples(palette: LuminousPalette) -> View {
+fn motion_samples(palette: LuminousPalette, lang: LuminousLanguage) -> View {
     let content = node()
         .style(Style {
             layout: LayoutStyle {
@@ -247,15 +241,15 @@ fn motion_samples(palette: LuminousPalette) -> View {
             ..Style::default()
         })
         .child(text(
-            "TILT",
+            lang.text("TILT", "倾斜"),
             luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
         ))
         .child(text(
-            "靠近卡片一角",
+            lang.text("Hover near a corner", "靠近卡片一角"),
             luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
         ))
         .child(text(
-            "移出后自动复位。",
+            lang.text("Move away to reset.", "移出后自动复位。"),
             luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
         ));
     let sample = ProximityRimCard::new(palette, content)
@@ -280,7 +274,7 @@ fn motion_samples(palette: LuminousPalette) -> View {
             ..Style::default()
         })
         .child(sample)
-        .child(MultiPlaneParallaxCard::new(palette).view())
+        .child(MultiPlaneParallaxCard::new(palette).language(lang).view())
 }
 
 fn glass(
@@ -290,15 +284,23 @@ fn glass(
 ) -> Result<ClearGlassStudio, UiError> {
     let mut studio = ClearGlassStudio::new(palette)
         .map_err(to_ui_err)?
-        .min_height(height);
-    if state.interactive {
-        studio = studio.prewarm_scenery(state.handles.clear_glass.borrow().as_ref());
+        .min_height(height)
+        .language(state.lang());
+    {
+        let previous = state.handles.clear_glass.borrow();
+        if let Some(handle) = previous.as_ref() {
+            studio = studio.restore_state(handle);
+        }
+        if state.interactive {
+            studio = studio.prewarm_scenery(previous.as_ref());
+        }
     }
     *state.handles.clear_glass.borrow_mut() = Some(studio.handle());
     Ok(studio)
 }
 
 fn clear_glass_studio_view(state: &StudioState, palette: LuminousPalette) -> Result<View, UiError> {
+    let lang = state.lang();
     let studio = glass(state, palette, 710.)?;
     let content = node()
         .style(Style {
@@ -329,14 +331,17 @@ fn clear_glass_studio_view(state: &StudioState, palette: LuminousPalette) -> Res
                     ..Style::default()
                 })
                 .child(text(
-                    "Clear Glass Studio",
+                    lang.text("Clear Glass Studio", "玻璃工作台"),
                     luminous_text_style(LuminousTypeRole::SectionTitle, palette.text_primary),
                 ))
                 .child(
-                    StatusCapsule::new(palette, "Frosted and clear materials")
-                        .tone(StatusTone::Telemetry)
-                        .pulsing(false)
-                        .view(),
+                    StatusCapsule::new(
+                        palette,
+                        lang.text("Frosted and clear materials", "磨砂与清透玻璃"),
+                    )
+                    .tone(StatusTone::Telemetry)
+                    .pulsing(false)
+                    .view(),
                 ),
         )
         .child(studio.view());

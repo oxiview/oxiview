@@ -5,12 +5,21 @@ const canvas = document.getElementById('luminous');
 const status = document.getElementById('status');
 const lifetime = new AbortController();
 
+function setLanguage(lang) {
+    document.documentElement.lang = lang;
+    const editor = document.querySelector('textarea[data-oxiview-editor]');
+    editor?.setAttribute('aria-label', lang === 'zh-CN'
+        ? 'Luminous Precision 文本输入' : 'Luminous Precision text input');
+}
+
 function fail(error) {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
     status.hidden = false;
-    const phase = status.dataset.started ? 'stopped' : 'could not start';
-    status.textContent = 'Luminous Precision ' + phase + '. ' + (error?.message || String(error));
+    const phase = document.documentElement.lang === 'zh-CN'
+        ? (status.dataset.started ? '已停止。' : '启动失败。')
+        : (status.dataset.started ? 'stopped. ' : 'could not start. ');
+    status.textContent = 'Luminous Precision ' + phase + (error?.message || String(error));
     console.error(error);
 }
 
@@ -22,7 +31,7 @@ function shortcut(event) {
     if (event.ctrlKey || event.metaKey) {
         const command = event.shiftKey ? ['KeyL', 'KeyP'] : ['KeyK'];
         if (command.includes(event.code)) return {key: event.code.slice(-1).toLowerCase(), control: true, meta: false};
-    } else if (event.target === canvas && /^(Digit[1-4]|Key[ABCMIPRT])$/.test(event.code)) {
+    } else if (event.target === canvas && /^(Digit[1-4]|Key[ABMIPRT])$/.test(event.code)) {
         return {};
     }
 }
@@ -34,7 +43,7 @@ async function launch() {
     await init();
     await attach(canvas, (id, current) => {
         const {width, height} = canvas.getBoundingClientRect();
-        return start(canvas.id, id, current, width, height);
+        return start(canvas.id, id, current, width, height, setLanguage);
     }, {
         signal: lifetime.signal,
         onError: fail,

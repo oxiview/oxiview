@@ -188,6 +188,7 @@ fn advance_packets_and_loupe(guard: &mut DagState, at: Duration, reduced: bool) 
 }
 
 struct DagPaintSnapshot {
+    language: crate::LuminousLanguage,
     stage_id: Option<NodeId>,
     wires_id: Option<NodeId>,
     card_nodes: [Option<NodeId>; 4],
@@ -228,6 +229,7 @@ fn snapshot_dag(state: &Rc<RefCell<DagState>>, at: Duration) -> Result<DagPaintS
         })
     });
     Ok(DagPaintSnapshot {
+        language: guard.language,
         stage_id: guard.stage_content_node,
         wires_id: guard.wires_node,
         card_nodes: guard.card_nodes,
@@ -274,13 +276,21 @@ pub(super) fn paint_dag(
     super::COUNT_CELL.paint(
         tree,
         snap.memo_text_id,
-        format!("{} rows", snap.filtered_count),
+        format!(
+            "{} {}",
+            snap.filtered_count,
+            snap.language.text("rows", "行")
+        ),
         snap.palette.cyan,
     )?;
     super::COUNT_CELL.paint(
         tree,
         snap.table_text_id,
-        format!("{} virtual", snap.filtered_count),
+        format!(
+            "{} {}",
+            snap.filtered_count,
+            snap.language.text("virtual", "虚拟行")
+        ),
         snap.palette.emerald,
     )?;
     if let Some(ov_id) = snap.loupe_overlay_id

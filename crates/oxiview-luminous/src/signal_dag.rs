@@ -46,6 +46,7 @@ pub(super) struct DagDrag {
 }
 
 pub(super) struct DagState {
+    language: crate::LuminousLanguage,
     pub(super) palette: LuminousPalette,
     pub(super) query: Signal<String>,
     pub(super) positions: [Point; 4],
@@ -73,6 +74,7 @@ pub(super) struct DagState {
 impl DagState {
     fn new(palette: LuminousPalette, query: Signal<String>) -> Self {
         Self {
+            language: crate::LuminousLanguage::default(),
             palette,
             query,
             positions: render::initial_positions(820.0),
@@ -372,6 +374,12 @@ impl SignalPulseDag {
         Ok(Self::new(palette, query))
     }
 
+    /// Selects labels for the query, counters and optical loupe.
+    pub fn language(self, lang: crate::LuminousLanguage) -> Self {
+        self.state.borrow_mut().language = lang;
+        self
+    }
+
     /// Returns a cloneable handle for firing pulses, moving nodes, or toggling the loupe.
     pub fn handle(&self) -> SignalDagHandle {
         SignalDagHandle {
@@ -493,15 +501,20 @@ fn build_dag_card(
     palette: LuminousPalette,
     query: Signal<String>,
 ) -> View {
+    let lang = state.borrow().language;
     let pos = state.borrow().positions[dag_id.index()];
     let (mount_state, drag_state) = (Rc::clone(state), Rc::clone(state));
     let mono = |c| luminous_text_style(LuminousTypeRole::MonoMeta, c);
 
     let body_view = match dag_id {
         DagNodeId::Query => {
-            let field =
-                TextField::new(query.get().unwrap_or_default()).with_placeholder("filter query...");
-            field.bound_view("Signal query", mono(palette.text_primary), query)
+            let field = TextField::new(query.get().unwrap_or_default())
+                .with_placeholder(lang.text("Filter query…", "过滤查询…"));
+            field.bound_view(
+                lang.text("Signal query", "信号查询"),
+                mono(palette.text_primary),
+                query,
+            )
         }
         DagNodeId::Memo => {
             let st = Rc::clone(state);
@@ -511,7 +524,10 @@ fn build_dag_card(
                 }
             })
         }
-        DagNodeId::GlassPass => text("σ=18pt · Squircle SDF", mono(palette.text_secondary)),
+        DagNodeId::GlassPass => text(
+            lang.text("σ=18pt · Squircle SDF", "σ=18pt · 超椭圆 SDF"),
+            mono(palette.text_secondary),
+        ),
         DagNodeId::VirtualTable => {
             let st = Rc::clone(state);
             COUNT_CELL.view().on_mount(move |id| {
@@ -563,7 +579,7 @@ fn build_loupe_overlay(state: &Rc<RefCell<DagState>>, palette: LuminousPalette) 
     });
     let lens = node().style(loupe_lens_style(palette)).child(ref_node);
     let badge = node().style(loupe_badge_style(palette)).child(text(
-        "2.5× LOUPE",
+        state.borrow().language.text("2.5× LOUPE", "2.5× 放大镜"),
         luminous_text_style(LuminousTypeRole::Keycap, palette.incandescent),
     ));
 

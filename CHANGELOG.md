@@ -9,11 +9,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Widget Gallery and Luminous Precision can run on a WebGPU canvas. The [WebGPU preview guide](examples/luminous-precision/README.md#webgpu-preview) covers building and serving the static files.
-- The Luminous Precision showcase includes three interactive gallery screens, original artwork, comparison sliders and a dedicated hover tilt example.
+- Luminous Precision opens in English and offers Simplified Chinese through the top bar and command palette. The [showcase](examples/luminous-precision/README.md#views-and-input) includes three interactive gallery screens, their original artwork and a dedicated hover tilt sample.
 - `View::surface_boundary()` lets a self-contained panel reuse its filtered contents while scrolling.
+
+### Changed
+
+- Luminous comet trails now follow rounded borders with inset gradients. Controls default to Subtle. The [Border Trail Lab](examples/luminous-precision/README.md#border-trail-lab) starts with Standard, offers a brighter Showcase preset and lets you adjust the orbit or replay a pulse.
+
+### Removed
+
+- Removed the Luminous Precision Before/After page, its `C` shortcut and its two image exports. Keys `1`–`3` still select Motion Gallery screens and `4` opens Clear Glass Studio. The 13-image preview set now includes `06-main-stage-zh.png`.
 
 ### Fixed
 
+- WebGPU previews continue repainting after a canvas resize interrupts a pending animation frame.
 - Clear Glass Studio reuses its scenery and glass effects across scroll positions, including fractional offsets. Sidebar selections no longer trigger full layout passes.
 - Closing a hovered inspector or switching views during a drag no longer sends visual updates to retired controls.
 

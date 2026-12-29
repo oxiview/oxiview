@@ -2,6 +2,7 @@
 //! driven by [`LuminousSprings::PARALLAX_TILT`] with diagonal specular glass sheen and
 //! Reduce Motion compliance.
 
+use crate::LuminousLanguage;
 use crate::oklch::with_alpha;
 use crate::palette::{LuminousPalette, LuminousSprings, LuminousTypeRole, luminous_text_style};
 use oxiview_base::{Affine, Color, CornerRadii};
@@ -40,6 +41,7 @@ struct ParallaxInner {
 #[derive(Clone)]
 #[must_use]
 pub struct MultiPlaneParallaxCard {
+    lang: LuminousLanguage,
     inner: Rc<RefCell<ParallaxInner>>,
 }
 
@@ -47,6 +49,7 @@ impl MultiPlaneParallaxCard {
     /// Creates a new [`MultiPlaneParallaxCard`] resting at `(0, 0)` with `0.0 FPS` idle cost.
     pub fn new(palette: LuminousPalette) -> Self {
         Self {
+            lang: LuminousLanguage::default(),
             inner: Rc::new(RefCell::new(ParallaxInner {
                 palette,
                 tilt_x: Motion::new(0.0).ok(),
@@ -59,6 +62,12 @@ impl MultiPlaneParallaxCard {
                 plane_nodes: [None; 4],
             })),
         }
+    }
+
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(mut self, lang: LuminousLanguage) -> Self {
+        self.lang = lang;
+        self
     }
 
     /// Returns the mounted card root node identity, if mounted.
@@ -93,12 +102,13 @@ impl MultiPlaneParallaxCard {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
+        let lang = self.lang;
         let palette = self.inner.borrow().palette;
         let card_ref = Rc::clone(&self.inner);
         let pointer_ref = Rc::clone(&self.inner);
         let driver_ref = Rc::clone(&self.inner);
         let sheen_ref = Rc::clone(&self.inner);
-        let planes = build_depth_planes(palette, Rc::clone(&self.inner));
+        let planes = build_depth_planes(palette, Rc::clone(&self.inner), lang);
 
         let sheen_layer = node()
             .style(sheen_style(palette, 0.0, 0.0))
@@ -112,7 +122,7 @@ impl MultiPlaneParallaxCard {
             .style(card_style(palette))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Multi-Plane Parallax Card",
+                lang.text("Multi-Plane Parallax Card", "多层视差卡片"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = card_ref.try_borrow_mut() {
@@ -176,7 +186,11 @@ fn handle_parallax_pointer(
     }
 }
 
-fn build_depth_planes(palette: LuminousPalette, inner: Rc<RefCell<ParallaxInner>>) -> Vec<View> {
+fn build_depth_planes(
+    palette: LuminousPalette,
+    inner: Rc<RefCell<ParallaxInner>>,
+    lang: LuminousLanguage,
+) -> Vec<View> {
     let badge = node()
         .style(Style {
             background: palette.obsidian_core,
@@ -197,7 +211,10 @@ fn build_depth_planes(palette: LuminousPalette, inner: Rc<RefCell<ParallaxInner>
             ..Style::default()
         })
         .child(text(
-            "Z = +42pt · 2D Affine Subpixel Safe",
+            lang.text(
+                "Z = +42pt · 2D Affine Subpixel Safe",
+                "Z = +42pt · 2D 仿射变换，保留亚像素精度",
+            ),
             luminous_text_style(LuminousTypeRole::MonoMeta, palette.cyan),
         ));
 
@@ -206,7 +223,7 @@ fn build_depth_planes(palette: LuminousPalette, inner: Rc<RefCell<ParallaxInner>
             0,
             Rc::clone(&inner),
             text(
-                "Z = 0pt · Base Obsidian Plate",
+                lang.text("Z = 0pt · Base Obsidian Plate", "Z = 0pt · 黑曜石底板"),
                 luminous_text_style(LuminousTypeRole::MonoMeta, palette.text_muted),
             ),
         ),
@@ -214,7 +231,7 @@ fn build_depth_planes(palette: LuminousPalette, inner: Rc<RefCell<ParallaxInner>
             1,
             Rc::clone(&inner),
             text(
-                "Z = +12pt · Optical Grid Layer",
+                lang.text("Z = +12pt · Optical Grid Layer", "Z = +12pt · 光学网格层"),
                 luminous_text_style(LuminousTypeRole::Body, palette.text_secondary),
             ),
         ),
@@ -222,7 +239,10 @@ fn build_depth_planes(palette: LuminousPalette, inner: Rc<RefCell<ParallaxInner>
             2,
             Rc::clone(&inner),
             text(
-                "Z = +26pt · Multi-Plane Depth Card",
+                lang.text(
+                    "Z = +26pt · Multi-Plane Depth Card",
+                    "Z = +26pt · 多层景深卡片",
+                ),
                 luminous_text_style(LuminousTypeRole::CardTitle, palette.text_primary),
             ),
         ),

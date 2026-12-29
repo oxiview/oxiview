@@ -477,3 +477,82 @@ fn progressive_scenery_finishes_exact_pixels_after_resize_and_reuses_them_at_res
     let (_, reused) = wallpaper(&mut next);
     assert_eq!(full.pixels().as_ptr(), reused.pixels().as_ptr());
 }
+
+#[test]
+fn changing_studio_language_preserves_preferences_after_the_old_owner_is_disposed() {
+    use oxiview_luminous::LuminousLanguage;
+    use oxiview_reactive::Scope;
+
+    let mut tree = UiTree::new().unwrap();
+    let previous = Scope::new().unwrap();
+    let english = previous
+        .run(|| {
+            Ok(ClearGlassStudio::new(LuminousPalette::default())
+                .unwrap()
+                .prewarm_scenery(None))
+        })
+        .unwrap();
+    let old = english.handle();
+    let root = tree.mount(tree.root(), english.view()).unwrap();
+    tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    assert_eq!(
+        tree.semantics(old.nav_node(3).unwrap())
+            .unwrap()
+            .unwrap()
+            .label,
+        "Files"
+    );
+    old.set_active_nav(&mut tree, 3).unwrap();
+    old.set_hovered_nav(&mut tree, Some(1)).unwrap();
+    old.set_preset(&mut tree, ScenicBackdropPreset::NorthernTwilight)
+        .unwrap();
+    old.set_clear_glass(&mut tree, true, Duration::ZERO)
+        .unwrap();
+    old.set_focus_mode(&mut tree, true, Duration::ZERO).unwrap();
+    old.set_backdrop_pan(&mut tree, 0.4, -0.2).unwrap();
+    tree.remove(root).unwrap();
+    previous.dispose().unwrap();
+
+    let chinese = ClearGlassStudio::new(LuminousPalette::default())
+        .unwrap()
+        .language(LuminousLanguage::Chinese)
+        .restore_state(&old)
+        .prewarm_scenery(Some(&old));
+    let next = chinese.handle();
+    assert!(next.nav_node(3).is_none());
+    assert_eq!(next.hovered_nav(), None);
+    let root = tree.mount(tree.root(), chinese.view()).unwrap();
+    tree.flush_updates(VIEWPORT, |_, _, _| {}).unwrap();
+    tree.advance_style_transitions(Duration::from_millis(16))
+        .unwrap();
+    assert_eq!(next.active_nav(), 3);
+    assert_eq!(next.preset(), ScenicBackdropPreset::NorthernTwilight);
+    assert!(next.is_focus_mode() && next.is_clear_glass());
+    assert!((next.sidebar_blur_sigma() - 16.).abs() < 0.01);
+    let row = tree.semantics(next.nav_node(3).unwrap()).unwrap().unwrap();
+    assert_eq!(row.label, "文件");
+    assert_eq!(row.selected, Some(true));
+    let mut nodes = vec![root];
+    let mut copy = Vec::new();
+    while let Some(id) = nodes.pop() {
+        if let Some(semantics) = tree.semantics(id).unwrap() {
+            copy.push(semantics.label.clone());
+        }
+        if let Ok(label) = tree.text_source(id) {
+            copy.push(label);
+        }
+        nodes.extend_from_slice(tree.children(id).unwrap());
+    }
+    for expected in [
+        "专注模式",
+        "清透玻璃",
+        "文件  /  春季发布",
+        "04 · 北境暮光",
+        "模糊 σ · 16pt (清透)",
+    ] {
+        assert!(
+            copy.iter().any(|label| label == expected),
+            "missing {expected}"
+        );
+    }
+}

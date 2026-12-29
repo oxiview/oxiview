@@ -17,6 +17,7 @@ pub(super) fn build_project_stage(
     palette: LuminousPalette,
     state: Rc<RefCell<StudioState>>,
 ) -> View {
+    let lang = state.borrow().lang;
     let top_bar = build_stage_top_bar(Rc::clone(&state));
 
     let heading = node()
@@ -30,14 +31,17 @@ pub(super) fn build_project_stage(
             ..Style::default()
         })
         .child(text(
-            "Spring launch",
+            lang.text("Spring launch", "春季发布"),
             luminous_text_style(
                 LuminousTypeRole::SectionTitle,
                 Color::from_rgba8(0xF8, 0xFA, 0xFC, 0xFF),
             ),
         ))
         .child(text(
-            "Motion · 12 shots · Due Dec 28",
+            lang.text(
+                "Motion · 12 shots · Due Dec 28",
+                "动效 · 12 个镜头 · 12 月 28 日截止",
+            ),
             luminous_text_style(
                 LuminousTypeRole::Body,
                 Color::from_rgba8(0x9C, 0xA3, 0xAF, 0xFF),
@@ -48,7 +52,7 @@ pub(super) fn build_project_stage(
     let hero_card = node()
         .semantics(NodeSemantics::new(
             SemanticRole::Image,
-            "Selected hero shot",
+            lang.text("Selected hero shot", "当前主镜头"),
         ))
         .style(Style {
             background: Color::from_rgba8(0x14, 0x17, 0x20, 0xFF),
@@ -78,13 +82,13 @@ pub(super) fn build_project_stage(
     node()
         .semantics(NodeSemantics::new(
             SemanticRole::Region,
-            "Spring launch project stage",
+            lang.text("Spring launch project stage", "春季发布项目画布"),
         ))
         .style(project_stage_style())
         .child(top_bar)
         .child(heading)
         .child(hero_card)
-        .child(build_progress_section())
+        .child(build_progress_section(lang))
         .child(build_shots_strip(palette, state))
 }
 
@@ -133,13 +137,14 @@ fn build_stage_top_bar(state: Rc<RefCell<StudioState>>) -> View {
 
 fn breadcrumbs(state: Rc<RefCell<StudioState>>) -> View {
     let active = state.borrow().active_nav;
-    let labels = super::styles::NAV_ITEMS
+    let lang = state.borrow().lang;
+    let labels = super::styles::nav_items(lang)
         .into_iter()
         .enumerate()
         .map(|(index, name)| {
             let mount = Rc::clone(&state);
             text(
-                format!("{name}  /  Spring launch"),
+                format!("{name}  /  {}", lang.text("Spring launch", "春季发布")),
                 luminous_text_style(
                     LuminousTypeRole::ControlLabel,
                     Color::from_rgba8(0x9C, 0xA3, 0xAF, 255),
@@ -173,7 +178,7 @@ fn avatar_badge(letter: &'static str, bg: Color, overlap: bool) -> View {
     ))
 }
 
-fn build_progress_section() -> View {
+fn build_progress_section(lang: crate::LuminousLanguage) -> View {
     let header = node()
         .style(Style {
             border_color: Color::from_rgba8(0, 0, 0, 0),
@@ -187,7 +192,7 @@ fn build_progress_section() -> View {
             ..Style::default()
         })
         .child(text(
-            "Progress",
+            lang.text("Progress", "进度"),
             luminous_text_style(
                 LuminousTypeRole::ControlLabel,
                 Color::from_rgba8(0xD1, 0xD5, 0xDB, 0xFF),
@@ -244,6 +249,8 @@ fn build_progress_section() -> View {
 }
 
 fn build_shots_strip(palette: LuminousPalette, state: Rc<RefCell<StudioState>>) -> View {
+    let lang = state.borrow().lang;
+    let selected = state.borrow().preset;
     let mut strip = node().style(Style {
         border_color: Color::from_rgba8(0, 0, 0, 0),
         layout: LayoutStyle {
@@ -262,9 +269,9 @@ fn build_shots_strip(palette: LuminousPalette, state: Rc<RefCell<StudioState>>) 
         let thumb = node()
             .semantics(NodeSemantics::new(
                 SemanticRole::Button,
-                preset.shot_title(),
+                preset.localized_shot_title(lang),
             ))
-            .style(thumb_card_style(idx == 0, palette.iris))
+            .style(thumb_card_style(preset == selected, palette.iris))
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_ref.try_borrow_mut() {
                     guard.thumb_nodes[idx] = Some(id);
@@ -285,7 +292,7 @@ fn build_shots_strip(palette: LuminousPalette, state: Rc<RefCell<StudioState>>) 
             ..Style::default()
         })
         .child(text(
-            "Shots",
+            lang.text("Shots", "镜头"),
             luminous_text_style(
                 LuminousTypeRole::ControlLabel,
                 Color::from_rgba8(0xD1, 0xD5, 0xDB, 0xFF),

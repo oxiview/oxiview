@@ -1,8 +1,8 @@
 //! Centered dotted hero and alternating seven/five-column instrument panels.
 
 use super::{
-    LuminousPalette, StudioState, chart, column, dot, label, mono, pill, plate, row, segments,
-    spacer, to_ui_err,
+    LuminousLanguage, LuminousPalette, StudioState, chart, column, dot, label, mono, pill, plate,
+    row, segments, spacer, to_ui_err,
 };
 use oxiview::luminous::{
     ButtonVariant, LuminousButton, LuminousScrollArea, LuminousTypeRole, SignalPulseDag,
@@ -15,46 +15,82 @@ use oxiview::text::TextAlign;
 use oxiview::window::PathCommand;
 use oxiview::{CornerRadii, Point, Signal, UiError, View, node, signal, text};
 
-pub(super) fn view(state: &StudioState, p: LuminousPalette) -> Result<View, UiError> {
-    let mode = signal(0usize).map_err(to_ui_err)?;
+pub(super) fn view(
+    state: &StudioState,
+    p: LuminousPalette,
+    lang: LuminousLanguage,
+) -> Result<View, UiError> {
     let telemetry = plate(p, 7., 20., 12.)
         .child(
             row(6.)
                 .child(dot(p.iris))
                 .child(label(
-                    "Luminous Telemetry Preview",
+                    lang.text("Luminous Telemetry Preview", "Luminous 遥测预览"),
                     14.,
                     600,
                     p.text_primary,
                 ))
                 .child(spacer())
-                .child(mono("SIM · 120 Hz", p.cyan)),
+                .child(mono(lang.text("SIM · 120 Hz", "模拟 · 120 Hz"), p.cyan)),
         )
         .child(label(
-            "Frame latency with three-ring active lock-on.",
+            lang.text(
+                "Frame latency with three-ring active lock-on.",
+                "三重圆环跟随光标，显示对应帧的延迟。",
+            ),
             12.,
             400,
             p.text_secondary,
         ))
-        .child(chart::plot(state, p, None)?);
-    let spring = plate(p, 5., 20., 12.)
+        .child(chart::plot(state, p, None, lang)?);
+    let spring = spring_preview(p, lang)?;
+    let details = details(state, p, lang);
+    let stack = node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                width: Length::Percent(1.),
+                padding: Edges::symmetric(Length::Points(24.), Length::Points(0.)),
+                row_gap: Length::Points(20.),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .child(hero(state, p, lang))
+        .child(duo(
+            entrance(telemetry, state, 180),
+            entrance(spring, state, 225),
+        ))
+        .child(details);
+    Ok(LuminousScrollArea::new(p).vertical(lang.text("Showcase stage", "演示舞台"), stack))
+}
+
+fn spring_preview(p: LuminousPalette, lang: LuminousLanguage) -> Result<View, UiError> {
+    let mode = signal(0usize).map_err(to_ui_err)?;
+    Ok(plate(p, 5., 20., 12.)
         .child(label(
-            "Interruptible Spring & Dual-Speed",
+            lang.text("Interruptible Spring & Dual-Speed", "可中断弹簧与双速切换"),
             14.,
             600,
             p.text_primary,
         ))
         .child(label(
-            "Pointer spring glide (180 ms) vs. zero-latency keyboard arrow lock.",
+            lang.text(
+                "Pointer spring glide (180 ms) vs. zero-latency keyboard arrow lock.",
+                "鼠标点击时弹簧滑动 180 ms，方向键切换时立即定位。",
+            ),
             12.,
             400,
             p.text_secondary,
         ))
         .child(segments(
             p,
-            "Spring preview",
+            lang.text("Spring preview", "弹簧效果预览"),
             mode,
-            &["Pointer Glide · 180 ms", "Arrow Lock · 0 ms"],
+            &[
+                lang.text("Pointer Glide · 180 ms", "鼠标滑动 · 180 ms"),
+                lang.text("Arrow Lock · 0 ms", "方向键定位 · 0 ms"),
+            ],
         )?)
         .child(
             node()
@@ -70,41 +106,25 @@ pub(super) fn view(state: &StudioState, p: LuminousPalette) -> Result<View, UiEr
                 })
                 .child(
                     row(6.)
-                        .child(mono("Response Curve", p.text_secondary))
+                        .child(mono(
+                            lang.text("Response Curve", "响应曲线"),
+                            p.text_secondary,
+                        ))
                         .child(spacer())
                         .child(mono("", p.iris).bind_text(move || {
                             Ok(if mode.get()? == 0 {
                                 "ζ = 0.82 · ω = 24 rad/s"
                             } else {
-                                "0 ms · Instant Snap"
+                                lang.text("0 ms · Instant Snap", "0 ms · 即时吸附")
                             }
                             .to_owned())
                         })),
                 )
                 .child(response(p, 104., Some(mode))),
-        );
-    let details = details(state, p);
-    let stack = node()
-        .style(Style {
-            layout: LayoutStyle {
-                flex_direction: FlexDirection::Column,
-                width: Length::Percent(1.),
-                padding: Edges::symmetric(Length::Points(24.), Length::Points(0.)),
-                row_gap: Length::Points(20.),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .child(hero(state, p))
-        .child(duo(
-            entrance(telemetry, state, 180),
-            entrance(spring, state, 225),
         ))
-        .child(details);
-    Ok(LuminousScrollArea::new(p).vertical("Showcase stage", stack))
 }
 
-fn details(state: &StudioState, p: LuminousPalette) -> View {
+fn details(state: &StudioState, p: LuminousPalette, lang: LuminousLanguage) -> View {
     let mut capsules = row(10.).style_patch(oxiview::style::StylePatch {
         layout: oxiview::style::LayoutPatch {
             flex_wrap: Some(oxiview::style::FlexWrap::Wrap),
@@ -114,10 +134,10 @@ fn details(state: &StudioState, p: LuminousPalette) -> View {
         ..Default::default()
     });
     for (caption, color) in [
-        ("VRAM 142 MB", p.cyan),
-        ("SYNC 120 Hz", p.iris),
-        ("00,482 OPS", p.cyan),
-        ("0.4W IDLE", p.emerald),
+        (lang.text("VRAM 142 MB", "显存 142 MB"), p.cyan),
+        (lang.text("SYNC 120 Hz", "同步 120 Hz"), p.iris),
+        (lang.text("00,482 OPS", "482 次操作"), p.cyan),
+        (lang.text("0.4W IDLE", "空闲 0.4 W"), p.emerald),
     ] {
         capsules = capsules.child(
             pill(p)
@@ -127,13 +147,16 @@ fn details(state: &StudioState, p: LuminousPalette) -> View {
     }
     let status = plate(p, 5., 20., 12.)
         .child(label(
-            "Micro-Craft Status Capsules",
+            lang.text("Micro-Craft Status Capsules", "微型状态胶囊"),
             14.,
             600,
             p.text_primary,
         ))
         .child(label(
-            "Compact signal gauges and tabular performance readouts.",
+            lang.text(
+                "Compact signal gauges and tabular performance readouts.",
+                "用紧凑的信号指示器和等宽数字显示性能指标。",
+            ),
             12.,
             400,
             p.text_secondary,
@@ -143,25 +166,31 @@ fn details(state: &StudioState, p: LuminousPalette) -> View {
         .child(spacer())
         .child(
             row(8.)
-                .child(mono("Subpixel Aligned", p.text_secondary))
+                .child(mono(
+                    lang.text("Subpixel Aligned", "亚像素对齐"),
+                    p.text_secondary,
+                ))
                 .child(spacer())
                 .child(mono("1.0x / 2.0x Retina", p.text_primary)),
         );
-    let dag = SignalPulseDag::new(p, state.dag_query);
+    let dag = SignalPulseDag::new(p, state.dag_query).language(lang);
     let handle = dag.handle();
     *state.handles.dag.borrow_mut() = Some(handle.clone());
     let graph = plate(p, 7., 20., 12.)
         .child(
             row(8.)
                 .child(label(
-                    "Reactive Signal Pulse DAG & Optical Loupe",
+                    lang.text(
+                        "Reactive Signal Pulse DAG & Optical Loupe",
+                        "响应式信号脉冲图与光学放大镜",
+                    ),
                     14.,
                     600,
                     p.text_primary,
                 ))
                 .child(spacer())
                 .child(
-                    LuminousButton::new(p, "Emit pulse")
+                    LuminousButton::new(p, lang.text("Emit pulse", "发送脉冲"))
                         .variant(ButtonVariant::Secondary)
                         .on_activate(move |tree, at| handle.fire_pulse(tree, at))
                         .view(),
@@ -183,7 +212,7 @@ fn duo(first: View, second: View) -> View {
         .child(second)
 }
 
-fn hero(state: &StudioState, p: LuminousPalette) -> View {
+fn hero(state: &StudioState, p: LuminousPalette, lang: LuminousLanguage) -> View {
     let mut body = luminous_text_style(LuminousTypeRole::Body, p.text_secondary);
     body.font_size = 16.;
     body.line_height = 1.56;
@@ -191,20 +220,83 @@ fn hero(state: &StudioState, p: LuminousPalette) -> View {
     let screen = state.gallery_screen;
     let actions = row(12.)
         .child(
-            LuminousButton::new(p, "Explore Interactive Primitives")
-                .on_click(move || {
-                    let _ = screen.set(2);
-                })
-                .view(),
+            LuminousButton::new(
+                p,
+                lang.text("Explore Interactive Primitives", "体验交互原语"),
+            )
+            .on_click(move || {
+                let _ = screen.set(2);
+            })
+            .view(),
         )
         .child(
-            LuminousButton::new(p, "Inspect WGSL Materials")
+            LuminousButton::new(p, lang.text("Inspect WGSL Materials", "查看 WGSL 材质"))
                 .variant(ButtonVariant::Secondary)
                 .on_click(move || {
                     let _ = screen.set(1);
                 })
                 .view(),
         );
+    let tag = lang.text(
+        "Optical Pack v0.1 · Zero-Idle-Frame Native GPU",
+        "光学组件包 v0.1 · 原生 GPU 空闲零帧",
+    );
+    let description = lang.text(
+        "Custom wgpu shaders draw vector graphics with subpixel precision.\nSpring animations settle smoothly and return to 0.0 FPS at idle.",
+        "自定义 wgpu 着色器以亚像素精度绘制矢量图形。\n弹簧动画平稳收尾，空闲帧率降至 0.0 FPS。",
+    );
+    node()
+        .style(Style {
+            layout: LayoutStyle {
+                flex_direction: FlexDirection::Column,
+                align_items: Alignment::Center,
+                width: Length::Percent(1.),
+                row_gap: Length::Points(24.),
+                padding: Edges {
+                    top: Length::Points(64.),
+                    bottom: Length::Points(36.),
+                    ..Edges::all(Length::Points(0.))
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .on_layout_change(move |tree, id, r| {
+            let (w, h) = (r.size().width(), r.size().height());
+            let mut dots = Vec::new();
+            for i in 0..(w / 24.) as usize {
+                for j in 0..(h / 24.) as usize {
+                    let (x, y) = (12. + 24. * i as f64, 12. + 24. * j as f64);
+                    let strength =
+                        (1. - ((x / w - 0.5) * 1.55).powi(2) - ((y / h - 0.44) * 1.7).powi(2))
+                            .max(0.);
+                    dots.push(chart::fill(
+                        x,
+                        y,
+                        1.6,
+                        1.6,
+                        0.8,
+                        with_alpha(p.text_secondary, 0.16 * strength as f32),
+                    ));
+                }
+            }
+            tree.set_content(id, dots)
+        })
+        .child(
+            pill(p)
+                .child(dot(p.iris))
+                .child(mono(tag, p.text_secondary)),
+        )
+        .child(
+            column(14.)
+                .child(headline(state, p, lang))
+                .child(text(description, body)),
+        )
+        .child(actions)
+        .child(hero_metrics(state, p, lang))
+}
+
+fn hero_metrics(state: &StudioState, p: LuminousPalette, lang: LuminousLanguage) -> View {
     let mut metrics = node().style(Style {
         layout: LayoutStyle {
             width: Length::Percent(1.),
@@ -219,10 +311,10 @@ fn hero(state: &StudioState, p: LuminousPalette) -> View {
         ..Default::default()
     });
     for (idx, (value, caption)) in [
-        ("0.0 FPS", "Idle target"),
-        ("100,000", "Rows @ 120 Hz"),
-        ("0.42 ms", "Scene Encode"),
-        ("12:1", "Contrast"),
+        ("0.0 FPS", lang.text("Idle target", "空闲目标")),
+        ("100,000", lang.text("Rows @ 120 Hz", "行数据 · 120 Hz")),
+        ("0.42 ms", lang.text("Scene Encode", "场景编码")),
+        ("12:1", lang.text("Contrast", "对比度")),
     ]
     .into_iter()
     .enumerate()
@@ -247,24 +339,7 @@ fn hero(state: &StudioState, p: LuminousPalette) -> View {
             45 * idx as u64,
         ));
     }
-    node().style(Style{layout:LayoutStyle{
-        flex_direction:FlexDirection::Column,align_items:Alignment::Center,width:Length::Percent(1.),row_gap:Length::Points(24.),
-        padding:Edges{top:Length::Points(64.),bottom:Length::Points(36.),..Edges::all(Length::Points(0.))},..Default::default()
-    },..Default::default()}).on_layout_change(move |tree,id,r|{
-        let (w,h)=(r.size().width(),r.size().height());
-        let mut dots=Vec::new();
-        for i in 0..(w/24.) as usize{
-            for j in 0..(h/24.) as usize{
-                let (x,y)=(12.+24.*i as f64,12.+24.*j as f64);
-                let strength=(1.-((x/w-0.5)*1.55).powi(2)-((y/h-0.44)*1.7).powi(2)).max(0.);
-                dots.push(chart::fill(x,y,1.6,1.6,0.8,with_alpha(p.text_secondary,0.16*strength as f32)));
-            }
-        }
-        tree.set_content(id,dots)
-    }).child(pill(p).child(dot(p.iris)).child(mono("Optical Pack v0.1 · Zero-Idle-Frame Native GPU",p.text_secondary)))
-        .child(column(14.).child(headline(state,p))
-        .child(text("Self-drawn wgpu shaders and subpixel vector primitives engineered for zero-idle-\nframe efficiency. Physical spring micro-interactions that settle cleanly to 0.0 FPS.",body)))
-        .child(actions).child(metrics)
+    metrics
 }
 
 pub(super) fn response(p: LuminousPalette, height: f64, mode: Option<Signal<usize>>) -> View {
@@ -354,12 +429,16 @@ fn response_path(
     out
 }
 
-fn headline(state: &StudioState, p: LuminousPalette) -> View {
+fn headline(state: &StudioState, p: LuminousPalette, lang: LuminousLanguage) -> View {
     let mut title = luminous_text_style(LuminousTypeRole::HeroDisplay, p.text_primary);
     title.font_size = 48.;
     title.weight = 600;
     title.tracking = -1.2;
-    let words = "Native Desktop UI with Optical Precision"
+    let words = lang
+        .text(
+            "Native Desktop UI with Optical Precision",
+            "光学级精度的原生桌面界面",
+        )
         .split_whitespace()
         .enumerate()
         .map(|(index, word)| entrance(text(word, title.clone()), state, 38 * index as u64));

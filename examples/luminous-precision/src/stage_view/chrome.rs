@@ -10,20 +10,25 @@ use oxiview::{
 pub(super) fn top_studio_bar(state: &StudioState) -> Result<View, UiError> {
     let p = state.palette();
     let compact = state.compact.get().map_err(to_ui_err)?;
+    let lang = state.lang();
     let labels = if compact {
-        ["① 主舞台", "② 动态画廊", "③ 对比"]
+        [
+            lang.text("Stage", "主舞台"),
+            lang.text("Gallery", "画廊"),
+            lang.text("Glass", "玻璃"),
+        ]
     } else {
         [
-            "① 动态交互主舞台 (WGSL + Spring + FLIP)",
-            "② Stitch 3 屏动态画廊",
-            "③ Before / After 对比",
+            lang.text("Main Stage", "主舞台"),
+            lang.text("Motion Gallery", "动态画廊"),
+            lang.text("Clear Glass Studio", "玻璃工作台"),
         ]
     };
     let nav = DualSpeedSegmented::new(
         p,
-        "Studio view switcher",
+        lang.text("Studio view switcher", "切换工作台视图"),
         state.active_view,
-        ["stage", "gallery", "compare"]
+        ["stage", "gallery", "glass"]
             .into_iter()
             .zip(labels)
             .map(|(id, title)| LuminousSegmentOption::new(id, title))
@@ -53,7 +58,10 @@ pub(super) fn top_studio_bar(state: &StudioState) -> Result<View, UiError> {
         ..Default::default()
     };
     Ok(node()
-        .semantics(NodeSemantics::new(SemanticRole::Toolbar, "Top studio bar"))
+        .semantics(NodeSemantics::new(
+            SemanticRole::Toolbar,
+            lang.text("Top studio bar", "工作台工具栏"),
+        ))
         .style(bar)
         .child(studio_brand(p, compact))
         .child(nav)
@@ -128,6 +136,7 @@ fn studio_brand(p: LuminousPalette, compact: bool) -> View {
 }
 
 fn actions(state: &StudioState, p: LuminousPalette, compact: bool) -> View {
+    let lang = state.lang();
     let live = state.live_stream.get().unwrap_or(false);
     let reduced = state.reduced_motion.get().unwrap_or(false);
     let power = state.clone();
@@ -143,10 +152,16 @@ fn actions(state: &StudioState, p: LuminousPalette, compact: bool) -> View {
     capsule_style.layout.width = Length::Points(if compact { 116. } else { 190. });
     let running = live && !reduced;
     let capsule = node()
-        .semantics(NodeSemantics::new(SemanticRole::Button, "Power mode"))
+        .semantics(NodeSemantics::new(
+            SemanticRole::Button,
+            lang.text("Power mode", "播放模式"),
+        ))
         .focusable(FocusPolicy::Tab)
         .on_action(
-            Action::new("studio.playback", "Toggle stream"),
+            Action::new(
+                "studio.playback",
+                lang.text("Toggle stream", "暂停或恢复播放"),
+            ),
             move |_, _, _| power.toggle_live_stream(),
         )
         .activate_with("studio.playback")
@@ -171,23 +186,23 @@ fn actions(state: &StudioState, p: LuminousPalette, compact: bool) -> View {
                     if compact {
                         sample
                     } else {
-                        format!("{sample} · LIVE STREAM")
+                        format!("{sample} · {}", lang.text("LIVE STREAM", "实时播放"))
                     }
                 } else if compact {
-                    "SETTLED".into()
+                    lang.text("SETTLED", "静止").into()
                 } else {
-                    "0.0 FPS · SETTLED".into()
+                    lang.text("0.0 FPS · SETTLED", "0.0 FPS · 静止").into()
                 })
             },
         ));
     let mut layout = row(7.);
     layout.layout.flex_wrap = FlexWrap::Wrap;
-    layout.layout.max_width = Length::Points(if compact { 464. } else { 536. });
+    layout.layout.max_width = Length::Points(if compact { 550. } else { 640. });
     layout.layout.row_gap = Length::Points(7.);
 
     let mut group = node().style(layout).child(capsule);
     for (title, cmd) in [
-        ("↻ 重播入场", StudioCommand::Replay),
+        (lang.text("↻ Replay", "↻ 重播入场"), StudioCommand::Replay),
         (
             if cfg!(target_os = "macos") {
                 "⌘K"
@@ -196,7 +211,8 @@ fn actions(state: &StudioState, p: LuminousPalette, compact: bool) -> View {
             },
             StudioCommand::Palette,
         ),
-        ("浅/深色", StudioCommand::Theme),
+        (lang.text("Theme", "浅/深色"), StudioCommand::Theme),
+        (lang.text("中文", "English"), StudioCommand::Language),
     ] {
         let target = state.clone();
         group = group.child(
@@ -208,15 +224,23 @@ fn actions(state: &StudioState, p: LuminousPalette, compact: bool) -> View {
     }
     let rm = state.clone();
     group.child(
-        LuminousButton::new(p, if reduced { "RM: 开" } else { "RM: 关" })
-            .variant(ButtonVariant::Secondary)
-            .on_click(move || rm.toggle_reduced_motion())
-            .view(),
+        LuminousButton::new(
+            p,
+            if reduced {
+                lang.text("RM: On", "RM: 开")
+            } else {
+                lang.text("RM: Off", "RM: 关")
+            },
+        )
+        .variant(ButtonVariant::Secondary)
+        .on_click(move || rm.toggle_reduced_motion())
+        .view(),
     )
 }
 
 pub(super) fn bottom_optical_dock(state: &StudioState, p: LuminousPalette) -> View {
-    use StudioCommand::{Compare, Gallery, Matrix, Palette, Pulse, Stage};
+    use StudioCommand::{Gallery, Glass, Matrix, Palette, Pulse, Stage};
+    let lang = state.lang();
     let artwork = [
         "M9.5 1L2.5 9H7L6 15L13.5 6.5H9Z",
         "M8 1L10 3L8 5L6 3Z M3 6L5 8L3 10L1 8Z M13 6L15 8L13 10L11 8Z M8 11L10 13L8 15L6 13Z",
@@ -224,18 +248,38 @@ pub(super) fn bottom_optical_dock(state: &StudioState, p: LuminousPalette) -> Vi
         "M8 1L15 8L8 15L1 8Z M8 4L12 8L8 12L4 8Z",
         "M5.75 5.75h-2a2 2 0 1 1 2-2v8.5a2 2 0 1 1-2-2h8.5a2 2 0 1 1-2 2v-8.5a2 2 0 1 1 2 2z",
         "M8 2Q9 7 14 8Q9 9 8 14Q7 9 2 8Q7 7 8 2Z",
-        "M2 5H14L11 2M14 11H2L5 14",
+        "M3 2H13Q15 2 15 4V12Q15 14 13 14H3Q1 14 1 12V4Q1 2 3 2Z M5 2V14 M9 8L12 5 M10 11L13 8",
         "M12 6a4 4 0 1 1-8 0a4 4 0 1 1 8 0M5 9L1 13",
     ];
     let items = [
-        ("lab", "⚡", "动态主舞台", Stage),
-        ("matrix", "❖", "8 大进阶原语矩阵", Matrix),
-        ("s1", "✦", "Stitch 屏 1 · Bento 剧场", Gallery(0)),
-        ("s2", "◈", "Stitch 屏 2 · 遥测工作台", Gallery(1)),
-        ("s3", "⌘", "Stitch 屏 3 · ⌘K 毛玻璃", Gallery(2)),
-        ("pulse", "✧", "发射信号脉冲", Pulse),
-        ("compare", "⇄", "Before / After 对比", Compare),
-        ("cmd", "⌕", "打开 ⌘K 命令面板", Palette),
+        ("lab", "⚡", lang.text("Main Stage", "主舞台"), Stage),
+        (
+            "matrix",
+            "❖",
+            lang.text("Effect Matrix", "光学原语矩阵"),
+            Matrix,
+        ),
+        ("s1", "✦", lang.text("Bento Stage", "首屏剧场"), Gallery(0)),
+        ("s2", "◈", lang.text("Telemetry", "遥测工作台"), Gallery(1)),
+        ("s3", "⌘", lang.text("Controls", "控件矩阵"), Gallery(2)),
+        (
+            "pulse",
+            "✧",
+            lang.text("Emit Signal Pulse", "发射信号脉冲"),
+            Pulse,
+        ),
+        (
+            "glass",
+            "◇",
+            lang.text("Clear Glass Studio", "玻璃工作台"),
+            Glass,
+        ),
+        (
+            "cmd",
+            "⌕",
+            lang.text("Command Palette", "命令面板"),
+            Palette,
+        ),
     ]
     .into_iter()
     .zip(artwork)
@@ -277,115 +321,119 @@ pub(super) fn command_palette_modal(
     state: &StudioState,
     p: LuminousPalette,
 ) -> Result<View, UiError> {
+    let lang = state.lang();
     let items = palette_items(state);
     Ok(OpticalCommandPalette::new(p, state.palette_open, items)
         .map_err(to_ui_err)?
+        .language(lang)
         .search_help(
-            "输入命令过滤（如 pulse / stitch / theme / replay）...",
-            command_footer(p),
+            lang.text(
+                "Search commands, effects or screens…",
+                "搜索命令、效果或画廊…",
+            ),
+            command_footer(p, lang),
         )
         .view())
 }
 
 fn palette_items(state: &StudioState) -> Vec<LuminousCommandItem> {
-    use StudioCommand::{Comet, Compare, Gallery, Island, Matrix, Pulse, Replay, Theme, Tour};
+    use StudioCommand::{
+        Comet, Gallery, Glass, Island, Language, Matrix, Pulse, Replay, Theme, Tour,
+    };
+    let lang = state.lang();
+    // Search both languages without changing the command identity or shortcut.
     [
         (
             "matrix",
-            "❖ 滚动至 8 大进阶光学原语矩阵 (Interactive Case Matrix)",
+            "Open the effect matrix",
+            "打开光学原语矩阵",
             "M",
             Matrix,
         ),
         (
             "comet",
-            "☄ 切换 BorderTrail 白炽彗星 / 旧 Conic 对比",
+            "Switch comet trail mode",
+            "切换彗星轨迹模式",
             "B",
             Comet,
         ),
         (
             "island",
-            "🏝 切换灵动状态胶囊 (DynamicStatusIsland)",
+            "Cycle status island",
+            "切换灵动状态胶囊",
             "I",
             Island,
         ),
-        (
-            "tour",
-            "▶ 运行自动动效编排巡礼 (Auto Choreography Tour)",
-            "A",
-            Tour,
-        ),
-        (
-            "replay",
-            "↻ 重播首屏入场动画 (BlurText + Stagger + Odometers)",
-            "R",
-            Replay,
-        ),
-        (
-            "pulse",
-            "⚡ 发射多跳信号光脉冲 (SignalPulseEdge)",
-            "P",
-            Pulse,
-        ),
+        ("tour", "Start the guided tour", "开始自动巡礼", "A", Tour),
+        ("replay", "Replay the entrance", "重播入场动画", "R", Replay),
+        ("pulse", "Emit a signal pulse", "发射信号脉冲", "P", Pulse),
         (
             "screen-1",
-            "🎨 打开 Stitch 动态屏 1：首屏剧场与 Bento 舞台",
+            "Gallery 1 · Bento Stage",
+            "画廊 1 · 首屏剧场",
             "1",
             Gallery(0),
         ),
         (
             "screen-2",
-            "🎨 打开 Stitch 动态屏 2：10万点遥测与节点工作台",
+            "Gallery 2 · Telemetry",
+            "画廊 2 · 遥测工作台",
             "2",
             Gallery(1),
         ),
         (
             "screen-3",
-            "🎨 打开 Stitch 动态屏 3：光学毛玻璃 ⌘K 与控件矩阵",
+            "Gallery 3 · Controls",
+            "画廊 3 · 控件矩阵",
             "3",
             Gallery(2),
         ),
-        ("compare", "⇄ Before / After 视觉直观对比", "C", Compare),
+        (
+            "glass",
+            "Open Clear Glass Studio",
+            "打开玻璃工作台",
+            "4",
+            Glass,
+        ),
         (
             "theme",
-            "🌙 切换明暗外观 (Obsidian Dark / Porcelain Light)",
+            "Switch between light and dark themes",
+            "切换浅色和深色主题",
             "T",
             Theme,
         ),
-        (
-            "glass",
-            "④ 打开 Clear Glass Studio 毛玻璃工作台",
-            "4",
-            StudioCommand::Glass,
-        ),
+        ("language", "Switch to Chinese", "切换为英文", "", Language),
     ]
     .into_iter()
-    .map(|(id, title, key, cmd)| {
+    .map(|(id, en, zh, key, cmd)| {
         let target = state.clone();
         use oxiview::IconName;
         let icon = match cmd {
-            Matrix => Some(IconName::Sliders),
-            Comet => Some(IconName::Sparkles),
-            Island => Some(IconName::MoreHorizontal),
-            Compare => Some(IconName::Copy),
-            _ => None,
+            Matrix => IconName::Sliders,
+            Comet | Pulse | Tour => IconName::Sparkles,
+            Island => IconName::MoreHorizontal,
+            Gallery(_) | Glass => IconName::Folder,
+            Theme => IconName::Eye,
+            _ => IconName::Command,
         };
-        let display = if icon.is_some() {
-            title.split_once(' ').map_or(title, |(_, rest)| rest)
+        let aliases = match cmd {
+            Gallery(_) => "stitch",
+            Language => "中文 English en zh 语言",
+            _ => "",
+        };
+        let item = LuminousCommandItem::new(id, lang.text(en, zh), move || target.navigate(cmd))
+            .group(format!("{id} {en} {zh} {aliases}"))
+            .icon(icon);
+        if key.is_empty() {
+            item
         } else {
-            title
-        };
-        let item = LuminousCommandItem::new(id, display, move || target.navigate(cmd))
-            .group(id)
-            .shortcut(key);
-        match icon {
-            Some(name) => item.icon(name),
-            None => item,
+            item.shortcut(key)
         }
     })
     .collect()
 }
 
-fn command_footer(p: LuminousPalette) -> View {
+fn command_footer(p: LuminousPalette, lang: LuminousLanguage) -> View {
     let mut style = row(8.);
     style.layout.justify_content = ContentAlignment::SpaceBetween;
     style.layout.padding = Edges::symmetric(Length::Points(6.), Length::Points(4.));
@@ -399,7 +447,10 @@ fn command_footer(p: LuminousPalette) -> View {
                 .style(row(5.))
                 .child(oxiview::luminous::LuminousKeycap::new(p, "↑").view())
                 .child(oxiview::luminous::LuminousKeycap::new(p, "↓").view())
-                .child(text("0ms 瞬切导航 · Enter 执行", label.clone())),
+                .child(text(
+                    lang.text("Navigate · Enter to run", "导航 · Enter 执行"),
+                    label.clone(),
+                )),
         )
-        .child(text("OpticalGlass · Layer 200", label))
+        .child(text(lang.text("Esc to close", "Esc 关闭"), label))
 }

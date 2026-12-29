@@ -522,9 +522,11 @@ impl UiTree {
         let retained_layer = !self.visual.layers.is_empty() && self.enclosing_layer(id).is_some();
         let node = self.node_mut(id)?;
         if node.content != content {
-            let same_count = node.content.len() == content.len();
+            // DrawHandles::replace can append and remove draws inside an existing
+            // content transform. Only crossing empty can change that transform.
+            let same_scope = node.content.is_empty() == content.is_empty();
             node.content = content;
-            if same_count || retained_layer {
+            if same_scope || retained_layer {
                 if let Some(draws) = self.dirty_draws(id) {
                     draws.custom = true;
                 }

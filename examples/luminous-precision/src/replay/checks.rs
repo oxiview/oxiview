@@ -59,34 +59,6 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn check_compare(&mut self) -> Result<()> {
-        let divider = self.region("Split curtain divider")?;
-        let stage = self.region("Comparison stage")?;
-        let [x, y, right, bottom] = self.window.tree().bounds(stage)?.edges();
-        let origin = self.window.tree().bounds(divider)?.origin();
-        self.press(Point::new(origin.x() + 14., (y + bottom) / 2.), true)?;
-        for ratio in [0., 0.5, 1.] {
-            self.move_to(Point::new(x + (right - x) * ratio, (y + bottom) / 2.))?;
-            let expected = (ratio * 100.).clamp(5., 95.);
-            if (self.window.host().state.split_ratio.get()? - expected).abs() > 0.1 {
-                return Err(format!("Divider did not reach {expected}%").into());
-            }
-            for label in ["Linear sample", "Luminous sample"] {
-                let rect = self.window.tree().bounds(self.region(label)?)?;
-                if (rect.origin().x() - x).abs() > 0.1
-                    || (rect.size().width() - (right - x)).abs() > 0.1
-                {
-                    return Err(format!("{label} moved with divider: {rect:?}").into());
-                }
-            }
-        }
-        self.press(Point::new(right, y), false)?;
-        if !self.window.tree().contains(divider) || self.window.tree().capture_holder().is_some() {
-            return Err("Divider remounted or retained pointer capture".into());
-        }
-        Ok(())
-    }
-
     pub(super) fn check_stage_layout(&self) -> Result<()> {
         let tree = self.window.tree();
         let stage = tree.bounds(self.region("Hero stage")?)?;
@@ -191,6 +163,78 @@ mod tests {
     use oxiview::luminous::TelemetryMode;
 
     #[test]
+    fn english_starts_each_studio_and_language_switches_preserve_location() -> Result<()> {
+        use oxiview::luminous::LuminousLanguage::{Chinese, English};
+        let mut r = Replay::new(false)?;
+        let state = r.window.host().state.clone();
+        state.live_stream.set(false)?;
+        r.require_idle()?;
+        assert_eq!(state.lang(), English);
+        for label in [
+            "Main Stage",
+            "Motion Gallery",
+            "Clear Glass Studio",
+            "▶ Start Tour",
+        ] {
+            r.region(label)?;
+        }
+        r.key(KeyCode::KeyC, KeyModifiers::default())?;
+        assert_eq!(state.active_view.get()?, 0);
+        r.scroll_stage(440.)?;
+        r.frame()?;
+        r.click(r.region("中文")?)?;
+        r.advance_frames(3)?;
+        assert_eq!(state.lang(), Chinese);
+        r.region("主舞台概览")?;
+        r.region("▶ 自动编排巡礼")?;
+        assert!(r.region("▶ Start Tour").is_err());
+        let viewport = state
+            .handles
+            .viewport
+            .get()
+            .ok_or("Missing stage viewport")?;
+        assert_eq!(r.window.tree().scroll_offset(viewport)?.y(), 440.);
+        r.key(KeyCode::Digit4, KeyModifiers::default())?;
+        r.advance_frames(3)?;
+        r.click(r.region("清透玻璃")?)?;
+        let glass = || {
+            state
+                .handles
+                .clear_glass
+                .borrow()
+                .clone()
+                .ok_or("No glass studio")
+        };
+        assert!(glass()?.is_clear_glass());
+        r.click(r.region("English")?)?;
+        r.advance_frames(3)?;
+        assert_eq!(state.lang(), English);
+        assert_eq!(state.active_view.get()?, 2);
+        assert!(glass()?.is_clear_glass());
+        r.region("Clear glass")?;
+        r.require_idle()
+    }
+
+    #[test]
+    fn language_command_accepts_queries_in_both_languages() -> Result<()> {
+        use oxiview::luminous::LuminousLanguage::{Chinese, English};
+        let mut r = Replay::new(false)?;
+        let state = r.window.host().state.clone();
+        state.live_stream.set(false)?;
+        r.require_idle()?;
+        for (query, language) in [("语言", Chinese), ("language", English)] {
+            state.navigate(crate::app::StudioCommand::Palette);
+            r.advance_frames(3)?;
+            r.text_input(query)?;
+            r.key(KeyCode::Enter, KeyModifiers::default())?;
+            r.advance_frames(3)?;
+            assert!(!state.palette_open.get()?);
+            assert_eq!(state.lang(), language);
+        }
+        r.require_idle()
+    }
+
+    #[test]
     fn chart_and_tour_drive_real_mode_morph_and_settle() -> Result<()> {
         let mut replay = Replay::new(false)?;
         replay.window.host().state.live_stream.set(false)?;
@@ -207,7 +251,7 @@ mod tests {
         assert_eq!(chart.window(), (0.18, 0.52));
         replay.click(replay.region("Calm")?)?;
         assert_eq!(chart.mode(), TelemetryMode::Calm);
-        replay.click(replay.region("▶ 自动编排巡礼")?)?;
+        replay.click(replay.region("▶ Start Tour")?)?;
         replay.advance_frames(86)?;
         assert_eq!(chart.mode(), TelemetryMode::Burst);
         replay.advance_frames(46)?;
@@ -248,7 +292,7 @@ mod tests {
         assert!(!r.window.tree().contains(search));
         r.key(KeyCode::Digit4, keys)
             .map_err(|e| format!("view 4: {e}"))?;
-        assert_eq!(r.window.host().state.active_view.get()?, 3);
+        assert_eq!(r.window.host().state.active_view.get()?, 2);
         r.key(KeyCode::KeyM, keys)
             .map_err(|e| format!("matrix: {e}"))?;
         assert_eq!(r.window.host().state.active_view.get()?, 0);
@@ -268,7 +312,7 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        r.text_input("Stitch")?;
+        r.text_input("Gallery")?;
         r.key(KeyCode::ArrowDown, keys)?;
         r.key(KeyCode::Enter, keys)
             .map_err(|e| format!("enter: {e}"))?;

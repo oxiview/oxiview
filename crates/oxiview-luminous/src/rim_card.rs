@@ -25,6 +25,7 @@ const MAX_TILT_SHIFT: f64 = 3.0;
 /// radial tint, opt-in spring tilt, and an optional `⤢` FLIP inspect trigger.
 #[must_use]
 pub struct ProximityRimCard {
+    language: crate::LuminousLanguage,
     palette: LuminousPalette,
     radius: f64,
     padding: f64,
@@ -39,6 +40,7 @@ impl ProximityRimCard {
     /// Creates a new Bento proximity-rim card wrapping `child`.
     pub fn new(palette: LuminousPalette, child: View) -> Self {
         Self {
+            language: crate::LuminousLanguage::default(),
             palette,
             radius: 14.0,
             padding: 18.0,
@@ -48,6 +50,12 @@ impl ProximityRimCard {
             on_inspect: None,
             child,
         }
+    }
+
+    /// Selects the language of the inspection action.
+    pub const fn language(mut self, language: crate::LuminousLanguage) -> Self {
+        self.language = language;
+        self
     }
 
     /// Sets the card corner radius in logical points (default `14.0`).
@@ -138,7 +146,7 @@ impl ProximityRimCard {
         }
 
         if let Some(callback) = self.on_inspect {
-            root = root.child(inspect_trigger(palette, callback));
+            root = root.child(inspect_trigger(palette, callback, self.language));
         }
 
         if let Some(key) = self.shared_layout_key {
@@ -301,7 +309,12 @@ fn active_card_style(palette: LuminousPalette, radius: f64, padding: f64, local:
     style
 }
 
-fn inspect_trigger(palette: LuminousPalette, on_inspect: Rc<dyn Fn()>) -> View {
+fn inspect_trigger(
+    palette: LuminousPalette,
+    on_inspect: Rc<dyn Fn()>,
+    language: crate::LuminousLanguage,
+) -> View {
+    let label = language.text("Inspect card", "查看卡片详情");
     let style = Style {
         background: palette.well,
         border_color: palette.border_strong,
@@ -328,11 +341,10 @@ fn inspect_trigger(palette: LuminousPalette, on_inspect: Rc<dyn Fn()>) -> View {
         .style(style)
         .style_variant(StateVariant::Focused, focus_ring(palette))
         .focusable(FocusPolicy::Tab)
-        .semantics(NodeSemantics::new(SemanticRole::Button, "Inspect card"))
-        .on_action(
-            Action::new("luminous.inspect", "Inspect card"),
-            move |_, _, _| on_inspect(),
-        )
+        .semantics(NodeSemantics::new(SemanticRole::Button, label))
+        .on_action(Action::new("luminous.inspect", label), move |_, _, _| {
+            on_inspect();
+        })
         .activate_with("luminous.inspect")
         .child(
             Icon::new(IconName::ExternalLink)

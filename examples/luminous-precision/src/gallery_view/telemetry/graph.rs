@@ -14,12 +14,20 @@ use oxiview::{
 };
 
 pub(super) const NAMES: [&str; 4] = ["PointerField", "SpringSolver", "OpticalGlass", "VelloScene"];
-const PORTS: [(&str, &str); 4] = [
-    ("vec2<f32>", "out: xy"),
-    ("in: target", "out: state"),
-    ("in: blur", "wgsl"),
-    ("in: layer", "swapchain"),
-];
+fn ports(lang: super::LuminousLanguage) -> [(&'static str, &'static str); 4] {
+    [
+        ("vec2<f32>", lang.text("out: xy", "输出 xy")),
+        (
+            lang.text("in: target", "目标输入"),
+            lang.text("out: state", "状态输出"),
+        ),
+        (lang.text("in: blur", "输入模糊值"), "wgsl"),
+        (
+            lang.text("in: layer", "输入图层"),
+            lang.text("swapchain", "交换链"),
+        ),
+    ]
+}
 const HEIGHT: f64 = 66.;
 
 fn nodes(s: Size) -> [(f64, f64, f64); 4] {
@@ -45,6 +53,7 @@ fn nodes(s: Size) -> [(f64, f64, f64); 4] {
 }
 
 pub(super) fn view(p: LuminousPalette, model: Inspector) -> Result<View, UiError> {
+    let lang = model.lang;
     let size = signal(Size::new(0., 0.)).map_err(to_ui_err)?;
     let phase = signal(1.).map_err(to_ui_err)?;
     let mut last = 0;
@@ -114,13 +123,19 @@ pub(super) fn view(p: LuminousPalette, model: Inspector) -> Result<View, UiError
             row(6.)
                 .child(icon(IconName::Sparkles, p.iris))
                 .child(label(
-                    "Reactive Signal & Shader Node Graph",
+                    lang.text(
+                        "Reactive Signal & Shader Node Graph",
+                        "响应式信号与着色器节点图",
+                    ),
                     12.,
                     600,
                     p.text_primary,
                 ))
                 .child(spacer())
-                .child(mono("4 nodes · 3 active edges", p.text_secondary)),
+                .child(mono(
+                    lang.text("4 nodes · 3 active edges", "4 个节点 · 3 条活动连线"),
+                    p.text_secondary,
+                )),
         )
         .child(board))
 }
@@ -194,6 +209,7 @@ fn graph_node(
     idx: usize,
     name: &str,
 ) -> View {
+    let (input, output) = ports(model.lang)[idx];
     node()
         .bind_style(move || {
             let (x, y, w) = nodes(size.get()?)[idx];
@@ -241,8 +257,8 @@ fn graph_node(
         )
         .child(
             row(4.)
-                .child(mono(PORTS[idx].0, p.text_secondary))
+                .child(mono(input, p.text_secondary))
                 .child(spacer())
-                .child(mono(PORTS[idx].1, p.cyan)),
+                .child(mono(output, p.cyan)),
         )
 }

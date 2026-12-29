@@ -3,8 +3,8 @@
 mod graph;
 use super::overview::entrance;
 use super::{
-    LuminousPalette, StudioState, action, bar, chart, column, dot, icon, label, mono, pill, plate,
-    row, segments, spacer, to_ui_err,
+    LuminousLanguage, LuminousPalette, StudioState, action, bar, chart, column, dot, icon, label,
+    mono, pill, plate, row, segments, spacer, to_ui_err,
 };
 use oxiview::luminous::{LuminousButton, LuminousScrollArea, oklch_to_srgb, with_alpha};
 use oxiview::style::{
@@ -14,25 +14,43 @@ use oxiview::{
     Color, CornerRadii, IconName, PointerCursor, Signal, Slider, UiError, View, node, signal,
 };
 
-const NAV: [(&str, IconName, &str); 6] = [
-    ("Frame Telemetry", IconName::Sliders, "108k"),
-    ("Signal Graph", IconName::Sparkles, "4"),
-    ("Scene Layers", IconName::Copy, "18"),
-    ("WGSL Shaders", IconName::File, "12"),
-    ("Optical Glass", IconName::Eye, "3"),
-    ("Pixel Snapshots", IconName::Clipboard, "6"),
-];
+type NavItem = (&'static str, IconName, &'static str);
+
+fn navigation(lang: LuminousLanguage) -> [NavItem; 6] {
+    [
+        (
+            lang.text("Frame Telemetry", "帧遥测"),
+            IconName::Sliders,
+            "108k",
+        ),
+        (lang.text("Signal Graph", "信号图"), IconName::Sparkles, "4"),
+        (lang.text("Scene Layers", "场景图层"), IconName::Copy, "18"),
+        (
+            lang.text("WGSL Shaders", "WGSL 着色器"),
+            IconName::File,
+            "12",
+        ),
+        (lang.text("Optical Glass", "光学玻璃"), IconName::Eye, "3"),
+        (
+            lang.text("Pixel Snapshots", "像素快照"),
+            IconName::Clipboard,
+            "6",
+        ),
+    ]
+}
 
 #[derive(Clone, Copy)]
 struct Inspector {
+    lang: LuminousLanguage,
     channels: [Signal<f64>; 3],
     selected: Signal<usize>,
     pulse: Signal<u64>,
 }
 
 impl Inspector {
-    fn new() -> Result<Self, UiError> {
+    fn new(lang: LuminousLanguage) -> Result<Self, UiError> {
         Ok(Self {
+            lang,
             channels: [
                 signal(68.).map_err(to_ui_err)?,
                 signal(19.).map_err(to_ui_err)?,
@@ -58,15 +76,19 @@ impl Inspector {
     }
 }
 
-pub(super) fn view(state: &StudioState, p: LuminousPalette) -> Result<View, UiError> {
-    let model = Inspector::new()?;
+pub(super) fn view(
+    state: &StudioState,
+    p: LuminousPalette,
+    lang: LuminousLanguage,
+) -> Result<View, UiError> {
+    let model = Inspector::new(lang)?;
     let window = signal(3).map_err(to_ui_err)?;
     let toolbar = toolbar(state, p, window, model)?;
     let mut legends = row(8.);
     for (name, color) in [
-        ("GPU Frame", p.iris),
-        ("Layout Pass", p.cyan),
-        ("Scene Encode", p.text_primary),
+        (lang.text("GPU Frame", "GPU 帧"), p.iris),
+        (lang.text("Layout Pass", "布局计算"), p.cyan),
+        (lang.text("Scene Encode", "场景编码"), p.text_primary),
     ] {
         legends = legends.child(pill(p).child(dot(color)).child(label(
             name,
@@ -87,16 +109,17 @@ pub(super) fn view(state: &StudioState, p: LuminousPalette) -> Result<View, UiEr
             ..Default::default()
         })
         .child(label(
-            "108k-Point Frame Budget Telemetry",
+            lang.text("108k-Point Frame Budget Telemetry", "10.8 万点帧预算遥测"),
             14.,
             600,
             p.text_primary,
         ))
         .child(spacer())
         .child(legends);
-    let chart = plate(p, 0., 16., 12.)
-        .child(head)
-        .child(chart::plot(state, p, Some(window))?);
+    let chart =
+        plate(p, 0., 16., 12.)
+            .child(head)
+            .child(chart::plot(state, p, Some(window), lang)?);
     let lower = node()
         .style(Style {
             layout: LayoutStyle {
@@ -134,7 +157,7 @@ pub(super) fn view(state: &StudioState, p: LuminousPalette) -> Result<View, UiEr
             ..Default::default()
         })
         .child(entrance(rail, state, 0))
-        .child(area.vertical("Telemetry and graph", content));
+        .child(area.vertical(lang.text("Telemetry and graph", "遥测与节点图"), content));
     Ok(node()
         .style(Style {
             layout: LayoutStyle {
@@ -155,6 +178,7 @@ fn toolbar(
     window: Signal<usize>,
     model: Inspector,
 ) -> Result<View, UiError> {
+    let lang = model.lang;
     let palette = state.palette_open;
     let live = state.live_stream;
     let toolbar = bar(p, 44.)
@@ -175,30 +199,33 @@ fn toolbar(
                 .child(dot(p.cyan))
                 .child(mono("", p.text_primary).bind_text(move || {
                     Ok(if live.get()? {
-                        "Sampling · 120 Hz"
+                        lang.text("Sampling · 120 Hz", "采样中 · 120 Hz")
                     } else {
-                        "Sample · Paused"
+                        lang.text("Sample · Paused", "采样已暂停")
                     }
                     .to_owned())
                 })),
         )
         .child(segments(
             p,
-            "Time window",
+            lang.text("Time window", "时间窗口"),
             window,
-            &["1m", "5m", "15m", "Live"],
+            &[
+                lang.text("1m", "1 分钟"),
+                lang.text("5m", "5 分钟"),
+                lang.text("15m", "15 分钟"),
+                lang.text("Live", "实时"),
+            ],
         )?)
         .child(spacer())
         .child(
-            LuminousButton::new(p, "Emit Test Pulse")
+            LuminousButton::new(p, lang.text("Emit Test Pulse", "发送测试脉冲"))
                 .on_click(move || model.emit())
                 .view(),
         )
         .child(action(
-            pill(p)
-                .child(icon(IconName::Command, p.text_primary))
-                .child(mono("K", p.text_primary)),
-            "Find a command",
+            pill(p).child(mono(super::COMMAND_KEY, p.text_primary)),
+            lang.text("Find a command", "查找命令"),
             move || {
                 let _ = palette.set(true);
             },
@@ -211,6 +238,7 @@ fn sidebar(
     model: Inspector,
     area: LuminousScrollArea,
 ) -> Result<View, UiError> {
+    let lang = model.lang;
     let selected = signal(0usize).map_err(to_ui_err)?;
     let mut rail = node().style(Style {
         background: p.base,
@@ -229,7 +257,7 @@ fn sidebar(
         },
         ..Default::default()
     });
-    for (idx, (name, _, _)) in NAV.into_iter().enumerate() {
+    for (idx, item @ (name, _, _)) in navigation(lang).into_iter().enumerate() {
         if idx == 0 || idx == 3 {
             rail = rail.child(
                 node()
@@ -242,18 +270,18 @@ fn sidebar(
                     })
                     .child(mono(
                         if idx == 0 {
-                            "OBSERVABILITY"
+                            lang.text("OBSERVABILITY", "性能监测")
                         } else {
-                            "MATERIALS"
+                            lang.text("MATERIALS", "材质")
                         },
                         p.text_secondary,
                     )),
             );
         }
-        let item = sidebar_item(p, selected, idx);
+        let item = sidebar_item(p, selected, idx, item);
         let area = area.clone();
         let screen = state.gallery_render_mode;
-        let active = state.active_view;
+        let studio = state.clone();
         let entry = action(item, name, move || {
             let _ = selected.set_if_changed(idx);
             match idx {
@@ -262,7 +290,7 @@ fn sidebar(
                     model.emit();
                 }
                 4 => {
-                    let _ = active.set_if_changed(3);
+                    studio.navigate(crate::app::StudioCommand::Glass);
                 }
                 5 => {
                     let _ = screen.set_if_changed(1);
@@ -294,17 +322,18 @@ fn sidebar(
             .map_err(to_ui_err)
         }));
     }
-    let vram = vram_pool(p);
+    let vram = vram_pool(p, lang);
     Ok(rail.child(spacer()).child(vram))
 }
 
 fn inspector(p: LuminousPalette, model: Inspector) -> View {
+    let lang = model.lang;
     let mut metrics = row(8.);
     let mut sliders = column(4.);
     for ((name, axis, max, min), value) in [
-        ("Lightness", "L", 95., 10.),
-        ("Chroma", "C", 37., 0.),
-        ("Hue", "H", 360., 0.),
+        (lang.text("Lightness", "明度"), "L", 95., 10.),
+        (lang.text("Chroma", "彩度"), "C", 37., 0.),
+        (lang.text("Hue", "色相"), "H", 360., 0.),
     ]
     .into_iter()
     .zip(model.channels)
@@ -347,7 +376,7 @@ fn inspector(p: LuminousPalette, model: Inspector) -> View {
     let title = row(6.)
         .child(icon(IconName::Sliders, p.cyan))
         .child(label(
-            "Optical Property Inspector",
+            lang.text("Optical Property Inspector", "光学属性检查器"),
             12.,
             600,
             p.text_primary,
@@ -372,8 +401,12 @@ fn inspector(p: LuminousPalette, model: Inspector) -> View {
         .child(response)
 }
 
-fn sidebar_item(p: LuminousPalette, selected: Signal<usize>, idx: usize) -> View {
-    let (name, glyph, count) = NAV[idx];
+fn sidebar_item(
+    p: LuminousPalette,
+    selected: Signal<usize>,
+    idx: usize,
+    (name, glyph, count): NavItem,
+) -> View {
     node()
         .bind_style(move || {
             let active = selected.get()? == idx;
@@ -406,11 +439,16 @@ fn sidebar_item(p: LuminousPalette, selected: Signal<usize>, idx: usize) -> View
         .child(mono(count, p.text_secondary))
 }
 
-fn vram_pool(p: LuminousPalette) -> View {
+fn vram_pool(p: LuminousPalette, lang: LuminousLanguage) -> View {
     plate(p, 0., 10., 6.)
         .child(
             row(6.)
-                .child(label("VRAM Pool", 11., 450, p.text_secondary))
+                .child(label(
+                    lang.text("VRAM Pool", "显存池"),
+                    11.,
+                    450,
+                    p.text_secondary,
+                ))
                 .child(spacer())
                 .child(mono("142.8 MB", p.text_primary)),
         )
@@ -427,6 +465,7 @@ fn vram_pool(p: LuminousPalette) -> View {
 }
 
 fn spring_response(p: LuminousPalette, model: Inspector) -> View {
+    let lang = model.lang;
     node()
         .style(Style {
             background: p.well,
@@ -441,7 +480,12 @@ fn spring_response(p: LuminousPalette, model: Inspector) -> View {
         })
         .child(
             row(8.)
-                .child(label("Spring Response", 11., 600, p.text_primary))
+                .child(label(
+                    lang.text("Spring Response", "弹簧响应"),
+                    11.,
+                    600,
+                    p.text_primary,
+                ))
                 .child(spacer())
                 .child(node().bind_style(move || {
                     Ok(Style {

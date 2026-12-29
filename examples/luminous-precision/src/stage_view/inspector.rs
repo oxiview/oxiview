@@ -5,15 +5,19 @@ pub(super) fn stage_overlays(
     state: &StudioState,
     palette: LuminousPalette,
 ) -> Result<View, UiError> {
-    let flip_title = state
-        .flip_title
-        .get()
-        .unwrap_or_else(|_| "Optical Inspector".into());
+    let lang = state.lang();
     let flip_key = state
         .flip_key
         .get()
         .unwrap_or_else(|_| "bento-telemetry".into());
 
+    // Resolve from the shared key so a tour and a direct inspection have the
+    // same localized title, including after a language change.
+    let flip_title = grid::cards(lang)
+        .find(|card| card.key == flip_key)
+        .map_or(lang.text("Optical Inspector", "光学检查器"), |card| {
+            card.inspect
+        });
     let model = state.clone();
     let selected = flip_key.clone();
     let dialog = FlipMorphDialog::new(palette, state.flip_open, flip_title, move || {
@@ -21,8 +25,11 @@ pub(super) fn stage_overlays(
     })
     .shared_layout_key(flip_key)
     .width(640.)
-    .overline("TRUE GEOMETRIC FLIP · 240Hz SPRING HANDOFF")
-    .close_button("关闭  ESC")
+    .overline(lang.text(
+        "SHARED LAYOUT · FLIP · 240 Hz SPRING",
+        "共享布局 · FLIP · 240 Hz 弹簧",
+    ))
+    .close_button(lang.text("Close  ESC", "关闭  ESC"))
     .view();
 
     let dock = bottom_optical_dock(state, palette);
@@ -44,8 +51,8 @@ pub(super) fn stage_overlays(
 }
 
 fn inspector_body(model: &StudioState, p: LuminousPalette, key: &str) -> Result<View, UiError> {
-    let spec = grid::CARDS
-        .iter()
+    let lang = model.lang();
+    let spec = grid::cards(lang)
         .find(|card| card.key == key)
         .ok_or_else(|| UiError::View("Unknown inspector".into()))?;
     let preview = oxiview::signal(false).map_err(to_ui_err)?;
@@ -64,20 +71,19 @@ fn inspector_body(model: &StudioState, p: LuminousPalette, key: &str) -> Result<
             panel.layout.padding = Edges::symmetric(Length::Points(14.), Length::Points(12.));
             panel.layout.border_width = Edges::all(1.);
             panel.cursor = Some(oxiview::PointerCursor::Hand);
+            let action = lang.text("Show interactive example", "查看交互示例");
+            let hint = lang.text("Shared layout", "共享元素变形");
             let source = format!(
-                "// oxiview-core · 原生共享元素变形      ▶ 点击查看交互演示\n\
-             view.shared_layout(\"{}\",\n    MotionSpec::Spring(LuminousSprings::CARD_MORPH))",
+                "// oxiview-core · {hint}      ▶ {action}\n\
+                 view.shared_layout(\"{}\",\n    MotionSpec::Spring(LuminousSprings::CARD_MORPH))",
                 spec.key,
             );
             Ok(node()
                 .style(panel)
-                .semantics(NodeSemantics::new(
-                    SemanticRole::Button,
-                    "Show interactive example",
-                ))
+                .semantics(NodeSemantics::new(SemanticRole::Button, action))
                 .focusable(oxiview::input::FocusPolicy::Tab)
                 .on_action(
-                    oxiview::input::Action::new("studio.preview", "Show interactive example"),
+                    oxiview::input::Action::new("studio.preview", action),
                     move |_, _, _| {
                         let _ = preview.set(true);
                     },
@@ -99,19 +105,23 @@ fn inspector_body(model: &StudioState, p: LuminousPalette, key: &str) -> Result<
 }
 
 fn live_preview(model: &StudioState, p: LuminousPalette, key: &str) -> Result<View, UiError> {
+    let lang = model.lang();
     let live = match key {
         "bento-dag" => {
-            let dag = SignalPulseDag::new(p, model.dag_query);
+            let dag = SignalPulseDag::new(p, model.dag_query).language(lang);
             *model.handles.inspector_dag.borrow_mut() = Some(dag.handle());
             dag.view()
         }
         "bento-oscilloscope" => {
             SpringOscilloscope::with_signals(p, model.profile, model.damping, model.guides)
                 .map_err(to_ui_err)?
+                .language(lang)
                 .view()
         }
         "bento-telemetry" => {
-            let chart = LuminousTelemetryChart::new(p, model.live_stream).waveform();
+            let chart = LuminousTelemetryChart::new(p, model.live_stream)
+                .language(lang)
+                .waveform();
             let inspector = chart.handle();
             let source = model.handles.telemetry.borrow().clone();
             chart.view().on_setup(move |tree, _| {

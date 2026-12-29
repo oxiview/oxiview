@@ -1,7 +1,10 @@
 //! The overview and telemetry screens share a synthetic trace. Decimation only affects paint.
 //! Cursor values, the plotted marker and the mini-map use the original frame indices.
 
-use super::{LuminousPalette, StudioState, column, dot, label, mono, row, spacer, to_ui_err};
+use super::{
+    LuminousLanguage, LuminousPalette, StudioState, column, dot, label, mono, row, spacer,
+    to_ui_err,
+};
 use oxiview::desktop::PointerButton;
 use oxiview::extra::{DataPoint, decimate_lttb};
 use oxiview::input::{NodeSemantics, PointerEventKind, SemanticRole};
@@ -64,6 +67,7 @@ pub(super) fn plot(
     state: &StudioState,
     p: LuminousPalette,
     window: Option<Signal<usize>>,
+    lang: LuminousLanguage,
 ) -> Result<View, UiError> {
     let compact = window.is_none();
     let span =
@@ -103,7 +107,7 @@ pub(super) fn plot(
             })
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Gallery frame timeline",
+                lang.text("Gallery frame timeline", "画廊帧时间线"),
             ))
             .on_layout_change(move |_, _, r| {
                 size.set_if_changed(r.size()).map(|_| ()).map_err(to_ui_err)
@@ -134,7 +138,7 @@ pub(super) fn plot(
             .child(node().style(overlay()).bind_content(move || {
                 Ok(marker(p, size.get()?, span.get()?, cursor.get()?, compact))
             }))
-            .child(hud(p, size, span, cursor, compact));
+            .child(hud(p, size, span, cursor, compact, lang));
     let canvas = state.chart_playback.track(playback(
         canvas,
         state.chart_playback.enabled,
@@ -143,25 +147,18 @@ pub(super) fn plot(
     ));
     Ok(match window {
         Some(index) => ranged_chart(
-            canvas,
-            p,
+            canvas.child(budget(p, lang)),
             index,
             span,
-            scrubber(p, span, mini, elapsed, size),
+            scrubber(p, span, mini, elapsed, size, lang),
         ),
         None => canvas,
     })
 }
 
-fn ranged_chart(
-    canvas: View,
-    p: LuminousPalette,
-    window: Signal<usize>,
-    span: Signal<Span>,
-    overview: View,
-) -> View {
+fn ranged_chart(canvas: View, window: Signal<usize>, span: Signal<Span>, overview: View) -> View {
     column(12.)
-        .child(canvas.child(budget(p)))
+        .child(canvas)
         .child(overview)
         .on_binding(move |_, _| {
             effect(move || {
@@ -378,6 +375,7 @@ fn hud(
     span: Signal<Span>,
     cursor: oxiview::Memo<Cursor>,
     compact: bool,
+    lang: LuminousLanguage,
 ) -> View {
     let panel = node().bind_style(move || {
         let span = span.get()?;
@@ -419,16 +417,24 @@ fn hud(
         })
     });
     if compact {
-        return panel.child(mono("ACTIVE LOCK-ON", p.text_secondary)).child(
-            label("", 13., 600, p.text_primary)
-                .bind_text(move || Ok(format!("{:.2} ms  ·  GPU frame", cursor.get()?.data[0]))),
-        );
+        return panel
+            .child(mono(
+                lang.text("ACTIVE LOCK-ON", "当前锁定帧"),
+                p.text_secondary,
+            ))
+            .child(label("", 13., 600, p.text_primary).bind_text(move || {
+                Ok(format!(
+                    "{:.2} ms  ·  {}",
+                    cursor.get()?.data[0],
+                    lang.text("GPU frame", "GPU 帧")
+                ))
+            }));
     }
     let mut metrics = row(6.);
     for (i, (name, ink)) in [
         ("GPU", p.iris),
-        ("Layout", p.cyan),
-        ("Scene", p.text_secondary),
+        (lang.text("Layout", "布局"), p.cyan),
+        (lang.text("Scene", "场景"), p.text_secondary),
     ]
     .into_iter()
     .enumerate()
@@ -444,17 +450,20 @@ fn hud(
     panel
         .child(
             row(8.)
-                .child(
-                    mono("", p.text_primary)
-                        .bind_text(move || Ok(format!("Frame #{}", cursor.get()?.frame))),
-                )
+                .child(mono("", p.text_primary).bind_text(move || {
+                    Ok(format!(
+                        "{} #{}",
+                        lang.text("Frame", "帧"),
+                        cursor.get()?.frame
+                    ))
+                }))
                 .child(spacer())
                 .child(mono("120.0 Hz", p.cyan)),
         )
         .child(metrics)
 }
 
-fn budget(p: LuminousPalette) -> View {
+fn budget(p: LuminousPalette, lang: LuminousLanguage) -> View {
     node()
         .style(Style {
             hit_test: false,
@@ -475,7 +484,10 @@ fn budget(p: LuminousPalette) -> View {
             },
             ..Default::default()
         })
-        .child(mono("8.33 ms  ·  120 Hz Budget", p.rose))
+        .child(mono(
+            lang.text("8.33 ms  ·  120 Hz Budget", "8.33 ms  ·  120 Hz 帧预算"),
+            p.rose,
+        ))
 }
 
 fn scrubber(
@@ -484,11 +496,12 @@ fn scrubber(
     data: Vec<DataPoint>,
     elapsed: Signal<f64>,
     size: Signal<Size>,
+    lang: LuminousLanguage,
 ) -> View {
     node()
         .semantics(NodeSemantics::new(
             SemanticRole::Slider,
-            "Gallery time range",
+            lang.text("Gallery time range", "画廊时间范围"),
         ))
         .style(Style {
             background: p.well,

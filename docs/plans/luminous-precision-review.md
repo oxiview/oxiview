@@ -4,6 +4,11 @@
 
 ## Scope and evidence
 
+The findings and follow-ups below retain the page and image numbers from
+each review. The [current export list](../../examples/luminous-precision/README.md#window-free-checks)
+uses frame 06 for Main Stage in Simplified Chinese. The comparison curtain
+and its two exports have since been removed.
+
 Reviewed stages 1–8 on `feat/luminous-precision`, from `d5712a3` (exclusive) through `87ed4fe`. All line numbers below refer to **87ed4fe**. Paths starting with `example/` are relative to [the showcase source](../../examples/luminous-precision/src/). Paths starting with `pack/` are relative to [the component source](../../crates/oxiview-luminous/src/). Other crate paths start at the repository root.
 
 - **Images** refer to the numbered 1440 × 920 CPU exports from `cargo run -p luminous-precision -- --render target/xtask/luminous-review`. Frames 01–08 were byte-identical to the original local exports after isolating tilt. They are reference observations, not approved pixel baselines.

@@ -250,7 +250,7 @@ pub(super) fn paint_telemetry(
     {
         tree.set_content(id, scrubber_prims)?;
     }
-    update_hud(tree, hud_nodes, hud, palette)
+    update_hud(tree, hud_nodes, hud, palette, state.borrow().language)
 }
 
 fn update_hud(
@@ -262,11 +262,13 @@ fn update_hud(
     ),
     hud: super::TelemetryHudReadout,
     palette: crate::LuminousPalette,
+    language: crate::LuminousLanguage,
 ) -> Result<(), UiError> {
+    let prefix = language.text("Frame", "帧");
     let frame = if hud.frame >= 1000 {
-        format!("Frame #{},{:03}", hud.frame / 1000, hud.frame % 1000)
+        format!("{prefix} #{},{:03}", hud.frame / 1000, hud.frame % 1000)
     } else {
-        format!("Frame #{}", hud.frame)
+        format!("{prefix} #{}", hud.frame)
     };
     super::FRAME_CELL.paint(tree, nodes.0, frame, palette.text_secondary)?;
     super::DURATION_CELL.paint(

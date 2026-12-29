@@ -1,6 +1,7 @@
 //! Window-owned reactive state, action routing, power policy, and host lifecycle.
 
 mod choreography;
+mod language;
 
 use crate::aurora_gpu::{AuroraSurface, SharedAurora};
 use crate::retained::{Location, Playback};
@@ -10,8 +11,8 @@ use oxiview::input::{Action, KeyBinding, KeyChord, Keymap, ReducedMotionPolicy, 
 use oxiview::luminous::{
     AnimatedBeamHandle, AuroraLightFieldSpec, BlurTextHandle, BorderTrailLabHandle,
     ClearGlassStudioHandle, DEFAULT_ACCENT_HUE_DEG, DynamicIslandHandle, LuminousAppearance,
-    LuminousPalette, OdometerHandle, OscilloscopeHandle, PrismLampHandle, ProgressiveBlurHandle,
-    SignalDagHandle, TelemetryChartHandle, TextScrambleHandle,
+    LuminousLanguage, LuminousPalette, OdometerHandle, OscilloscopeHandle, PrismLampHandle,
+    ProgressiveBlurHandle, SignalDagHandle, TelemetryChartHandle, TextScrambleHandle,
 };
 use oxiview::style::{AppearanceMode, FlexDirection, LayoutStyle, Length, Style};
 use oxiview::text::TextSystem;
@@ -136,18 +137,17 @@ pub(crate) struct StudioState {
     pub reduced_motion: Signal<bool>,
     pub palette_open: Signal<bool>,
     pub flip_open: Signal<bool>,
-    pub flip_title: Signal<String>,
     pub flip_key: Signal<String>,
     pub matrix_filter: Signal<usize>,
+    pub gallery: crate::gallery_view::GalleryState,
     pub gallery_screen: Signal<usize>,
     pub gallery_render_mode: Signal<usize>,
-    pub compare_pair: Signal<usize>,
+    pub language: Signal<LuminousLanguage>,
     pub chart_mode: Signal<usize>,
     pub compact: Signal<bool>,
     pub fps_label: Signal<String>,
     pub pending: Rc<Cell<Option<StudioCommand>>>,
 
-    pub split_ratio: Signal<f64>,
     pub commit_label: Signal<String>,
     pub commit_phase: Signal<u8>,
     pub profile: Signal<usize>,
@@ -184,18 +184,17 @@ impl StudioState {
             reduced_motion: signal(false)?,
             palette_open: signal(false)?,
             flip_open: signal(false)?,
-            flip_title: signal("Optical Surface Inspector".into())?,
             flip_key: signal("bento-telemetry".into())?,
             matrix_filter: signal(0)?,
+            gallery: crate::gallery_view::GalleryState::new()?,
             gallery_screen: signal(0)?,
             gallery_render_mode: signal(0)?,
-            compare_pair: signal(0)?,
-            split_ratio: signal(50.0)?,
+            language: signal(LuminousLanguage::default())?,
             chart_mode: signal(0)?,
             compact: signal(false)?,
             fps_label: signal(if gpu_enabled { "— FPS" } else { "SIM FPS" }.into())?,
             pending: Rc::default(),
-            commit_label: signal("⚡ Commit Frame".into())?,
+            commit_label: signal(language::commit_text(LuminousLanguage::default(), 0).to_owned())?,
             commit_phase: signal(0)?,
             profile: signal(0)?,
             damping: signal(true)?,
@@ -242,9 +241,8 @@ impl StudioState {
     }
 
     /// Opens the `FlipMorphDialog` from a Bento card shared layout key.
-    pub(crate) fn open_flip(&self, key: &str, title: &str) {
+    pub(crate) fn open_flip(&self, key: &str) {
         let _ = self.flip_key.set_if_changed(key.to_owned());
-        let _ = self.flip_title.set_if_changed(title.to_owned());
         let _ = self.flip_open.set_if_changed(true);
     }
 
@@ -265,8 +263,7 @@ impl StudioState {
     pub(crate) fn trigger_commit(&self) {
         let phase = self.commit_phase.get().unwrap_or(0);
         if phase == 0 {
-            let _ = self.commit_phase.set(1);
-            let _ = self.commit_label.set("Compiling WGSL…".to_owned());
+            let _ = self.set_commit_phase(1);
         }
     }
 
@@ -331,6 +328,7 @@ impl Host {
             for bytes in [
                 include_bytes!("../fonts/Inter.ttf").as_slice(),
                 include_bytes!("../fonts/JetBrainsMono.ttf").as_slice(),
+                include_bytes!("../fonts/LuminousCJK.ttf").as_slice(),
             ] {
                 system
                     .borrow_mut()
@@ -544,7 +542,6 @@ impl Host {
                     KeyCode::KeyA => self.state.navigate(StudioCommand::Tour),
                     KeyCode::KeyR => self.state.navigate(StudioCommand::Replay),
                     KeyCode::KeyP => self.state.navigate(StudioCommand::Pulse),
-                    KeyCode::KeyC => self.state.navigate(StudioCommand::Compare),
                     KeyCode::KeyT => self.state.navigate(StudioCommand::Theme),
                     _ => {}
                 }

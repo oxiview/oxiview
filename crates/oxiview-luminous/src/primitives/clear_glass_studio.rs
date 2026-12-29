@@ -10,6 +10,7 @@ mod styles;
 
 pub use backdrop::{ScenicBackdropPreset, render_scenic_backdrop};
 
+use crate::LuminousLanguage;
 use crate::error::Error;
 use crate::palette::{LuminousPalette, LuminousSprings};
 use driver::{
@@ -30,6 +31,7 @@ use styles::{
 };
 
 pub(super) struct StudioState {
+    lang: LuminousLanguage,
     pub palette: LuminousPalette,
     pub clear_glass: Signal<bool>,
     pub focus_mode: Signal<bool>,
@@ -71,6 +73,7 @@ impl StudioState {
     fn new(palette: LuminousPalette, min_height: f64) -> Result<Self, Error> {
         Ok(Self {
             palette,
+            lang: LuminousLanguage::default(),
             clear_glass: signal(false)?,
             focus_mode: signal(false)?,
             blur_slider: signal(FROSTED_BLUR_SIGMA)?,
@@ -381,10 +384,55 @@ impl ClearGlassStudio {
         })
     }
 
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(self, lang: LuminousLanguage) -> Self {
+        self.state.borrow_mut().lang = lang;
+        self
+    }
+
     /// Overrides the minimum logical height of the scenic studio showcase shell.
     pub fn min_height(self, height: f64) -> Self {
         if let Ok(mut guard) = self.state.try_borrow_mut() {
             guard.min_height = height.max(480.0);
+        }
+        self
+    }
+
+    /// Restores a previous studio's preferences into this instance's own signals.
+    /// Settles transitions at their selected endpoints and leaves hover and mounted IDs behind.
+    pub fn restore_state(self, previous: &ClearGlassStudioHandle) -> Self {
+        if let Ok(old) = previous.state.try_borrow()
+            && let Ok(mut state) = self.state.try_borrow_mut()
+        {
+            // A rebuilt view must not subscribe to the old owner's signals.
+            let clear =
+                oxiview_reactive::untrack(|| old.clear_glass.get()).unwrap_or(old.clear_target);
+            let focus =
+                oxiview_reactive::untrack(|| old.focus_mode.get()).unwrap_or(old.focus_target);
+            let base = if clear {
+                CLEAR_BLUR_SIGMA
+            } else {
+                FROSTED_BLUR_SIGMA
+            };
+            let blur = oxiview_reactive::untrack(|| old.blur_slider.get())
+                .unwrap_or_else(|_| old.blur_override.unwrap_or(base));
+            let pan = oxiview_reactive::untrack(|| old.pan_slider.get()).unwrap_or(old.pan_x);
+            state.active_nav = old.active_nav;
+            state.preset = old.preset;
+            state.pan_x = pan;
+            state.pan_y = old.pan_y;
+            state.clear_target = clear;
+            state.focus_target = focus;
+            state.current_clear_t = if clear { 1. } else { 0. };
+            state.current_focus_t = if focus { 1. } else { 0. };
+            state.clear_motion = Motion::new(state.current_clear_t).ok();
+            state.focus_motion = Motion::new(state.current_focus_t).ok();
+            state.current_sigma = blur;
+            state.blur_override = ((blur - base).abs() > 0.01).then_some(blur);
+            let _ = state.clear_glass.set_if_changed(clear);
+            let _ = state.focus_mode.set_if_changed(focus);
+            let _ = state.blur_slider.set_if_changed(blur);
+            let _ = state.pan_slider.set_if_changed(pan);
         }
         self
     }
@@ -414,9 +462,15 @@ impl ClearGlassStudio {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
-        let (palette, min_height) = {
+        let (palette, min_height, lang, clear_t, focus_t) = {
             let g = self.state.borrow();
-            (g.palette, g.min_height)
+            (
+                g.palette,
+                g.min_height,
+                g.lang,
+                g.current_clear_t,
+                g.current_focus_t,
+            )
         };
 
         let bg_ref = Rc::clone(&self.state);
@@ -440,7 +494,7 @@ impl ClearGlassStudio {
 
         let scrim_ref = Rc::clone(&self.state);
         let focus_scrim = node()
-            .style(focus_dim_scrim_style(0.0))
+            .style(focus_dim_scrim_style(focus_t))
             .on_mount(move |id| {
                 if let Ok(mut guard) = scrim_ref.try_borrow_mut() {
                     guard.scrim_node = Some(id);
@@ -449,7 +503,7 @@ impl ClearGlassStudio {
 
         let win_ref = Rc::clone(&self.state);
         let floating_window = node()
-            .style(floating_window_style(0.0))
+            .style(floating_window_style(clear_t))
             .on_mount(move |id| {
                 if let Ok(mut guard) = win_ref.try_borrow_mut() {
                     guard.window_node = Some(id);
@@ -468,7 +522,7 @@ impl ClearGlassStudio {
             .on_layout_change(move |tree, _, _| paint_scenic_surfaces(tree, &layout_state))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Clear Glass Studio Workbench",
+                lang.text("Clear Glass Studio Workbench", "玻璃工作台"),
             ))
             .style(outer_shell_style(min_height))
             .on_mount(move |id| {
@@ -494,7 +548,7 @@ fn preset_action(
     };
     view.focusable(oxiview_core::FocusPolicy::Tab)
         .on_action(
-            oxiview_core::Action::new("studio.preset", preset.label()),
+            oxiview_core::Action::new("studio.preset", preset.localized_label(state.borrow().lang)),
             move |event, _, commands| {
                 let handle = handle.clone();
                 commands.update(event.target, move |tree| handle.set_preset(tree, preset));

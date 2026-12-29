@@ -56,6 +56,7 @@ impl OscilloscopeMode {
 }
 
 struct OscilloscopeState {
+    language: crate::LuminousLanguage,
     palette: LuminousPalette,
     selected: Signal<usize>,
     squish_vsync: Signal<bool>,
@@ -103,6 +104,7 @@ impl OscilloscopeState {
             samples.push_back(preview.as_ref().map_or(initial_px, |m| m.sample(at).value));
         }
         Self {
+            language: crate::LuminousLanguage::default(),
             palette,
             selected,
             squish_vsync,
@@ -124,6 +126,14 @@ impl OscilloscopeState {
             header_node: None,
             velocity_node: None,
         }
+    }
+
+    fn header(&self) -> &'static str {
+        let zh = match self.mode {
+            OscilloscopeMode::PointerSpring => "弹簧轨迹 · 刚度 320 / 阻尼 22",
+            OscilloscopeMode::KeyboardArrowLock => "方向键瞬切 · 0ms",
+        };
+        self.language.text(self.mode.header(), zh)
     }
 
     fn push_sample(&mut self, value: f64) {
@@ -214,7 +224,7 @@ impl OscilloscopeHandle {
     /// Returns the active mode header text.
     #[must_use]
     pub fn mode_header(&self) -> &'static str {
-        self.state.borrow().mode.header()
+        self.state.borrow().header()
     }
 
     /// Returns the most recent instantaneous velocity in logical `px/s`.
@@ -350,6 +360,20 @@ impl SpringOscilloscope {
         Ok(Self { segmented, state })
     }
 
+    /// Selects the language of the trace and controls.
+    pub fn language(mut self, lang: crate::LuminousLanguage) -> Self {
+        self.state.borrow_mut().language = lang;
+        self.segmented.relabel(
+            lang.text("Oscilloscope Profile", "示波器模式"),
+            &[
+                lang.text("Precision", "精准"),
+                lang.text("Optical", "光学"),
+                lang.text("Technical", "技术"),
+            ],
+        );
+        self
+    }
+
     /// Returns a cloneable handle for driving or inspecting the oscilloscope.
     pub fn handle(&self) -> OscilloscopeHandle {
         OscilloscopeHandle {
@@ -360,6 +384,7 @@ impl SpringOscilloscope {
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
         let palette = self.state.borrow().palette;
+        let lang = self.state.borrow().language;
         let selected = self.state.borrow().selected;
         let squish_vsync = self.state.borrow().squish_vsync;
         let optical_rim = self.state.borrow().optical_rim;
@@ -376,7 +401,7 @@ impl SpringOscilloscope {
             .style(header_row_style())
             .child(
                 text(
-                    POINTER_SPRING_HEADER,
+                    self.state.borrow().header(),
                     luminous_text_style(LuminousTypeRole::Keycap, palette.text_muted),
                 )
                 .on_mount(move |id| {
@@ -403,7 +428,7 @@ impl SpringOscilloscope {
             .on_layout_change(move |tree, _, _| paint_oscilloscope(tree, &layout_state))
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Spring displacement oscilloscope",
+                lang.text("Spring displacement oscilloscope", "弹簧位移示波器"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_canvas.try_borrow_mut() {
@@ -417,7 +442,7 @@ impl SpringOscilloscope {
             }
         });
 
-        let switches_row = trace_controls(palette, squish_vsync, optical_rim);
+        let switches_row = trace_controls(palette, squish_vsync, optical_rim, lang);
 
         node()
             .style(root_style())
@@ -463,11 +488,20 @@ fn trace_controls(
     palette: LuminousPalette,
     squish_vsync: Signal<bool>,
     optical_rim: Signal<bool>,
+    lang: crate::LuminousLanguage,
 ) -> View {
     node()
         .style(controls_row_style(palette))
-        .child(labeled_switch(palette, "Squish VSync", squish_vsync))
-        .child(labeled_switch(palette, "Optical Rim", optical_rim))
+        .child(labeled_switch(
+            palette,
+            lang.text("Squish VSync", "弹性同步"),
+            squish_vsync,
+        ))
+        .child(labeled_switch(
+            palette,
+            lang.text("Optical Rim", "光学边缘"),
+            optical_rim,
+        ))
         .child(node().style(oxiview_style::Style {
             layout: oxiview_style::LayoutStyle {
                 flex_grow: 1.,
@@ -567,7 +601,7 @@ fn paint_oscilloscope(
             guard.canvas_node,
             guard.header_node,
             guard.velocity_node,
-            guard.mode.header(),
+            guard.header(),
             vel_text,
             prims,
         )

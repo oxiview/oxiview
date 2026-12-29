@@ -2,6 +2,7 @@
 //! `Primitive::MaskedBackdropBlur` bands (`σ = 1.5, 4.0, 9.0, 16.0pt`) along top & bottom
 //! `48pt` zones, with a live comparison toggle against legacy dark linear fades.
 
+use crate::LuminousLanguage;
 use crate::controls::{ButtonVariant, LuminousButton, LuminousScrollArea};
 use crate::oklch::with_alpha;
 use crate::palette::{LuminousPalette, LuminousTypeRole, luminous_text_style};
@@ -156,6 +157,7 @@ impl ProgressiveBlurHandle {
 /// [`Primitive::MaskedBackdropBlur`] top/bottom optical progressive blur edges and live toggles.
 #[must_use]
 pub struct ProgressiveBlurScroll {
+    lang: LuminousLanguage,
     inner: Rc<RefCell<BlurScrollInner>>,
 }
 
@@ -164,6 +166,7 @@ impl ProgressiveBlurScroll {
     /// auto-scroll paused (`0.0 FPS` at rest).
     pub fn new(palette: LuminousPalette) -> Self {
         Self {
+            lang: LuminousLanguage::default(),
             inner: Rc::new(RefCell::new(BlurScrollInner {
                 palette,
                 edge_mode: BlurEdgeMode::OpticalProgressive,
@@ -179,6 +182,12 @@ impl ProgressiveBlurScroll {
         }
     }
 
+    /// Sets the language of the built-in labels and accessibility text.
+    pub fn language(mut self, lang: LuminousLanguage) -> Self {
+        self.lang = lang;
+        self
+    }
+
     /// Returns a cloneable handle for controlling and inspecting the scroll log.
     pub fn handle(&self) -> ProgressiveBlurHandle {
         ProgressiveBlurHandle {
@@ -188,6 +197,7 @@ impl ProgressiveBlurScroll {
 
     /// Builds the retained [`View`].
     pub fn view(self) -> View {
+        let lang = self.lang;
         let (palette, scroll_area) = {
             let guard = self.inner.borrow();
             (guard.palette, guard.scroll_area.clone())
@@ -241,11 +251,11 @@ impl ProgressiveBlurScroll {
                     state.bottom_overlay_node,
                 )
             })
-            .child(scroll_area.vertical("Render Pass Log", list_content))
+            .child(scroll_area.vertical(lang.text("Render Pass Log", "渲染通道日志"), list_content))
             .child(top_overlay)
             .child(bottom_overlay);
 
-        let controls = build_toolbar(palette, Rc::clone(&self.inner));
+        let controls = build_toolbar(palette, Rc::clone(&self.inner), lang);
         let mount_ref = Rc::clone(&self.inner);
         let driver_ref = Rc::clone(&self.inner);
 
@@ -265,7 +275,7 @@ impl ProgressiveBlurScroll {
             })
             .semantics(NodeSemantics::new(
                 SemanticRole::Region,
-                "Progressive Blur Scroll",
+                lang.text("Progressive Blur Scroll", "滚动渐进模糊"),
             ))
             .on_mount(move |id| {
                 if let Ok(mut guard) = mount_ref.try_borrow_mut() {
@@ -278,19 +288,23 @@ impl ProgressiveBlurScroll {
     }
 }
 
-fn build_toolbar(palette: LuminousPalette, inner: Rc<RefCell<BlurScrollInner>>) -> View {
+fn build_toolbar(
+    palette: LuminousPalette,
+    inner: Rc<RefCell<BlurScrollInner>>,
+    lang: LuminousLanguage,
+) -> View {
     let optical = ProgressiveBlurHandle { inner };
     let legacy = optical.clone();
     let auto = optical.clone();
-    let optical_btn = LuminousButton::new(palette, "Optical Progressive")
+    let optical_btn = LuminousButton::new(palette, lang.text("Optical Progressive", "渐进模糊"))
         .variant(ButtonVariant::Secondary)
         .on_activate(move |tree, _| optical.set_edge_mode(tree, BlurEdgeMode::OpticalProgressive))
         .view();
-    let legacy_btn = LuminousButton::new(palette, "Legacy Dark Fade")
+    let legacy_btn = LuminousButton::new(palette, lang.text("Legacy Dark Fade", "传统暗色渐隐"))
         .variant(ButtonVariant::Secondary)
         .on_activate(move |tree, _| legacy.set_edge_mode(tree, BlurEdgeMode::LegacyDarkFade))
         .view();
-    let auto_btn = LuminousButton::new(palette, "Auto-Scroll Stream")
+    let auto_btn = LuminousButton::new(palette, lang.text("Auto-Scroll Stream", "自动滚动"))
         .variant(ButtonVariant::Ghost)
         .on_activate(move |tree, _| auto.set_auto_scroll(tree, !auto.is_auto_scrolling()))
         .view();

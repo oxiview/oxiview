@@ -121,6 +121,48 @@ fn batched_context_moves_match_a_full_scene_build() {
 }
 
 #[test]
+fn growing_and_shrinking_custom_paint_preserves_its_scope_and_old_snapshots() {
+    let mut tree = UiTree::new().unwrap();
+    let mut panel = absolute(4., 6., 40., 24.);
+    panel.overflow = Overflow::Clip;
+    let id = tree.append(tree.root(), panel).unwrap();
+    let paint = |ink| {
+        Primitive::Fill(
+            Rect::new(0., 0., 48., 24.),
+            CornerRadii::default(),
+            Brush::Solid(ink),
+        )
+    };
+    tree.set_content(id, vec![paint(red())]).unwrap();
+    let first = tree.paint(VIEWPORT, 1.).unwrap();
+    let scope = tree.painted_content_node(id).unwrap();
+    let before = tree.diagnostics();
+    for count in [3, 2, 5, 1] {
+        tree.set_content(id, vec![paint(blue()); count]).unwrap();
+        let frame = tree.paint(VIEWPORT, 1.).unwrap();
+        assert_eq!(tree.painted_content_node(id), Some(scope));
+        let children = frame.scene.children(Some(scope)).unwrap();
+        assert_eq!(children.len(), count);
+        for &child in children {
+            assert_eq!(
+                frame.scene.content(child).unwrap(),
+                &NodeKind::Draw(paint(blue()))
+            );
+        }
+    }
+    assert_eq!(tree.diagnostics().scene_builds, before.scene_builds);
+    let original = first.scene.children(Some(scope)).unwrap();
+    assert_eq!(original.len(), 1);
+    assert_eq!(
+        first.scene.content(original[0]).unwrap(),
+        &NodeKind::Draw(paint(red()))
+    );
+    tree.set_content(id, vec![]).unwrap();
+    tree.paint(VIEWPORT, 1.).unwrap();
+    assert!(tree.painted_content_node(id).is_none());
+}
+
+#[test]
 fn samples_update_only_stable_scene_groups_and_keep_previous_snapshots() {
     let mut tree = UiTree::new().unwrap();
     let parent = tree

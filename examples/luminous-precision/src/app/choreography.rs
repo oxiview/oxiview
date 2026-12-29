@@ -17,7 +17,7 @@ pub(crate) enum StudioCommand {
     Replay,
     Pulse,
     Gallery(usize),
-    Compare,
+    Language,
     Theme,
     Glass,
     Palette,
@@ -25,14 +25,14 @@ pub(crate) enum StudioCommand {
 
 impl StudioState {
     pub(crate) fn navigate(&self, command: StudioCommand) {
-        use StudioCommand::{Comet, Compare, Gallery, Glass, Island, Matrix, Palette, Theme};
+        use StudioCommand::{Comet, Gallery, Glass, Island, Language, Matrix, Palette, Theme};
         let view = match command {
             Gallery(screen) => {
                 let _ = self.gallery_screen.set_if_changed(screen);
                 1
             }
-            Compare => 2,
-            Glass => 3,
+            Glass => 2,
+            Language => return self.toggle_language(),
             Theme => return self.toggle_appearance(),
             Palette => {
                 let _ = self.palette_open.set_if_changed(true);
@@ -260,11 +260,7 @@ impl Host {
                     .commit_deadline
                     .get_or_insert(now + Duration::from_millis(650));
                 if now >= deadline {
-                    self.state.commit_phase.set(2).map_err(failure)?;
-                    self.state
-                        .commit_label
-                        .set("✓ Committed · 0.38ms".to_owned())
-                        .map_err(failure)?;
+                    self.state.set_commit_phase(2).map_err(failure)?;
                     if stage {
                         self.state.jitter_odometers();
                         self.fire_pulse(tree, now)?;
@@ -273,11 +269,7 @@ impl Host {
                 }
             }
             2 if self.commit_deadline.is_some_and(|d| now >= d) => {
-                self.state.commit_phase.set(0).map_err(failure)?;
-                self.state
-                    .commit_label
-                    .set("⚡ Commit Frame".into())
-                    .map_err(failure)?;
+                self.state.set_commit_phase(0).map_err(failure)?;
                 self.commit_deadline = None;
             }
             _ => {}
@@ -311,8 +303,7 @@ impl Host {
                     700
                 }
                 3 => {
-                    self.state
-                        .open_flip("bento-telemetry", "Luminous 100k-Point Telemetry Engine");
+                    self.state.open_flip("bento-telemetry");
                     1800
                 }
                 _ => {

@@ -10,6 +10,7 @@ pub mod controls;
 mod dot_grid;
 pub mod error;
 pub mod kinetic_text;
+mod language;
 pub mod oklch;
 pub mod oscilloscope;
 pub mod palette;
@@ -21,8 +22,8 @@ pub mod signal_dag;
 pub mod telemetry_chart;
 
 pub use comet::{
-    CometBorderTrail, CometMode, CometTrailOptions, REDUCED_MOTION_PHASE, comet_primitives,
-    point_on_rounded_rect, rounded_rect_path,
+    CometBorderTrail, CometClock, CometFrame, CometMode, CometPreset, CometTrailOptions,
+    REDUCED_MOTION_PHASE, comet_primitives, point_on_rounded_rect, rounded_rect_path,
 };
 pub use controls::{
     ButtonVariant, DockItem, DualSpeedSegmented, FlipMorphDialog, LuminousButton,
@@ -32,6 +33,7 @@ pub use controls::{
 pub use dot_grid::DotGrid;
 pub use error::Error;
 pub use kinetic_text::{BlurTextHandle, BlurTextHeadline, OdometerHandle, RollingOdometer};
+pub use language::LuminousLanguage;
 pub use oklch::{contrast_ratio, oklch_to_srgb, relative_luminance, with_alpha};
 pub use oscilloscope::{
     KEYBOARD_LOCK_HEADER, OscilloscopeHandle, OscilloscopeMode, POINTER_SPRING_HEADER,

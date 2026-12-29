@@ -25,22 +25,61 @@ still target Widget Gallery. They leave this preview in its own directory.
 
 ## Views and input
 
+The three pages are **Main Stage**, **Motion Gallery** and **Clear Glass Studio**.
+The showcase starts in English. Select **中文** in the top bar to use Simplified
+Chinese, or **English** to switch back. You can also open the command palette
+with **Cmd K** on macOS or **Ctrl K** elsewhere and choose **Switch to Chinese**
+or **切换为英文**. Search accepts command names in either language.
+
 | Location or key | Action |
 | --- | --- |
-| First tab | Drag the hue slider, scrub the chart and switch Live, Burst and Calm. Drag graph nodes or hold Shift over the graph to magnify it. Use the expand control to inspect a card and activate the code sample to open the interactive preview. |
-| 1, 2, 3 | Select a screen in the Gallery. Switch between the live native reconstruction and original artwork. |
-| C | Compare either pair of original snapshots. Drag the curtain or use the keyboard slider. |
-| 4 | Open Clear Glass Studio. Change glass and focus modes, pan the scenery or select a shot. It is also available below the eight reference cases. |
-| M, B, I | Jump to the matrix, compare BorderTrail modes or change the status island. |
-| A, R, P, T | Start the tour, replay entrance motion, emit a signal pulse or switch theme. |
+| Main Stage | Drag the hue slider, scrub the chart and switch between Live, Burst and Calm. Drag graph nodes or hold Shift over the graph to magnify it. Expand a card to inspect it and activate the code sample to open the interactive preview. |
+| 1 | Open the Bento stage in Motion Gallery. |
+| 2 | Open the telemetry workbench and shader graph in Motion Gallery. |
+| 3 | Open the controls matrix and its local command search in Motion Gallery. |
+| 4 | Open Clear Glass Studio. Change glass and focus modes, pan the scenery or select a shot. The same workbench appears as case 09 on Main Stage. |
+| M, B, I | Jump to the matrix, switch between Comet and Conic in case 01 or change the status island. |
+| A, R, P, T | Start the tour, replay entrance motion, emit a pulse in the signal graph or switch theme. |
 
-Single-key navigation yields to text editors. Escape dismisses the active overlay. Use **Cmd K** on macOS or **Ctrl K** elsewhere to search commands. Arrow keys change the selected command immediately. Enter activates it. Add Shift to Cmd or Ctrl and press **L** for appearance or **P** for playback. The motion override supplements the system Reduce Motion setting.
+In Motion Gallery, select **Live demo** to interact with the controls or
+**Original artwork** to view the supplied PNG. Text embedded in the artwork
+stays in its original language. The Before/After page and its **C** shortcut
+have been removed.
 
-The showcase includes the reference [typefaces and licenses](fonts/README.md). On desktop, Chinese fallback and emoji rendering depend on the operating system. The native light field uses WGSL. The header shows measured submission rates on desktop and a simulated stream indicator for the offline preview. There is no external project link.
+Single-key navigation yields to text editors. In the controls matrix, press
+**Escape** to close the local search before using a number key to navigate.
+In either search, the arrow keys change the selected command immediately,
+**Enter** runs it and **Escape** dismisses the overlay. Add Shift to Cmd or
+Ctrl and press **L** for appearance or **P** for playback. The motion override
+supplements the system Reduce Motion setting.
+
+The [bundled typefaces](fonts/README.md) cover the shipped English and Chinese
+labels. Additional characters entered on desktop may use system fonts. The
+native light field uses WGSL. The header shows measured submission rates on
+desktop and a simulated stream indicator for the offline preview. There is no
+external project link.
+
+## Border Trail Lab
+
+Press **M** to jump to case **01** on Main Stage. Watch the highlight turn
+the corners of the capsule and card. The glow follows the border along
+several inset paths. Ordinary controls use **Subtle** by default. The lab
+starts with **Standard**. Choose **Showcase** for a wider, brighter trail.
+
+- **Comet** follows the perimeter at constant speed. **Twin fibers** adds a
+  second highlight half a turn away. **Conic** demonstrates how a rotating
+  gradient changes speed along a long edge.
+- **Tail** adjusts the trail length from 7% to 28% of the perimeter in
+  Comet, Twin fibers and Pulse. **Cycle** adjusts continuous playback from
+  1.6 to 6.5 seconds per lap. The default is 4.6 seconds. Adjusting either
+  slider preserves the current position.
+- **Pulse** runs one 760 ms lap and fades to the plain border. Select
+  **Fire pulse** to replay it, even mid-lap or while live playback is paused.
+  Reduce Motion keeps the border still.
 
 ## Hover tilt
 
-On Stage, scroll to case **08**. Move the pointer near a corner of the small **TILT** card. The card springs back on exit. The sample beside it moves individual depth planes. Ordinary cards track light only. Use `ProximityRimCard::tilt(true)` to opt a sample into tilt.
+On Main Stage, scroll to case **08**. Move the pointer near a corner of the small **TILT** (**倾斜**) card. The card springs back on exit. The sample beside it moves individual depth planes. Ordinary cards track light only. Use `ProximityRimCard::tilt(true)` to opt a sample into tilt.
 
 ## Window-free checks
 
@@ -50,7 +89,24 @@ cargo run --release -p luminous-precision -- --headless
 cargo run --release -p luminous-precision -- --render target/xtask/luminous-precision-render
 ```
 
-The replay exercises real pointer drag, keyboard input, layout, overlays and idle demand. The integration tests compare the actual WGSL pass against the CPU field on an available GPU. The fourteen 1440 × 920 PNGs cover the two settled themes, commands, matrix, telemetry, comparison, both glass modes, hover tilt, inspector, full-width graph, other Gallery screens and both comparison pairs. Compare frames 07 and 08 at the same pointer state. The PNGs are review artifacts. They do not update snapshot baselines.
+The replay exercises pointer drags, keyboard input, layout, overlays and idle
+demand. The integration tests compare the actual WGSL pass against the CPU
+field on an available GPU.
+
+`--render` writes 13 review images at 1440 × 920 without updating snapshot
+baselines. Frame 06 now shows Main Stage in Chinese. The export set no longer
+includes `06-before-after-split.png` or `14-compare-controls.png`.
+
+| PNG | What to review |
+| --- | --- |
+| `01-main-stage-dark.png`, `02-main-stage-light.png` | Main Stage in both themes after the entrance motion settles |
+| `03-command-palette-comet.png`, `04-primitives-matrix.png` | Command palette and optical effects |
+| `05-telemetry-workbench.png` | Motion Gallery screen 2 |
+| `06-main-stage-zh.png` | Simplified Chinese labels and layout |
+| `07-clear-glass-frosted-off.png`, `08-clear-glass-liquid-on.png` | Frosted and clear glass at the same pointer position |
+| `09-hover-tilt.png` | The small tilt sample in case 08 |
+| `10-telemetry-inspector.png`, `11-signal-flow.png` | Expanded telemetry card and full-width signal graph |
+| `12-gallery-stage.png`, `13-gallery-controls.png` | Motion Gallery screens 1 and 3 |
 
 ## Frame timing
 

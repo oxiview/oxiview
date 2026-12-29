@@ -164,19 +164,6 @@ pub(super) fn active_pill_style(palette: LuminousPalette, y: f64, visible: bool)
     }
 }
 
-pub(super) fn comet_layer_style() -> Style {
-    Style {
-        hit_test: false,
-        border_color: Color::from_rgba8(0, 0, 0, 0),
-        layout: LayoutStyle {
-            position: Position::Absolute,
-            inset: Edges::all(Length::Points(0.0)),
-            ..LayoutStyle::default()
-        },
-        ..Style::default()
-    }
-}
-
 pub(super) fn command_label(item: &LuminousCommandItem, p: LuminousPalette) -> View {
     let label = text(
         &item.title,

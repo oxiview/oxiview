@@ -1,7 +1,7 @@
 //! Dual-speed segmented control: 240 Hz spring thumb + one-shot comet on pointer,
 //! and strict `0 ms` instant snap on `ArrowLeft` / `ArrowRight` keyboard navigation.
 
-use crate::comet::{CometMode, CometTrailOptions, comet_primitives};
+use crate::comet::{CometBorderTrail, CometClock, CometMode, CometTrailOptions};
 use crate::controls::button::focus_ring;
 use crate::error::Error;
 use crate::oklch::with_alpha;
@@ -93,6 +93,13 @@ impl DualSpeedSegmented {
             option_nodes: Rc::new(RefCell::new(Vec::new())),
             last_transition_instant: Rc::new(Cell::new(false)),
         })
+    }
+
+    pub(crate) fn relabel(&mut self, name: &str, labels: &[&str]) {
+        self.name = name.to_owned();
+        for (option, label) in self.options.iter_mut().zip(labels) {
+            option.label = (*label).to_owned();
+        }
     }
 
     /// Divides the available track width evenly between options.
@@ -319,7 +326,7 @@ struct ThumbState {
     pending_instant: bool,
     pending_timestamp: Duration,
     trigger_comet: bool,
-    comet_start: Option<Duration>,
+    comet: Option<CometClock>,
     pointer: Option<Point>,
 }
 
@@ -334,7 +341,7 @@ impl ThumbState {
             pending_instant: false,
             pending_timestamp: Duration::ZERO,
             trigger_comet: false,
-            comet_start: None,
+            comet: None,
             pointer: None,
         }
     }
@@ -390,7 +397,7 @@ fn install_arrow_navigation(
                 if let Ok(mut guard) = nav.state.try_borrow_mut() {
                     guard.pending_instant = true;
                     guard.trigger_comet = false;
-                    guard.comet_start = None;
+                    guard.comet = None;
                 }
                 let _ = nav.selected.set_if_changed(next);
                 let nav_apply = Rc::clone(&nav);
@@ -449,7 +456,7 @@ fn sync_thumb_target(
         guard.w_motion = Motion::new(target_w).ok();
         guard.current_x = target_x;
         guard.current_w = target_w;
-        guard.comet_start = None;
+        guard.comet = None;
         guard.trigger_comet = false;
         let local = guard.pointer.map(|p| Point::new(p.x() - target_x, p.y()));
         drop(guard);
@@ -473,7 +480,10 @@ fn sync_thumb_target(
         let _ = wm.retarget(target_w, spec, at);
     }
     if guard.trigger_comet {
-        guard.comet_start = Some(at);
+        guard
+            .comet
+            .get_or_insert_with(CometClock::default)
+            .restart(at);
         guard.trigger_comet = false;
     }
     drop(guard);
@@ -497,23 +507,22 @@ fn step_thumb_driver(
     guard.current_w = w;
 
     let mut active = sx.is_some_and(|s| s.active) || sw.is_some_and(|s| s.active);
-    let comet_phase = if tree.reduced_motion() {
-        guard.comet_start = None;
-        None
-    } else if let Some(start) = guard.comet_start {
-        let elapsed = at.saturating_sub(start).as_secs_f64();
-        let period = (ONE_SHOT_COMET_MS as f64) / 1000.0;
-        let phase = elapsed / period;
-        if phase >= 1.0 {
-            guard.comet_start = None;
-            None
-        } else {
-            active = true;
-            Some(phase)
-        }
-    } else {
-        None
-    };
+    let options = CometTrailOptions::default()
+        .mode(CometMode::OneShot)
+        .period_ms(ONE_SHOT_COMET_MS)
+        .radius(THUMB_RADIUS);
+    if tree.reduced_motion() {
+        guard.comet = None;
+    }
+    let frame = guard
+        .comet
+        .as_mut()
+        .map(|clock| clock.sample(at, &options, true))
+        .filter(|f| f.active);
+    if frame.is_none() {
+        guard.comet = None;
+    }
+    active |= frame.is_some();
 
     let local = guard.pointer.map(|p| Point::new(p.x() - x, p.y()));
     drop(guard);
@@ -525,14 +534,10 @@ fn step_thumb_driver(
         if let Some(comet) = comet_id
             && tree.contains(comet)
         {
-            if let Some(phase) = comet_phase {
+            if let Some(frame) = frame {
                 let bounds = tree.bounds(thumb)?;
                 let rect = Rect::from_origin_size(Point::new(0.0, 0.0), bounds.size());
-                let opts = CometTrailOptions::default()
-                    .mode(CometMode::OneShot)
-                    .period_ms(ONE_SHOT_COMET_MS)
-                    .radius(THUMB_RADIUS);
-                if let Ok(prims) = comet_primitives(rect, phase, &opts, &palette) {
+                if let Ok(prims) = CometBorderTrail::primitives(rect, frame, &options, &palette) {
                     tree.set_content(comet, prims)?;
                 }
             } else {

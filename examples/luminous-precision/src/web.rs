@@ -27,6 +27,7 @@ pub async fn start(
     current: js_sys::Function,
     width: f64,
     height: f64,
+    set_language: js_sys::Function,
 ) -> Result<Studio, JsValue> {
     let session = web::mount(canvas, WindowId::new(u64::from(id)), move || {
         if current
@@ -38,14 +39,23 @@ pub async fn start(
             return Err(failure("startup cancelled"));
         }
         let mut fonts = TextSystem::without_system_fonts();
-        for bytes in [
-            include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").as_slice(),
-            include_bytes!("../fonts/LuminousCJK.ttf").as_slice(),
-        ] {
-            fonts.register_font(bytes.to_vec()).map_err(failure)?;
-        }
+        fonts
+            .register_font(
+                include_bytes!("../../../crates/oxiview-text/tests/fonts/NotoSans.ttf").to_vec(),
+            )
+            .map_err(failure)?;
         let mut tree = UiTree::with_text_system(Rc::new(RefCell::new(fonts))).map_err(ui_error)?;
         let host = Host::mount(&mut tree, Mode::Interactive)?;
+        host.observe_language(move |lang| {
+            let locale = JsValue::from_str(lang.text("en", "zh-CN"));
+            set_language
+                .call1(&JsValue::UNDEFINED, &locale)
+                .map_err(|_| {
+                    oxiview::ReactiveError::User("Could not set document language".into())
+                })?;
+            Ok(())
+        })
+        .map_err(failure)?;
         // Dispatching preferences before the first browser frame can already
         // cause layout. Start at the CSS viewport to avoid doing the work twice.
         let size = if width.is_finite() && height.is_finite() && width > 0. && height > 0. {
