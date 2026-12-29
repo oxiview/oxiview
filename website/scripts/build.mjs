@@ -58,7 +58,7 @@ function build() {
     buildDemo('widget-gallery','widgets','gallery');
     buildDemo('luminous-precision','luminous','luminous');
     runtime(repoRoot, join(out,'gpu'));
-    copy('website/src/mode.js','mode.js');
+    for(const file of ['mode.js','projection.js','interaction.js','library-data.js'])copy('website/src/'+file,file);
     copy('website/src/loader.js','loader.js');
     copy('website/src/images.js','images.js');
   }

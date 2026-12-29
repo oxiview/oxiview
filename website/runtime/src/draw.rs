@@ -2,6 +2,10 @@
 //! The host supplies content, input state and decoded resources. All positions
 //! are computed here. The same hit rectangles drive browser interaction.
 mod art;
+mod chrome;
+mod home;
+mod library;
+mod overlay;
 mod typography;
 use oxiview::{
     Affine, Color as Ink, CornerRadii, Point, Rect, RgbaImage,
@@ -112,6 +116,7 @@ pub(crate) struct Model {
 
 pub(crate) struct Site {
     pub fonts: TextSystem,
+    pub cache: typography::Layouts,
     pub state: Rc<RefCell<Model>>,
 }
 
@@ -137,6 +142,7 @@ struct Paint<'a> {
     root: SceneNodeId,
     out: Output,
     failure: Option<String>,
+    cache: &'a mut typography::Layouts,
 }
 
 impl Application for Site {
@@ -199,11 +205,14 @@ impl Application for Site {
             time: if reduced {
                 0.
             } else {
-                timing.predicted_presentation_timestamp.as_secs_f64()
+                data["time"]
+                    .as_f64()
+                    .unwrap_or(timing.predicted_presentation_timestamp.as_secs_f64())
             },
             hover: data["hover"].as_f64().unwrap_or(0.),
             animate: false,
             fonts: &mut self.fonts,
+            cache: &mut self.cache,
             data,
             images: &state.images,
             scene,
@@ -217,7 +226,7 @@ impl Application for Site {
         if let Some(reason) = p.failure {
             return Err(Error::Application(reason));
         }
-        p.out.animate = p.animate && !reduced;
+        p.out.animate = p.animate && !reduced && !data["time"].is_number() && data["pause"] != true;
         p.out.bytes = p.images.values().map(|im| im.pixels().len()).sum();
         let scene = p.scene;
         state.output = p.out;
@@ -232,64 +241,68 @@ impl Application for Site {
 
 impl Paint<'_> {
     fn paint(&mut self) {
-        let b = Box2::new((self.w - 720.) * 0.5, self.header - self.scroll, 720., 530.);
-        self.gradient(
-            Box2::new(0., 0., self.w, self.h),
-            0.,
-            self.colors.well,
-            self.colors.bg,
-        );
-        art::stack(self, b);
-        self.label(
-            Box2::new(0., 610., self.w, 64.),
-            "oxiview",
-            36.,
-            650,
-            self.colors.ink,
-        );
-        let c = self.colors;
-        for (i, ink) in [
-            c.text,
-            c.muted,
-            c.accent,
-            c.primary,
-            c.on_primary,
-            c.raised,
-            c.hard,
-            c.line,
-            c.tint,
-            c.surface,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.fill(
-                Box2::new(self.left + i as f64 * 22., 630., 18., 18.),
-                4.,
-                ink,
-            );
+        let y = home::page(self, &self.data["home"]);
+        self.out.height = chrome::footer(self, y.max(self.h - self.scroll - 117.)) + self.scroll;
+        chrome::header(self);
+        overlay::draw(self);
+    }
+
+    fn hit(&mut self, b: Box2, key: &str) {
+        if key.is_empty() || !b.valid() {
+            return;
         }
-        let hint = "WebGPU";
-        let (tw, _) = self.measure(hint, 14., 500, 180., 22., true);
-        self.text(
-            Box2::new(self.w - self.left - tw - 4., 625., tw + 4., 28.),
-            hint,
-            14.,
-            500,
-            c.text,
-            22.,
-            true,
-        );
-        for (i, kind) in ["chart", "scenic", "orbit"].iter().enumerate() {
-            let w = self.wrap / 3. - 12.;
-            let frame = Box2::new(self.left + i as f64 * (w + 18.), 688., w, 180.);
-            if self.visible(frame) {
-                self.clip(frame, 14.);
-                art::preview(self, frame, kind);
-                self.pop();
+        let box_on_screen = b.intersect(self.scope().1);
+        if box_on_screen.valid() {
+            if self.data["focus"] == key {
+                self.stroke(b, 7., 2., self.colors.accent);
             }
+            self.out.hits.push((box_on_screen, key.to_owned()));
         }
-        self.out.height = self.h;
+        self.anchor(key, b.y);
+    }
+
+    fn anchor(&mut self, key: &str, y: f64) {
+        if !key.is_empty() {
+            self.out.anchors.insert(key.into(), y + self.scroll);
+        }
+    }
+
+    fn hot(&self, key: &str) -> bool {
+        !key.is_empty() && (self.data["hot"] == key || self.data["focus"] == key)
+    }
+
+    fn pan(&self, key: &str) -> f64 {
+        self.data["pan"][key].as_f64().unwrap_or(0.)
+    }
+    fn horizontal(&mut self, b: Box2, key: &str, max: f64) {
+        if max > 0. {
+            self.out.scrollers.push((b, key.into(), max, false));
+        }
+    }
+    fn vertical(&mut self, b: Box2, key: &str, max: f64) {
+        if max > 0. {
+            self.out.scrollers.push((b, key.into(), max, true));
+        }
+    }
+
+    fn width(&mut self, text: &str, size: f64, weight: u16) -> f64 {
+        self.measure(text, size, weight, 100_000., size * 1.35, false)
+            .0
+    }
+    fn link(&mut self, b: Box2, text: &str, key: &str) {
+        let size = if self.w <= 560. { 13. } else { 14. };
+        let ink = if self.hot(key) {
+            self.colors.ink
+        } else {
+            self.colors.accent
+        };
+        self.label(Box2::new(b.x, b.y, b.w - 22., b.h), text, size, 550, ink);
+        self.icon(
+            Box2::new(b.x + b.w - 16., b.y + (b.h - 16.) / 2., 16., 16.),
+            "arrow",
+            ink,
+        );
+        self.hit(b, key);
     }
 
     fn scope(&self) -> (SceneNodeId, Box2) {
@@ -397,6 +410,17 @@ impl Paint<'_> {
     }
 }
 
+impl Output {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn hit(&self, x: f64, y: f64) -> &str {
+        self.hits
+            .iter()
+            .rev()
+            .find(|(b, _)| x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
+            .map_or("", |(_, key)| key.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +439,7 @@ mod tests {
         }));
         let mut site = Site {
             fonts,
+            cache: Default::default(),
             state: state.clone(),
         };
         site.paint(

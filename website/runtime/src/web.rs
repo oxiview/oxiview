@@ -53,6 +53,7 @@ pub async fn start(
         }
         Ok(Box::new(Site {
             fonts,
+            cache: Default::default(),
             state: mounted,
         }))
     })
@@ -97,6 +98,15 @@ impl Website {
             model.images.insert(key, pixels);
         }
         Ok(())
+    }
+
+    /// Resolves one logical pointer coordinate against the most recent frame.
+    #[must_use]
+    pub fn hit(&self, x: f64, y: f64) -> String {
+        self.state
+            .try_borrow()
+            .map(|s| s.output.hit(x, y).to_owned())
+            .unwrap_or_default()
     }
 
     /// Delivers a serialized event from the browser adapter.

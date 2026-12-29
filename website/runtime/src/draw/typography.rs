@@ -6,12 +6,14 @@ use oxiview::{
     window::{BezierPath, Brush, FillRule, NodeKind, Primitive, StrokeStyle},
 };
 
+#[derive(Default)]
+pub(crate) struct Layouts(std::collections::HashMap<String, TextLayout>);
 impl Paint<'_> {
     #[expect(
         clippy::too_many_arguments,
         reason = "Mirror the individual text metrics shared by measurement and drawing"
     )]
-    fn layout(
+    pub(super) fn layout(
         &mut self,
         text: &str,
         size: f64,
@@ -21,10 +23,20 @@ impl Paint<'_> {
         mono: bool,
         color: Ink,
     ) -> Option<TextLayout> {
+        let key = format!(
+            "{size}/{weight}/{width}/{line}/{mono}/{:?}/{text}",
+            color.to_srgb()
+        );
+        if let Some(layout) = self.cache.0.get(&key) {
+            return Some(layout.clone());
+        }
+        if self.cache.0.len() > 2048 {
+            self.cache.0.clear();
+        }
         let tracking = if mono || self.zh && text.contains(|c: char| !c.is_ascii()) {
             0.
         } else if size >= 44. {
-            -0.053 * size
+            -0.064 * size
         } else if size >= 24. {
             -0.044 * size
         } else if weight >= 550 {
@@ -40,14 +52,21 @@ impl Paint<'_> {
         let style = TextStyle {
             family: Some(family.into()),
             tracking,
-            weight,
+            weight: if self.light {
+                weight
+            } else {
+                weight.saturating_sub(25)
+            },
             font_size: size,
             color,
             line_height: line / size,
             ..Default::default()
         };
         match self.fonts.layout(text, &style, Some(width.max(1.))) {
-            Ok(layout) => Some(layout),
+            Ok(layout) => {
+                self.cache.0.insert(key, layout.clone());
+                Some(layout)
+            }
             Err(e) => {
                 self.failure = Some(format!("Text layout failed for {text}: {e}"));
                 None
@@ -129,8 +148,11 @@ impl Paint<'_> {
         if !self.visible(b) || name.is_empty() {
             return;
         }
-        let path = self.data["icons"][name].as_str().unwrap_or(name);
-        let units = if path == name { 16. } else { 24. };
+        let filled = name.starts_with("fill:");
+        let path = self.data["icons"][name]
+            .as_str()
+            .unwrap_or_else(|| name.trim_start_matches("fill:"));
+        let units = if path == name || filled { 16. } else { 24. };
         let Ok(shape) = BezierPath::from_svg_path(path) else {
             return;
         };
@@ -139,7 +161,7 @@ impl Paint<'_> {
         let id = self.add(NodeKind::Transform(matrix));
         self.stack.push((id, scope.1));
         let ink = Brush::Solid(color);
-        self.primitive(if matches!(name, "github" | "x") {
+        self.primitive(if matches!(name, "github" | "x") || filled {
             Primitive::FillPath(shape, FillRule::EvenOdd, ink)
         } else {
             Primitive::StrokePath(

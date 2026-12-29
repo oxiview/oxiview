@@ -109,7 +109,19 @@ dialog::backdrop{background:#03040ad1;backdrop-filter:blur(8px)}
 .demo-fallback img{margin:auto;max-height:50dvh;border-radius:9px}
 #stage .demo-fallback p{margin:20px auto}
 
-.website-surface{position:fixed;inset:0;z-index:15;pointer-events:none;opacity:0;width:100%;height:100%;background:#090a0e}
-[data-render=webgpu] .website-surface{opacity:1}
-[data-render=webgpu] .mast{z-index:16}
-#mode{position:relative;z-index:17}
+
+/* The document remains available to assistive technology. In WebGPU mode
+   only the oxiview canvas and the active application surface paint pixels. */
+.website-surface{position:fixed;inset:0;z-index:25;pointer-events:none;opacity:0;width:100%;height:100%;background:var(--bg);touch-action:pan-y pinch-zoom}
+[data-render=webgpu] .website-surface{opacity:1;pointer-events:auto}
+[data-render=webgpu] body>:is(.mast,main,footer,#finder,.notice,.skip){position:fixed;left:0;top:0;width:100%;opacity:0;pointer-events:none;overflow:hidden;max-height:100vh}
+[data-render=webgpu] .mast *:is(.trace,.gleam),[data-render=webgpu] main *{animation-play-state:paused!important;transition:none}
+[data-render=webgpu] #finder::backdrop{background:transparent;backdrop-filter:none}
+#mode{border:1px solid var(--hard);display:flex;align-items:center;background:var(--well);padding:2px;height:32px;border-radius:8px;margin-right:4px;font-size:12px;font-weight:550}
+#mode span{padding:4px 9px;border-radius:6px}
+#mode span:first-child{background:var(--tint);color:var(--accent)}
+#mode[aria-busy=true] span:last-child{animation:loading 1s alternate infinite}
+@keyframes loading{to{opacity:.45}}
+@media(max-width:1190px){.tools:has(#mode) .search-trigger{width:33px;justify-content:center;padding:0;border:0;background:none;margin:0}.tools:has(#mode) .search-trigger :is(span,kbd){display:none}}
+@media(max-width:560px){#mode span:first-child{display:none}#mode span:last-child{font-size:10px;padding:4px;color:var(--accent)}#mode{margin:0}.tools:has(#mode) .square,.tools:has(#mode) .search-trigger{width:28px}}
+@media(max-width:360px){.bar .tools:has(#mode) .gitlink{display:none}}

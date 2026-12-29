@@ -145,7 +145,7 @@ function select(index,scroll=true) {
   active=(index+links.length)%links.length;
   links.forEach((el,i)=>el.setAttribute('aria-selected',String(i===active)));
   query.setAttribute('aria-activedescendant',links[active].id);
-  if(scroll)links[active].scrollIntoView({block:'nearest'});
+  if(scroll&&!html.dataset.render)links[active].scrollIntoView({block:'nearest'});
 }
 function search(){
   const term=norm(query.value);
@@ -172,7 +172,7 @@ function search(){
   select(0);
 }
 async function openSearch(){
-  setMenu(false);finder.showModal();query.value='';query.focus();
+  setMenu(false);if(html.dataset.render)finder.show();else finder.showModal();query.value='';query.focus({preventScroll:true});
   if(!entries.length) {
     list.textContent=t('Loading…','加载中…');
     try {
@@ -298,10 +298,11 @@ const art = new IntersectionObserver(entries=>{
 for(const visual of $$('.diagram,.beam-pill'))art.observe(visual);
 
 document.addEventListener('oxi-notice',e=>notify(e.detail));
-// W8 development entry. A public switch waits for full route coverage.
-if(document.querySelector('[data-live]') && new URLSearchParams(location.search).get('preview')==='1' && new URL(html.dataset.root,location.href).pathname===location.pathname){
+// The public switch is enabled once the catalog is available.
+if(document.querySelector('[data-live]') && document.querySelector('.hero') && new URLSearchParams(location.search).get('preview')==='1'){
   const button=document.createElement('button');
-  button.id='mode';button.textContent='WebGPU';button.className='btn secondary';
+  button.id='mode';button.setAttribute('aria-label',t('Switch to WebGPU','切换到 WebGPU'));
+  button.innerHTML='<span>Web</span><span>WebGPU</span>';
   document.querySelector('.tools').prepend(button);
   import('./mode.js');
 }
