@@ -12,6 +12,7 @@ export async function attach(canvas,initialize,options={}){
     owners.set(canvas,id);
     const current=()=>!signal.aborted && owners.get(canvas)===id;
     let wasm=null,raf=0,timer=0,waking=false,active=false,hidden=document.hidden;
+    let validating=false, presented=false, verifyingRecovery=false;
     let pendingSize=true, suspended=false, paused=false, lastFrame, interval=1000/60, editor,observer;
     let last={frame:false,timer:null}, capture=null;
     const backlog=[];
@@ -61,16 +62,22 @@ export async function attach(canvas,initialize,options={}){
         options.onError?.(error);
     }
     function schedule(){
-        if(!current()||paused||hidden)return;
+        if(!current()||paused||hidden||validating)return;
         if(timer){clearTimeout(timer);timer=0;}
         if(!raf&&(pendingSize||(!suspended&&last.frame)))raf=requestAnimationFrame(tick);
         if(last.timer!==null)timer=setTimeout(()=>{timer=0;drain(null);},Math.max(0,Math.ceil(last.timer)));
     }
     async function recover(){
         if(paused||!current())return;
+        if(options.validated && (!presented || validating || verifyingRecovery)){
+            fail(Error('Device lost during startup or recovery'));
+            return;
+        }
+        verifyingRecovery=true;
         paused=true;
         cancel();
         const start=performance.now();
+        options.onRecovering?.();
         try{
             await wasm.recover(!!options.failReplacement);
             if(!current())return;
@@ -81,13 +88,36 @@ export async function attach(canvas,initialize,options={}){
             send({kind:'redraw'});
         }catch(error){fail(error);}
     }
+    // A submitted frame can still fail asynchronous error scopes. Hold new
+    // frame requests until the first submitted frame has cleared all scopes.
+    function validateFirst(){
+        if(!current())return;
+        try{
+            if(JSON.parse(wasm.device()).pendingValidation){
+                timer=setTimeout(validateFirst,4);
+                return;
+            }
+            update(wasm.poll());
+            if(!current())return;
+            validating=false;
+            if(!presented)options.onReady?.();
+            else options.onRecovered?.();
+            presented=true;
+            verifyingRecovery=false;
+            schedule();
+        }catch(error){fail(error);}
+    }
     function update(raw){
         last=JSON.parse(raw);
         if(last.lost){void recover();return;}
         if(stats.submissions!==last.submissions){
             stats.lastSubmit=performance.now();
             stats.latency=wasm.latency?.()??null;
-            if(!stats.submissions)options.onReady?.();
+            if(options.validated && (!stats.submissions || verifyingRecovery) && !validating){
+                validating=true;
+                cancel();
+                queueMicrotask(validateFirst);
+            }else if(!stats.submissions)options.onReady?.();
             if(stats.recoveryStart!==undefined){
                 stats.recoveryMs=stats.lastSubmit-stats.recoveryStart;
                 delete stats.recoveryStart;
@@ -129,7 +159,7 @@ export async function attach(canvas,initialize,options={}){
     }
     function tick(time){
         raf=0;
-        if(!current()||paused||hidden)return;
+        if(!current()||paused||hidden||validating)return;
         stats.frames++;
         if(lastFrame && time-lastFrame>2 && time-lastFrame<50)interval=time-lastFrame;
         lastFrame=time;
@@ -168,6 +198,7 @@ export async function attach(canvas,initialize,options={}){
     }
     function preferences(){send({kind:'preferences',dark:dark.matches,reduced:reduce.matches});}
     function pointer(e){
+        if(options.acceptInput && !options.acceptInput())return;
         if(!e.isPrimary && e.type!=='wheel')return;
         const bounds=canvas.getBoundingClientRect();
         const x=e.clientX-bounds.left-canvas.clientLeft, y=e.clientY-bounds.top-canvas.clientTop;
@@ -188,6 +219,7 @@ export async function attach(canvas,initialize,options={}){
         }
     }
     function key(e){
+        if(options.acceptInput && !options.acceptInput())return;
         if(editor.key(e)||e.isComposing||e.keyCode===229)return;
         const mapping=options.shortcut?.(e);
         if(!mapping&&(e.ctrlKey||e.metaKey||e.altKey))return;
@@ -217,8 +249,17 @@ export async function attach(canvas,initialize,options={}){
     function watchDpr(){listen(matchMedia('(resolution: '+devicePixelRatio+'dppx)'),'change',()=>{sizeChanged();watchDpr();},{once:true});}
     watchDpr();
     preferences();
-    canvas.focus({preventScroll:true});
+    if(!options.deferFocus)canvas.focus({preventScroll:true});
     schedule();
     return {send,dispose,stats,visibility,resize:sizeChanged,snapshot:()=>JSON.parse(wasm.snapshot()),
         retry:()=>wasm.retry(),lose:()=>wasm.lose(),device:()=>JSON.parse(wasm.device())};
+}
+
+// A demo in an iframe reports its own startup, including late GPU errors.
+// The parent checks origin, source and this unique navigation ticket.
+export function reportDemo(status){
+    const ticket=new URLSearchParams(location.search).get('ticket');
+    if(window.parent!==window && ticket){
+        window.parent.postMessage({type:'oxiview-demo',status,ticket},location.origin);
+    }
 }

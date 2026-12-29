@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {examples} from '../content/examples.mjs';
 import {linear} from '../content/linear.mjs';
 import {luminous} from '../content/luminous.mjs';
+import './tests/mode.mjs';
 import {esc, route} from '../src/ui.mjs';
 
 const site = fileURLToPath(new URL('../', import.meta.url));

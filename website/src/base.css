@@ -108,3 +108,8 @@ dialog::backdrop{background:#03040ad1;backdrop-filter:blur(8px)}
 .demo-fallback{width:100%;height:100%;padding:20px;text-align:center;overflow:auto}
 .demo-fallback img{margin:auto;max-height:50dvh;border-radius:9px}
 #stage .demo-fallback p{margin:20px auto}
+
+.website-surface{position:fixed;inset:0;z-index:15;pointer-events:none;opacity:0;width:100%;height:100%;background:#090a0e}
+[data-render=webgpu] .website-surface{opacity:1}
+[data-render=webgpu] .mast{z-index:16}
+#mode{position:relative;z-index:17}

@@ -87,3 +87,4 @@ Language: **English**
 | [0081](0081-opt-in-widget-gallery-webgpu.md) | Opt-in WebGPU target for Widget Gallery (amends 0001, 0003 and 0013) | 2 Platform abstraction / 3 Frame scheduling / 11 Rendering |
 | [0082](0082-luminous-precision-webgpu.md) | Luminous Precision on WebGPU (extends 0081) | 3 Frame scheduling / 11 Rendering |
 | [0083](0083-isolated-filtered-surfaces.md) | Reuse isolated surfaces at matching device-pixel phases (extends 0071 and 0080) | 6 Retained tree / 11 Rendering / 12 Compositing and external content |
+| [0084](0084-website-rendering-modes.md) | Web and opt-in oxiview WebGPU modes for the website | 2 Platform abstraction / 11 Rendering / 13 Accessibility |

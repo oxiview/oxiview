@@ -60,3 +60,8 @@ underlay surfaces, and native video child views.
 [WASM and WebGPU for Widget Gallery](plans/wasm-webgpu.md) is an
 independent, WebGPU-only browser target. It has no delivery slot or dependency
 in the desktop sequence. [ADR-0081](adr/0081-opt-in-widget-gallery-webgpu.md) covers the Gallery and its probes. [ADR-0082](adr/0082-luminous-precision-webgpu.md) adds a separate Luminous Precision preview.
+
+[Website rendering modes, W8–W13](plans/website-webgpu.md) is an
+independent increment. It covers a reversible WebGPU view of the website,
+staged WASM delivery, external images and HTML semantics.
+[ADR-0084](adr/0084-website-rendering-modes.md) compares the fallback options.

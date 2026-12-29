@@ -1,5 +1,5 @@
 import init, {start} from './luminous.js';
-import {attach} from './browser.js';
+import {attach,reportDemo} from './browser.js';
 
 const canvas = document.getElementById('luminous');
 const status = document.getElementById('status');
@@ -14,6 +14,7 @@ function setLanguage(lang) {
 
 function fail(error) {
     if (lifetime.signal.aborted) return;
+    reportDemo('failed');
     lifetime.abort();
     status.hidden = false;
     const phase = document.documentElement.lang === 'zh-CN'
@@ -55,14 +56,15 @@ async function launch() {
     }, {
         signal: lifetime.signal,
         onError: fail,
-        onReady: () => { status.dataset.started = "true"; status.hidden = true; },
+        validated: true,
+        onReady: () => { status.dataset.started = "true"; status.hidden = true; reportDemo('ready'); },
         editorLabel: document.documentElement.lang === 'zh-CN'
             ? 'Luminous Precision 文本输入' : 'Luminous Precision text input',
         shortcut,
     });
 }
 
-addEventListener('pagehide', () => lifetime.abort(), {once: true});
+addEventListener('pagehide', () => { lifetime.abort(); reportDemo('disposed'); }, {once: true});
 addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 addEventListener('error', event => fail(event.error || event.message));
 addEventListener('unhandledrejection', event => fail(event.reason));

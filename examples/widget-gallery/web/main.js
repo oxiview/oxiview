@@ -1,5 +1,5 @@
 import init,* as api from './gallery.js';
-import {attach,liveSessions} from './browser.js';
+import {attach,liveSessions,reportDemo} from './browser.js';
 
 const canvas=document.getElementById('gallery');
 // Only the loopback runner may request diagnostics. A static deployment
@@ -14,7 +14,7 @@ async function finish(data){
     if(probe)await fetch('./result',{method:'POST',body:JSON.stringify(data)});
     else if(data.error){document.title='Widget Gallery · '+data.error;console.error(data.error);}
 }
-function fail(error){finish({...report,error:String(error?.stack||error)});}
+function fail(error){reportDemo('failed');finish({...report,error:String(error?.stack||error)});}
 addEventListener('error',e=>{report.errors.push(e.message);fail(e.error||e.message);});
 addEventListener('unhandledrejection',e=>{report.errors.push(String(e.reason));fail(e.reason);});
 async function font(file){
@@ -85,8 +85,8 @@ async function launch(){
         await finish({...report,pass:true});
     }else{
         const lifetime=new AbortController();
-        addEventListener('pagehide',()=>lifetime.abort(),{once:true});
-        try {await mount(canvas,{signal:lifetime.signal});}
+        addEventListener('pagehide',()=>{lifetime.abort();reportDemo('disposed');},{once:true});
+        try {await mount(canvas,{signal:lifetime.signal,validated:true,onReady:()=>reportDemo('ready')});}
         catch(error){if(!lifetime.signal.aborted)throw error;}
     }
 }

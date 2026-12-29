@@ -2409,6 +2409,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiview-site"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "oxiview",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "oxiview-style"
 version = "0.0.0"
 dependencies = [

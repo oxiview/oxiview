@@ -1,3 +1,4 @@
+import {capable, standby, validDemo} from './capability.js';
 // Enhance plain links in place. None of the demos or case code runs on page load.
 const $ = (selector,scope=document)=>scope.querySelector(selector);
 const $$ = (selector,scope=document)=>Array.from(scope.querySelectorAll(selector));
@@ -241,29 +242,36 @@ function showPreview(link){
   stage.replaceChildren(panel);
   $('#zoom').hidden=true;
 }
-function openDemo(link){
+let ticket=0, cancelLaunch=()=>{};
+async function openDemo(link){
+  const current=String(++ticket);
+  const valid=()=>viewer.open && String(ticket)===current;
+  const fail=()=>{if(valid()){cancelLaunch();showPreview(link)}};
+  const lifetime=new AbortController();
+  const timeout=standby(fail);
+  cancelLaunch=()=>{timeout();lifetime.abort()};
   $('#demo-name').textContent=link.dataset.title;
   $('#pop').href=link.href;
   viewer.showModal();
-  if(!navigator.gpu||!isSecureContext){showPreview(link);return}
+  if(!await capable(globalThis,link.dataset.live==='luminous')){fail();return}
+  if(!valid()||lifetime.signal.aborted)return;
   const frame=document.createElement('iframe');
   const id=new URL(link.href).searchParams.get('case');
   frame.title=link.dataset.title;
   frame.dataset.min=link.dataset.live==='widgets'?360:/^gallery-|clear-glass/.test(id)?1120:860;
-  frame.src=link.href;
+  const url=new URL(link.href);
+  url.searchParams.set('ticket',current);
+  addEventListener('message',e=>{
+    if(!valid()||!validDemo(e,frame,current,location.origin))return;
+    if(e.data.status==='ready')timeout();
+    if(e.data.status==='failed'||e.data.status==='disposed')fail();
+  },{signal:lifetime.signal});
+  frame.src=url.href;
   stage.replaceChildren(frame);
   sizeFrame();
   frame.addEventListener('load',()=>{
     const doc=frame.contentDocument;
     if(!doc)return;
-    if(link.dataset.live==='widgets'){
-      // Gallery reports initialization failures via the browser title.
-      const failed=()=>{
-        if(doc.title.startsWith('Widget Gallery · Error')&&frame.isConnected)showPreview(link);
-      };
-      new MutationObserver(failed).observe(doc.head,{subtree:true,childList:true});
-      failed();
-    }
     // Preserve Escape for the demo's own editor and command palette.
     doc.addEventListener('keydown',e=>{
       if(e.key==='Escape'&&e.shiftKey&&!e.isComposing)viewer.close();
@@ -275,6 +283,7 @@ for(const link of $$('[data-live]'))link.addEventListener('click',e=>{
   e.preventDefault();openDemo(link);
 });
 viewer.addEventListener('close',()=>{
+  ticket++;cancelLaunch();
   stage.replaceChildren();
   stage.classList.remove('full-size');
   $('#zoom').hidden=true;
@@ -287,3 +296,12 @@ const art = new IntersectionObserver(entries=>{
   for(const entry of entries)entry.target.classList.toggle('offscreen',!entry.isIntersecting);
 });
 for(const visual of $$('.diagram,.beam-pill'))art.observe(visual);
+
+document.addEventListener('oxi-notice',e=>notify(e.detail));
+// W8 development entry. A public switch waits for full route coverage.
+if(document.querySelector('[data-live]') && new URLSearchParams(location.search).get('preview')==='1' && new URL(html.dataset.root,location.href).pathname===location.pathname){
+  const button=document.createElement('button');
+  button.id='mode';button.textContent='WebGPU';button.className='btn secondary';
+  document.querySelector('.tools').prepend(button);
+  import('./mode.js');
+}

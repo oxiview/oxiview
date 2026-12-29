@@ -19,6 +19,7 @@ Open [localhost on port 4173](http://127.0.0.1:4173/). The preview server only l
 | `npm run build -- --force` | Rebuild the demos even when local exports look current. |
 | `npm run build:static` | Build the catalog, docs, search and source pages without Rust tooling or live launchers. |
 | `npm start` | Serve the last export without building it. |
+| `node scripts/measure.mjs` | Inspect WASM sections, estimated compression, embedded fonts and PNGs, and decoded WebP sizes from the local export. |
 | `npm test` | Check the built site, routes, local resources, search indexes, language pairs and demo payloads. |
 
 Upload the contents of `dist/` to a static host. Keep directory indexes enabled and serve `.wasm` with `application/wasm`. Relative links allow a subdirectory deployment. Only the live examples require WebGPU, hardware acceleration and a secure context (HTTPS or localhost). The home page loads no WASM. Opening a demo mounts it in a dialog with a separate full-tab link. Use **Shift + Escape** in the canvas to close the dialog, since individual controls also use **Escape**.
@@ -32,3 +33,9 @@ Upload the contents of `dist/` to a static host. Keep directory indexes enabled 
 - [Repository metadata](content/repository.json) holds the GitHub and X destinations and a dated fallback star count. A successful public GitHub API response is cached in the visitor's browser for 15 minutes. No API token is used. When offline or rate-limited the previous count stays visible.
 
 Run `cargo xtask verify` from the repository root for workspace changes and `npm test` after a site build. The website does not publish, push, record performance baselines or approve snapshots.
+
+## WebGPU site mode
+
+[W8–W13](../docs/plans/website-webgpu.md) compares a Web-first site with
+an optional self-drawn interface against automatic WebGPU startup and
+fallback renderers. The current site launches individual demos only.

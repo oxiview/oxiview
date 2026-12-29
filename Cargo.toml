@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*", "tools/oxiview-setup", "xtask"]
+members = ["crates/*", "examples/*", "website/runtime", "tools/oxiview-setup", "xtask"]
 
 [workspace.package]
 edition = "2024"

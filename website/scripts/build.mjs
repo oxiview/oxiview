@@ -2,6 +2,7 @@ import {cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, stat
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {runtime} from './runtime.mjs';
 import {linear} from '../content/linear.mjs';
 import {luminous} from '../content/luminous.mjs';
 import {examples} from '../content/examples.mjs';
@@ -54,6 +55,8 @@ function build() {
   if(live){
     buildDemo('widget-gallery','widgets','gallery');
     buildDemo('luminous-precision','luminous','luminous');
+    runtime(repoRoot, join(out,'gpu'));
+    copy('website/src/mode.js','mode.js');
   }
   copy('website/assets','assets');
   for (const license of ['LICENSE-MIT','LICENSE-APACHE']) copy(license,license+'.txt');
@@ -61,6 +64,7 @@ function build() {
     copy('examples/luminous-precision/fonts/'+name,'assets/'+name);
   }
   copy('website/src/site.js','site.js');
+  copy('website/src/capability.js','capability.js');
   write('site.css',['base','home','library'].map(s=>read('website/src/'+s+'.css')).join('\n'));
   write('.nojekyll','');
   for(const item of items){
