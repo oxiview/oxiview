@@ -20,11 +20,23 @@ Open [localhost on port 4173](http://127.0.0.1:4173/). The preview server only l
 | `npm run build:static` | Build the catalog, docs, search and source pages without Rust tooling or live launchers. |
 | `npm start` | Serve the last export without building it. |
 | `node scripts/measure.mjs` | Inspect WASM sections, estimated compression, embedded fonts and PNGs, and decoded WebP sizes from the local export. |
+| `npm run check:sync` | Build and check a disposable static export against current workspace sources. Keep the running preview and `dist/` unchanged. |
 | `npm test` | Check the built site, routes, local resources, search indexes, language pairs and demo payloads. |
 
 Upload the contents of `dist/` to a static host. Keep directory indexes enabled and serve `.wasm` with `application/wasm`. Relative links allow a subdirectory deployment. The optional renderer and live examples require WebGPU, hardware acceleration and a secure context (HTTPS or localhost). A default visit loads no WASM. Opening a demo mounts it in a dialog with a separate full-tab link. Use **Shift + Escape** in the canvas to close the dialog, since individual controls also use **Escape**.
 
 ## Content
+
+Follow the [documentation synchronization checklist](../docs/conventions/documentation.md)
+before changing public instructions, examples or their sources. From the
+repository root, run `npm --prefix website run check:sync` with the existing
+Node installation. This checks the two language trees, example excerpts,
+local paths, launch IDs and the release guide without building the demos.
+The numbered [changelog](../CHANGELOG.md) entry selects the public version.
+Review [release.json](content/release.json) when that version changes.
+The guide reads the Rust version and edition from [Cargo.toml](../Cargo.toml).
+Match the [studio starter](../examples/oxiview-ui-design/src/design/getting_started.rs)
+to the same toolchain and published dependency pins, then refresh its capture.
 
 - [Linear Precision](content/linear.mjs) contains 24 controls, seven design pages, and 20 extension, tooling and pattern pages. Run `sh website/scripts/linear.sh` from the repository root to refresh the data and lossless screenshots. This uses the [window-free catalog exporter](../examples/oxiview-ui-design/README.md#website-catalog) and an existing `cwebp` executable. The original studio text in screenshots is English.
 - [Luminous Precision](content/luminous.mjs) has 19 direct demo destinations. Each ID maps to a card or a view in the [startup router](../examples/luminous-precision/src/app/launch.rs). Previews under `assets/luminous/` are captured from the application. The mountain backdrop uses the studio's Alpine Pine Ridge scenery. To inspect a specific view, open [the bilingual border lab](http://127.0.0.1:4173/demos/luminous/?case=border-trail&lang=zh&theme=light).

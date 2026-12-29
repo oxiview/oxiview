@@ -2,13 +2,15 @@
 
 **English** | [简体中文](README_ZH.md)
 
-**A GPU-accelerated, self-drawn Rust UI framework exclusively for native macOS, Windows, and Linux desktops — zero WebView, zero HTML/CSS, zero virtual-DOM diffing.**
+**A GPU-accelerated, self-drawn Rust UI framework for native desktops.**
 
-> **1.0 Release Goal**: Deliver a production-grade native desktop Rust UI framework across **macOS, Windows, and Linux** from a single codebase. Today (`0.0.0` pre-release on Rust `1.100.1` stable, Edition 2024), the core architecture, dual GPU/CPU renderers, fine-grained reactive retained tree, 20+ official controls, interruptible physics motion engine, multi-window desktop services, and the native macOS and deterministic headless backends are complete (`M-1` through `M9`). The Windows x64 backend is in native validation (`M14`). The Linux backend is scheduled for `M15` on the [roadmap](docs/roadmap.md).
+Desktop applications draw directly without a WebView. The `website/` catalog, Widget Gallery and Luminous Precision also offer opt-in WebGPU builds.
+
+> The **1.0 release goal** is a single Rust codebase for native **macOS, Windows and Linux** apps. Milestones through `M10` are complete, including the macOS and headless backends, GPU and CPU rendering, reactive views, controls, motion, multi-window services and compositing. Windows x64 is in native validation (`M14`). Native Linux windows are planned for `M15` on the [roadmap](docs/roadmap.md).
 
 ![oxiview Linear Precision UI showcase](docs/assets/ui-showcase.png)
 
-Explore the interactive **Linear Precision** design system, 20 live component sandboxes, bilingual (`EN` / `中文`) UI switching, Light and Dark appearances, and copyable Rust / `.oxi` snippets:
+Explore the interactive **Linear Precision** design system, 24 live component sandboxes, bilingual (`EN` / `中文`) UI switching, Light and Dark appearances, and copyable Rust / `.oxi` snippets:
 
 ```sh
 cargo run --release -p oxiview-ui-design
@@ -111,7 +113,7 @@ Every showcase runs both interactively on macOS (Metal GPU) and window-free via 
 
 | Application | What it demonstrates | Documentation |
 | --- | --- | --- |
-| `oxiview-ui-design` | Flagship bilingual (`EN` / `中文`), Light & Dark Linear Precision studio, 20 interactive component playgrounds, workflow patterns, and Rust / `.oxi` code snippets | [Guide](examples/oxiview-ui-design/README.md) |
+| `oxiview-ui-design` | Flagship bilingual (`EN` / `中文`), Light & Dark Linear Precision studio, 24 interactive component playgrounds, workflow patterns, and Rust / `.oxi` code snippets | [Guide](examples/oxiview-ui-design/README.md) |
 | `desktop-workbench` | Multi-window workspace (dedicated vs. shared window threads), native menus, file panels, text/PNG clipboard, drag & drop, title bars, and window materials | [Guide](examples/desktop-workbench/README.md) · [M9](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record) |
 | `log-viewer-oxi` | **Oxiview Logs** — 100,000-row virtualized list and sortable/resizable table, inline expansion, rectangular TSV copy, CJK IME filtering, and live file `Follow` | [Guide](examples/log-viewer-oxi/README.md) · [M7](docs/plans/m7-widgets-and-scrolling.md#acceptance-record) |
 | `markdown-editor-oxi` | Two-pane multilingual Markdown editor with inline CJK IME, undo/redo, find & replace, and self-drawn preview of tables, images, Mermaid diagrams, and LaTeX math | [Guide](examples/markdown-editor-oxi/README.md) · [M6](docs/plans/m6-text-editing-and-markdown.md#acceptance-record) |
@@ -199,14 +201,13 @@ cargo run --release -p animation-fps -- --objects 128 --measure 5 --fullscreen -
 
 | Platform / Backend | Status | Native Stack & Coverage |
 | --- | --- | --- |
-| **macOS** (`14+`) | **Complete (`M1`–`M9`)** | AppKit + Metal (`wgpu`), 120 Hz display-link pacing, multi-window, inline IME, menus, file panels/sheets, clipboard, drag & drop, window materials |
-| **Headless** (macOS / Windows / Linux) | **Complete (`M0`–`M9`)** | `HeadlessPlatform` + `vello_cpu`, virtual clocks, deterministic input/IME replay, pixel snapshots, contrast & glyph audits |
+| **macOS** (`14+`) | **Complete through `M10`** | AppKit + Metal (`wgpu`), 120 Hz display-link pacing, multi-window, inline IME, menus, file panels/sheets, clipboard, drag & drop, window materials, compositing layers, external GPU textures and native child views |
+| **Headless** (macOS / Windows / Linux) | **Complete through `M10`** | `HeadlessPlatform` + `vello_cpu`, virtual clocks, deterministic input/IME replay, pixel snapshots, contrast and glyph audits, compositing replay |
 | **Windows x64** | **In progress (`M14`)** | Win32 with DX12-first presentation, native CPU fallback, Per-Monitor V2 and IMM32. Run `cargo run -p window-lab` on Windows 10 or 11. Set `OXIVIEW_FORCE_CPU=1` to exercise GDI. Native validation, TSF and accessibility remain open. |
 | **Linux** | **Scheduled (`M15`)** | Wayland-first + X11 compatibility, Vulkan (`wgpu`), IME, accessibility; packaging in `M13` (`x86_64-unknown-linux-musl` Clippy enforced today) |
 
 Upcoming milestones toward **1.0** ([full roadmap](docs/roadmap.md)):
 
-- **M10 — Compositing & External Content**: Independent compositing layers, window/layer continuous frame policies, external 3D `wgpu` textures, and native child views.
 - **M11 — Developer Tools**: Live node inspector, reactive `Signal` dependency graph, hot patching, and event recording/replay.
 - **M12 — Accessibility**: Native screen-reader and assistive integration via AccessKit over the typed `NodeSemantics` contract already published by official controls.
 - **Design System Completion**: Remaining Linear Precision guide pages and standard and extension component waves, accepted with macOS screen-reader checks after M12. ([Delivery plan](docs/plans/native-design-system-and-component-libraries.md))

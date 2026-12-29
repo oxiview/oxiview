@@ -2,13 +2,15 @@
 
 [English](README.md) | **简体中文**
 
-**专为 macOS、Windows 与 Linux 原生桌面平台打造的 GPU 加速自绘 Rust UI 框架——零 WebView、零 HTML/CSS、零虚拟 DOM diff。**
+**oxiview 是面向原生桌面应用的 Rust 自绘 UI 框架，支持 GPU 加速。**
 
-> **1.0 正式版目标**：基于单一代码库，打造覆盖 **macOS、Windows、Linux** 三大桌面操作系统的生产级**跨端 Rust 原生自绘 UI 框架**。当前处于 `0.0.0` 预发布阶段（固定使用 Rust `1.100.1` 稳定版，2024 Edition）：核心分层架构、GPU/CPU 双渲染后端、细粒度响应式保留树、20+ 官方控件体系、可中断物理动效引擎、多窗口桌面服务，以及 macOS 原生后端与确定性无头平台后端均已完成交付（`M-1` 至 `M9`）；Windows（`M14`）与 Linux（`M15`）原生后端正按[路线图](docs/roadmap.md)稳步推进。
+桌面应用直接绘制界面，无需 WebView。网站的组件与示例目录（`website/`）、Widget Gallery 和 Luminous Precision 也可构建为 WebGPU 版本。
+
+> **1.0 的目标**是用同一套 Rust 代码构建 **macOS、Windows 和 Linux** 原生应用。`M10` 及此前的里程碑均已完成，涵盖 macOS 与无窗口后端、GPU 和 CPU 渲染、响应式视图、控件、动效、多窗口服务及图层合成。Windows x64 后端正在进行原生验证（`M14`）。根据[路线图](docs/roadmap.md)，Linux 原生窗口支持计划在 `M15` 实现。
 
 ![oxiview Linear Precision 界面展示](docs/assets/ui-showcase.png)
 
-立即运行内置的 **Linear Precision** 设计与组件工坊，交互体验 20 个原生组件演练场、中英双语（`EN` / `中文`）实时切换、浅色与深色主题，以及可直接复制的 Rust / `.oxi` 代码示例：
+运行 **Linear Precision** 设计与组件工坊，体验 24 个交互式组件示例。工坊支持中英文（`EN` / `中文`）和浅色、深色主题切换，并提供可直接复制的 Rust 与 `.oxi` 代码片段。
 
 ```sh
 cargo run --release -p oxiview-ui-design
@@ -65,7 +67,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     run_view(attrs, |_ctx, _tree| {
-        let name = signal(String::from("Rustacean")).map_err(oxiview::ui_error)?;
+        let name = signal(String::from("Rustacean"))
+            .map_err(|error| oxiview::window::Error::Application(error.to_string()))?;
         let palette = LinearPalette::light();
         let body = linear_text_style(TypeRole::BodyMd, palette.text_primary);
         let label = linear_text_style(TypeRole::LabelLg, palette.text_primary);
@@ -110,13 +113,13 @@ pub fn inspector_card(header: View, expanded: Signal<bool>, details: fn() -> Vie
 
 | 示例包 | 核心演示内容 | 说明文档 |
 | --- | --- | --- |
-| `oxiview-ui-design` | 旗舰级中英双语（`EN` / `中文`）、浅色与深色 Linear Precision 设计与组件工坊，涵盖 20 个交互演练场、桌面工作流范式及 Rust / `.oxi` 代码切换 | [说明](examples/oxiview-ui-design/README.md) |
+| `oxiview-ui-design` | Linear Precision 设计与组件工坊，支持中英文和浅色、深色主题，提供 24 个交互式组件示例、桌面工作流示例及 Rust 与 `.oxi` 代码片段 | [说明](examples/oxiview-ui-design/README.md) |
 | `desktop-workbench` | 多窗口项目工作台（独立窗口线程 vs. 共享窗口线程）、原生菜单、文件选择面板、文本/PNG 剪贴板、拖放、标题栏与窗口材质 | [说明](examples/desktop-workbench/README.md) · [M9](docs/plans/m9-multiple-windows-and-desktop-services.md#acceptance-record) |
 | `log-viewer-oxi` | **Oxiview Logs** —— 100,000 行虚拟列表与可排序/调宽表格、行内展开、矩形选区 TSV 复制、中文 IME 筛选及实时文件追踪（`Follow`） | [说明](examples/log-viewer-oxi/README.md) · [M7](docs/plans/m7-widgets-and-scrolling.md#acceptance-record) |
 | `markdown-editor-oxi` | 双栏多语言 Markdown 编辑器，支持中文内联 IME、撤销/重做、查找替换，以及纯自绘表格、图片、Mermaid 图表与 LaTeX 公式实时预览 | [说明](examples/markdown-editor-oxi/README.md) · [M6](docs/plans/m6-text-editing-and-markdown.md#acceptance-record) |
 | `motion-lab` | 可中断物理弹簧拖拽、飞行途中重设目标与速度衔接、缓动曲线对比、多轨时间轴、保留式变换与减弱动效验证 | [说明](examples/motion-lab/README.md) · [M8](docs/plans/m8-interruptible-animation.md#acceptance-record) |
 | `widget-gallery` | 紧凑型 Linear Precision 基础控件参考：响应式表单校验、忙碌状态、浅色/深色切换与纯键盘操作虚拟列表 | [说明](examples/widget-gallery/README.md) |
-| `snake` / `snake-oxi` / `snake-m5-oxi` | 分别以纯 Rust Builder 与预编译 `.oxi` 模块实现的贪吃蛇，演示分层焦点上下文、持久化快捷键录制及 `--debug-overlay` 帧诊断浮层 | [贪吃蛇](examples/snake/README.md) · [.oxi 版](examples/snake-oxi/README.md) · [M5 版](examples/snake-m5-oxi/README.md) · [M3](docs/plans/m3-reactivity-and-components.md#acceptance-record) · [M4](docs/plans/m4-text-and-snake.md#acceptance-record) · [M5 记录](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record) |
+| `snake` / `snake-oxi` / `snake-m5-oxi` | 分别以纯 Rust Builder 与预编译 `.oxi` 模块实现的贪吃蛇，演示分层 `Keymap` 焦点上下文、持久化快捷键录制及 `--debug-overlay` 帧诊断浮层 | [贪吃蛇](examples/snake/README.md) · [.oxi 版](examples/snake-oxi/README.md) · [M5 版](examples/snake-m5-oxi/README.md) · [M3](docs/plans/m3-reactivity-and-components.md#acceptance-record) · [M4](docs/plans/m4-text-and-snake.md#acceptance-record) · [M5 记录](docs/plans/m5-focus-keyboard-and-themes.md#acceptance-record) |
 | `animation-fps` / `window` | 120 Hz Metal 实际上屏帧率与 FIFO 帧节奏探针、指针输入至显示延迟测量，以及增量 Flex/Grid 布局与指针捕获实验室 | [帧率探针](examples/animation-fps/README.md) · [窗口实验室](examples/window/README.md) · [M1](docs/plans/m1-first-window.md) · [M2](docs/plans/m2-node-tree-and-layout.md#execution-record) |
 
 ```sh
@@ -198,14 +201,13 @@ cargo run --release -p animation-fps -- --objects 128 --measure 5 --fullscreen -
 
 | 平台 / 后端 | 当前状态 | 原生技术栈与覆盖范围 |
 | --- | --- | --- |
-| **macOS**（`14+`） | **已完成（`M1`–`M9`）** | AppKit + Metal（`wgpu`）、120 Hz 显示链路同步呈现、多窗口、内联 IME、原生菜单、文件面板/Sheet、剪贴板、拖放与窗口材质 |
-| **Headless**（macOS / Windows / Linux） | **已完成（`M0`–`M9`）** | `HeadlessPlatform` + `vello_cpu`、虚拟时钟、确定性输入/IME 回放、像素快照、对比度与字形完整性审计 |
-| **Windows** | **规划中（`M14`）** | Win32 + Direct3D 12、模态缩放循环、Per-Monitor DPI、TSF 输入法、无障碍；打包分发见 `M13`（当前每次验证均强制执行 `x86_64-pc-windows-msvc` Clippy 检查） |
+| **macOS**（`14+`） | **已完成至 `M10`** | AppKit + Metal（`wgpu`）、120 Hz 显示同步、多窗口、内联输入法、原生菜单、文件面板与窗口附属对话框（Sheet）、剪贴板、拖放、窗口材质、合成图层、外部 GPU 纹理及原生子视图 |
+| **无窗口后端**（macOS / Windows / Linux） | **已完成至 `M10`** | `HeadlessPlatform` + `vello_cpu`、虚拟时钟、确定性输入与输入法回放、像素快照、对比度与字形检查、图层合成回放 |
+| **Windows x64** | **验证中（`M14`）** | Win32 后端优先使用 DX12 呈现，支持 CPU 回退、Per-Monitor V2 和 IMM32。在 Windows 10 或 11 上运行 `cargo run -p window-lab`。设置 `OXIVIEW_FORCE_CPU=1` 可测试 GDI 呈现。原生验证仍在进行，TSF 和无障碍支持尚未完成。 |
 | **Linux** | **规划中（`M15`）** | Wayland 优先 + X11 兼容、Vulkan（`wgpu`）、输入法、无障碍；打包分发见 `M13`（当前每次验证均强制执行 `x86_64-unknown-linux-musl` Clippy 检查） |
 
 通往 **1.0 正式版**的后续里程碑（详见[完整路线图](docs/roadmap.md)）：
 
-- **M10 —— 合成层与外部内容**：独立合成层（Compositing layers）、窗口级与图层级连续帧策略、外部 3D `wgpu` 纹理接入及原生子视图嵌入。
 - **M11 —— 开发者工具**：实时节点检查器（Inspector）、响应式 `Signal` 依赖图、代码热补丁与事件录制/回放。
 - **M12 —— 无障碍支持**：基于官方控件已发布的强类型 `NodeSemantics` 契约，通过 AccessKit 接入系统级屏幕阅读器与辅助功能。
 - **设计系统收尾**：在 M12 之后完成 Linear Precision 设计指南剩余页面及标准、扩展组件的剩余交付波次，验收包含 macOS 屏幕阅读器检查。（[交付计划](docs/plans/native-design-system-and-component-libraries.md)）

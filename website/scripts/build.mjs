@@ -2,6 +2,7 @@ import {cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, stat
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {guide} from './content.mjs';
 import {prepareAssets} from './assets.mjs';
 import {resources,compress} from './resources.mjs';
 import {runtime} from './runtime.mjs';
@@ -20,10 +21,11 @@ const repoRoot=resolve(site,'..');
 const out=join(site,'.stage-'+process.pid);
 const dist=join(site,'dist');
 const read=path=>readFileSync(join(repoRoot,path),'utf8');
-const live=!process.argv.includes('--static');
+const checking=process.argv.includes('--check');
+const live=!checking&&!process.argv.includes('--static');
 const items=[...luminous,...linear,...examples];
 const repo=JSON.parse(read('website/content/repository.json'));
-const version=read('CHANGELOG.md').match(/^## \[([0-9][^\]]*)\]/m)[1];
+const reference=guide(read);
 if(new Set(items.map(i=>i.id)).size!==items.length) throw Error('Duplicate case ID');
 const fileFor = item=>item.rustSource || item.source;
 const find=id=>{
@@ -99,7 +101,7 @@ function build() {
     for (const [path,render] of pages){
       const depth=(locale+path).split('/').filter(Boolean).length;
       const root=depth?'../'.repeat(depth):'./';
-      const ctx={zh,path,root,items,repo,t,version,live,find,fileFor,read,url:key=>root+locale+key};
+      const ctx={zh,path,root,items,repo,t,...reference,live,find,fileFor,read,url:key=>root+locale+key};
       const page=render(ctx);
       write(locale+path+'index.html',responsive(layout(ctx,page),root));
       const item=items.find(i=>route(i)===path);
@@ -111,6 +113,13 @@ function build() {
       });
     }
     write(locale+'search.json',JSON.stringify(index));
+  }
+  if(checking){
+    // Reuse the same output checks without publishing over a running preview.
+    const run=spawnSync(process.execPath,[join(site,'scripts/check.mjs'),out],{stdio:'inherit'});
+    if(run.error)throw run.error;
+    if(run.status!==0)throw Error('Website content check failed');
+    return;
   }
   if(live)resources(out,assets);
   compress(out);

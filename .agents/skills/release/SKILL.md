@@ -13,6 +13,7 @@ Publish consistent snapshots to `crates.io` while keeping `main` at `version = "
 2. Build the publication set: all workspace crates under `crates/*`, plus `oxiview-vello-cpu` from [vendor/vello_cpu](../../../vendor/vello_cpu) whenever the local `vello_cpu` patch is active. Keep `xtask` and `examples/*` at `publish = false`. Check availability on `crates.io` for any new crate names.
 3. Propose a monotonic SemVer pre-release `<version>` strictly greater than `0.0.0` and the latest published version (for example `0.0.1-alpha.2` or `0.1.0-alpha.1`), and promote ready `[Unreleased]` entries in [CHANGELOG.md](../../../CHANGELOG.md) into `## [<version>] - YYYY-MM-DD` on `main` (or before tagging) so the version heading matches `refs/tags/release/<version>`.
 4. Confirm `<version>` and the package list with the owner before modifying manifests or publishing.
+5. When promoting the changelog entry, review the [website release copy](../../../website/content/release.json) against the confirmed publication set. Follow the [documentation checks](../../../docs/conventions/documentation.md#verification-and-handoff) before tagging.
 
 ## 2. Prepare manifests off `main`
 

@@ -8,6 +8,7 @@
     "start": "node scripts/serve.mjs",
     "build": "node scripts/build.mjs",
     "build:static": "node scripts/build.mjs --static",
+    "check:sync": "node scripts/build.mjs --check",
     "test": "node scripts/check.mjs"
   }
 }

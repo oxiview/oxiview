@@ -19,6 +19,13 @@ Use Conventional Commits: `type(scope): description`. The optional scope is the 
 
 Examples: `docs: complete engineering conventions`, `test(xtask): cover broken documentation links`. Run and pass `cargo xtask verify` before committing; additionally verify performance changes under the [benchmark conventions](testing-performance.md). Review `target/xtask/report.json` and the diff; do not commit reports. Snapshot and baseline changes require human confirmation, not just successful commands.
 
+## Documentation before commit
+
+Apply the [documentation and website synchronization rules](documentation.md)
+to the diff. Include any affected website source updates alongside the
+implementation and verify a fresh export. Review published instructions
+separately from development-only examples when promoting a release.
+
 ## Optional local hook
 
 Explicitly run `cargo xtask install-hooks` to install the `pre-push` hook. Checkout, build, and verify never install it automatically. The POSIX sh hook runs `cargo xtask verify` at the current repository root and blocks the push with the same exit code on failure.

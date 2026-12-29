@@ -18,6 +18,7 @@ oxiview is a self-drawn Rust UI framework for native macOS / Windows / Linux des
 - Define dependency versions in the root `[workspace.dependencies]`; crates inherit them with `xxx.workspace = true`. Follow the [dependency conventions](docs/conventions/dependencies.md) when adding dependencies.
 - Snapshot `--accept` and performance baseline `--record` require prior human confirmation. Never update baselines to hide failures.
 - Create canonical skills only in `.agents/skills/`, never directly in `.claude/skills/` ([ADR-0053](docs/adr/0053-multi-harness-conventions-and-prerelease-evolution.md)).
+- Check [documentation and website synchronization](docs/conventions/documentation.md) for every change. Update affected guides, examples, release notes, website content, snippets, links and previews together. For public documentation or website inputs, run `npm --prefix website run check:sync` in addition to `cargo xtask verify`. For live-site changes also build and test the website. Report the affected routes and checks, or explain why the website is unaffected. Never edit generated exports directly.
 - The default language is **English (`en`)** for project documentation, comments, descriptions, diagnostics, and commit messages. Use English identifiers and the canonical terms in [GLOSSARY.md](GLOSSARY.md).
 - Create or update translations into another language **only when explicitly requested**. Keep English documents at their unsuffixed paths; name translations with an uppercase `_LANG` suffix before the extension, for example `README.md` (English) and `README_ZH.md` (Chinese). Add language navigation at the top of each README with links to available translations.
 - Write an ADR and update its index when a decision is hard to reverse, surprising without context, and involves real trade-offs; see the [Git conventions](docs/conventions/git-workflow.md).
@@ -57,7 +58,7 @@ Prefix every command below with `cargo xtask`. Tools are never installed automat
 
 Exit codes: `0` for success; `1` for failed checks; `2` for missing environment requirements, invalid arguments, or xtask errors (takes precedence over 1). verify returns early if doctor fails; other failures are aggregated.
 Each invocation overwrites `target/xtask/report.json`, recording each check's name, status, duration, failure summary, and artifact paths. Logs are in `target/xtask/<check-name>.log`.
-`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, workspace READMEs, and skill directories; it also checks the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks, translation parity, skill frontmatter, that the review checklist cites every `RO-*` rule identifier, and that all three harness hook files wire the confirmation hook. It does not validate anchors.
+`docs` is an internal verify check with no standalone subcommand. It checks inline relative link targets in this file, Markdown under docs, workspace READMEs including website sources, and skill directories. It checks the website release copy against the latest numbered changelog entry and excludes generated site directories. The workspace tests compare the Linear catalog with its native source. The documentation check also covers the CLAUDE.md, GEMINI.md, and .claude/skills relative symlinks, translation parity, skill frontmatter, that the review checklist cites every `RO-*` rule identifier, and that all three harness hook files wire the confirmation hook. It does not validate anchors.
 Skill frontmatter uses single-line unquoted values and must contain name and description, plus an optional boolean disable-model-invocation (`true` or `false`); name must match the directory name.
 
 ## Documentation index
@@ -65,6 +66,7 @@ Skill frontmatter uses single-line unquoted values and must contain name and des
 - [ADR index](docs/adr/README.md), [roadmap](docs/roadmap.md), [plans](docs/plans/), [M-1 plan](docs/plans/m-1-engineering-baseline.md)
 - [Architecture and context mapping](docs/architecture.md), [glossary](GLOSSARY.md)
 - [Rust style guide](docs/conventions/style-guide.md), [.oxi style guide](docs/conventions/oxi-style-guide.md), [Unsafe, panic, and errors](docs/conventions/unsafe-panic-errors.md), [API stability](docs/conventions/api-stability.md)
+- [Documentation and website synchronization](docs/conventions/documentation.md), [website build and review](website/README.md)
 - [Dependency management](docs/conventions/dependencies.md), [Git workflow](docs/conventions/git-workflow.md)
 - [Pixel snapshots](docs/conventions/testing-snapshots.md), [Benchmarks and performance baselines](docs/conventions/testing-performance.md)
 - [AI governance and multi-agent protocol](docs/conventions/ai-governance.md), [global skill adapters](docs/agents/standards.md)

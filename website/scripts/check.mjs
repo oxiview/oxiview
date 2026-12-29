@@ -6,15 +6,22 @@ import {fileURLToPath} from 'node:url';
 import {examples} from '../content/examples.mjs';
 import {linear} from '../content/linear.mjs';
 import {luminous} from '../content/luminous.mjs';
+import {guide, checkStarter, checkExcerpt, checkDestinations, checkDetail} from './content.mjs';
+import './tests/content.mjs';
 import './tests/mode.mjs';
 import './tests/loader.mjs';
 import {validateGraph} from '../src/loader.js';
-import {esc, route} from '../src/ui.mjs';
+import {category, esc, route, sectionOf} from '../src/ui.mjs';
 
 const site = fileURLToPath(new URL('../', import.meta.url));
-const dist = join(site, 'dist');
+const dist = process.argv[2] || join(site, 'dist');
 const workspace = join(site, '..');
 const read = path => readFileSync(join(dist, path), 'utf8');
+const original = path => readFileSync(join(workspace,path),'utf8');
+const reference = guide(original);
+const {version, release, rustVersion, edition} = reference;
+checkStarter(original('examples/oxiview-ui-design/src/design/getting_started.rs'), reference);
+checkDestinations(luminous,original('examples/luminous-precision/src/app/launch.rs'));
 const repo = JSON.parse(readFileSync(join(site, 'content/repository.json'), 'utf8'));
 assert(existsSync(join(dist, 'index.html')), 'Missing dist. Run npm run build or npm run build:static first.');
 assert.match(repo.slug, /^[\w.-]+\/[\w.-]+$/);
@@ -29,7 +36,16 @@ assert(luminous.every(i => i.live === 'luminous'), 'Luminous cases need a runnab
 const packages = readdirSync(join(workspace, 'examples')).filter(name =>
   existsSync(join(workspace, 'examples', name, 'Cargo.toml')));
 assert.deepEqual(examples.map(i => i.source).sort(), packages.map(name => 'examples/' + name).sort());
-for (const item of examples) assert.equal(item.id, 'example-' + item.source.slice('examples/'.length));
+for (const item of examples) {
+  const name=item.source.slice('examples/'.length);
+  assert.equal(item.id,'example-'+name);
+  assert.equal(item.command.split(' -- ')[0],'cargo run --release -p '+name,'Wrong package for '+item.id);
+  checkExcerpt(item.rustSource,original(item.rustSource),item.rust);
+  if(item.oxiSource || item.oxi){
+    assert(item.oxiSource,'Missing .oxi source for '+item.id);
+    checkExcerpt(item.oxiSource,original(item.oxiSource),item.oxi);
+  }
+}
 for (const item of items) {
   assert.match(item.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
   for (const field of ['title', 'description', 'group']) {
@@ -38,13 +54,13 @@ for (const item of items) {
   }
   assert.match(item.command, /^cargo run /);
   assert.match(item.image, /^assets\/[\w/-]+\.(webp|png)$/);
-  assert(statSync(join(site, item.image)).isFile() && statSync(join(dist, item.image)).size > 0, item.image);
+  const image = readFileSync(join(site, item.image));
+  assert(image.length && image.equals(readFileSync(join(dist, item.image))), 'Stale preview for '+item.id);
   const source = item.rustSource || item.source;
   for (const file of [source, item.oxiSource].filter(Boolean)) {
     assert(statSync(join(workspace, file)).isFile(), `Missing source ${file}`);
+    assert(read('source/'+file+'.txt')===original(file),'Stale source export for '+file);
   }
-  assert(readFileSync(join(dist, 'source', source+'.txt')).equals(readFileSync(join(workspace, source))),
-    `Stale source export for ${item.id}`);
 }
 
 const live = existsSync(join(dist, 'demos'));
@@ -113,14 +129,34 @@ for (const [, url] of read('site.css').matchAll(/url\(\s*["']?([^"')\s]+)["']?\s
 const routes = ['', 'docs/', 'design/', 'components/', 'examples/', ...items.map(route)];
 for (const locale of ['', 'zh/']) {
   const paths = routes.map(path => locale + path);
+  const home=read(locale+'index.html'), docs=read(locale+'docs/index.html');
+  assert(home.includes('data-clip="cargo add oxiview@='+version+'"') &&
+    home.includes('<code>cargo add oxiview@='+version+'</code>') && home.includes('<span>v'+version+'</span>'),
+    'Stale website install command or release badge in '+locale+'index.html');
+  for(const expected of [rustVersion, 'cargo new hello-oxiview --edition '+edition,
+    'release/'+version+'/', 'https://docs.rs/oxiview/'+version+'/', 'oxiview = &quot;='+version+'&quot;',
+    locale?release.summaryZh:release.summary,locale?release.developmentZh:release.development]){
+    assert(docs.includes(expected),'Stale '+locale+'docs/index.html, expected '+expected);
+  }
   const search = JSON.parse(read(locale+'search.json'));
   assert.deepEqual(search.map(hit => hit.href).sort(), [...paths].sort(), `Search coverage ${locale}`);
   for (const path of paths) {
     assert(pages.get(path+'index.html')?.html.includes(`<html lang="${locale?'zh-CN':'en'}"`), `Missing page or language ${path}`);
   }
   for (const item of items) {
-    const {html, links} = pages.get(locale+route(item)+'index.html');
-    assert(html.includes(esc(locale ? item.titleZh : item.title)), `Missing title for ${locale}${item.id}`);
+    const path = locale+route(item)+'index.html';
+    const {html, links} = pages.get(path);
+    const title = locale ? item.titleZh : item.title;
+    assert(html.includes('<h1>'+esc(title)+'</h1>'), 'Missing title in '+path);
+    const index = pages.get(locale+sectionOf(item.section)+'/index.html');
+    assert(index.links.some(url => url.pathname === base.pathname+locale+route(item)), 'Missing catalog link to '+path);
+    const entry = search.find(hit => hit.href === locale+route(item));
+    assert.equal(entry?.name, title, 'Stale search title for '+path);
+    assert.equal(entry.group, category(item.section, !!locale), 'Stale search group for '+path);
+    checkDetail(item, read(path), locale);
+    for (const file of [item.rustSource || item.source, item.oxiSource].filter(Boolean)) {
+      assert(links.some(url => url.pathname === base.pathname+'source/'+file+'.txt'), 'Missing source link in '+path);
+    }
     if (!live || !item.live) continue;
     const demo = links.find(url => url.pathname === base.pathname+'demos/'+item.live+'/');
     assert(demo && html.includes(`data-live="${item.live}"`), `Missing live demo for ${item.id}`);

@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 export function docs(ctx) {
-  const {t, version, repo, url, find} = ctx;
+  const {t, version, release, repo, url, find, rustVersion, edition} = ctx;
   const title = t('Get started with oxiview', '快速上手 oxiview');
   const desc = t(
     'Build a native Rust window where typing a name updates a greeting. One signal connects the input, the label and a reset button.',
@@ -72,8 +72,8 @@ export function docs(ctx) {
       <p class="lead">${desc}</p>
 
       ${heading('install')}
-      <p>${t('Use Rust 1.100.1 or newer and edition 2024. Create a binary project in a directory outside the oxiview workspace.', '使用 Rust 1.100.1 或更新版本，以及 Rust 2024 版次。在 oxiview 工作区之外新建一个可执行项目。')} ${link('https://rustup.rs/', t('Install Rust', '安装 Rust'))}</p>
-      ${terminal('cargo new hello-oxiview --edition 2024\ncd hello-oxiview')}
+      <p>${t(`Use Rust ${rustVersion} or newer and edition ${edition}. Create a binary project in a directory outside the oxiview workspace.`, `使用 Rust ${rustVersion} 或更新版本，以及 Rust ${edition} 版次。在 oxiview 工作区之外新建一个可执行项目。`)} ${link('https://rustup.rs/', t('Install Rust', '安装 Rust'))}</p>
+      ${terminal(`cargo new hello-oxiview --edition ${edition}\ncd hello-oxiview`)}
       <p>${t('Add this line under <code>[dependencies]</code> in <code>Cargo.toml</code>. The leading <code>=</code> pins the crates.io release used in this guide.', '将下面一行添加到 <code>Cargo.toml</code> 的 <code>[dependencies]</code> 下。版本号前的 <code>=</code> 将依赖固定到本文使用的 crates.io 版本。')}</p>
       ${codebox(ctx, [['Cargo.toml', `oxiview = "=${version}"`]])}
 
@@ -99,9 +99,9 @@ export function docs(ctx) {
       ${launch(ctx, widgets, t('Widget Gallery in WebGPU', 'WebGPU 控件画廊'), 'btn secondary')}
 
       ${heading('releases')}
-      <p><strong>v${esc(version)}</strong> · ${t('This prerelease adds CPU-only builds for Windows and a separate packaging tool for Windows installers. The default renderer uses wgpu.', '这个预发布版本支持在 Windows 上构建仅使用 CPU 渲染的应用，并提供独立的 Windows 安装包制作工具。默认渲染器使用 wgpu。')}</p>
+      <p><strong>v${esc(version)}</strong> · ${t(release.summary,release.summaryZh)}</p>
       <p>${link(file('CHANGELOG.md'), t('Changelog', '更新日志'))} · ${link(file('crates/oxiview-bundler/README.md'), t('Windows packaging', 'Windows 打包'))} · ${link(`https://docs.rs/crate/oxiview/${version}/features`, t('Cargo features', 'Cargo 特性'))}</p>
-      <p><strong>Luminous Precision</strong> · ${t('The optical components and WebGPU previews are development builds. The published crate has no <code>luminous</code> feature. Run this command only from a source checkout that contains <code>examples/luminous-precision</code>.', '光学组件和 WebGPU 预览来自开发版。此发布版不包含 <code>luminous</code> 特性。仅在包含 <code>examples/luminous-precision</code> 的开发版仓库根目录中运行以下命令。')}</p>
+      <p><strong>Luminous Precision</strong> · ${t(release.development,release.developmentZh)}</p>
       ${terminal(luminous.command)}
       <p>${link(url('examples/example-luminous-precision/'), t('Explore the Luminous example', '查看 Luminous 示例'))}</p>
       ${launch(ctx, luminous, t('Luminous in WebGPU', 'WebGPU 光学工作台'), 'btn secondary')}

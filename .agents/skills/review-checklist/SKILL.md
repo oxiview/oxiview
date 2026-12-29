@@ -29,6 +29,7 @@ description: Use when reviewing oxiview changes or checking style judgment rules
 - **Panic-free production paths**: no runtime panics in library and frame-loop paths beyond the lint-enforced `unwrap` / `expect` / `panic!` ban, including indexing, `assert!`, `todo!`, and division by zero; narrow `#[expect(..., reason = "...")]` on permitted exceptions.
 - **Linear Precision UI**: official controls, extension components, and first-party chrome meet the [acceptance criteria](../../../docs/conventions/ui-design.md#acceptance) in Light and Dark, keyboard focus, disabled, busy, IME preedit, and Reduce Motion states.
 - **Snapshots and benchmarks**: applicable snapshots ([snapshot conventions](../../../docs/conventions/testing-snapshots.md)) and benchmark runs for hot-path changes ([performance conventions](../../../docs/conventions/testing-performance.md)); human confirmation before `--accept` or `--record`.
+- **Documentation and website**. Apply the [synchronization checklist](../../../docs/conventions/documentation.md). Review the affected public claims, both locale outputs, source excerpts, captures and launch destinations. Require fresh evidence or a specific no-impact explanation.
 - **ADRs**: decisions that are hard to reverse, surprising without context, and carry real trade-offs include an ADR and index update ([Git conventions](../../../docs/conventions/git-workflow.md)).
 
 ## Report

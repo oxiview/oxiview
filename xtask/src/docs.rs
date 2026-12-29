@@ -6,6 +6,7 @@ use crate::{check::Check, report::Status};
 
 mod agent_governance;
 mod translation;
+mod website;
 
 pub(crate) struct DocsCheck;
 
@@ -33,6 +34,7 @@ impl Check for DocsCheck {
             })
             .and_then(|()| check_skills(root, &mut failures))
             .and_then(|()| check_workspace_markdown(root, &mut failures))
+            .and_then(|()| website::check(root, &mut failures))
             .and_then(|()| agent_governance::check(root, &mut failures))
         {
             failures.push(format!("Cannot read documentation: {error}"));
@@ -46,7 +48,7 @@ impl Check for DocsCheck {
         if failures.is_empty() {
             (
                 Status::Pass,
-                "Documentation relative links, translation parity, skill frontmatter, review rule citations, hook wiring, and convention symlinks passed.\n".into(),
+                "Documentation relative links, website release notes, translation parity, skill frontmatter, review rule citations, hook wiring, and convention symlinks passed.\n".into(),
             )
         } else {
             (Status::Fail, failures.join("\n"))
@@ -202,7 +204,7 @@ fn check_workspace_markdown(root: &Path, failures: &mut Vec<String>) -> io::Resu
             }
             translation::check(root, &path, failures)?;
         } else if kind.is_dir()
-            && ["crates", "examples", "editors", "fuzz"]
+            && ["crates", "examples", "editors", "fuzz", "website"]
                 .iter()
                 .any(|directory| name == *directory)
         {
@@ -229,6 +231,13 @@ fn check_directory(
         let kind = entry.file_type()?;
         let name = entry.file_name();
         if kind.is_dir() {
+            if directory == root.join("website")
+                && (name == "dist"
+                    || name == "node_modules"
+                    || name.as_encoded_bytes().starts_with(b".stage-"))
+            {
+                continue;
+            }
             if scope == MarkdownScope::Docs || (name != "target" && name != "vendor") {
                 check_directory(root, &path, scope, failures)?;
             }
@@ -851,6 +860,8 @@ echo '[Example](ignored.md)'
             "editors/demo/README.md",
             "examples/demo/README.md",
             "fuzz/README.md",
+            "website/README.md",
+            "website/assets/fonts/README.md",
         ];
         let broken = "# Example\n[Broken](missing.md#section)";
         for path in [
@@ -858,6 +869,9 @@ echo '[Example](ignored.md)'
             "examples/target/README_ZH.md",
             "examples/vendor/demo/README_ZH.md",
             "vendor/demo/README_ZH.md",
+            "website/dist/README_ZH.md",
+            "website/node_modules/pkg/README.md",
+            "website/.stage-1234/README.md",
         ]
         .into_iter()
         .chain(checked.into_iter().rev())

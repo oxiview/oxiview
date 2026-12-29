@@ -33,6 +33,7 @@ The [roadmap](../../../docs/roadmap.md) lists milestones; each one gets exactly 
 3. Fill `## Acceptance record`: who signed off and when, then a `| Exercise | Observed result |` table with measured numbers and links to the tests, snapshots, and benchmark results that prove each row. Report pending or unmeasured items as open, never as passing.
 4. Mark the roadmap row ✅ with a one-sentence summary and its ADRs, and update the milestone summary in `AGENTS.md`.
 5. For a measurement campaign, follow the [performance history workflow](../../../docs/conventions/testing-performance.md) (`cargo xtask perf-report --start`, `--add`, `--check`), which refreshes both READMEs.
-6. Run a retrospective on friction during the milestone and land each lesson at the hardest layer: hook, `xtask` check, skill, then `AGENTS.md` ([AI governance](../../../docs/conventions/ai-governance.md#change-control)).
+6. Record the [documentation and website impact](../../../docs/conventions/documentation.md#verification-and-handoff), including affected routes and any remaining differences.
+7. Run a retrospective on friction during the milestone and land each lesson at the hardest layer: hook, `xtask` check, skill, then `AGENTS.md` ([AI governance](../../../docs/conventions/ai-governance.md#change-control)).
 
 Done when `cargo xtask verify` passes, the acceptance record has no unsupported claims, and the roadmap, plan, and `AGENTS.md` agree.

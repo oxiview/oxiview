@@ -10,14 +10,14 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
-oxiview = { version = "0.0.1-alpha.2", features = [
+oxiview = { version = "=0.0.1-alpha.5", features = [
     "extra",
     "gpu",
 ] }
 
 # Optional: compile-time theme token registration for .oxi modules
 [build-dependencies]
-oxiview-macros = "0.0.1-alpha.2""#;
+oxiview-macros = "=0.0.1-alpha.5""#;
 
 const MAIN_RS: &str = r#"use oxiview::style::linear::{LinearPalette, TypeRole};
 use oxiview::style::{Edges, LayoutPatch, Length::Points, StylePatch};
@@ -80,7 +80,7 @@ fn card_patch() -> StylePatch {
 oxiview_macros::oxi_theme!("src/theme.toml");
 oxiview::oxi_module!("src/card.oxi");"#;
 
-const CLI_COMMANDS: &str = r#"# Launch your native macOS / Windows / Linux window
+const CLI_COMMANDS: &str = r#"# Open a native window on macOS or Windows
 cargo run -p oxiview-ui-design
 
 # Run deterministic window-free input & glyph verification
@@ -106,7 +106,7 @@ pub(super) fn page(s: &Studio, l: Locale) -> Ui {
                 .child(heading(l.tr("System Requirements & Cargo Setup", "环境要求与 Cargo 依赖配置"))),
         )
         .child(note(l.tr(
-            "oxiview targets native macOS, Windows and Linux desktops directly via wgpu — no WebView, HTML/CSS or WASM runtime. Use Rust 1.100.1 stable and edition 2024, enabling only the widget features your binary needs.",
+            "Run a native window on macOS or Windows. On Linux, use the headless replay below. Use Rust 1.100.1 stable and edition 2024, enabling only the widget features your binary needs.",
             "oxiview 基于 wgpu 自绘直出 macOS、Windows 与 Linux 原生桌面窗口，不依赖 WebView、HTML/CSS 或浏览器运行时。要求 Rust 1.100.1 stable（edition 2024），按需开启组件 Cargo feature。",
         )))
         .child(code_card(s, l, CARGO_TOML, "Cargo.toml", dark));

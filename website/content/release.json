@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1-alpha.5",
+  "summary": "This prerelease adds CPU-only builds for Windows and a separate packaging tool for Windows installers. The default renderer uses wgpu.",
+  "summaryZh": "这个预发布版本支持在 Windows 上构建仅使用 CPU 渲染的应用，并提供独立的 Windows 安装包制作工具。默认渲染器使用 wgpu。",
+  "development": "The optical components and WebGPU previews are development builds. The published crate has no <code>luminous</code> feature. Run this command only from a source checkout that contains <code>examples/luminous-precision</code>.",
+  "developmentZh": "光学组件和 WebGPU 预览来自开发版。此发布版不包含 <code>luminous</code> 特性。仅在包含 <code>examples/luminous-precision</code> 的开发版仓库根目录中运行以下命令。"
+}
