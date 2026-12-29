@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["text-processing", "gui"]
+description = "Pure-Rust text shaping, Unicode editing, inline IME, and hybrid glyph rasterization for oxiview"
+publish = ["crates-io"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true
