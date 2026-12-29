@@ -77,14 +77,40 @@ main{min-height:calc(100svh - 188px)}
 body:has(dialog[open]){overflow:hidden}
 dialog{padding:0;border-radius:16px;border:1px solid var(--hard);background:var(--surface);color:var(--ink);box-shadow:var(--shadow);width:min(610px,92vw);max-width:none;max-height:90dvh;overflow:hidden}
 dialog::backdrop{background:#03040ad1;backdrop-filter:blur(8px)}
-.finder{margin:12vh auto auto}
-.finder-input{gap:12px;padding:16px 18px;border-bottom:1px solid var(--line);color:var(--text)}
-.finder-input input{flex:1;min-width:0;outline:none;color:var(--ink);font-size:16px;line-height:1.8}
-#results{padding:8px;max-height:min(55dvh,440px);overflow:auto}
-#results a{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:8px;color:var(--text);font-size:14px;line-height:1.4}
-#results small{margin-left:auto;font-family:var(--mono);color:var(--muted);text-align:right}
-#results [aria-selected=true]{background:var(--tint);color:var(--ink);box-shadow:inset 0 0 0 1px #9281ff44}
-.finder-footer{gap:16px;border-top:1px solid var(--line);padding:12px 20px;color:var(--muted);font-size:12px}
+/* OpticalCommandPalette shares its proportions and orbit timing with Luminous. */
+.finder{
+  --tail:#7668ff;--wake:#56dcff;--peak:#fff;--row:#0b0e14;--field:#111318;--halo:#8f86ff66;
+  display:none;width:min(580px,94vw);margin:12vh auto auto;max-height:84dvh;
+  padding:8px;background:#171920f2;backdrop-filter:blur(24px);
+  box-shadow:var(--shadow),inset 0 1px #ffffff18;
+}
+.finder[open]{display:flex;flex-direction:column}
+[data-theme=light] .finder{--tail:#6958dc;--wake:#1676ba;--peak:#4332c2;--field:#fff;--row:#fff;--halo:#756add40;background:#fafafff5}
+.finder::backdrop{background:#03040ab8}
+.finder-input{flex:none;gap:6px;height:42px;color:var(--text)}
+.finder-field{display:flex;align-items:center;gap:9px;height:100%;padding-inline:12px;border-radius:9px;border:1px solid var(--hard);background:var(--field);flex:1;min-width:0;color:var(--accent)}
+.finder-field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--halo)}
+.finder-input input{flex:1;min-width:0;outline:none;color:var(--ink);font-size:15px;line-height:1.6}
+.finder-input input::placeholder{color:var(--muted)}
+.finder-close,.finder-footer,#results small,.finder-group{font:500 11px/1.45 var(--mono);color:var(--muted)}
+.finder-close{width:34px;height:34px;text-transform:uppercase;border-radius:7px}
+.finder-close:hover{color:var(--ink);background:var(--raised)}
+#results{padding-block:8px;max-height:min(55dvh,368px);overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.finder-group{height:26px;padding-inline:10px;line-height:26px;letter-spacing:.06em;text-transform:uppercase}
+#results a{height:38px;display:flex;align-items:center;gap:9px;border-radius:8px;padding-inline:12px;color:var(--ink);position:relative;overflow:hidden;font-size:14px}
+#results [data-glyph]{display:flex;color:var(--accent)}
+.finder-label{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#results small{display:none;margin-left:auto;color:var(--text)}
+#results [aria-selected=true]{background:var(--row);box-shadow:inset 0 0 0 1px var(--hard)}
+#results [aria-selected=true] small{display:block}
+.finder-trail{position:absolute;inset:.75px;width:calc(100% - 1.5px);height:calc(100% - 1.5px);pointer-events:none;overflow:visible;fill:none}
+.finder-trail rect{animation:finder-orbit 4.6s linear infinite}
+@keyframes finder-orbit{from{stroke-dashoffset:calc(var(--start) - 80px)}to{stroke-dashoffset:calc(var(--start) - 1080px)}}
+@media(prefers-reduced-motion:reduce){.finder-trail rect{animation:none;stroke-dashoffset:calc(var(--start) - 80px)}}
+[data-render=webgpu] .finder-trail{display:none}
+.finder-footer{flex:none;gap:16px;height:35px;padding-inline:10px;border-top:1px solid var(--line)}
+.finder-footer span:last-child{margin-left:auto}
+@media(max-width:390px){.finder-footer{gap:10px;padding-inline:6px}}
 .viewer{width:min(1536px,96vw);max-height:96dvh}
 .viewer-title{height:50px;gap:12px;padding:0 14px 0 19px;border-bottom:1px solid var(--line)}
 .viewer-title strong{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

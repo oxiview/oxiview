@@ -58,7 +58,7 @@ function build() {
     buildDemo('widget-gallery','widgets','gallery');
     buildDemo('luminous-precision','luminous','luminous');
     runtime(repoRoot, join(out,'gpu'));
-    for(const file of ['mode.js','projection.js','interaction.js','library-data.js','navigation.js'])copy('website/src/'+file,file);
+    for(const file of ['mode.js','selection.js','projection.js','interaction.js','library-data.js','navigation.js'])copy('website/src/'+file,file);
     copy('website/src/loader.js','loader.js');
     copy('website/src/images.js','images.js');
   }
@@ -68,8 +68,9 @@ function build() {
     copy('examples/luminous-precision/fonts/'+name,'assets/'+name);
   }
   copy('website/src/site.js','site.js');
+  copy('website/src/glow.js','glow.js');
   copy('website/src/capability.js','capability.js');
-  write('site.css',['base','home','library'].map(s=>read('website/src/'+s+'.css')).join('\n'));
+  write('site.css',['base','home','library','glow'].map(s=>read('website/src/'+s+'.css')).join('\n'));
   write('.nojekyll','');
   for(const item of items){
     if(!existsSync(join(out,item.image))) throw Error('Missing preview '+item.image);

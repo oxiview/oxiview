@@ -24,6 +24,7 @@ fn shaping(role: TypeRole) -> TextShaping {
     TextShaping {
         tracking: metrics.tracking,
         tabular_nums: metrics.tabular_nums,
+        ..Default::default()
     }
 }
 

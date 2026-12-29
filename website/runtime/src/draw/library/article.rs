@@ -1,8 +1,8 @@
 //! Read the article in document order and pin the navigation to its own column.
 
 use super::{
-    Box2, Column, Fields, Ink, Paint, Value, catalog, clipped_hit, code, design, intro, pills,
-    rule, width,
+    Box2, Column, Fields, Ink, Paint, Value, aligned, border, catalog, clipped_hit, code, design,
+    diagonal, intro, over, pills, rule, width,
 };
 
 pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, mut y: f64) -> f64 {
@@ -22,8 +22,8 @@ pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, mut y: f64) -> 
         (218., (p.w * 0.05).clamp(28., 85.))
     };
     let body = if compact {
-        mobile_links(p, links, col.rect(y, 50.));
-        y += 78.;
+        mobile_links(p, links, col.rect(y, 49.3));
+        y += 77.3;
         col
     } else {
         Column {
@@ -38,7 +38,11 @@ pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, mut y: f64) -> 
     y = intro(p, data, body, y);
     let mut previous = 18.;
     for block in data.list("blocks") {
-        let (before, after) = spacing(block.s("kind"));
+        let (before, after) = if block.yes("bullet") {
+            (8., 8.)
+        } else {
+            spacing(block.s("kind"))
+        };
         y += before.max(previous);
         let anchor = block.s("id");
         if !anchor.is_empty() {
@@ -65,7 +69,7 @@ pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, mut y: f64) -> 
 
 fn back(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
     let id = data.s("action");
-    let w = width(p, data.s("text"), 14., 500, false) + 24.;
+    let w = width(p, data.s("text"), 14., 550, false) + 22.;
     let ink = if p.hot(id) {
         p.colors.ink
     } else {
@@ -76,13 +80,13 @@ fn back(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
         Box2::new(col.x + 22., y, w, 22.),
         data.s("text"),
         14.,
-        500,
+        550,
         ink,
-        22.,
+        22.390625,
         false,
     );
     p.hit(Box2::new(col.x, y, w, 22.), id);
-    y + 22.
+    y + 22.390625
 }
 
 fn spacing(kind: &str) -> (f64, f64) {
@@ -114,7 +118,7 @@ fn draw(p: &mut Paint<'_>, b: &Value, col: Column, y: f64) -> f64 {
             let h = if p.w <= 820. { 46. } else { 48. };
             p.fill(bar.rect(y, h), 11., p.colors.surface);
             let (_, end) = pills(p, items, bar.inset(5.), y + 5., "design-switch");
-            p.stroke(bar.rect(y, end - y + 5.), 11., 1., p.colors.line);
+            border(p, bar.rect(y, end - y + 5.), 11., p.colors.line);
             end + 5.
         }
         "swatches" | "icons" => design::board(p, b, col, y),
@@ -148,7 +152,7 @@ fn heading(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
     );
     if !count.is_empty() {
         p.text(
-            Box2::new(col.x + w + 10., y, 26., 18.),
+            Box2::new(col.x + w + 12. + size * 0.24, y, 26., 18.),
             count,
             13.,
             500,
@@ -163,29 +167,43 @@ fn heading(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
 fn actions(p: &mut Paint<'_>, items: &[Value], col: Column, mut y: f64) -> f64 {
     let c = p.colors;
     let size = if p.w <= 820. { 13. } else { 14. };
+    let height = if p.w <= 820. { 42. } else { 42.1875 };
     let mut x = col.x;
     for v in items {
         let label = v.s("text");
         let id = v.s("action");
         let hot = p.hot(id);
-        let padding = if p.w <= 820. { 53. } else { 60. };
-        let w = (width(p, label, size, 500, false) + padding).min(col.w);
+        let padding = if p.w <= 820. { 55. } else { 61. };
+        let w = (width(p, label, size, 550, false) + padding).min(col.w);
         if x > col.x && x + w > col.x + col.w {
             x = col.x;
-            y += 52.;
+            y += 10. + height;
         }
-        let b = Box2::new(x, y, w, 42.);
+        let b = Box2::new(x, y, w, height);
         let (fill, ink) = if v.yes("primary") {
-            (c.primary, c.on_primary)
+            let fill = if hot {
+                over(c.primary, Ink::from_rgba8(255, 255, 255, 31))
+            } else {
+                c.primary
+            };
+            (fill, c.on_primary)
         } else if hot {
             (c.raised, c.ink)
         } else {
             (c.surface, c.ink)
         };
+        let b = aligned(p, b);
         p.fill(b, 9., fill);
-        p.stroke(b, 9., 1., if hot { c.accent } else { c.hard });
+        let outline = if v.yes("primary") {
+            over(fill, Ink::from_rgba8(255, 255, 255, 36))
+        } else if hot {
+            c.muted
+        } else {
+            c.hard
+        };
+        border(p, b, 9., outline);
         if v.s("icon") == "arrow" {
-            p.label(Box2::new(x + 3., y, w - 27., 42.), label, size, 500, ink);
+            p.label(Box2::new(x + 3., y, w - 27., 42.), label, size, 550, ink);
             p.icon(Box2::new(x + w - 33., y + 13., 16., 16.), "arrow", ink);
         } else {
             p.icon(
@@ -193,12 +211,12 @@ fn actions(p: &mut Paint<'_>, items: &[Value], col: Column, mut y: f64) -> f64 {
                 v.s("icon"),
                 ink,
             );
-            p.label(Box2::new(x + 24., y, w - 27., 42.), label, size, 500, ink);
+            p.label(Box2::new(x + 24., y, w - 27., 42.), label, size, 550, ink);
         }
         p.hit(b, id);
         x += w + 10.;
     }
-    y + 42.
+    y + height
 }
 
 fn detail_image(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
@@ -211,29 +229,35 @@ fn detail_image(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
     let id = data.s("action");
     p.anchor(id, y);
     if p.visible(b) {
-        p.fill(b, 15., c.surface);
-        p.gradient(
+        let b = aligned(p, b);
+        diagonal(
+            p,
             b,
             15.,
-            Ink::from_rgba8(136, 141, 255, 34),
-            Ink::from_rgba8(136, 141, 255, 0),
+            over(c.surface, Ink::from_rgba8(136, 141, 255, 34)),
+            c.surface,
         );
-        p.stroke(b, 15., 1., if p.hot(id) { c.accent } else { c.line });
-        let image = Box2::new(col.x + (col.w - w) / 2., y + pad, w, h);
+        border(p, b, 15., if p.hot(id) { c.accent } else { c.line });
+        let image = aligned(p, Box2::new(col.x + (col.w - w) / 2., y + pad, w, h));
         p.clip(image, 9.);
         p.image(image, data.s("key"));
         p.pop();
-        let x = col.x + col.w - 48.;
-        p.fill(
-            Box2::new(x, y + 14., 34., 34.),
+        let x = col.x + col.w - 49.;
+        let expand = aligned(p, Box2::new(x, y + 15., 34., 34.));
+        let fill = Ink::from_rgba8(17, 19, 28, 253);
+        p.fill(expand, 7., fill);
+        border(
+            p,
+            expand,
             7.,
-            Ink::from_rgba8(17, 19, 28, 230),
+            over(fill, Ink::from_rgba8(255, 255, 255, 56)),
         );
         p.icon(
-            Box2::new(x + 9., y + 23., 16., 16.),
+            Box2::new(x + 9., y + 24., 16., 16.),
             "expand",
             Ink::from_rgba8(255, 255, 255, 255),
         );
+        super::glow::card(p, b, 15.);
         p.hit(b, id);
     }
     y + b.h
@@ -286,18 +310,18 @@ fn mobile_links(p: &mut Paint<'_>, links: &[Value], b: Box2) {
         .filter(|v| v.yes("current"))
         .chain(links.iter().filter(|v| !v.yes("current")));
     let labels: Vec<_> = range
-        .map(|v| (v, width(p, v.s("text"), 14., 470, false) + 20.))
+        .map(|v| (v, sidebar_label(p, v.s("text"), 100_000.).0 + 20.))
         .collect();
-    let total = labels.iter().map(|v| v.1 + 3.).sum::<f64>();
+    let total = labels.iter().map(|v| v.1 + 3.).sum::<f64>() + 3.;
     let travel = (total - b.w).max(0.);
     p.horizontal(b, "article-tabs", travel);
-    let mut x = b.x - p.pan("article-tabs").clamp(0., travel);
+    let mut x = b.x + 3. - p.pan("article-tabs").clamp(0., travel);
     p.clip(b, 0.);
     for (link, w) in labels {
         p.anchor(link.s("action"), b.y);
         super::reveal(p, link.s("action"), "article-tabs", x - b.x, w, b.w);
         if x + w > b.x && x < b.x + b.w {
-            nav_item(p, link, b, Box2::new(x, b.y + 6., w, 37.), false);
+            nav_item(p, link, b, Box2::new(x, b.y + 6., w, 36.3), false);
         }
         x += w + 3.;
     }
@@ -305,15 +329,22 @@ fn mobile_links(p: &mut Paint<'_>, links: &[Value], b: Box2) {
     p.fill(Box2::new(b.x, b.y + b.h - 1., b.w, 1.), 0., p.colors.line);
 }
 
+fn sidebar_label(p: &mut Paint<'_>, text: &str, width: f64) -> (f64, f64) {
+    p.tracked_layout(text, 14., 470, width, 20.296875, false, p.colors.text, 0.)
+        .map_or((0., 0.), |layout| {
+            (layout.size().width(), layout.size().height())
+        })
+}
+
 fn desktop_links(p: &mut Paint<'_>, data: &Value, col: Box2, focus: &str) {
     let links = data.list("links");
     let heights: Vec<_> = links
         .iter()
-        .map(|v| p.measure(v.s("text"), 14., 470, col.w - 35., 20.3, false).1 + 16.)
+        .map(|v| sidebar_label(p, v.s("text"), col.w - 34.).1 + 16.)
         .collect();
-    let full = heights.iter().sum::<f64>() + 3. * links.len() as f64 + 32.;
-    let h = full.min((p.h - p.header - 56.).max(40.)).min(col.h);
-    let top = col.y.max(p.header + 32.).min(col.y + col.h - h);
+    let full = heights.iter().sum::<f64>() + 3. * links.len() as f64 + 34.15;
+    let h = full.min((p.h - p.header - 55.).max(40.)).min(col.h);
+    let top = col.y.max(p.header + 31.).min(col.y + col.h - h);
     let region = Box2::new(col.x, top, col.w, h);
     if !p.visible(region) {
         for link in links {
@@ -336,7 +367,7 @@ fn desktop_links(p: &mut Paint<'_>, data: &Value, col: Box2, focus: &str) {
         20.,
         false,
     );
-    y += 32.;
+    y += 37.15;
     for (v, height) in links.iter().zip(heights) {
         let b = Box2::new(col.x, y, col.w - 12., height);
         p.anchor(v.s("action"), top);
@@ -346,7 +377,7 @@ fn desktop_links(p: &mut Paint<'_>, data: &Value, col: Box2, focus: &str) {
         }
         y += height + 3.;
     }
-    if travel > 0. {
+    if travel > 0. && offset > 0. {
         let thumb = h * h / full;
         let pos = top + (h - thumb) * offset / travel;
         p.fill(
@@ -370,14 +401,16 @@ fn nav_item(p: &mut Paint<'_>, link: &Value, region: Box2, b: Box2, highlight: b
     } else {
         c.text
     };
-    p.text(
-        Box2::new(b.x + 10., b.y + 8., b.w - 20., b.h - 16.),
+    let inset = if p.w <= 820. { 10. } else { 11. };
+    p.tracked_text(
+        Box2::new(b.x + inset, b.y + 8., b.w - 2. * inset + 0.01, b.h - 16.),
         link.s("text"),
         14.,
         470,
         ink,
-        20.3,
+        20.296875,
         false,
+        0.,
     );
     clipped_hit(p, region, b, id);
 }

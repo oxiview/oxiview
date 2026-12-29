@@ -3,17 +3,19 @@
 //! are computed here. The same hit rectangles drive browser interaction.
 mod art;
 mod chrome;
-mod home;
+mod glow;
+pub(crate) mod home;
 mod library;
 mod overlay;
+mod selection;
 mod typography;
 use oxiview::{
-    Affine, Color as Ink, CornerRadii, Point, Rect, RgbaImage,
+    Affine, Color as Ink, CornerRadii, Rect, RgbaImage,
     desktop::{PhysicalSize, WindowEvent, WindowWaker},
     text::TextSystem,
     window::{
-        Application, Brush, Clip, ColorStop, Error, FrameTiming, NodeKind, PaintedScene, Primitive,
-        Scene, SceneNodeId, Scheduler,
+        Application, Brush, Clip, Error, FrameTiming, NodeKind, PaintedScene, Primitive, Scene,
+        SceneNodeId, Scheduler,
     },
 };
 use serde::Serialize;
@@ -114,6 +116,7 @@ pub(crate) struct Model {
     pub data: Value,
     pub font: Option<Vec<u8>>,
     pub output: Output,
+    pub selection: selection::Selection,
     pub images: HashMap<String, RgbaImage>,
 }
 
@@ -144,6 +147,7 @@ struct Paint<'a> {
     stack: Vec<(SceneNodeId, Box2)>,
     root: SceneNodeId,
     out: Output,
+    selection: &'a mut selection::Selection,
     failure: Option<String>,
     cache: &'a mut typography::Layouts,
 }
@@ -201,8 +205,13 @@ impl Application for Site {
         let key = if light { "field-light" } else { "field-dark" };
         if state.data["home"].is_object() && !state.images.contains_key(key) {
             state.images.insert(key.to_owned(), home::field(light)?);
+            for (key, well) in home::wells(light)? {
+                state.images.insert(key.to_owned(), well);
+            }
         }
+        let state = &mut *state;
         let data = &state.data;
+        state.selection.begin_frame(w);
         let reduced = data["reduced"] == true || data["active"] != true;
         let mut p = Paint {
             w,
@@ -232,6 +241,7 @@ impl Application for Site {
             stack: vec![(root, Box2::new(0., 0., w, h))],
             root,
             out: Output::default(),
+            selection: &mut state.selection,
             failure: None,
         };
         p.fill(Box2::new(0., 0., w, h), 0., p.colors.bg);
@@ -262,6 +272,8 @@ impl Paint<'_> {
             home::page(self, &data["home"])
         };
         self.out.height = chrome::footer(self, y.max(self.h - self.scroll - 117.)) + self.scroll;
+        glow::draw(self);
+        self.selection.fixed_layer();
         chrome::header(self);
         overlay::draw(self);
     }
@@ -272,7 +284,7 @@ impl Paint<'_> {
         }
         let box_on_screen = b.intersect(self.scope().1);
         if box_on_screen.valid() {
-            if self.data["focus"] == key {
+            if self.data["focus"] == key && key != "query" {
                 self.stroke(b, 7., 2., self.colors.accent);
             }
             self.out.hits.push((box_on_screen, key.to_owned()));
@@ -308,22 +320,6 @@ impl Paint<'_> {
         self.measure(text, size, weight, 100_000., size * 1.35, false)
             .0
     }
-    fn link(&mut self, b: Box2, text: &str, key: &str) {
-        let size = if self.w <= 560. { 13. } else { 14. };
-        let ink = if self.hot(key) {
-            self.colors.ink
-        } else {
-            self.colors.accent
-        };
-        self.label(Box2::new(b.x, b.y, b.w - 22., b.h), text, size, 550, ink);
-        self.icon(
-            Box2::new(b.x + b.w - 16., b.y + (b.h - 16.) / 2., 16., 16.),
-            "arrow",
-            ink,
-        );
-        self.hit(b, key);
-    }
-
     fn scope(&self) -> (SceneNodeId, Box2) {
         self.stack
             .last()
@@ -380,28 +376,6 @@ impl Paint<'_> {
                 CornerRadii::uniform(r),
                 width,
                 Brush::Solid(c),
-            ));
-        }
-    }
-    fn gradient(&mut self, b: Box2, r: f64, from: Ink, to: Ink) {
-        if self.visible(b) {
-            self.primitive(Primitive::Fill(
-                b.rect(),
-                CornerRadii::uniform(r),
-                Brush::LinearGradient(
-                    Point::new(b.x, b.y),
-                    Point::new(b.x, b.y + b.h),
-                    vec![
-                        ColorStop {
-                            position: 0.,
-                            color: from,
-                        },
-                        ColorStop {
-                            position: 1.,
-                            color: to,
-                        },
-                    ],
-                ),
             ));
         }
     }

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The website now supports mouse text selection and plain-text copying in WebGPU. Both modes share a glass search panel and a pointer highlight that respects Reduce Motion. Headings use the Inter optical-size axis through the new opt-in text shaping setting.
 - A Web / WebGPU switch brings Rust rendering to the whole bilingual website. The site checks the adapter and validates its first submission before switching. It loads demo modules on demand, uses external image and font resources, and returns to Web if startup or device recovery fails.
 - The [oxiview website](website/README.md) brings the design guides, component source, application previews and two on-demand WebGPU demos into a searchable English and Simplified Chinese catalog.
 - Widget Gallery and Luminous Precision can run on a WebGPU canvas. The [WebGPU preview guide](examples/luminous-precision/README.md#webgpu-preview) covers building and serving the static files.

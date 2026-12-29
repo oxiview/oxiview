@@ -57,8 +57,6 @@ def build(path, family, wanted, donors):
     select.populate(unicodes=wanted)
     select.subset(font)
     axes = {"wght": (400, 400, 700)}
-    if family == "Website Sans":
-        axes["opsz"] = 14
     instantiateVariableFont(font, axes, inplace=True)
     # GVAR carries phantom-point deltas for the retained glyph advances.
     if donors:
@@ -86,17 +84,19 @@ def build(path, family, wanted, donors):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, help="Regenerate with this pinned Noto Sans SC file")
+    parser.add_argument("--sans", action="store_true", help="Rebuild only the Latin UI subset from the bundled Inter face")
     parser.add_argument("--scan", type=Path, action="append", default=[], help="Additional file or HTML output tree")
     args = parser.parse_args()
     chars = repertoire(args.scan)
-    if args.source:
-        if sha256(args.source.read_bytes()).hexdigest() != SC_HASH:
+    if args.source or args.sans:
+        if args.source and sha256(args.source.read_bytes()).hexdigest() != SC_HASH:
             raise SystemExit("The Noto Sans SC file does not match the pinned revision.")
         inter = TTFont(SOURCE / "Inter.ttf")
         mono = TTFont(SOURCE / "JetBrainsMono.ttf")
         luminous = TTFont(SOURCE / "LuminousCJK.ttf")
         latin = {c for c in chars if c < 0x3000} | set(range(160, 256))
         build(SOURCE / "Inter.ttf", "Website Sans", latin, [mono, luminous])
+    if args.source:
         build(SOURCE / "JetBrainsMono.ttf", "Website Mono", latin, [])
         build(args.source, "Website CJK", chars | luminous.getBestCmap().keys(), [inter, mono, luminous])
     found = set()
@@ -105,6 +105,8 @@ def main():
         f = TTFont(path)
         cmap = f.getBestCmap()
         assert f["name"].getDebugName(1) == family
+        if family == "Website Sans":
+            assert any(a.axisTag == "opsz" and a.minValue <= 14 and a.maxValue >= 32 for a in f["fvar"].axes)
         if family != "Website Mono":
             assert all(ord(c) in cmap for c in SHORTCUTS)
         assert any(a.axisTag == "wght" and a.minValue <= 400 and a.maxValue >= 700 for a in f["fvar"].axes)

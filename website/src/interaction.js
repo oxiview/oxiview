@@ -1,3 +1,4 @@
+import {textSelection} from './selection.js';
 // The renderer publishes its own action map. Browser integration handles
 // focus, IME, page scrolling, user activation and platform link gestures.
 export function interaction(surface,signal){
@@ -46,16 +47,27 @@ export function interaction(surface,signal){
     touch=e.touches[0];
     if(toPan(prev.clientX,prev.clientY,prev.clientX-touch.clientX,prev.clientY-touch.clientY)||state.search)e.preventDefault();
   },{passive:false});
+  const selection=textSelection(surface,on,hit);
+  function pointer(x,y){
+    if(!owns()||state.reduced||state.search||state.viewer||x<0||y<0){
+      if(!state.pointer)return;
+      state.pointer=null;
+    }else{
+      if(state.pointer?.[0]===x&&state.pointer[1]===y)return;
+      state.pointer=[x,y];
+    }
+    surface.motion();
+  }
   function hover(key){
     if(key===state.hot)return;
     state.hot=key;
-    canvas.style.cursor=refs.get(key)?.matches('input')?'text':refs.has(key)?'pointer':'';
+    canvas.style.cursor=refs.get(key)?.matches('input')?'text':(refs.has(key)||key==='query-clear')?'pointer':'';
     if(state.search&&refs.get(key)?.role==='option'){
       refs.get(key).dispatchEvent(new PointerEvent('pointermove'));
     }
     if(!state.reduced){
       const to=key==='hero-stack'?1:0;
-      if(to!==surface.to){
+      if(to!==(surface.to??0)){
         surface.to=to;
         const start=performance.now(),from=state.hover||0;
         const step=now=>{
@@ -69,11 +81,28 @@ export function interaction(surface,signal){
     }
     surface.motion();
   }
-  on(canvas,'pointermove',e=>{if(owns()&&e.pointerType!=='touch')hover(hit(e))});
-  on(canvas,'pointerleave',()=>hover(''));
-  const activate=e=>{
-    if(!owns()||e.button===2)return;
+  on(canvas,'pointermove',e=>{
+    if(!owns()||e.pointerType==='touch')return;
+    if(selection.dragging())return;
+    pointer(e.clientX,e.clientY);
     const key=hit(e);
+    hover(key);
+    if(!key)canvas.style.cursor=surface.wasm.text_at(e.clientX,e.clientY)?'text':'';
+  });
+  const leave=()=>{pointer(-1,-1);hover('')};
+  on(canvas,'pointerleave',leave);
+  on(window,'blur',leave);
+  on(document,'visibilitychange',()=>{if(document.hidden)leave()});
+  const activate=e=>{
+    if(!owns()||e.button===2||selection.consumeClick(e))return;
+    const key=hit(e);
+    if(key==='query-clear'){
+      const query=refs.get('query');
+      query.value='';
+      query.dispatchEvent(new Event('input',{bubbles:true}));
+      query.focus({preventScroll:true});
+      return;
+    }
     const el=refs.get(key);
     if(!el){
       if(state.menu)refs.get('menu').click();
@@ -136,7 +165,7 @@ export function interaction(surface,signal){
   modality();
   const observer=new MutationObserver(()=>{modality();update()});
   for(const el of document.querySelectorAll('header,main,footer,#finder,#viewer,.notice')){
-    observer.observe(el,{childList:true,subtree:true,attributes:true,attributeFilter:['open','hidden','aria-pressed','aria-selected','class']});
+    observer.observe(el,{childList:true,subtree:true,attributes:true,attributeFilter:['open','hidden','aria-pressed','aria-selected','class','placeholder']});
   }
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','lang']});
   signal.addEventListener('abort',()=>{
@@ -144,7 +173,7 @@ export function interaction(surface,signal){
     for(const el of document.querySelectorAll('body>:is(.mast,main,footer,.skip)'))el.inert=false;
   },{once:true});
   const rm=matchMedia('(prefers-reduced-motion: reduce)');
-  on(rm,'change',()=>{state.reduced=rm.matches;surface.invalidate()});
+  on(rm,'change',()=>{state.reduced=rm.matches;state.pointer=null;surface.invalidate()});
   on(document,'compositionstart',()=>{surface.composing=true});
   on(document,'compositionend',()=>{surface.composing=false;update()});
 }

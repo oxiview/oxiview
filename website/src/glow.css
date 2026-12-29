@@ -1,0 +1,33 @@
+/* The fixed field and the local highlights share a viewport-space center.
+   No blur passes, pointer hit areas or independent animation loops. */
+.pointer-light{
+  position:fixed;left:-264px;top:-264px;width:528px;height:528px;
+  z-index:12;pointer-events:none;user-select:none;
+  background:radial-gradient(264px circle,#75d5fd26,#7084fa1c 26%,#906efa10 56%,#8561fd05 82%,transparent)
+}
+[data-theme=light] .pointer-light{
+  background:radial-gradient(264px circle,#2b9fee19,#495af812 26%,#805eef09 56%,#805eef02 82%,transparent)
+}
+:is(.tile,.codebox,.design-banner,.scale,.icon-board button){position:relative}
+[data-pointer-light]::before,[data-pointer-light]::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  user-select:none;z-index:4;box-sizing:border-box
+}
+[data-pointer-light]::before{
+  background:radial-gradient(166px circle at var(--light-x) var(--light-y),#7edbff16,#987cff0a 50%,transparent)
+}
+[data-pointer-light]::after{
+  padding:1px;
+  background:radial-gradient(166px circle at var(--light-x) var(--light-y),#9de7fff0,#978cffab 44%,transparent);
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude
+}
+[data-theme=light] [data-pointer-light]::before{
+  background:radial-gradient(166px circle at var(--light-x) var(--light-y),#3889f310,#6856ff07 50%,transparent)
+}
+[data-theme=light] [data-pointer-light]::after{
+  background:radial-gradient(166px circle at var(--light-x) var(--light-y),#3d6bece0,#6c52e580 44%,transparent)
+}
+[data-render=webgpu] .pointer-light{display:none}
+@media(prefers-reduced-motion:reduce){
+  .pointer-light,[data-pointer-light]::before,[data-pointer-light]::after{display:none}
+}

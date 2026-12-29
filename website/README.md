@@ -42,8 +42,19 @@ fallback renderers. Visit [Web](http://127.0.0.1:4173/) or
 [WebGPU](http://127.0.0.1:4173/?render=webgpu) on the local preview.
 Choose Web or press **Alt + Shift + W** to return. Press the selector again
 during startup to cancel. GPU activation keeps the Web page available until
-the device validates the first frame. Browser Find returns to Web for native
-text selection. An unsuccessful startup or device replacement also restores Web.
+the device validates the first frame. Browser Find returns to Web, as does
+an unsuccessful startup or device replacement.
+
+Drag across text or code in WebGPU, double-click a word, or triple-click
+a paragraph. Use **Command + C** or **Ctrl + C** to copy, and **Escape** to
+clear the selection. The browser receives a plain-text range when the
+selection finishes. The visible highlight is drawn by oxiview from the
+original glyph layout. Text inside preview images is part of the image.
+
+**Command + K** or **Ctrl + K** opens the glass search panel in either mode.
+Type to filter, use the arrow keys to select a result, then press **Enter**.
+A shared pointer highlight follows the mouse across neighboring cards.
+Reduce Motion disables the moving light and the animated search border.
 
 The site renderer uses the [Rust view](runtime/src/draw.rs) for layout, text,
 hit testing and painting. The HTML document supplies semantic content,
@@ -70,6 +81,7 @@ node --test scripts/images.test.mjs
 node scripts/browser/negative.mjs "$base"
 node scripts/browser/rejection.mjs "$base"
 node scripts/browser/lifecycle.mjs "$base"
+node scripts/browser/interaction.mjs "$base" "$out/interaction"
 node scripts/browser/parity.mjs "$base" "$out" --full
 node scripts/browser/performance.mjs "$base" "$out/wheel.json"
 node scripts/browser/performance.mjs "$base" "$out/gesture.json" --gesture
@@ -83,6 +95,6 @@ a 30-second idle interval and a wake event. A missed target returns a nonzero
 exit code and keeps the measurements for review. These are browser
 submission times. Measuring display latency requires separate instrumentation.
 
-For native text selection, the browser link menu or system fonts outside
+For native document selection, the browser link menu or system fonts outside
 the site subsets, switch to Web. For hardware-dependent test coverage and
 known differences see the [acceptance record](../docs/plans/website-webgpu.md#acceptance-record).

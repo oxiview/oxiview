@@ -1,6 +1,6 @@
 //! The design reference uses its published palette, type metrics and vector paths.
 
-use super::{Box2, Column, Fields, Ink, Paint, Value, rule, width};
+use super::{Box2, Column, Fields, Ink, Paint, Value, aligned, border, over, rule, width};
 
 pub(super) fn board(p: &mut Paint<'_>, block: &Value, col: Column, mut y: f64) -> f64 {
     let icons = block.s("kind") == "icons";
@@ -18,20 +18,21 @@ pub(super) fn board(p: &mut Paint<'_>, block: &Value, col: Column, mut y: f64) -
     let w = (col.w + gap) / count as f64 - gap;
     let pad = if mobile { 9. } else { 12. };
     let size = if mobile { 11. } else { 12. };
+    let line = if mobile { 14. } else { 16. };
     for (i, row) in block.list("items").chunks(count).enumerate() {
         if i > 0 {
             y += gap;
         }
-        let mut h = if icons {
-            93.
+        let mut h: f64 = if icons {
+            89.
         } else {
-            2. * pad + 64. + 12. + 5. + 2. * size * 1.55 + 2.
+            2. * pad + 64. + 12. + 5. + 2. * line + 2.
         };
         if !icons {
             for item in row {
                 let (_, name_height) =
-                    p.measure(item.s("name"), size, 600, w - 2. * pad, size * 1.55, true);
-                h = h.max(2. * pad + 64. + 12. + 5. + size * 1.55 + name_height + 2.);
+                    p.measure(item.s("name"), size, 600, w - 2. * pad, line, true);
+                h = h.max(2. * pad + 64. + 12. + 5. + line + name_height + 2.);
             }
         }
         for item in row {
@@ -43,13 +44,14 @@ pub(super) fn board(p: &mut Paint<'_>, block: &Value, col: Column, mut y: f64) -
                 let id = item.s("action");
                 let c = p.colors;
                 let hot = p.hot(id);
-                p.fill(b, 10., if hot { c.raised } else { c.surface });
-                p.stroke(b, 10., 1., if hot { c.accent } else { c.line });
+                p.fill(aligned(p, b), 10., if hot { c.raised } else { c.surface });
+                border(p, b, 10., if hot { c.accent } else { c.line });
                 if icons {
                     icon(p, item, b);
                 } else {
                     swatch(p, item, b, pad, size);
                 }
+                super::glow::card(p, b, 10.);
                 p.hit(b, id);
             }
         }
@@ -68,12 +70,12 @@ fn icon(p: &mut Paint<'_>, item: &Value, b: Box2) {
     let label = item.s("text");
     let w = width(p, label, 11., 400, true).min(b.w - 8.);
     p.text(
-        Box2::new(b.x + (b.w - w) / 2., b.y + 55., w + 1., 34.),
+        Box2::new(b.x + (b.w - w) / 2., b.y + 55., w + 1., 14.),
         label,
         11.,
         400,
-        c.text,
-        17.,
+        c.ink,
+        14.,
         true,
     );
 }
@@ -83,30 +85,24 @@ fn swatch(p: &mut Paint<'_>, item: &Value, b: Box2, pad: f64, size: f64) {
     let hex = item.s(if p.light { "light" } else { "dark" });
     let col = Column { x: b.x, w: b.w }.inset(pad + 1.);
     let y = b.y + pad + 1.;
-    let patch = col.rect(y, 64.);
+    let patch = aligned(p, col.rect(y, 64.));
+    let line = if size < 12. { 14. } else { 16. };
     if let Some(color) = parse_color(hex) {
-        p.fill(patch, 6., color);
+        let ink = over(c.surface, color);
+        p.fill(patch, 6., ink);
+        border(p, patch, 6., over(ink, Ink::from_rgba8(129, 135, 150, 64)));
     }
-    p.stroke(patch, 6., 1., Ink::from_rgba8(129, 135, 150, 64));
     p.text(
         col.rect(y + 76., b.h - 76.),
         item.s("name"),
         size,
         600,
         c.ink,
-        size * 1.55,
+        line,
         true,
     );
-    let code_y = b.y + b.h - pad - size * 1.55 - 1.;
-    p.text(
-        col.rect(code_y, 21.),
-        hex,
-        size,
-        400,
-        c.text,
-        size * 1.55,
-        true,
-    );
+    let code_y = b.y + b.h - pad - line - 1.;
+    p.text(col.rect(code_y, 21.), hex, size, 400, c.text, line, true);
     p.icon(
         Box2::new(col.x + col.w - 13., code_y + 2., 13., 13.),
         "copy",
@@ -129,8 +125,8 @@ fn parse_color(text: &str) -> Option<Ink> {
 pub(super) fn scale(p: &mut Paint<'_>, items: &[Value], col: Column, y: f64) -> f64 {
     let c = p.colors;
     let mobile = p.w <= 610.;
-    let row = col.inset(20.);
-    let mut top = y;
+    let row = col.inset(21.);
+    let mut top = y + 1.;
     for (i, item) in items.iter().enumerate() {
         let name = item.s("name");
         let specs = item.s("specs");
@@ -146,7 +142,8 @@ pub(super) fn scale(p: &mut Paint<'_>, items: &[Value], col: Column, y: f64) -> 
         let label_w = width(p, specs, 12., 400, true);
         let stacked = mobile || width(p, name, size, weight, mono) + label_w + 12. > row.w;
         let (w, h) = p.measure(name, size, weight, row.w, line, mono);
-        let height = (h + 24. + if stacked { 25. } else { 0. }).max(54.);
+        let height =
+            (h + 24. + if stacked { 24.59375 } else { 0. } + if i > 0 { 1. } else { 0. }).max(54.);
         if p.visible(col.rect(top, height)) {
             if i > 0 {
                 rule(p, col, top);
@@ -183,8 +180,9 @@ pub(super) fn scale(p: &mut Paint<'_>, items: &[Value], col: Column, y: f64) -> 
         }
         top += height;
     }
-    p.stroke(col.rect(y, top - y), 12., 1., c.line);
-    top
+    border(p, col.rect(y, top - y + 1.), 12., c.line);
+    super::glow::card(p, col.rect(y, top - y + 1.), 12.);
+    top + 1.
 }
 
 #[cfg(test)]

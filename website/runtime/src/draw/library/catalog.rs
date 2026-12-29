@@ -1,9 +1,35 @@
 //! Catalog filters and row-aligned responsive cards, also shared by the home and design pages.
 
-use super::{Box2, Column, Fields, Ink, Paint, Value, intro, pills, rule, width};
+use super::{
+    Box2, Column, Fields, Ink, Paint, Value, aligned, border, diagonal, intro, over, pills, rule,
+    width,
+};
 
-const BODY_LINE: f64 = 22.68;
-const TITLE_LINE: f64 = 25.2;
+// Body line boxes are quantized to 1/64 point by the Web layout.
+const TITLE_LINE: f64 = 25.1875;
+const META_LINE: f64 = 14.6875;
+
+#[derive(Clone, Copy)]
+struct CardMetrics {
+    art: f64,
+    line: f64,
+    gap: f64,
+}
+
+impl CardMetrics {
+    fn new(w: f64, embedded: bool) -> Self {
+        Self {
+            art: (w - 2.) / 1.74,
+            line: if embedded { 22.390625 } else { 22.671875 },
+            gap: if embedded { 14. } else { 9. },
+        }
+    }
+
+    fn height(self, title: f64, description: f64) -> f64 {
+        let chrome = 2. + 21. + META_LINE + 9. + self.gap + 25.;
+        self.art + chrome + title + description.min(3. * self.line)
+    }
+}
 
 pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
     let compact = p.w <= 820.;
@@ -15,12 +41,26 @@ pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 
     let limit = intro(p, data, head, top) + if p.w <= 610. { 25. } else { 42. };
     rule(p, col, limit);
     let row = limit + 19.;
-    let (span, end) = pills(p, data.list("filters"), col, row, "catalog-filters");
-    let separate = compact || span + 260. > col.w || end - row > 40.;
-    let field = if separate {
-        col.rect(end + 12., 42.)
+    let filters = data.list("filters");
+    let width = filters
+        .iter()
+        .map(|item| super::pill_width(p, item) + 5.)
+        .sum::<f64>()
+        - 5.;
+    let separate = compact || width + 260. > col.w;
+    let field_h = 41.6875;
+    let top = if separate {
+        row
     } else {
-        Box2::new(col.x + col.w - 241., row, 241., 42.)
+        row + (field_h - 39.) / 2.
+    };
+    let (_, end) = pills(p, filters, col, top, "catalog-filters");
+    let field = if separate {
+        let gap = if compact { 12. } else { 18. };
+        let w = if compact { col.w } else { 242. };
+        Box2::new(col.x, end + gap, w, field_h)
+    } else {
+        Box2::new(col.x + col.w - 242., row, 242., field_h)
     };
     filter(p, &data["input"], field);
     let top = (field.y + field.h).max(end) + 24.;
@@ -44,11 +84,15 @@ fn filter(p: &mut Paint<'_>, input: &Value, b: Box2) {
     let c = p.colors;
     let id = input.s("action");
     let focused = input.yes("focused") || p.hot(id);
-    p.fill(b, 9., c.surface);
-    p.stroke(b, 9., 1., if focused { c.accent } else { c.line });
-    p.icon(Box2::new(b.x + 13., b.y + 13., 16., 16.), "search", c.muted);
+    p.fill(aligned(p, b), 9., c.surface);
+    border(p, b, 9., if focused { c.accent } else { c.line });
+    p.icon(
+        Box2::new(b.x + 13., b.y + (b.h - 17.) / 2., 17., 17.),
+        "search",
+        c.muted,
+    );
     let value = input.s("value");
-    let area = Box2::new(b.x + 38., b.y + 10., b.w - 50., 22.);
+    let area = Box2::new(b.x + 39., b.y + 10., b.w - 52., 21.6875);
     p.clip(area, 0.);
     let active = input.yes("focused");
     if value.is_empty() {
@@ -105,7 +149,8 @@ pub(super) fn grid(
     let gap = if p.w <= 1020. { 16. } else { 22. };
     let n = columns(p.w, embedded);
     let w = (col.w + gap) / n as f64 - gap;
-    let art = (w - 2.) / 1.74;
+    let metrics = CardMetrics::new(w, embedded);
+    let line = metrics.line;
     for (index, row) in items.chunks(n).enumerate() {
         if index > 0 {
             y += gap;
@@ -119,10 +164,10 @@ pub(super) fn grid(
                 .measure(item.s("title"), 20., 600, w - 75., TITLE_LINE, false)
                 .1;
             let body = p
-                .measure(item.s("description"), 14., 400, w - 46., BODY_LINE, false)
+                .measure(item.s("description"), 14., 400, w - 46., line, false)
                 .1;
-            truncate[i] = body > 3. * BODY_LINE + 0.5;
-            h = h.max(art + 81. + heights[i] + body.min(BODY_LINE * 3.));
+            truncate[i] = body > 3. * line + 0.5;
+            h = h.max(metrics.height(heights[i], body));
         }
         if p.visible(col.rect(y - 3., h + 3.)) {
             for (i, item) in row.iter().enumerate() {
@@ -132,7 +177,7 @@ pub(super) fn grid(
                     p,
                     item,
                     Box2::new(x, top, w, h),
-                    art,
+                    metrics,
                     heights[i],
                     truncate[i],
                 );
@@ -143,18 +188,26 @@ pub(super) fn grid(
     y
 }
 
-fn card(p: &mut Paint<'_>, v: &Value, b: Box2, art: f64, title_h: f64, abbreviated: bool) {
+fn card(
+    p: &mut Paint<'_>,
+    v: &Value,
+    b: Box2,
+    metrics: CardMetrics,
+    title_h: f64,
+    abbreviated: bool,
+) {
+    let CardMetrics { art, line, gap } = metrics;
     let c = p.colors;
     let id = v.s("action");
     let hot = p.hot(id);
-    p.fill(b, 14., c.surface);
+    p.fill(aligned(p, b), 14., c.surface);
     let cover = Box2::new(b.x + 1., b.y + 1., b.w - 2., art);
     if p.visible(cover) {
         p.clip(b, 14.);
         artwork(p, v, cover, hot);
         p.pop();
     }
-    p.stroke(b, 14., 1., if hot { c.accent } else { c.line });
+    border(p, b, 14., if hot { c.accent } else { c.line });
     let body = Column {
         x: b.x + 23.,
         w: b.w - 46.,
@@ -166,12 +219,17 @@ fn card(p: &mut Paint<'_>, v: &Value, b: Box2, art: f64, title_h: f64, abbreviat
         10.5,
         500,
         c.accent,
-        15.,
+        META_LINE,
         true,
     );
-    let y = y + 24.;
+    let y = y + META_LINE + 9.;
+    let title_w = if title_h > TITLE_LINE + 1. {
+        super::title_width(p, v.s("title"), 20., TITLE_LINE, b.w - 75.)
+    } else {
+        b.w - 75.
+    };
     p.text(
-        Box2::new(body.x, y, b.w - 75., title_h),
+        Box2::new(body.x, y, title_w, title_h),
         v.s("title"),
         20.,
         600,
@@ -185,22 +243,23 @@ fn card(p: &mut Paint<'_>, v: &Value, b: Box2, art: f64, title_h: f64, abbreviat
         "arrow",
         if hot { c.accent } else { c.muted },
     );
-    let desc = body.rect(y + title_h + 9., 3. * BODY_LINE);
+    let desc = body.rect(y + title_h + gap, 3. * line);
     p.clip(desc, 0.);
     let description = v.s("description");
     if abbreviated && p.visible(desc) {
         let edges: Vec<_> = description.char_indices().map(|(i, _)| i).collect();
         let fit = edges.partition_point(|&end| {
             let label = format!("{}…", &description[..end]);
-            p.measure(&label, 14., 400, desc.w, BODY_LINE, false).1 <= desc.h + 0.5
+            p.measure(&label, 14., 400, desc.w, line, false).1 <= desc.h + 0.5
         });
         let end = edges.get(fit.saturating_sub(1)).copied().unwrap_or(0);
         let label = format!("{}…", description[..end].trim_end());
-        p.text(desc, &label, 14., 400, c.text, BODY_LINE, false);
+        p.text(desc, &label, 14., 400, c.text, line, false);
     } else if p.visible(desc) {
-        p.text(desc, description, 14., 400, c.text, BODY_LINE, false);
+        p.text(desc, description, 14., 400, c.text, line, false);
     }
     p.pop();
+    super::glow::card(p, b, 14.);
     p.hit(b, id);
 }
 
@@ -209,35 +268,43 @@ fn artwork(p: &mut Paint<'_>, v: &Value, b: Box2, hot: bool) {
     let ratio = v.ratio();
     let zoom = if hot { 1.028 } else { 1. };
     let cover = v.yes("cover");
+    let h_content = b.h - 1.;
     let w = if cover {
-        b.w.max(b.h * ratio)
+        b.w.max(h_content * ratio)
     } else {
         b.w * 0.86
     };
     let h = w / ratio;
     let x = b.x + (b.w - w * zoom) * 0.5;
     let y = if cover {
-        b.y + (b.h - h * zoom) * 0.5
+        b.y + (h_content - h * zoom) * 0.5
     } else {
         b.y + b.w * 0.07 - h * (zoom - 1.) * 0.5
     };
-    let image = Box2::new(x, y, w * zoom, h * zoom);
-    p.fill(b, 0., c.well);
-    p.gradient(
-        b,
-        0.,
-        Ink::from_rgba8(144, 150, 235, 32),
-        Ink::from_rgba8(132, 97, 223, 8),
-    );
+    let image = aligned(p, Box2::new(x, y, w * zoom, h * zoom));
+    let b = aligned(p, b);
     p.clip(b, 0.);
+    if cover {
+        p.fill(b, 0., Ink::from_rgba8(11, 12, 16, 255));
+    } else {
+        diagonal(
+            p,
+            b,
+            0.,
+            over(c.well, Ink::from_rgba8(144, 150, 235, 32)),
+            over(c.well, Ink::from_rgba8(132, 97, 223, 8)),
+        );
+        p.stroke(image, 7., 2., Ink::from_rgba8(136, 136, 136, 17));
+    }
     p.clip(image, if cover { 0. } else { 7. });
     p.image(image, v.s("key"));
     p.pop();
     if !v.s("live").is_empty() {
-        let tag = Box2::new(b.x + b.w - 83., b.y + b.h - 36., 71., 23.);
+        let tag = Box2::new(b.x + b.w - 83., b.y + b.h - 37., 71., 24.);
         let bright = Ink::from_rgba8(221, 217, 255, 255);
-        p.fill(tag, 6., Ink::from_rgba8(9, 10, 13, 230));
-        p.stroke(tag, 6., 1., Ink::from_rgba8(255, 255, 255, 36));
+        let fill = Ink::from_rgba8(9, 10, 13, 253);
+        p.fill(tag, 6., fill);
+        border(p, tag, 6., over(fill, Ink::from_rgba8(255, 255, 255, 36)));
         p.icon(Box2::new(tag.x + 8., tag.y + 6., 11., 11.), "play", bright);
         p.text(
             Box2::new(tag.x + 25., tag.y + 4., 44., 15.),

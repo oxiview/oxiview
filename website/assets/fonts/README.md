@@ -7,7 +7,8 @@ symbols. Load **Website CJK** for Chinese text. The subsets cover the shipped
 vocabulary. Arbitrary user input may require additional glyphs.
 
 The Latin subsets use the repository's [Inter and JetBrains Mono originals](../../../examples/luminous-precision/fonts/README.md).
-Website Sans fixes Inter's optical size at 14. The CJK source is
+Website Sans keeps Inter’s variable optical sizes from 14 through 32.
+The renderer uses the logical font size independently of the display scale. The CJK source is
 [Noto Sans SC 2.004](https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf)
 with SHA-256 `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`.
 The generator fills missing symbols from the existing Latin faces and
@@ -19,10 +20,12 @@ and [Noto Emoji](NotoEmoji-OFL.txt).
 
 Use Python 3 and FontTools 4.60.2 from the repository root. The first
 command checks the committed fonts against sources and existing HTML.
-The second rebuilds them from a local copy of the pinned font.
+The second regenerates the Latin UI subset from Inter. The last rebuilds
+all three faces from local sources.
 
 ```sh
 python3 -B website/scripts/fonts.py --scan website/dist
+python3 -B website/scripts/fonts.py --sans
 python3 -B website/scripts/fonts.py --source /path/to/NotoSansSC.ttf
 ```
 

@@ -117,13 +117,16 @@ function output(s,ready){
   if(s.state.search){
     const row=s.state.search.results.findIndex(r=>r.active);
     const area=result.scrollers.find(([,key])=>key==='finder');
-    if(area&&row!==s.selection){
+    const top=result.anchors[s.state.search.results[row]?.action];
+    if(area&&row>=0&&row!==s.selection&&Number.isFinite(top)){
       s.selection=row;
       const prev=s.state.pan.finder||0;
-      const next=Math.max(0,Math.min(area[2],Math.max(row*44+60-area[0].h,Math.min(row*44,prev))));
+      const y=top-result.scroll-area[0].y+prev-8;
+      const next=row===0?0:Math.max(0,Math.min(area[2],Math.max(y+38+16-area[0].h,Math.min(y,prev))));
       if(next!==prev){s.state.pan.finder=next;s.invalidate()}
     }
   }
+  if(!s.state.search)s.selection=null;
   if(result.animate&&!viewer.open)s.redraw();
 }
 
@@ -133,7 +136,7 @@ async function mount(s,api,attach,faces,fail){
   s.redraw=()=>{if(current())s.app?.send({kind:'redraw'})};
   s.motion=()=>{
     if(!s.active||!current()||s.dirty)return;
-    try{s.wasm.motion(state.scroll,state.hot||'',state.hover||0);s.redraw()}catch(error){fail(error)}
+    try{s.wasm.motion(state.scroll,state.hot||'',state.hover||0,...(state.pointer||[-1,-1]));s.redraw()}catch(error){fail(error)}
   };
   s.invalidate=()=>{
     if(s.dirty||!current())return;
@@ -224,6 +227,10 @@ async function start(){
     s.reconcile=()=>{
       const content=project(manifest,s.refs);
       content.focus=document.activeElement?.dataset?.oxiId||'';
+      if(content.search?.value!==state.search?.value){
+        s.selection=null;
+        state.pan.finder=0;
+      }
       const key=JSON.stringify(content);
       const changed=s.previous!==key||state.scroll!==scrollY;
       s.previous=key;

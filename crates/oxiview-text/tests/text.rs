@@ -61,6 +61,7 @@ fn paragraph_tracking_changes_advance_and_rebuilds_edit_geometry() -> Result<(),
     let shaping = TextShaping {
         tracking: -0.5,
         tabular_nums: true,
+        ..Default::default()
     };
     let tracked = system.layout_rich_with_shaping(&rich, &style, shaping, None)?;
     assert!(tracked.size().width() < normal.size().width() - 2.0);
@@ -138,6 +139,7 @@ fn tabular_shaping_equalizes_proportional_digits_and_preserves_tracking() -> Res
     let spaced = TextShaping {
         tracking: 2.0,
         tabular_nums: false,
+        ..Default::default()
     };
     assert_eq!(
         system

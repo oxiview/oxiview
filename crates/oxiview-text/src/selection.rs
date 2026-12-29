@@ -52,6 +52,12 @@ impl SelectionSource {
 }
 
 impl TextLayout {
+    /// Original UTF-8 source addressed by the selection and hit-test offsets.
+    /// Inline object placeholders introduced during shaping are excluded.
+    pub fn source_text(&self) -> &str {
+        self.reflow.source().original.as_str()
+    }
+
     /// Returns the nearest source UTF-8 grapheme boundary at a position in logical
     /// points relative to the top left of this paragraph. A truncation marker
     /// maps to the end of the visible source prefix.

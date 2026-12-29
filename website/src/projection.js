@@ -75,8 +75,8 @@ export function project(manifest,refs){
     search:finder.open?{
       hint:field.placeholder,value:field.value,empty:text(one('.empty',finder))||(!one('#results a')?text(one('#results')):''),
       before:field.value.slice(0,field.selectionStart),through:field.value.slice(0,field.selectionEnd),
-      results:all('#results a').map(el=>({action:action(el),text:el.firstChild.textContent,
-        group:text(el.lastChild), active:el.getAttribute('aria-selected')==='true'}))
+      results:all('#results a').map(el=>({action:action(el),text:text(one('.finder-label',el)),
+        icon:el.dataset.icon,heading:(el.dataset.heading||'').toUpperCase(), active:el.getAttribute('aria-selected')==='true'}))
     }:null
   };
 }

@@ -3,7 +3,9 @@
 use super::{InlineBoxSpec, RichText, TextAlign, TextBrush, TextShaping, TextSpan, TextStyle};
 use parley::{
     Alignment, AlignmentOptions, BaseDirection, FontContext, FontFamily, FontFeatures, FontStyle,
-    FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap, RangedBuilder, StyleProperty,
+    FontVariations, FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap, RangedBuilder,
+    StyleProperty,
+    setting::{FontVariation, Tag},
 };
 
 #[derive(Clone, Copy)]
@@ -68,6 +70,13 @@ impl Paragraph<'_> {
         };
         if tracking != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(tracking as f32));
+        }
+        if shaping.optical_sizing {
+            let axes = [FontVariation::new(
+                Tag::new(b"opsz"),
+                style.font_size as f32,
+            )];
+            builder.push_default(StyleProperty::FontVariations(FontVariations::from(&axes)));
         }
         if style.tabular_nums || shaping.tabular_nums {
             builder.push_default(StyleProperty::FontFeatures(FontFeatures::from("\"tnum\"")));

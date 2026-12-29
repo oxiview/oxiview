@@ -76,11 +76,23 @@ impl Website {
     /// Patches high-frequency state without parsing a full catalog on every scroll.
     /// # Errors
     /// Rejects reentrant updates.
-    pub fn motion(&self, y: f64, hot: String, hover: f64) -> Result<(), JsValue> {
+    pub fn motion(
+        &self,
+        y: f64,
+        hot: String,
+        hover: f64,
+        x: f64,
+        pointer_y: f64,
+    ) -> Result<(), JsValue> {
         let mut model = self.state.try_borrow_mut().map_err(js_error)?;
         model.data["scroll"] = y.into();
         model.data["hot"] = hot.into();
         model.data["hover"] = hover.into();
+        model.data["pointer"] = if x >= 0. && pointer_y >= 0. {
+            serde_json::json!([x, pointer_y])
+        } else {
+            serde_json::Value::Null
+        };
         Ok(())
     }
 
@@ -107,12 +119,13 @@ impl Website {
         key: String,
         width: u32,
         height: u32,
-        bytes: Vec<u8>,
+        mut bytes: Vec<u8>,
     ) -> Result<(), JsValue> {
         let mut model = self.state.try_borrow_mut().map_err(js_error)?;
         if bytes.is_empty() {
             model.images.remove(&key);
         } else {
+            crate::draw::home::linearize_layer(&key, &mut bytes);
             let pixels = RgbaImage::new(PixelSize { width, height }, bytes).map_err(js_error)?;
             model.images.insert(key, pixels);
         }
@@ -125,6 +138,47 @@ impl Website {
         self.state
             .try_borrow()
             .map(|s| s.output.hit(x, y).to_owned())
+            .unwrap_or_default()
+    }
+
+    /// Returns whether selectable glyphs occupy the given logical point.
+    #[must_use]
+    pub fn text_at(&self, x: f64, y: f64) -> bool {
+        self.state
+            .try_borrow()
+            .is_ok_and(|m| m.selection.contains(x, y))
+    }
+
+    /// Starts or extends a selection in the currently presented text.
+    #[must_use]
+    pub fn select_text(&self, x: f64, y: f64, clicks: u32, extend: bool) -> bool {
+        self.state
+            .try_borrow_mut()
+            .is_ok_and(|mut m| m.selection.select(x, y, clicks, extend))
+    }
+
+    /// Clears the highlight, returning whether a redraw is needed.
+    pub fn clear_selection(&self) -> bool {
+        self.state
+            .try_borrow_mut()
+            .is_ok_and(|mut m| m.selection.clear())
+    }
+
+    /// Returns the current selection as unstyled Unicode text.
+    #[must_use]
+    pub fn selected_text(&self) -> String {
+        self.state
+            .try_borrow()
+            .map(|m| m.selection.text())
+            .unwrap_or_default()
+    }
+
+    /// Maps a visible input run to browser selection offsets in UTF-16 units.
+    #[must_use]
+    pub fn editor_span(&self, value: &str, x: f64, y: f64, clicks: u32) -> Vec<u32> {
+        self.state
+            .try_borrow()
+            .map(|m| m.selection.editor(value, x, y, clicks).to_vec())
             .unwrap_or_default()
     }
 

@@ -320,7 +320,7 @@ paired captures, the offline comparison viewer and JSON measurements.
 | W12 | The same Rust scene now renders the docs, design tools, component and example indexes and all 85 case routes. Internal same-language navigation replaces the semantic content and reuses the GPU session. |
 | W13 | The local harness exercises a nested deployment, compares fixed-time Web and WebGPU renders, tracks actual submitted offsets and checks failure, replacement, cleanup and idle behavior. |
 
-### Export sizes
+### Initial W13 export sizes
 
 Measured with `node website/scripts/measure.mjs` on the live export.
 Amounts below are bytes. The final column is the original module's raw
@@ -369,7 +369,7 @@ update or physical scanout measurement was performed.
 - The style runner now includes `website/runtime` in the default worklist
   and accepts `cargo xtask style -p oxiview-site`.
 
-### Visual review
+### Initial W13 visual review
 
 All 90 GPU routes submitted valid frames in each language and theme
 (360 combinations). The comparison viewer includes 40 matched pairs, with
@@ -404,7 +404,7 @@ screen readers, real IME composition, physical touch devices, other operating
 systems and display refresh remain manual checks. No macOS keychain setting
 is required by the application.
 
-### Load and interaction results
+### Initial W13 load and interaction results
 
 Headless Chrome 159 served from loopback under `/oxiview/` at 1440 × 900,
 DPR 1. Cold runs cleared the HTTP cache within one browser process. A cache
@@ -457,3 +457,40 @@ The next wheel woke the page. Peak cached decoded pixels occupied 19,160,000
 bytes. Peak GPU image textures occupied 37,972,608 bytes, including the
 8,388,608-byte atlas. This excludes swapchains, temporary render targets,
 browser decode buffers and other GPU resources. No baseline was recorded.
+
+### Visual and interaction follow-up · 2026-12-29
+
+The next pass used the same 40 Web references, animation time, language
+pairs, themes and screen matrix. Rust now shapes type using Inter’s optical
+size axis, follows the Web line metrics and button geometry, and accounts
+for linear-light blending on pale glyph edges and transparent artwork.
+The font retains its optical sizes from 14 to 32 rather than relying on
+one set of glyph outlines at all sizes. The site opts into the shaping
+setting. Other text clients keep their previous default.
+
+| Measure | Initial W13 | Follow-up |
+| --- | ---: | ---: |
+| Mean of the 40 per-image RGB errors, 8-bit channels | 7.91 | 2.77 |
+| Median per-image error | 7.38 | 2.44 |
+| Maximum per-image error | 13.79 | 6.06 |
+| Mean fraction of pixels with any channel above 16 error | 9.68% | 3.79% |
+
+All 40 comparisons improved against the original Web PNGs. The latest
+matched pairs give the same aggregate error to two decimal places. The
+360-route replay passed. Differences remain in CJK contours and wrapping,
+antialiasing, glows, and the active Web or WebGPU label. The site binary is
+7,626,974 bytes raw and 3,429,495 bytes with Brotli 9. The variable Sans
+subset is 181,940 bytes. The earlier performance results describe the
+initial W13 export.
+
+The [interaction probe](../../website/scripts/browser/interaction.mjs)
+checks the new glass search panel in both themes and modes, moving between
+groups with the keyboard, returning to the top after filtering, and settling
+the pointer light. It uses the original layout's character clusters for
+selection, including reverse drags, soft wraps, code line breaks, Chinese
+word boundaries and native search input offsets. It checks the browser copy
+event with an isolated data transfer. The system clipboard is untouched.
+The selected page text is plain text. The browser's native document selection
+and link context menus are still available through Web mode. The test
+outputs use fixed animation time for comparisons. Live motion and physical
+input remain subject to the foreground checks above.

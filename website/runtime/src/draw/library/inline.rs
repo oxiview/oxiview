@@ -32,7 +32,13 @@ impl<'a> Span<'a> {
             action,
             ink,
             size: if code { base * 0.88 } else { base },
-            weight: if bold { 600 } else { 400 },
+            weight: if bold {
+                600
+            } else if link && !source {
+                550
+            } else {
+                400
+            },
             mono: code || (link && source),
             pad: if code { 5. } else { 0. },
         }
@@ -78,15 +84,27 @@ impl<'a> Span<'a> {
             return if new_line { boundaries[0] } else { 0 };
         }
         let prefix = &s[..boundaries[fit - 1]];
-        if let Some((i, c)) = prefix
-            .char_indices()
-            .rev()
-            .find(|(_, c)| c.is_whitespace() || *c == '/' || !c.is_ascii())
-        {
-            return i + c.len_utf8();
-        }
-        if new_line { prefix.len() } else { 0 }
+        let fallback = if new_line { prefix.len() } else { 0 };
+        soft_break(s, prefix).unwrap_or(fallback)
     }
+}
+
+// Keep CJK closers on the preceding line and openers with the text they
+// introduce. A run narrower than one cluster still has a progress fallback.
+fn soft_break(s: &str, prefix: &str) -> Option<usize> {
+    const OPEN: &str = "\u{ff08}\u{300a}\u{300c}\u{300e}\u{3010}\u{201c}\u{2018}";
+    const CLOSE: &str = "\u{3002}\u{3001}\u{ff0c}\u{ff1a}\u{ff1b}\u{ff1f}\u{ff01}\u{ff09}\u{300b}\u{300d}\u{300f}\u{3011}\u{201d}\u{2019}";
+    prefix.char_indices().rev().find_map(|(i, ch)| {
+        let end = i + ch.len_utf8();
+        let boundary = ch.is_whitespace() || ch == '/' || !ch.is_ascii();
+        let closing = s
+            .get(end..)?
+            .trim_start()
+            .chars()
+            .next()
+            .is_some_and(|c| CLOSE.contains(c));
+        (boundary && !OPEN.contains(ch) && !closing).then_some(end)
+    })
 }
 
 pub(super) fn paragraph(p: &mut Paint<'_>, data: &Value, mut col: Column, mut y: f64) -> f64 {
@@ -101,12 +119,12 @@ pub(super) fn paragraph(p: &mut Paint<'_>, data: &Value, mut col: Column, mut y:
     let line = size * 1.75;
     if data.yes("bullet") {
         p.fill(
-            Box2::new(col.x + 10., y + line * 0.5 - 2., 4., 4.),
+            Box2::new(col.x + 21., y + line * 0.5 - 2., 4., 4.),
             2.,
             p.colors.text,
         );
-        col.x += 26.;
-        col.w -= 26.;
+        col.x += 40.;
+        col.w -= 40.;
     }
     let runs = data.list("runs");
     if let [plain] = runs
@@ -128,6 +146,9 @@ pub(super) fn paragraph(p: &mut Paint<'_>, data: &Value, mut col: Column, mut y:
         let span = Span::new(p, run, size, source);
         let raw = run.s("text");
         let mut s = raw.trim();
+        if source && !span.action.is_empty() {
+            x += 6.;
+        }
         if s.is_empty() {
             pending_space = true;
             continue;
@@ -152,4 +173,19 @@ pub(super) fn paragraph(p: &mut Paint<'_>, data: &Value, mut col: Column, mut y:
         }
     }
     y + line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::soft_break;
+
+    #[test]
+    fn chinese_punctuation_stays_with_the_adjacent_word() {
+        assert_eq!(soft_break("版本。打开", "版本"), Some("版".len()));
+        assert_eq!(soft_break("文档“示例”", "文档“"), Some("文档".len()));
+        assert_eq!(
+            soft_break("source/path", "source/pa"),
+            Some("source/".len())
+        );
+    }
 }

@@ -151,6 +151,9 @@ impl TextStyle {
 /// Tabular figures apply if either the style or its override requests them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextShaping {
+    /// Match the OpenType optical-size axis to the logical font size.
+    /// Disabled by default. Fonts without an `opsz` axis keep their metrics.
+    pub optical_sizing: bool,
     /// Extra spacing between letters in logical points. May be negative.
     pub tracking: f64,
     /// Requests the OpenType `tnum` feature from fonts that provide it.
@@ -442,12 +445,21 @@ impl TextSystem {
         style: &TextStyle,
         max_width: Option<f64>,
     ) -> Result<TextLayout, Error> {
-        self.layout_paragraph(
-            ParagraphSource::Plain(text),
-            style,
-            TextShaping::default(),
-            max_width,
-        )
+        self.layout_with_shaping(text, style, TextShaping::default(), max_width)
+    }
+
+    /// Shapes plain text with explicit paragraph shaping preferences.
+    ///
+    /// # Errors
+    /// Returns an error for invalid style, width or tracking, unusable geometry or missing fonts.
+    pub fn layout_with_shaping(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        shaping: TextShaping,
+        max_width: Option<f64>,
+    ) -> Result<TextLayout, Error> {
+        self.layout_paragraph(ParagraphSource::Plain(text), style, shaping, max_width)
     }
 
     /// Shapes and wraps a paragraph with validated per-span overrides.

@@ -112,27 +112,49 @@ fn traces(p: &mut Paint<'_>, b: Box2, scale: f64) {
         if end <= 0. {
             continue;
         }
-        // Fade towards the same elliptical boundary as the printed wiring.
         let center = at(366., 280.);
-        let radius = if i < 2 { 405. } else { 326. };
-        let fade = Brush::RadialGradient {
-            start_center: center,
-            start_radius: 0.,
-            end_center: center,
-            end_radius: radius * scale,
-            stops: vec![
-                stop(0.35, solid(0xa5a0ff)),
-                stop(0.73, tint(0xa5a0ff, 0.35)),
-                stop(1., tint(0xa5a0ff, 0.)),
-            ],
-        };
-        line(
-            p,
-            track,
-            StrokeStyle::new(1.4 * scale).with_trim(start.max(0.), end.min(1.)),
-            fade,
-        );
+        let stroke = StrokeStyle::new(1.4 * scale).with_trim(start.max(0.), end.min(1.));
+        if let Ok(path) = BezierPath::new(track) {
+            masked_segment(p, center, scale, &path, &stroke);
+        }
     }
+}
+
+// Clip to the moving dash first, then evaluate the elliptical field at
+// its ends. This avoids a full offscreen mask for six short wiring pulses.
+fn masked_segment(
+    p: &mut Paint<'_>,
+    center: Point,
+    scale: f64,
+    path: &BezierPath,
+    stroke: &StrokeStyle,
+) {
+    let Ok(segment) = stroke.trimmed_commands(path) else {
+        return;
+    };
+    let Some(MoveTo(start)) = segment.first().copied() else {
+        return;
+    };
+    let Some(LineTo(end) | QuadTo(_, end)) = segment.last().copied() else {
+        return;
+    };
+    let color = |point: Point| {
+        let dx = (point.x() - center.x()) / (405. * scale);
+        let dy = (point.y() - center.y()) / (285. * scale);
+        let a = ((1. - dx.hypot(dy)) / 0.65).clamp(0., 1.);
+        let opacity = if p.light {
+            a * (1.16 - 0.16 * a)
+        } else {
+            a * (0.09 + 0.91 * a)
+        };
+        tint(0xa5a0ff, opacity)
+    };
+    let fade = Brush::LinearGradient(
+        start,
+        end,
+        vec![stop(0., color(start)), stop(1., color(end))],
+    );
+    line(p, segment.into_owned(), StrokeStyle::new(1.4 * scale), fade);
 }
 
 // Invert x for the source cubic-bezier(.42, 0, .32, 1) timing curve.
@@ -208,22 +230,12 @@ pub(super) fn preview(p: &mut Paint<'_>, b: Box2, kind: &str) {
 }
 
 fn dotted_well(p: &mut Paint<'_>, b: Box2) {
-    p.fill(b, 0., solid(if p.light { 0xf3f4f9 } else { 0x0c0d13 }));
-    let center = Point::new(b.x + b.w * 0.5, b.y + b.h * 0.6);
-    p.primitive(Primitive::Fill(
-        rect(b),
-        CornerRadii::default(),
-        Brush::RadialGradient {
-            start_center: center,
-            start_radius: 0.,
-            end_center: center,
-            end_radius: b.w * 0.47,
-            stops: vec![
-                stop(0., tint(0x6450a3, if p.light { 0.15 } else { 0.05 })),
-                stop(1., tint(0x6450a3, 0.)),
-            ],
-        },
-    ));
+    let key = if p.light { "well-light" } else { "well-dark" };
+    if let Some(image) = p.images.get(key) {
+        p.primitive(Primitive::Image(b.rect(), image.clone()));
+    } else {
+        p.fill(b, 0., p.colors.well);
+    }
     let spacing = 14.;
     let start = b.x + (b.w / 2.).rem_euclid(spacing);
     let mut y = b.y + (b.h / 2.).rem_euclid(spacing);
@@ -236,8 +248,8 @@ fn dotted_well(p: &mut Paint<'_>, b: Box2) {
     line(
         p,
         dots,
-        StrokeStyle::round(1.65).dashed(0.05, spacing - 0.05),
-        Brush::Solid(tint(0xa9a1ff, if p.light { 0.18 } else { 0.04 })),
+        StrokeStyle::round(1.8).dashed(0.05, spacing - 0.05),
+        Brush::Solid(tint(0xa9a1ff, if p.light { 0.16 } else { 0.038 })),
     );
 }
 
@@ -273,7 +285,18 @@ fn chart(p: &mut Paint<'_>, b: Box2) {
         let wash = Brush::LinearGradient(
             at(0., 49.),
             at(0., 190.),
-            vec![stop(0., tint(0x7960fa, 0.48)), stop(1., tint(0x9f7aff, 0.))],
+            // The source SVG fades in sRGB. The scene blends in linear
+            // light, so a straight alpha ramp would overlight the shadow.
+            if p.light {
+                vec![stop(0., tint(0x7960fa, 0.56)), stop(1., tint(0x9f7aff, 0.))]
+            } else {
+                vec![
+                    stop(0., tint(0x7960fa, 0.27)),
+                    stop(0.33, tint(0x8669fb, 0.14)),
+                    stop(0.66, tint(0x9171fd, 0.055)),
+                    stop(1., tint(0x9f7aff, 0.)),
+                ]
+            },
         );
         p.primitive(Primitive::FillPath(path, FillRule::NonZero, wash));
     }
@@ -321,7 +344,10 @@ fn chart(p: &mut Paint<'_>, b: Box2) {
         StrokeStyle::new(scale).dashed(3. * scale, 4. * scale),
         Brush::Solid(tint(0xc7c0ff, 0.6)),
     );
-    let cursor = at(266., 50.);
+    chart_marker(p, at(266., 50.), scale);
+}
+
+fn chart_marker(p: &mut Paint<'_>, cursor: Point, scale: f64) {
     for (radius, color) in [
         (13., tint(0x8d7eff, 0.29)),
         (6., solid(0x8b7cff)),
@@ -354,13 +380,15 @@ fn scenic(p: &mut Paint<'_>, b: Box2) {
     let chip = centered(b, (0.68 * b.w).max(205.), 56.);
     shadow(p, chip, 18., 12., 0.29);
     p.blur(chip, 18., 17.);
-    let at = |x, y| Point::new(chip.x + x * chip.w, chip.y + y * chip.h);
+    // The leading diagonal of the translucent material is darker than
+    // the lower edge. Keep this tint as a separate pass over the live blur.
+    let center = Point::new(chip.x + chip.w * 0.5, chip.y + chip.h * 0.5);
     let glass = Brush::LinearGradient(
-        at(0., 0.),
-        at(1., 1.),
+        Point::new(center.x() - chip.w * 0.12, chip.y),
+        Point::new(center.x() + chip.w * 0.12, chip.y + chip.h),
         vec![
-            stop(0., tint(0x182338, 0.60)),
-            stop(1., tint(0x697482, 0.33)),
+            stop(0., tint(0x132036, 0.69)),
+            stop(1., tint(0x5c7890, 0.44)),
         ],
     );
     p.primitive(Primitive::Fill(
@@ -368,19 +396,24 @@ fn scenic(p: &mut Paint<'_>, b: Box2) {
         CornerRadii::uniform(18.),
         glass,
     ));
-    p.stroke(chip, 18., 1., tint(0xffffff, 0.66));
+    p.stroke(
+        centered(chip, chip.w - 1., chip.h - 1.),
+        17.5,
+        1.,
+        tint(0xffffff, 0.66),
+    );
     p.icon(
         Box2::new(chip.x + 17., chip.y + 15., 26., 26.),
         "layers",
         solid(0xffffff),
     );
     let name = if p.zh { "玻璃" } else { "Glass" };
-    let w = if p.zh { 32. } else { 44. };
+    let w = p.width(name, 16., 600);
     p.label(
         Box2::new(chip.x + 55., chip.y, w, chip.h),
         name,
         16.,
-        700,
+        600,
         solid(0xffffff),
     );
     let switch = Box2::new(chip.x + chip.w - 52., chip.y + 17.5, 35., 21.);
@@ -400,7 +433,7 @@ fn orbit(p: &mut Paint<'_>, b: Box2) {
     p.stroke(centered(pill, 219., 57.), 12.5, 1., solid(0x41425e));
     let ink = solid(0xf6f4ff);
     let title = if p.zh { "光迹" } else { "Luminous" };
-    let w = if p.zh { 30. } else { 72. };
+    let w = p.width(title, 15., 530);
     let x = pill.x + (pill.w - w - 81.) * 0.5;
     p.icon(
         Box2::new(x, pill.y + 18.5, 21., 21.),
@@ -434,7 +467,7 @@ fn orbit_strokes(p: &mut Paint<'_>, b: Box2) {
         return;
     };
     let phase = (p.time / 4.6).rem_euclid(1.);
-    for (width, alpha) in [(12., 0.035), (7., 0.07), (4., 0.12)] {
+    for (width, alpha) in [(12., 0.004), (7., 0.012), (4., 0.024)] {
         p.primitive(Primitive::StrokePath(
             path.clone(),
             StrokeStyle::round(width)
@@ -449,7 +482,7 @@ fn orbit_strokes(p: &mut Paint<'_>, b: Box2) {
             13..=18 => 0x71deff,
             _ => 0x8d75ff,
         };
-        let opacity = ((f64::from(i) + 1.) / 20.).powf(1.65);
+        let opacity = ((f64::from(i) + 1.) / 20.).powf(3.2);
         let offset = phase + f64::from(i) * 0.045 / 4.6;
         let stroke = StrokeStyle::new(1.8)
             .with_trim(0., 0.011)

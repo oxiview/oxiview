@@ -1,17 +1,52 @@
 //! Fixed-line-height source panes. Preserve indentation and use the document's
 //! syntax tokens so the active copy action and displayed sample always agree.
 
-use super::{Box2, Column, Fields, Ink, Paint, Value, width};
+use super::{Box2, Column, Fields, Ink, Paint, Value, aligned, border, width};
+use oxiview::Point;
 
-pub(super) fn draw(p: &mut Paint<'_>, col: Column, y: f64, data: &Value) -> f64 {
-    let (size, pad) = if p.w <= 610. { (12., 15.) } else { (13., 22.) };
-    let line = size * 1.8;
+pub(super) struct Metrics {
+    size: f64,
+    pad: f64,
+    line: f64,
+    rows: usize,
+}
+
+impl Metrics {
+    pub(super) fn height(&self) -> f64 {
+        // Two borders, 49-point code header and the padded source.
+        51. + 2. * self.pad + self.line * self.rows as f64
+    }
+}
+
+pub(super) fn metrics(width: f64, data: &Value) -> Metrics {
+    let (size, pad): (f64, f64) = if width <= 610. {
+        (12., 15.)
+    } else {
+        (13., 22.)
+    };
+    let line = (size * 1.8 * 64.).floor() / 64.;
     let tokens = data.list("tokens");
     let rows = 1 + tokens
         .iter()
         .map(|t| t.s("text").matches('\n').count())
         .sum::<usize>();
-    let b = col.rect(y, 50. + 2. * pad + line * rows as f64);
+    Metrics {
+        size,
+        pad,
+        line,
+        rows,
+    }
+}
+
+pub(super) fn draw(p: &mut Paint<'_>, col: Column, y: f64, data: &Value) -> f64 {
+    let metrics = metrics(p.w, data);
+    let b = col.rect(y, metrics.height());
+    let Metrics {
+        size,
+        pad,
+        line,
+        rows,
+    } = metrics;
     if !p.visible(b) {
         p.anchor(data["copy"].s("action"), y + 10.);
         for tab in data.list("tabs") {
@@ -20,13 +55,14 @@ pub(super) fn draw(p: &mut Paint<'_>, col: Column, y: f64, data: &Value) -> f64 
         return y + b.h;
     }
     let c = p.colors;
-    p.fill(b, 13., c.surface);
+    p.fill(aligned(p, b), 13., c.surface);
     p.clip(b, 13.);
-    header(p, data, col.rect(y, 49.));
-    let source = col.inset(pad).rect(y + 49. + pad, line * rows as f64);
+    header(p, data, col.inset(1.).rect(y + 1., 49.));
+    let source = col.inset(pad + 1.).rect(y + 50. + pad, line * rows as f64);
     render_lines(p, data, source, size, line);
     p.pop();
-    p.stroke(b, 13., 1., c.line);
+    border(p, b, 13., c.line);
+    super::glow::card(p, b, 13.);
     y + b.h
 }
 
@@ -105,12 +141,14 @@ fn syntax(p: &Paint<'_>, name: &str) -> Ink {
 fn render_lines(p: &mut Paint<'_>, data: &Value, b: Box2, size: f64, line: f64) {
     let cell = width(p, "MMMMMMMM", size, 400, true) / 8.;
     let mut lines = Vec::new();
+    let mut source = String::new();
     let mut advance = 0.0_f64;
     let mut max = 0.0_f64;
     let mut y = b.y;
     for token in data.list("tokens") {
         for (index, part) in token.s("text").split('\n').enumerate() {
             if index > 0 {
+                source.push('\n');
                 advance = 0.;
                 y += line;
             }
@@ -118,6 +156,7 @@ fn render_lines(p: &mut Paint<'_>, data: &Value, b: Box2, size: f64, line: f64) 
                 continue;
             }
             let code = part.replace('\t', "    ");
+            source.push_str(&code);
             let w = if code.is_ascii() {
                 code.len() as f64 * cell
             } else {
@@ -135,6 +174,7 @@ fn render_lines(p: &mut Paint<'_>, data: &Value, b: Box2, size: f64, line: f64) 
     p.horizontal(b, &key, travel);
     let left = b.x - p.pan(&key).clamp(0., travel);
     p.clip(b, 0.);
+    p.code_selection(&source, Point::new(left, b.y), size, line);
     for (x, y, w, s, ink) in lines {
         if left + x + w >= b.x && left + x < b.x + b.w {
             p.text(
@@ -148,10 +188,28 @@ fn render_lines(p: &mut Paint<'_>, data: &Value, b: Box2, size: f64, line: f64) 
             );
         }
     }
+    p.end_code_selection();
     p.pop();
-    if travel > 0. {
+    if travel > 0. && left < b.x {
         let w = b.w * b.w / max;
         let x = b.x + (b.w - w) * (b.x - left) / travel;
         p.fill(Box2::new(x, b.y + b.h + 5., w, 3.), 1.5, p.colors.hard);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::metrics;
+    use serde_json::json;
+
+    #[test]
+    fn token_boundaries_keep_empty_lines_and_responsive_padding() {
+        let block = json!({"tokens": [{"text":"one\n"}, {"text":"\ntwo"}, {"text":"\n"}]});
+        let mobile = metrics(610., &block);
+        let desktop = metrics(611., &block);
+        assert_eq!(mobile.rows, 4);
+        assert_eq!(desktop.rows, 4);
+        assert_eq!(mobile.height(), 51. + 30. + 4. * 21.59375);
+        assert_eq!(desktop.height(), 51. + 44. + 4. * 23.390625);
     }
 }

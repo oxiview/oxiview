@@ -45,9 +45,10 @@ export function layout(ctx, {title,desc,body}) {
 <main id="content" tabindex="-1">${body}</main>
 <footer><div class="wrap foot">${brand}<span class="license"><a href="${root}LICENSE-MIT.txt">MIT</a> / <a href="${root}LICENSE-APACHE.txt">Apache-2.0</a></span><nav aria-label="${t('Footer','页脚')}">${nav}</nav><div class="tools">${social}</div></div></footer>
 <dialog aria-modal="true" class="finder" id="finder" aria-label="${t('Search oxiview','搜索 oxiview')}">
-  <div class="finder-input">${icon('search',20)}<input id="query" aria-label="${t('Search','搜索')}" type="search" autocomplete="off" placeholder="${t('Search components, examples, docs…','搜索组件、示例和文档…')}" role="combobox" aria-expanded="true" aria-controls="results"><button class="key" data-close>Esc</button></div>
+  <template id="finder-icons">${['layers','book','grid','cube','spark','pulse','play','code','term'].map(name=>`<span data-glyph="${name}">${icon(name,16)}</span>`).join('')}</template>
+  <div class="finder-input"><div class="finder-field">${icon('search',18)}<input id="query" aria-label="${t('Search','搜索')}" type="search" autocomplete="off" placeholder="${t('Search components, examples, docs…','搜索组件、示例和文档…')}" role="combobox" aria-expanded="true" aria-controls="results" aria-autocomplete="list"></div><button class="finder-close" data-close>Esc</button></div>
   <div id="results" role="listbox" aria-label="${t('Results','结果')}"></div>
-  <div class="finder-footer"><span>↑ ↓ &nbsp;${t('Navigate','选择')}</span><span>↵ &nbsp;${t('Open','打开')}</span></div>
+  <div class="finder-footer"><span>↑ ↓ &nbsp;${t('Navigate','选择')}</span><span>↵ &nbsp;${t('Open','打开')}</span><span>Esc &nbsp;${t('Dismiss','关闭')}</span></div>
 </dialog>
 <dialog aria-modal="true" id="viewer" class="viewer" aria-labelledby="demo-name">
   <div class="viewer-title"><strong id="demo-name"></strong><button id="zoom" type="button" hidden>100%</button><a id="pop" class="textlink" target="_blank" rel="noopener">${t('Open in tab','在新标签页打开')}${icon('external',15)}</a>

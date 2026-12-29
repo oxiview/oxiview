@@ -1,3 +1,4 @@
+import {installGlow} from './glow.js';
 import {capable, standby, validDemo} from './capability.js';
 // Enhance plain links in place. None of the demos or case code runs on page load.
 const $ = (selector,scope=document)=>scope.querySelector(selector);
@@ -45,6 +46,7 @@ async function stars(){
   }catch{/* Leave the timestamped last known count in place. */}
 }
 stars();
+installGlow();
 
 const menu=$('#open-nav');
 function setMenu(open){
@@ -161,14 +163,76 @@ addEventListener('oxi-route',()=>{
 });
 
 const finder=$('#finder'), query=$('#query'),list=$('#results');
+const compactSearch=matchMedia('(max-width: 430px)');
+const searchHint=query.placeholder;
+function fitSearchHint(){
+  query.placeholder=compactSearch.matches?t('Search oxiview…','搜索 oxiview…'):searchHint;
+}
+compactSearch.addEventListener('change',fitSearchHint);
+fitSearchHint();
 let entries=[],active=0;
+const finderIcons=$('#finder-icons').content;
+
+// OpticalCommandPalette uses the subtle CometBorderTrail profile. SVG path
+// lengths keep the tip moving at a constant rate around all four corners.
+function selectionTrail(){
+  const ns='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('aria-hidden','true');
+  svg.classList.add('finder-trail');
+  function band(start,end,weight,color,opacity){
+    const rect=document.createElementNS(ns,'rect');
+    rect.setAttribute('width','100%');
+    rect.setAttribute('height','100%');
+    rect.setAttribute('rx','7.25');
+    rect.setAttribute('pathLength','1000');
+    rect.setAttribute('stroke-width',weight);
+    rect.setAttribute('stroke-dasharray',(end-start)+' '+(1000-end+start));
+    rect.style.setProperty('--start',-start+'px');
+    rect.style.stroke='var(--'+color+')';
+    rect.style.opacity=String(opacity);
+    svg.append(rect);
+  }
+  for(const [w,a] of [[10,.025],[6,.05],[3,.10]])band(-32,6,w,'wake',a);
+  for(let i=0;i<16;i++){
+    const u=i/16, v=(i+1)/16;
+    const start=-175*(1-u)**2, end=-175*(1-v)**2;
+    band(start,end+.5,1.45,start< -70?'tail':start< -4?'wake':'peak',v**2);
+  }
+  band(0,2.5,1.45,'peak',1);
+  band(2.5,5.5,1.45,'wake',.38);
+  return svg;
+}
+const trail=selectionTrail();
+
 function select(index,scroll=true) {
   const links=$$('a',list);
   if(!links.length){query.removeAttribute('aria-activedescendant');return}
   active=(index+links.length)%links.length;
-  links.forEach((el,i)=>el.setAttribute('aria-selected',String(i===active)));
-  query.setAttribute('aria-activedescendant',links[active].id);
-  if(scroll&&!html.dataset.render)links[active].scrollIntoView({block:'nearest'});
+  const current=links[active];
+  const old=$('[aria-selected=true]',list);
+  if(old!==current){
+    old?.setAttribute('aria-selected','false');
+    current.setAttribute('aria-selected','true');
+    // Retain the orbital clock through keyboard and pointer selection changes.
+    const phase=html.dataset.render?0:trail.getAnimations({subtree:true})[0]?.currentTime||0;
+    current.append(trail);
+    if(phase)for(const animation of trail.getAnimations({subtree:true}))animation.currentTime=phase;
+  }
+  query.setAttribute('aria-activedescendant',current.id);
+  if(scroll&&!html.dataset.render){
+    if(!active)list.scrollTop=0;
+    else current.scrollIntoView({block:'nearest'});
+  }
+}
+function finderIcon(entry){
+  const route=entry.href.replace(/^zh\//,'');
+  const sections={'':'layers','docs/':'book','components/':'grid','examples/':'play','design/':'spark'};
+  if(Object.hasOwn(sections,route))return sections[route];
+  if(route.startsWith('examples/'))return 'term';
+  if(/telemetry|oscilloscope|signal/.test(route))return 'pulse';
+  if(/Luminous|光学/.test(entry.group))return 'spark';
+  return route.startsWith('components/')?'cube':'code';
 }
 function search(){
   const term=norm(query.value);
@@ -177,16 +241,34 @@ function search(){
     return term.split(' ').every(s=>text.includes(s));
   });
   if(term)matches.sort((a,b)=>Number(norm(b.name).startsWith(term))-Number(norm(a.name).startsWith(term)));
-  list.replaceChildren();
+  const fragment=document.createDocumentFragment();
+  let prev='';
   matches.forEach((entry,i)=>{
-    const link=document.createElement('a'), meta=document.createElement('small');
+    const link=document.createElement('a'), name=document.createElement('span'), hint=document.createElement('small');
     link.id='hit-'+i;
     link.href=new URL(entry.href,root).href;
     link.role='option'; link.tabIndex=-1;
-    link.textContent=entry.name;meta.textContent=entry.group;link.append(meta);
+    link.setAttribute('aria-selected','false');
+    link.setAttribute('aria-label',entry.name+' · '+entry.group);
+    if(prev!==entry.group){
+      const heading=document.createElement('div');
+      heading.className='finder-group';
+      heading.setAttribute('role','presentation');
+      heading.textContent=entry.group;
+      link.dataset.heading=entry.group;
+      fragment.append(heading);
+      prev=entry.group;
+    }
+    link.dataset.icon=finderIcon(entry);
+    const glyph=$('[data-glyph="'+link.dataset.icon+'"]',finderIcons).cloneNode(true);
+    name.className='finder-label';name.textContent=entry.name;
+    hint.textContent='Enter';
+    hint.setAttribute('aria-hidden','true');
+    link.append(glyph,name,hint);
     link.onpointermove=()=>{if(active!==i)select(i,false)};
-    list.append(link);
+    fragment.append(link);
   });
+  list.replaceChildren(fragment);
   if(!matches.length){
     const empty=document.createElement('p');
     empty.className='empty'; empty.textContent=t('No results. Try “glass” or “button”.','没有结果。试试“玻璃”或“按钮”。');
@@ -210,6 +292,11 @@ for(const button of $$('[data-search]'))button.onclick=openSearch;
 query.oninput=search;
 document.addEventListener('keydown',e=>{
   if(e.isComposing)return;
+  if(finder.open&&e.key==='Escape'){
+    e.preventDefault();
+    finder.close();
+    return;
+  }
   if(finder.open && ['ArrowDown','ArrowUp','Enter'].includes(e.key)&&e.target===query){
     e.preventDefault();
     if(e.key==='Enter')$('a[aria-selected=true]',list)?.click();
