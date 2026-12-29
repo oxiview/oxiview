@@ -101,6 +101,10 @@ for (const [file, page] of pages) {
   assert.doesNotMatch(page.html, /\b(?:undefined|NaN|TODO|FIXME|TBD|Lorem ipsum)\b|\[object Object\]|\$\{/i, file);
   assert(page.html.includes(`href="https://github.com/${repo.slug}"`) && page.html.includes(`href="${repo.x}"`), file);
   assert(page.html.match(/data-stars[^>]*>(\d+)</)?.[1] === String(repo.stars), `Star count in ${file}`);
+  assert.equal(page.ids.has('mode'),live,'Mode switch in '+file);
+  for(const [,variants] of page.html.matchAll(/ srcset="([^"]+)"/g)){
+    for(const candidate of variants.split(','))resolveLink(file,candidate.trim().split(' ')[0]);
+  }
   if (!live) assert(!page.html.includes('data-live='), `Unexpected demo launcher in ${file}`);
 }
 for (const [, url] of read('site.css').matchAll(/url\(\s*["']?([^"')\s]+)["']?\s*\)/g)) resolveLink('site.css',url);

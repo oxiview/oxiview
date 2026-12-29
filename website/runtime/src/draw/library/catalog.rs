@@ -1,9 +1,89 @@
 //! Catalog filters and row-aligned responsive cards, also shared by the home and design pages.
 
-use super::{Box2, Column, Fields, Ink, Paint, Value};
+use super::{Box2, Column, Fields, Ink, Paint, Value, intro, pills, rule, width};
 
 const BODY_LINE: f64 = 22.68;
 const TITLE_LINE: f64 = 25.2;
+
+pub(super) fn page(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
+    let compact = p.w <= 820.;
+    let head = Column {
+        x: col.x,
+        w: col.w.min(750.),
+    };
+    let top = y + if compact { 46. } else { 76. };
+    let limit = intro(p, data, head, top) + if p.w <= 610. { 25. } else { 42. };
+    rule(p, col, limit);
+    let row = limit + 19.;
+    let (span, end) = pills(p, data.list("filters"), col, row, "catalog-filters");
+    let separate = compact || span + 260. > col.w || end - row > 40.;
+    let field = if separate {
+        col.rect(end + 12., 42.)
+    } else {
+        Box2::new(col.x + col.w - 241., row, 241., 42.)
+    };
+    filter(p, &data["input"], field);
+    let top = (field.y + field.h).max(end) + 24.;
+    let items = data.list("items");
+    let bottom = if items.is_empty() {
+        let c = p.colors;
+        let text = data.s("empty");
+        let h = p.measure(text, 15., 400, col.w, 24., false).1;
+        p.label(col.rect(top + 40., h), text, 15., 400, c.text);
+        let b = col.rect(top + 44. + h, 34.);
+        p.label(b, data["clear"].s("text"), 14., 500, c.accent);
+        p.hit(b, data["clear"].s("action"));
+        b.y + b.h + 36.
+    } else {
+        grid(p, items, col, top, false)
+    };
+    bottom + if compact { 46. } else { 90. }
+}
+
+fn filter(p: &mut Paint<'_>, input: &Value, b: Box2) {
+    let c = p.colors;
+    let id = input.s("action");
+    let focused = input.yes("focused") || p.hot(id);
+    p.fill(b, 9., c.surface);
+    p.stroke(b, 9., 1., if focused { c.accent } else { c.line });
+    p.icon(Box2::new(b.x + 13., b.y + 13., 16., 16.), "search", c.muted);
+    let value = input.s("value");
+    let area = Box2::new(b.x + 38., b.y + 10., b.w - 50., 22.);
+    p.clip(area, 0.);
+    let active = input.yes("focused");
+    if value.is_empty() {
+        p.text(area, input.s("hint"), 14., 400, c.muted, 22., false);
+        if active {
+            p.fill(Box2::new(area.x, area.y + 2., 1., 18.), 0., c.accent);
+        }
+    } else {
+        let w = width(p, value, 14., 400, false);
+        let before = width(p, input.s("before"), 14., 400, false);
+        let through = width(p, input.s("through"), 14., 400, false);
+        let x = area.x - (through - area.w + 2.).max(0.);
+        if active && through > before {
+            p.fill(
+                Box2::new(x + before, area.y, through - before, 22.),
+                2.,
+                c.tint,
+            );
+        }
+        p.text(
+            Box2::new(x, area.y, w + 3., 22.),
+            value,
+            14.,
+            400,
+            c.ink,
+            22.,
+            false,
+        );
+        if active && through == before {
+            p.fill(Box2::new(x + through, area.y + 2., 1., 18.), 0., c.accent);
+        }
+    }
+    p.pop();
+    p.hit(b, id);
+}
 
 fn columns(width: f64, embedded: bool) -> usize {
     if width <= 610. {
@@ -34,6 +114,7 @@ pub(super) fn grid(
         let mut truncate = [false; 3];
         let mut h = 0.0_f64;
         for (i, item) in row.iter().enumerate() {
+            p.anchor(item.s("action"), y);
             heights[i] = p
                 .measure(item.s("title"), 20., 600, w - 75., TITLE_LINE, false)
                 .1;

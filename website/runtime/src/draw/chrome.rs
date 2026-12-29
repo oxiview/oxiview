@@ -105,7 +105,9 @@ fn controls(p: &mut Paint<'_>, mid: f64) {
         );
         p.hit(Box2::new(right, mid - 17., size, 34.), "menu");
     }
-    right = social(p, right, mid, false);
+    if p.w >= 375. {
+        right = social(p, right, mid, false);
+    }
     if !phone {
         p.fill(Box2::new(right - 6., mid - 9., 1., 18.), 0., c.hard);
         right -= 16.;

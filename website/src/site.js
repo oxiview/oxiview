@@ -52,7 +52,7 @@ function setMenu(open){
   $('#nav').classList.toggle('open',open);
 }
 menu.onclick=()=>setMenu(!$('#nav').classList.contains('open'));
-document.addEventListener('click',e=>{if(!e.target.closest('#nav,#open-nav'))setMenu(false)});
+document.addEventListener('click',e=>{if(!e.target.closest('#nav,#open-nav,.website-surface'))setMenu(false)});
 const updateTheme=()=>{
   const light=html.dataset.theme==='light';
   $('meta[name=theme-color]').content=light?'#f8f9fc':'#090a0e';
@@ -86,6 +86,8 @@ async function copy(value) {
     window.prompt(t('Select and copy','请选择并复制'),value);
   }
 }
+const norm=s=>s.toLowerCase().trim().replace(/[-_]+/g,' ').replace(/\s+/g,' ');
+function bindPage(){
 for(const el of $$('[data-clip],.swatch,[data-copy]')) el.onclick=()=>{
   const code=el.closest('.codebox')?.querySelector('pre:not([hidden]) code');
   copy(el.dataset.clip||el.dataset[html.dataset.theme]||code.textContent);
@@ -102,14 +104,15 @@ function syncSystem(){
 }
 if($('[data-system]')){
   for(const btn of $$('[data-system]'))btn.onclick=()=>{
-    history.replaceState(null,'','#'+btn.dataset.system);
+    history.replaceState(history.state,'','#'+btn.dataset.system);
     syncSystem();
   };
+  pageCleanup.signal.addEventListener('abort',()=>removeEventListener('hashchange',syncSystem));
   addEventListener('hashchange',syncSystem);
   syncSystem();
 }
 
-const norm=s=>s.toLowerCase().trim().replace(/[-_]+/g,' ').replace(/\s+/g,' ');
+
 const filter=$('[data-filter-text]');
 if(filter){
   const tabs=$$('[data-filter]');
@@ -129,13 +132,33 @@ if(filter){
     for(const [k,v] of [['q',filter.value],['category',section==='all'?'':section]]){
       if(v)url.searchParams.set(k,v);else url.searchParams.delete(k);
     }
-    history.replaceState(null,'',url);
+    history.replaceState(history.state,'',url);
   };
   filter.oninput=apply;
   for(const tab of tabs)tab.onclick=()=>{section=tab.dataset.filter;apply()};
   $('[data-clear]').onclick=()=>{section='all';filter.value='';apply();filter.focus()};
   apply();
 }
+
+}
+let pageCleanup=new AbortController();
+bindPage();
+let mountedPath=location.pathname;
+addEventListener('popstate',()=>{
+  if(!html.dataset.render && (location.pathname!==mountedPath ||
+    new URLSearchParams(location.search).get('render')==='webgpu'))location.reload();
+});
+addEventListener('oxi-route',()=>{
+  mountedPath=location.pathname;
+  art.disconnect();
+  pageCleanup.abort();
+  pageCleanup=new AbortController();
+  bindPage();
+  updateTheme();
+  setMenu(false);
+  bindDemos();
+  for(const visual of $$('.diagram,.beam-pill'))art.observe(visual);
+});
 
 const finder=$('#finder'), query=$('#query'),list=$('#results');
 let entries=[],active=0;
@@ -252,7 +275,7 @@ async function openDemo(link){
   cancelLaunch=()=>{timeout();lifetime.abort()};
   $('#demo-name').textContent=link.dataset.title;
   $('#pop').href=link.href;
-  viewer.showModal();
+  if(html.dataset.render)viewer.show();else viewer.showModal();
   if(!await capable(globalThis,link.dataset.live==='luminous')){fail();return}
   if(!valid()||lifetime.signal.aborted)return;
   const frame=document.createElement('iframe');
@@ -278,10 +301,13 @@ async function openDemo(link){
     });
   });
 }
+function bindDemos(){
 for(const link of $$('[data-live]'))link.addEventListener('click',e=>{
   if(e.ctrlKey||e.shiftKey||e.metaKey||e.altKey)return;
   e.preventDefault();openDemo(link);
-});
+},{signal:pageCleanup.signal});
+}
+bindDemos();
 viewer.addEventListener('close',()=>{
   ticket++;cancelLaunch();
   stage.replaceChildren();
@@ -298,11 +324,4 @@ const art = new IntersectionObserver(entries=>{
 for(const visual of $$('.diagram,.beam-pill'))art.observe(visual);
 
 document.addEventListener('oxi-notice',e=>notify(e.detail));
-// The public switch is enabled once the catalog is available.
-if(document.querySelector('[data-live]') && document.querySelector('.hero') && new URLSearchParams(location.search).get('preview')==='1'){
-  const button=document.createElement('button');
-  button.id='mode';button.setAttribute('aria-label',t('Switch to WebGPU','切换到 WebGPU'));
-  button.innerHTML='<span>Web</span><span>WebGPU</span>';
-  document.querySelector('.tools').prepend(button);
-  import('./mode.js');
-}
+if($('#mode')) import('./mode.js').catch(()=>notify(t('WebGPU unavailable.','WebGPU 暂不可用。')));

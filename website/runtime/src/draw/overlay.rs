@@ -3,6 +3,22 @@ use super::{Box2, Ink, Paint};
 use serde_json::Value;
 
 pub(super) fn draw(p: &mut Paint<'_>) {
+    if p.data["focus"] == "skip" {
+        let area = Box2::new(12., 12., 148., 40.);
+        p.fill(area, 8., p.colors.surface);
+        p.label(
+            area,
+            p.data["skip"].as_str().unwrap_or_default(),
+            14.,
+            550,
+            p.colors.ink,
+        );
+        p.hit(area, "skip");
+    }
+    if p.data["viewer"].is_object() {
+        viewer(p, &p.data["viewer"]);
+        return;
+    }
     let v = &p.data["search"];
     if v.is_object() {
         search(p, v);
@@ -13,6 +29,64 @@ pub(super) fn draw(p: &mut Paint<'_>) {
         p.fill(b, 10., p.colors.ink);
         p.label(b, note, 14., 550, p.colors.bg);
     }
+}
+
+fn viewer(p: &mut Paint<'_>, v: &Value) {
+    let c = p.colors;
+    let scrim = Box2::new(0., 0., p.w, p.h);
+    p.blur(scrim, 0., 8.);
+    p.fill(scrim, 0., Ink::from_rgba8(3, 4, 10, 209));
+    p.out.hits.clear();
+    p.out.scrollers.clear();
+    p.hit(scrim, "viewer-close");
+    let phone = p.w <= 560.;
+    let w = (p.w * if phone { 0.99 } else { 0.96 }).min(1536.);
+    let h = (52. + (p.h * 0.85).min(990.)).min(p.h * 0.96);
+    let panel = Box2::new((p.w - w) / 2., (p.h - h) / 2., w, h);
+    p.fill(panel, 16., c.surface);
+    p.stroke(panel, 16., 1., c.hard);
+    p.hit(panel, "bar");
+    let cy = panel.y + 26.;
+    let x = panel.x + if phone { 10. } else { 19. };
+    let mut right = panel.x + w - 44.;
+    p.icon(Box2::new(right + 7., cy - 10., 20., 20.), "close", c.text);
+    p.hit(Box2::new(right, cy - 17., 34., 34.), "viewer-close");
+    let label = v["pop"].as_str().unwrap_or_default();
+    let width = p.width(label, 13., 550) + 24.;
+    right -= width + 8.;
+    p.label(
+        Box2::new(right, cy - 15., width - 24., 30.),
+        label,
+        13.,
+        550,
+        c.accent,
+    );
+    p.icon(
+        Box2::new(right + width - 18., cy - 8., 16., 16.),
+        "external",
+        c.accent,
+    );
+    p.hit(Box2::new(right, cy - 17., width, 34.), "pop");
+    if let Some(zoom) = v["zoom"].as_str() {
+        right -= 54.;
+        let b = Box2::new(right, cy - 14., 44., 28.);
+        p.fill(b, 6., c.raised);
+        p.label(b, zoom, 12., 550, c.text);
+        p.hit(b, "zoom");
+    }
+    let area = Box2::new(x, cy - 15., (right - x - 10.).max(1.), 30.);
+    p.clip(area, 0.);
+    p.text(
+        Box2 { w: 1000., ..area },
+        v["title"].as_str().unwrap_or_default(),
+        14.,
+        620,
+        c.ink,
+        30.,
+        false,
+    );
+    p.pop();
+    p.fill(Box2::new(panel.x, panel.y + 50., w, 1.), 0., c.line);
 }
 
 fn search(p: &mut Paint<'_>, v: &Value) {
@@ -111,8 +185,16 @@ fn editor(p: &mut Paint<'_>, v: &Value, input: Box2) {
         query
     };
     p.clip(input, 0.);
-    let cw = p.width(query, 16., 400);
+    let before = p.width(v["before"].as_str().unwrap_or(query), 16., 400);
+    let cw = p.width(v["through"].as_str().unwrap_or(query), 16., 400);
     let dx = (cw - input.w + 3.).max(0.);
+    if cw > before {
+        p.fill(
+            Box2::new(input.x + before - dx, input.y + 3., cw - before, 24.),
+            2.,
+            c.tint,
+        );
+    }
     p.text(
         Box2::new(input.x - dx, input.y, 10000., 30.),
         label,

@@ -17,7 +17,7 @@ pub struct Website {
     state: Rc<RefCell<Model>>,
 }
 
-/// Mounts the development route on an isolated surface.
+/// Mounts the requested route on an isolated surface.
 ///
 /// # Errors
 /// Rejects invalid fonts, a retired request or an unsupported device.
@@ -70,6 +70,25 @@ impl Website {
     pub fn update(&self, content: &str) -> Result<(), JsValue> {
         self.state.try_borrow_mut().map_err(js_error)?.data =
             serde_json::from_str(content).map_err(js_error)?;
+        Ok(())
+    }
+
+    /// Patches high-frequency state without parsing a full catalog on every scroll.
+    /// # Errors
+    /// Rejects reentrant updates.
+    pub fn motion(&self, y: f64, hot: String, hover: f64) -> Result<(), JsValue> {
+        let mut model = self.state.try_borrow_mut().map_err(js_error)?;
+        model.data["scroll"] = y.into();
+        model.data["hot"] = hot.into();
+        model.data["hover"] = hover.into();
+        Ok(())
+    }
+
+    /// Adds an on-demand input font on the next paint.
+    /// # Errors
+    /// Rejects a reentrant update.
+    pub fn font(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
+        self.state.try_borrow_mut().map_err(js_error)?.font = Some(bytes);
         Ok(())
     }
 
@@ -146,9 +165,14 @@ impl Website {
         self.session.device_info()
     }
 
+    /// Destroys this surface's device for the isolated recovery replay.
+    pub fn lose(&self) {
+        self.session.destroy_device();
+    }
+
     /// Recreates the device after a loss, retaining the live view and input state.
-    pub fn recover(&self) -> js_sys::Promise {
-        let replacement = self.session.recover(false);
+    pub fn recover(&self, fail: bool) -> js_sys::Promise {
+        let replacement = self.session.recover(fail);
         wasm_bindgen_futures::future_to_promise(async move {
             replacement.await.map_err(js_error)?;
             Ok(JsValue::UNDEFINED)

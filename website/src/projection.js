@@ -1,6 +1,6 @@
 // Share content and actionable semantic nodes. Never sample a screenshot,
 // computed CSS, client rectangles or the browser's text wrapping here.
-import {codeData,tiles} from './library-data.js';
+import {codeData,tiles,libraryData} from './library-data.js';
 
 const one=(s,root=document)=>root.querySelector(s);
 const all=(s,root=document)=>[...root.querySelectorAll(s)];
@@ -37,9 +37,10 @@ function home(manifest) {
 }
 
 const fixed={
-  brand:'.bar .brand',git:'.bar .gitlink',x:'.bar .xlink',lang:'#language',theme:'#theme',
+  skip:'.skip',brand:'.bar .brand',git:'.bar .gitlink',x:'.bar .xlink',lang:'#language',theme:'#theme',
   search:'[data-search]',menu:'#open-nav',mode:'#mode',query:'#query',escape:'#finder [data-close]',
   'foot-brand':'.foot .brand','foot-git':'.foot .gitlink','foot-x':'.foot .xlink',
+  'viewer-close':'#viewer [data-close]',pop:'#pop',zoom:'#zoom',
   mit:'.license a:first-child',apache:'.license a:last-child',
 };
 
@@ -51,6 +52,7 @@ export function project(manifest,refs){
     if(el)el.dataset.oxiId=key;
   }
 
+  all('main [data-copy]').forEach((el,i)=>el.dataset.oxiId='copy-'+i);
   for(const el of all('a,button,input')){
     const id=el.dataset.oxiId||'a'+(++next);
     el.dataset.oxiId=id;
@@ -65,10 +67,14 @@ export function project(manifest,refs){
     shortcut:text(one('[data-shortcut]')),
     nav:links('#nav a'),footer:links('.foot nav a'),stars:text(one('[data-stars]')),
     menu:one('#nav').classList.contains('open'),
-    notice:text(one('.notice')),
-    home:home(manifest.images),
+    notice:text(one('.notice')),skip:text(one('.skip')),
+    home:one(".hero")?home(manifest.images):null,
+    page:libraryData(manifest.images),
+    viewer:one('#viewer').open?{title:text(one('#demo-name')),pop:text(one('#pop')),
+      zoom:one('#zoom').hidden?null:text(one('#zoom'))}:null,
     search:finder.open?{
-      hint:field.placeholder,value:field.value,empty:text(one('.empty',finder)),
+      hint:field.placeholder,value:field.value,empty:text(one('.empty',finder))||(!one('#results a')?text(one('#results')):''),
+      before:field.value.slice(0,field.selectionStart),through:field.value.slice(0,field.selectionEnd),
       results:all('#results a').map(el=>({action:action(el),text:el.firstChild.textContent,
         group:text(el.lastChild), active:el.getAttribute('aria-selected')==='true'}))
     }:null

@@ -17,8 +17,10 @@ export function resources(out,images={}) {
     const bytes=readFileSync(join(out,path));
     nodes[key]={path,phase,dependencies,type:types[extname(path)],bytes:bytes.length,sha256:hash(bytes)};
   }
-  add('browser','gpu/browser.js',2,['editor']);
   add('editor','gpu/editor.js',2);
+  const host=join(out,'gpu/browser.js');
+  writeFileSync(host,readFileSync(host,'utf8').replace("'./editor.js'","'./editor.js?v="+nodes.editor.sha256+"'"));
+  add('browser','gpu/browser.js',2,['editor']);
   add('runtime','gpu/runtime.js',2);
   add('module','gpu/runtime_bg.wasm',2);
   add('sans','assets/fonts/WebsiteSans.ttf',2);

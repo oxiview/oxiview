@@ -93,6 +93,7 @@ impl Box2 {
 
 #[derive(Default, Serialize)]
 pub(crate) struct Output {
+    scroll: f64,
     height: f64,
     images: Vec<Resource>,
     hits: Vec<(Box2, String)>,
@@ -110,6 +111,7 @@ struct Resource {
 #[derive(Default)]
 pub(crate) struct Model {
     pub data: Value,
+    pub font: Option<Vec<u8>>,
     pub output: Output,
     pub images: HashMap<String, RgbaImage>,
 }
@@ -171,6 +173,12 @@ impl Application for Site {
             .state
             .try_borrow_mut()
             .map_err(|_| Error::Application("Site busy".into()))?;
+        if let Some(bytes) = state.font.take() {
+            self.fonts
+                .register_font(bytes)
+                .map_err(|e| Error::Application(e.to_string()))?;
+            self.cache = typography::Layouts::default();
+        }
         let w = f64::from(size.width) / scale;
         let h = f64::from(size.height) / scale;
         let mut scene = Scene::new();
@@ -223,6 +231,7 @@ impl Application for Site {
         };
         p.fill(Box2::new(0., 0., w, h), 0., p.colors.bg);
         p.paint();
+        p.out.scroll = p.scroll;
         if let Some(reason) = p.failure {
             return Err(Error::Application(reason));
         }
@@ -241,7 +250,12 @@ impl Application for Site {
 
 impl Paint<'_> {
     fn paint(&mut self) {
-        let y = home::page(self, &self.data["home"]);
+        let data = self.data;
+        let y = if data["page"].is_object() {
+            library::page(self, &data["page"])
+        } else {
+            home::page(self, &data["home"])
+        };
         self.out.height = chrome::footer(self, y.max(self.h - self.scroll - 117.)) + self.scroll;
         chrome::header(self);
         overlay::draw(self);

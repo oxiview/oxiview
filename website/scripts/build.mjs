@@ -58,7 +58,7 @@ function build() {
     buildDemo('widget-gallery','widgets','gallery');
     buildDemo('luminous-precision','luminous','luminous');
     runtime(repoRoot, join(out,'gpu'));
-    for(const file of ['mode.js','projection.js','interaction.js','library-data.js'])copy('website/src/'+file,file);
+    for(const file of ['mode.js','projection.js','interaction.js','library-data.js','navigation.js'])copy('website/src/'+file,file);
     copy('website/src/loader.js','loader.js');
     copy('website/src/images.js','images.js');
   }
@@ -78,6 +78,17 @@ function build() {
       write('source/'+file+'.txt',read(file));
     }
   }
+  const assets=live?prepareAssets(out):{};
+  function responsive(html,root){
+    return html.replace(/<img ([^>]*?)src="([^"]+\.webp)"/g,(tag,before,path)=>{
+      const asset=assets[path.slice(root.length)];
+      if(!asset?.variants?.length)return tag;
+      const choices=[...asset.variants,asset].map(v=>root+v.path+' '+v.width+'w');
+      const sizes=before.includes('loading')||path.endsWith('alpine-ridge.webp')
+        ?'(max-width: 650px) 90vw, (max-width: 1020px) 46vw, 400px':'(max-width: 960px) 90vw, 860px';
+      return tag+' srcset="'+choices.join(', ')+'" sizes="'+sizes+'"';
+    });
+  }
   for(const zh of [false,true]){
     const locale=zh?'zh/':'';
     const t=(a,b)=>zh?b:a;
@@ -89,7 +100,7 @@ function build() {
       const root=depth?'../'.repeat(depth):'./';
       const ctx={zh,path,root,items,repo,t,version,live,find,fileFor,read,url:key=>root+locale+key};
       const page=render(ctx);
-      write(locale+path+'index.html',layout(ctx,page));
+      write(locale+path+'index.html',responsive(layout(ctx,page),root));
       const item=items.find(i=>route(i)===path);
       index.push({
         href:locale+path,
@@ -100,7 +111,7 @@ function build() {
     }
     write(locale+'search.json',JSON.stringify(index));
   }
-  if(live)resources(out,prepareAssets(out));
+  if(live)resources(out,assets);
   compress(out);
   // Only replace a previously generated site once both language trees are complete.
   rmSync(dist,{recursive:true,force:true});

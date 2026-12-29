@@ -1,6 +1,6 @@
 # oxiview website
 
-This standalone static site presents the [framework](../README.md), its two design systems, and all workspace examples. The default site is English. The language control switches to Simplified Chinese on the same page. The page shell is ordinary HTML. Live oxiview applications keep their Rust views and render to their own WebGPU canvases.
+This standalone static site presents the [framework](../README.md), its two design systems, and all workspace examples. The default site is English. The language control switches to Simplified Chinese on the same page. Visitors start with a regular HTML page. The header switch starts a self-drawn oxiview session for the entire site. Each live application runs on a separate WebGPU canvas.
 
 ## Run locally
 
@@ -15,14 +15,14 @@ Open [localhost on port 4173](http://127.0.0.1:4173/). The preview server only l
 
 | Command | Result |
 | --- | --- |
-| `npm run build` | Generate both language trees and include both Rust demos. Reuse current WebGPU exports if available. |
+| `npm run build` | Generate both language trees, the site renderer and both Rust demos. Reuse current WebGPU exports if available. |
 | `npm run build -- --force` | Rebuild the demos even when local exports look current. |
 | `npm run build:static` | Build the catalog, docs, search and source pages without Rust tooling or live launchers. |
 | `npm start` | Serve the last export without building it. |
 | `node scripts/measure.mjs` | Inspect WASM sections, estimated compression, embedded fonts and PNGs, and decoded WebP sizes from the local export. |
 | `npm test` | Check the built site, routes, local resources, search indexes, language pairs and demo payloads. |
 
-Upload the contents of `dist/` to a static host. Keep directory indexes enabled and serve `.wasm` with `application/wasm`. Relative links allow a subdirectory deployment. Only the live examples require WebGPU, hardware acceleration and a secure context (HTTPS or localhost). The home page loads no WASM. Opening a demo mounts it in a dialog with a separate full-tab link. Use **Shift + Escape** in the canvas to close the dialog, since individual controls also use **Escape**.
+Upload the contents of `dist/` to a static host. Keep directory indexes enabled and serve `.wasm` with `application/wasm`. Relative links allow a subdirectory deployment. The optional renderer and live examples require WebGPU, hardware acceleration and a secure context (HTTPS or localhost). A default visit loads no WASM. Opening a demo mounts it in a dialog with a separate full-tab link. Use **Shift + Escape** in the canvas to close the dialog, since individual controls also use **Escape**.
 
 ## Content
 
@@ -38,4 +38,17 @@ Run `cargo xtask verify` from the repository root for workspace changes and `npm
 
 [W8–W13](../docs/plans/website-webgpu.md) compares a Web-first site with
 an optional self-drawn interface against automatic WebGPU startup and
-fallback renderers. The current site launches individual demos only.
+fallback renderers. Visit [Web](http://127.0.0.1:4173/) or
+[WebGPU](http://127.0.0.1:4173/?render=webgpu) on the local preview.
+Choose Web or press **Alt + Shift + W** to return. Press the selector again
+during startup to cancel. GPU activation keeps the Web page available until
+the device validates the first frame. Browser Find returns to Web for native
+text selection. An unsuccessful startup or device replacement also restores Web.
+
+The site renderer uses the [Rust view](runtime/src/draw.rs) for layout, text,
+hit testing and painting. The HTML document supplies semantic content,
+platform editing and browser navigation. The optional build uses an existing
+`cwebp` executable for responsive thumbnails when available. Keep the
+`gpu/`, `assets/`, `demos/` and localized page directories together.
+The preview server negotiates Brotli or gzip. Cache hashed resources and
+revalidate entry documents and manifests on deployment.

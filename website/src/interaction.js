@@ -3,7 +3,7 @@
 export function interaction(surface,signal){
   const {canvas,refs,state}=surface;
   const on=(target,type,handler,options={})=>target.addEventListener(type,handler,{...options,signal});
-  const owns=()=>surface.active && !document.querySelector('#viewer').open;
+  const owns=()=>surface.active;
   const hit=e=>surface.wasm.hit(e.clientX,e.clientY);
   const update=()=>{if(surface.active)surface.refresh()};
   const scene=()=>surface.frame;
@@ -16,6 +16,7 @@ export function interaction(surface,signal){
     const next=Math.max(0,Math.min(max,prev+delta));
     if((next===prev||(!vertical&&Math.abs(dy)>Math.abs(dx)))&&!state.search)return false;
     state.pan[id]=next;
+    surface.save?.();
     surface.invalidate();
     return true;
   };
@@ -46,13 +47,13 @@ export function interaction(surface,signal){
         const step=now=>{
           if(!owns()||surface.to!==to)return;
           state.hover=from+(to-from)*(1-Math.max(0,1-(now-start)/580)**3);
-          surface.invalidate();
+          surface.motion();
           if(now-start<580)requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       }
     }
-    surface.invalidate();
+    surface.motion();
   }
   on(canvas,'pointermove',e=>{if(owns()&&e.pointerType!=='touch')hover(hit(e))});
   on(canvas,'pointerleave',()=>hover(''));
@@ -60,7 +61,10 @@ export function interaction(surface,signal){
     if(!owns()||e.button===2)return;
     const key=hit(e);
     const el=refs.get(key);
-    if(!el)return;
+    if(!el){
+      if(state.menu)refs.get('menu').click();
+      return;
+    }
     if((e.ctrlKey||e.metaKey||e.button===1||e.shiftKey)&&el.href){
       window.open(el.href,'_blank','noopener,noreferrer');
       return;
@@ -70,17 +74,20 @@ export function interaction(surface,signal){
       return;
     }
     el.click();
-    if(key!=='menu'&&state.menu)document.querySelector('#nav').classList.remove('open');
+    if(el.matches('.code-tab'))surface.save?.();
+    if(key!=='menu'&&document.querySelector('#nav.open'))refs.get('menu').click();
     queueMicrotask(update);
   };
   on(canvas,'click',activate);
   on(canvas,'auxclick',activate);
-  on(canvas,'keydown',e=>{if(e.key==='Escape'&&state.search)refs.get('escape')?.click()});
   on(window,'scroll',()=>{
     if(!owns())return;
     state.scroll=window.scrollY;
-    surface.invalidate();
+    surface.save?.();
+    surface.motion();
   },{passive:true});
+  on(viewerNode(),'close',update);
+  function viewerNode(){return document.getElementById('viewer')}
   on(document,'input',update);
   on(document,'selectionchange',()=>{if(document.activeElement?.matches('input'))update()});
   on(document,'focusin',e=>{
@@ -97,16 +104,28 @@ export function interaction(surface,signal){
   on(document,'keydown',e=>{
     if(!owns()||e.isComposing)return;
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){surface.exit();return}
+    if(e.key==='Escape'&&state.viewer){refs.get('viewer-close')?.click();return}
     if(e.key==='Escape'&&state.search){refs.get('escape')?.click();return}
-    if(e.key==='Tab'&&state.search){e.preventDefault();refs.get('query')?.focus({preventScroll:true})}
+    if(e.key==='Tab'&&state.search){
+      e.preventDefault();
+      refs.get(document.activeElement===refs.get('query')?'escape':'query')?.focus({preventScroll:true});
+    }
     queueMicrotask(update);
   },{capture:true});
-  const observer=new MutationObserver(update);
-  for(const el of document.querySelectorAll('header,main,footer,#finder,.notice')){
+  function modality(){
+    const dialog=document.querySelector('dialog[open]');
+    for(const el of document.querySelectorAll('body>:is(.mast,main,footer,.skip)'))el.inert=!!dialog;
+  }
+  modality();
+  const observer=new MutationObserver(()=>{modality();update()});
+  for(const el of document.querySelectorAll('header,main,footer,#finder,#viewer,.notice')){
     observer.observe(el,{childList:true,subtree:true,attributes:true,attributeFilter:['open','hidden','aria-pressed','aria-selected','class']});
   }
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','lang']});
-  signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  signal.addEventListener('abort',()=>{
+    observer.disconnect();
+    for(const el of document.querySelectorAll('body>:is(.mast,main,footer,.skip)'))el.inert=false;
+  },{once:true});
   const rm=matchMedia('(prefers-reduced-motion: reduce)');
   on(rm,'change',()=>{state.reduced=rm.matches;surface.invalidate()});
   on(document,'compositionstart',()=>{surface.composing=true});

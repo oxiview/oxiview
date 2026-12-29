@@ -32,6 +32,7 @@ export function layout(ctx, {title,desc,body}) {
 <header class="mast">
   <div class="wrap bar">${brand}<nav id="nav" aria-label="${t('Main','主导航')}">${nav}</nav>
     <div class="tools">
+      ${ctx.live?`<button id="mode" type="button" aria-label="${t('Switch to WebGPU','切换到 WebGPU')}" aria-pressed="false"><span>Web</span><span>WebGPU</span></button>`:''}
       <button class="search-trigger" data-search aria-haspopup="dialog" aria-label="${t('Search site','全站搜索')}">${icon('search',16)}<span>${t('Search…','搜索…')}</span><kbd data-shortcut>⌘ K</kbd></button>
       <a class="square" id="language" href="${other}" aria-label="${zh?'English':'简体中文'}" title="${zh?'English':'简体中文'}">${icon('lang',19)}</a>
       <button class="square" id="theme" aria-label="${t('Change theme','切换主题')}" title="${t('Change theme','切换主题')}">${icon('sun',19)}${icon('moon',18)}</button>
@@ -40,14 +41,14 @@ export function layout(ctx, {title,desc,body}) {
     </div>
   </div>
 </header>
-<main id="content">${body}</main>
+<main id="content" tabindex="-1">${body}</main>
 <footer><div class="wrap foot">${brand}<span class="license"><a href="${root}LICENSE-MIT.txt">MIT</a> / <a href="${root}LICENSE-APACHE.txt">Apache-2.0</a></span><nav aria-label="${t('Footer','页脚')}">${nav}</nav><div class="tools">${social}</div></div></footer>
-<dialog class="finder" id="finder" aria-label="${t('Search oxiview','搜索 oxiview')}">
+<dialog aria-modal="true" class="finder" id="finder" aria-label="${t('Search oxiview','搜索 oxiview')}">
   <div class="finder-input">${icon('search',20)}<input id="query" aria-label="${t('Search','搜索')}" type="search" autocomplete="off" placeholder="${t('Search components, examples, docs…','搜索组件、示例和文档…')}" role="combobox" aria-expanded="true" aria-controls="results"><button class="key" data-close>Esc</button></div>
   <div id="results" role="listbox" aria-label="${t('Results','结果')}"></div>
   <div class="finder-footer"><span>↑ ↓ &nbsp;${t('Navigate','选择')}</span><span>↵ &nbsp;${t('Open','打开')}</span></div>
 </dialog>
-<dialog id="viewer" class="viewer" aria-labelledby="demo-name">
+<dialog aria-modal="true" id="viewer" class="viewer" aria-labelledby="demo-name">
   <div class="viewer-title"><strong id="demo-name"></strong><button id="zoom" type="button" hidden>100%</button><a id="pop" class="textlink" target="_blank" rel="noopener">${t('Open in tab','在新标签页打开')}${icon('external',15)}</a>
   <button class="square" data-close title="Shift + Esc" aria-label="${t('Close preview','关闭预览')}">${icon('close')}</button></div>
   <div id="stage"></div>
