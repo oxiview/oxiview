@@ -33,9 +33,10 @@ export function resources(out,images={}) {
     for(const suffix of ['.js','_bg.wasm'])add(folder+suffix,base+name+suffix,4);
     add(folder,base+'main.js',4,[folder+'.js',folder+'_bg.wasm']);
   }
-  const revision=hash(JSON.stringify([nodes,images,symbols])).slice(0,16);
+  const coverage=readFileSync(join(out,'assets/fonts/coverage.txt'),'utf8');
+  const revision=hash(JSON.stringify([nodes,images,symbols,coverage])).slice(0,16);
   for(const record of Object.values(nodes))record.revision=revision;
-  const manifest={revision,nodes,images,symbols};
+  const manifest={revision,nodes,images,symbols,coverage};
   validateGraph(manifest);
   writeFileSync(join(out,'gpu/manifest.json'),JSON.stringify(manifest));
   return revision;

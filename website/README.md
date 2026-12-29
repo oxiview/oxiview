@@ -52,3 +52,37 @@ platform editing and browser navigation. The optional build uses an existing
 `gpu/`, `assets/`, `demos/` and localized page directories together.
 The preview server negotiates Brotli or gzip. Cache hashed resources and
 revalidate entry documents and manifests on deployment.
+
+## Local review
+
+Use the live export for these checks. For a nested deployment, start the
+server with `OXIVIEW_SITE_BASE=/oxiview/ PORT=4174 npm start` in this directory.
+The browser probes use an isolated, disposable Chrome profile, a mock
+keychain and a private debugging pipe. They run headlessly, one at a time.
+Set `CHROME` to an existing browser executable if necessary. The hardware
+checks require a working WebGPU adapter. The comparison also uses ImageMagick 7.
+
+```sh
+base=http://127.0.0.1:4174/oxiview/
+out="$HOME/.tmp/reports/oxiview-webgpu-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$out"
+node --test scripts/images.test.mjs
+node scripts/browser/negative.mjs "$base"
+node scripts/browser/rejection.mjs "$base"
+node scripts/browser/lifecycle.mjs "$base"
+node scripts/browser/parity.mjs "$base" "$out" --full
+node scripts/browser/performance.mjs "$base" "$out/wheel.json"
+node scripts/browser/performance.mjs "$base" "$out/gesture.json" --gesture
+```
+
+Open `index.html` in the output directory to inspect the paired Web, WebGPU
+and difference images. The performance probes report input timestamps,
+delivery to the page and GPU submission separately. Each run includes five
+cold loads, one cache prime, three warm loads, five catalog traversals,
+a 30-second idle interval and a wake event. A missed target returns a nonzero
+exit code and keeps the measurements for review. These are browser
+submission times. Measuring display latency requires separate instrumentation.
+
+For native text selection, the browser link menu or system fonts outside
+the site subsets, switch to Web. For hardware-dependent test coverage and
+known differences see the [acceptance record](../docs/plans/website-webgpu.md#acceptance-record).

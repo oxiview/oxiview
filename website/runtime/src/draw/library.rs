@@ -122,8 +122,32 @@ fn intro(p: &mut Paint<'_>, data: &Value, col: Column, mut y: f64) -> f64 {
     };
     let title = data.s("title");
     let count = data.s("count");
-    let available = (col.w - if count.is_empty() { 0. } else { 36. }).max(1.);
-    let measured = p.measure(title, size, 600, available, size * 1.1, false);
+    let mut available = (col.w - if count.is_empty() { 0. } else { 36. }).max(1.);
+    let natural = width(p, title, size, 600, false);
+    let size = if natural > available && natural <= available * 1.07 {
+        size * (available - 1.) / natural
+    } else {
+        size
+    };
+    let line = size * 1.1;
+    let mut measured = p.measure(title, size, 600, available, line, false);
+    if measured.1 > line + 1. && title.contains(' ') {
+        // Balance short headings without increasing their line count.
+        let mut low = width(p, title, size, 600, false) / (measured.1 / line).round();
+        for _ in 0..6 {
+            if available - low < 1. {
+                break;
+            }
+            let candidate = (low + available) / 2.;
+            let test = p.measure(title, size, 600, candidate, line, false);
+            if test.1 <= measured.1 + 0.5 {
+                available = candidate;
+                measured = test;
+            } else {
+                low = candidate;
+            }
+        }
+    }
     p.text(
         Box2::new(col.x, y, available, measured.1),
         title,
@@ -146,8 +170,14 @@ fn intro(p: &mut Paint<'_>, data: &Value, col: Column, mut y: f64) -> f64 {
     }
     y += measured.1 + 17.;
     let lead = if p.w <= 610. { 16. } else { 18. };
-    let line = lead * 1.62;
     let limit = col.w.min(lead * 42.);
+    let natural = width(p, data.s("lead"), lead, 400, false);
+    let lead = if p.zh && natural > limit && natural <= limit * 1.035 {
+        lead * (limit - 1.) / natural
+    } else {
+        lead
+    };
+    let line = lead * 1.62;
     y + p.text(
         Box2::new(col.x, y, limit, 500.),
         data.s("lead"),
@@ -170,6 +200,21 @@ fn pill_width(p: &mut Paint<'_>, item: &Value) -> f64 {
         } else {
             6. + width(p, count, 11., 400, true)
         }
+}
+
+// Focus can move into a clipped strip through the semantic document.
+// Publish the smallest scroll adjustment that exposes the new control.
+fn reveal(p: &mut Paint<'_>, id: &str, strip: &str, start: f64, size: f64, extent: f64) {
+    if !id.is_empty() && p.data["focus"] == id {
+        let delta = if start < 0. {
+            start
+        } else {
+            (start + size - extent).max(0.)
+        };
+        if delta.abs() > 0.5 {
+            p.out.reveal = Some((strip.to_owned(), (p.pan(strip) + delta).max(0.)));
+        }
+    }
 }
 
 fn pills(p: &mut Paint<'_>, data: &[Value], col: Column, y: f64, key: &str) -> (f64, f64) {
@@ -197,6 +242,10 @@ fn pills(p: &mut Paint<'_>, data: &[Value], col: Column, y: f64, key: &str) -> (
             top += h + 5.;
         }
         let b = Box2::new(x, top, w, h);
+        p.anchor(v.s("action"), top);
+        if mobile {
+            reveal(p, v.s("action"), key, x - col.x, w, col.w);
+        }
         draw_pill(p, v, b);
         clipped_hit(p, if mobile { region } else { b }, b, v.s("action"));
         x += w + 5.;

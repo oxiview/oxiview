@@ -5,9 +5,22 @@ use oxiview::{
     text::{GlyphDraw, TextLayout, TextStyle},
     window::{BezierPath, Brush, FillRule, NodeKind, Primitive, StrokeStyle},
 };
+use std::rc::Rc;
 
 #[derive(Default)]
-pub(crate) struct Layouts(std::collections::HashMap<String, TextLayout>);
+pub(crate) struct Layouts(std::collections::HashMap<LayoutKey, Rc<TextLayout>>);
+
+#[derive(Eq, PartialEq, Hash)]
+struct LayoutKey {
+    text: String,
+    metrics: [u64; 3],
+    color: [u32; 4],
+    weight: u16,
+    mono: bool,
+    light: bool,
+    zh: bool,
+}
+
 impl Paint<'_> {
     #[expect(
         clippy::too_many_arguments,
@@ -22,13 +35,18 @@ impl Paint<'_> {
         line: f64,
         mono: bool,
         color: Ink,
-    ) -> Option<TextLayout> {
-        let key = format!(
-            "{size}/{weight}/{width}/{line}/{mono}/{:?}/{text}",
-            color.to_srgb()
-        );
+    ) -> Option<Rc<TextLayout>> {
+        let key = LayoutKey {
+            text: text.to_owned(),
+            metrics: [size, width, line].map(f64::to_bits),
+            color: color.to_srgb().map(f32::to_bits),
+            weight,
+            mono,
+            light: self.light,
+            zh: self.zh,
+        };
         if let Some(layout) = self.cache.0.get(&key) {
-            return Some(layout.clone());
+            return Some(Rc::clone(layout));
         }
         if self.cache.0.len() > 2048 {
             self.cache.0.clear();
@@ -64,7 +82,8 @@ impl Paint<'_> {
         };
         match self.fonts.layout(text, &style, Some(width.max(1.))) {
             Ok(layout) => {
-                self.cache.0.insert(key, layout.clone());
+                let layout = Rc::new(layout);
+                self.cache.0.insert(key, Rc::clone(&layout));
                 Some(layout)
             }
             Err(e) => {

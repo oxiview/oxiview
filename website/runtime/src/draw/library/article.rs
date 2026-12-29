@@ -168,7 +168,8 @@ fn actions(p: &mut Paint<'_>, items: &[Value], col: Column, mut y: f64) -> f64 {
         let label = v.s("text");
         let id = v.s("action");
         let hot = p.hot(id);
-        let w = (width(p, label, size, 500, false) + 60.).min(col.w);
+        let padding = if p.w <= 820. { 53. } else { 60. };
+        let w = (width(p, label, size, 500, false) + padding).min(col.w);
         if x > col.x && x + w > col.x + col.w {
             x = col.x;
             y += 52.;
@@ -187,7 +188,11 @@ fn actions(p: &mut Paint<'_>, items: &[Value], col: Column, mut y: f64) -> f64 {
             p.label(Box2::new(x + 3., y, w - 27., 42.), label, size, 500, ink);
             p.icon(Box2::new(x + w - 33., y + 13., 16., 16.), "arrow", ink);
         } else {
-            p.icon(Box2::new(x + 17., y + 13., 16., 16.), v.s("icon"), ink);
+            p.icon(
+                Box2::new(x + (padding - 26.) / 2., y + 13., 16., 16.),
+                v.s("icon"),
+                ink,
+            );
             p.label(Box2::new(x + 24., y, w - 27., 42.), label, size, 500, ink);
         }
         p.hit(b, id);
@@ -204,6 +209,7 @@ fn detail_image(p: &mut Paint<'_>, data: &Value, col: Column, y: f64) -> f64 {
     let w = h * data.ratio();
     let b = col.rect(y, h + 2. * pad);
     let id = data.s("action");
+    p.anchor(id, y);
     if p.visible(b) {
         p.fill(b, 15., c.surface);
         p.gradient(
@@ -288,6 +294,8 @@ fn mobile_links(p: &mut Paint<'_>, links: &[Value], b: Box2) {
     let mut x = b.x - p.pan("article-tabs").clamp(0., travel);
     p.clip(b, 0.);
     for (link, w) in labels {
+        p.anchor(link.s("action"), b.y);
+        super::reveal(p, link.s("action"), "article-tabs", x - b.x, w, b.w);
         if x + w > b.x && x < b.x + b.w {
             nav_item(p, link, b, Box2::new(x, b.y + 6., w, 37.), false);
         }
@@ -308,6 +316,10 @@ fn desktop_links(p: &mut Paint<'_>, data: &Value, col: Box2, focus: &str) {
     let top = col.y.max(p.header + 32.).min(col.y + col.h - h);
     let region = Box2::new(col.x, top, col.w, h);
     if !p.visible(region) {
+        for link in links {
+            p.anchor(link.s("action"), col.y);
+        }
+
         return;
     }
     let travel = (full - h).max(0.);
@@ -327,6 +339,8 @@ fn desktop_links(p: &mut Paint<'_>, data: &Value, col: Box2, focus: &str) {
     y += 32.;
     for (v, height) in links.iter().zip(heights) {
         let b = Box2::new(col.x, y, col.w - 12., height);
+        p.anchor(v.s("action"), top);
+        super::reveal(p, v.s("action"), "article-navigation", y - top, height, h);
         if b.y + b.h > top && b.y < top + h {
             nav_item(p, v, region, b, !focus.is_empty() && v.s("anchor") == focus);
         }

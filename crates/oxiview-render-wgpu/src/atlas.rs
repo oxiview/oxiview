@@ -262,7 +262,11 @@ impl Atlas {
         self.entries.contains_key(&Source::Image(image).key())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn texture_bytes(&self) -> usize {
+        usize::from(SIDE) * usize::from(SIDE) * 8
+    }
+
     pub(crate) fn large_image_cache_stats(&self) -> LargeImageCacheStats {
         self.large.stats
     }

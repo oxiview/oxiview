@@ -114,6 +114,12 @@ def main():
                 assert glyph in face
         found.update(cmap)
         print(f"{family}: {len(cmap)} mappings, {path.stat().st_size} bytes")
+    table = TARGET / "coverage.txt"
+    coverage = "".join(chr(c) for c in sorted(found) if chr(c).isprintable())
+    if args.source:
+        table.write_text(coverage, encoding="utf-8")
+    if table.read_text(encoding="utf-8") != coverage:
+        raise SystemExit("Regenerate coverage.txt with the pinned fonts.")
     missing = chars - found
     if missing:
         raise SystemExit("Missing glyphs: " + "".join(map(chr, sorted(missing))))

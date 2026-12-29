@@ -34,6 +34,9 @@ pub(super) fn board(p: &mut Paint<'_>, block: &Value, col: Column, mut y: f64) -
                 h = h.max(2. * pad + 64. + 12. + 5. + size * 1.55 + name_height + 2.);
             }
         }
+        for item in row {
+            p.anchor(item.s("action"), y);
+        }
         if p.visible(col.rect(y, h)) {
             for (j, item) in row.iter().enumerate() {
                 let b = Box2::new(col.x + j as f64 * (w + gap), y, w, h);

@@ -1,9 +1,9 @@
 //! Landing page layout. Measure all text before placing the layered hero.
 use super::{Box2, Ink, Paint, art, library, rgb};
 use oxiview::{
-    Point,
+    PixelSize, Point, RgbaImage,
     text::GlyphDraw,
-    window::{Brush, ColorStop, FillRule, Primitive},
+    window::{Brush, FillRule, Primitive},
 };
 use serde_json::Value;
 
@@ -60,6 +60,17 @@ fn headline(p: &mut Paint<'_>, at: Point, copy: &str, size: f64, gradient: bool)
     }
 }
 
+fn hero_anchors(p: &mut Paint<'_>, v: &Value, top: f64) {
+    for action in ["release", "install"] {
+        p.anchor(v[action]["action"].as_str().unwrap_or_default(), top);
+    }
+    if let Some(actions) = v["actions"].as_array() {
+        for button in actions {
+            p.anchor(button["action"].as_str().unwrap_or_default(), top);
+        }
+    }
+}
+
 fn hero(p: &mut Paint<'_>, v: &Value) -> f64 {
     let mobile = p.w <= 680.;
     let short = p.h <= 920. && p.w >= 1024.;
@@ -100,6 +111,7 @@ fn hero(p: &mut Paint<'_>, v: &Value) -> f64 {
     };
     let top = p.header - p.scroll;
     let b = Box2::new(0., top, w, height);
+    hero_anchors(p, v, top);
     if p.visible(b) {
         let x = if mobile {
             (w - art_w) / 2.
@@ -112,9 +124,14 @@ fn hero(p: &mut Paint<'_>, v: &Value) -> f64 {
             top + (height - art_h) / 2.
         };
         p.clip(b, 0.);
+        if let Some(field) = p
+            .images
+            .get(if p.light { "field-light" } else { "field-dark" })
+        {
+            p.primitive(Primitive::Image(b.rect(), field.clone()));
+        }
         let diagram = Box2::new(x, y, art_w, art_h);
         if p.visible(diagram) {
-            halo(p, diagram);
             art::stack(p, diagram);
             p.hit(diagram, "hero-stack");
         }
@@ -152,37 +169,53 @@ fn hero(p: &mut Paint<'_>, v: &Value) -> f64 {
     top + height + 1.
 }
 
-fn halo(p: &mut Paint<'_>, b: Box2) {
-    let center = Point::new(b.x + b.w * 0.5, b.y + b.h * 0.5);
-    // Interpolate the final opaque colors. Low-alpha radial stops can
-    // otherwise produce visible rings on near-black surfaces.
-    let inner = if p.light {
-        rgb(0xe3e1ff)
+// The low-contrast field is constant in normalized hero coordinates. Sample
+// in sRGB before upload to preserve the dark end of the CSS color ramp.
+pub(super) fn field(light: bool) -> Result<RgbaImage, oxiview::window::Error> {
+    let size = PixelSize {
+        width: 256,
+        height: 128,
+    };
+    let (bg, glow, cx, cy, rx, ry, strength) = if light {
+        (
+            [248., 249., 252.],
+            [202., 196., 255.],
+            0.75,
+            0.54,
+            0.43,
+            0.78,
+            110. / 255.,
+        )
     } else {
-        rgb(0x141329)
+        (
+            [9., 10., 14.],
+            [72., 64., 174.],
+            0.73,
+            0.52,
+            0.44,
+            0.86,
+            34. / 255.,
+        )
     };
-    let stops = [
-        ColorStop {
-            position: 0.,
-            color: inner,
-        },
-        ColorStop {
-            position: 1.,
-            color: p.colors.bg,
-        },
-    ];
-    let brush = Brush::RadialGradient {
-        start_center: center,
-        end_center: center,
-        start_radius: 0.,
-        end_radius: b.w * 0.72,
-        stops: stops.into(),
-    };
-    p.primitive(Primitive::Fill(
-        Box2::new(0., 0., p.w, p.h).rect(),
-        oxiview::CornerRadii::uniform(0.),
-        brush,
-    ));
+    let mut pixels = Vec::with_capacity(256 * 128 * 4);
+    for y in 0..size.height {
+        let v = (f64::from(y) + 0.5) / f64::from(size.height);
+        let wash = if light {
+            0.
+        } else {
+            0.2 * (1. - v / 0.65).max(0.)
+        };
+        for x in 0..size.width {
+            let u = (f64::from(x) + 0.5) / f64::from(size.width);
+            let k = strength * (1. - ((u - cx) / rx).hypot((v - cy) / ry)).max(0.);
+            for i in 0..3 {
+                let base = bg[i] + wash * ([18., 16., 34.][i] - bg[i]);
+                pixels.push((base + k * (glow[i] - base)).round() as u8);
+            }
+            pixels.push(255);
+        }
+    }
+    RgbaImage::new(size, pixels).map_err(|e| oxiview::window::Error::Application(e.to_string()))
 }
 
 fn release(p: &mut Paint<'_>, y: f64, v: &Value) {
@@ -383,6 +416,10 @@ fn showcase(p: &mut Paint<'_>, v: &Value, top: f64) -> f64 {
         let h = if wide { (p.wrap / 4.).max(154.) } else { ah };
         let b = Box2::new(x, top, if wide { p.wrap } else { cw }, h + 62.);
         bottom = top + b.h;
+        let spot = &v["spots"][index];
+        for action in ["action", "play"] {
+            p.anchor(spot[action].as_str().unwrap_or_default(), top);
+        }
         if p.visible(b) {
             preview(p, &v["spots"][index], kind, b);
         }

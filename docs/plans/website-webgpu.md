@@ -98,7 +98,7 @@ flowchart TD
   Limit recovery to one replacement attempt per incident. On failure,
   repeated loss before a stable frame, or timeout, return to the matching
   Web route, clear the pending intent and offer a manual retry. No loop.
-- Fix the existing demo fallback as the first runnable test. Today
+- The original failure case concerned demo fallback. At the starting commit,
   [site.js](../../website/src/site.js) checks API presence and uses the Widget
   Gallery title as an error signal. A Luminous adapter failure can leave its
   own error text inside the dialog. Have both demos explicitly signal ready,
@@ -235,7 +235,7 @@ path when dimensions are stable. Keep native constructors available.
 
 ## Verification
 
-### Current evidence
+### Starting point at 06b0560
 
 Local export from `06b0560` on 2026-12-29. Offline compression used Node
 Brotli quality 9 and gzip level 9. The local preview server sent uncompressed
@@ -282,8 +282,8 @@ without network access. It counts byte-for-byte copies of the known fonts
 and original PNGs, including repeated copies. Compressed or transformed
 assets need separate manifest accounting.
 
-The website build and test currently verify the two demos and both language
-trees. Add a separate site harness in W8. Keep the existing
+The website build and test verify the site, both demos and both language
+trees. The browser suite runs independently. Keep the existing
 [Widget Gallery evidence validator](../../xtask/src/web/evidence.rs) scoped to
 its own fixture. Also build and test the static-only output in isolation.
 
@@ -302,3 +302,158 @@ readiness. Changes to snapshots or benchmark baselines require separate
 approval. No new baseline or acceptance result is implied by the estimates.
 
 ## Acceptance record
+
+### Shipped scope · 2026-12-29
+
+The Web page is the default. A visitor can explicitly select the site renderer
+in the header or follow a `?render=webgpu` link. WebGPU is opt-in, including
+on supported hardware. A new Web visit needs no adapter, binary or live demo.
+The [review commands](../../website/README.md#local-review) recreate the
+paired captures, the offline comparison viewer and JSON measurements.
+
+| Step | Result |
+| --- | --- |
+| W8 | The shared host defers presentation until a real first submission clears validation. Both demo launchers use scoped messages and an independent screenshot fallback. |
+| W9 | The site, Widget Gallery and Luminous Precision are separate applications. The resource graph checks the release, dependency order and phase before loading the site. The demo documents request their own application on launch. |
+| W10 | The image loader validates origin, format, dimensions and hash, bounds simultaneous decoding, and retires stale requests. The site uses a 32 MiB decoded cache. Device diagnostics report atlas and standalone residency separately. |
+| W11 | Rust draws the responsive shell, home page, animated plates, spotlight previews and search. The browser supplies the URL, accessibility tree, input method client, native scroll extent and clipboard. |
+| W12 | The same Rust scene now renders the docs, design tools, component and example indexes and all 85 case routes. Internal same-language navigation replaces the semantic content and reuses the GPU session. |
+| W13 | The local harness exercises a nested deployment, compares fixed-time Web and WebGPU renders, tracks actual submitted offsets and checks failure, replacement, cleanup and idle behavior. |
+
+### Export sizes
+
+Measured with `node website/scripts/measure.mjs` on the live export.
+Amounts below are bytes. The final column is the original module's raw
+length before the independent size profile and external resources.
+
+| Application | Raw | Brotli 9 | gzip 9 | Code | Data | Original raw |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Site | 7,560,308 | 3,407,134 | 3,741,431 | 3,197,362 | 4,325,825 | N/A |
+| Widget Gallery | 9,280,170 | 3,847,942 | 4,306,170 | 4,849,639 | 4,387,505 | 12,910,889 |
+| Luminous Precision | 10,120,502 | 4,117,371 | 4,637,327 | 5,612,951 | 4,459,681 | 21,298,642 |
+
+None contains a name section or a verbatim copy of the original font or
+gallery PNG inputs used by the size scan. The WebGPU font subsets occupy
+138,800 bytes for Sans, 75,364 for Mono and 547,580 for CJK. English needs
+CJK only when requested by an edit. The coverage scan checked 854 printable
+characters and weights 400, 500, 600 and 700. Characters outside those fonts
+can use system fallback in Web. The preview server served the same site
+module with identity, gzip and Brotli encodings and the correct WASM MIME.
+
+### Local checks
+
+The test host ran Chrome headless on macOS with a private profile and mock
+keychain. All browser tests ran serially. No foreground acceptance, baseline
+update or physical scanout measurement was performed.
+
+- Static and live outputs each passed link, locale, search, source, icon and
+  case checks for 180 HTML pages. All 19 Luminous case links specify their
+  own launch destination. Native-only applications keep their captures.
+- The unavailable-hardware probe checked a normal visit, a rejected deep link,
+  eight switch failures and both demo fallbacks. The separate fault replay
+  covered interruption, mismatched revision, wrong MIME, corrupt binary,
+  rejected device, shader failure, late validation failure, cancellation
+  and superseded completion.
+- The lifecycle probe exercised 20 actual round trips, anchor retention,
+  zero-sized startup, deferred composition, search, code tabs, same-document
+  history, touch emulation, DPR changes, both live demo handshakes, a quiet
+  background site, device destruction, successful replacement, failed
+  replacement, locale, theme and the keyboard return to Web.
+- Seven image unit checks covered URL policy, limits, variant selection,
+  coalescing, cancellation, retry and eviction. A real decoder preserved a
+  red pixel at alpha 128 and a transparent neighbor, and delivered a
+  1,293 × 3,241 WebP variant without exceeding the pixel limit.
+- The separate Widget Gallery `cargo xtask web verify` probe passed 20
+  checks including its existing recovery and performance checks. It uses
+  a separate diagnostic build. The website release omits those fixtures.
+- The style runner now includes `website/runtime` in the default worklist
+  and accepts `cargo xtask style -p oxiview-site`.
+
+### Visual review
+
+All 90 GPU routes submitted valid frames in each language and theme
+(360 combinations). The comparison viewer includes 40 matched pairs, with
+both DPR 1 and 2 at widths 320, 390, 768, 1024 and 1440. It shows the Web
+image, GPU image and unaligned absolute difference. The median mean absolute
+error per 8-bit channel was 7.38, with a range of 3.81 to 13.79. The narrow
+English Luminous detail page originally wrapped the heading and actions
+onto extra lines. Adjusting the font fit and compact action padding reduced
+its mean error from 57.28 to 9.35. A native layout test covers that case.
+
+The renderings still differ. The active mode and compact switch label
+necessarily change. Chrome and oxiview also differ in glyph rasterization,
+CJK shaping, line breaks and the edge treatment of light fields and shadows.
+The visual checks use a fixed animation time and representative image pairs.
+They cover route and theme availability without claiming pixel equality on
+every page or validating the motion on a physical display.
+
+### Browser boundaries
+
+The semantic document remains the browser entry point. A route request
+contains the markup for that page, including both code tabs when present.
+The Rust projection sends the selected snippet. Source downloads, the search
+index and demo applications remain separate. The release does not split a
+single linked program into executable fragments.
+
+Use Web for native selection, browser link context menus and reader
+workflows. The standard Find shortcut restores the Web document at the
+current section. Ctrl or Command clicks and middle clicks can open a link
+from the GPU view. The page keeps the original copy buttons and a manual
+copy prompt for permission denial. Foreground clipboard permission UI,
+screen readers, real IME composition, physical touch devices, other operating
+systems and display refresh remain manual checks. No macOS keychain setting
+is required by the application.
+
+### Load and interaction results
+
+Headless Chrome 159 served from loopback under `/oxiview/` at 1440 × 900,
+DPR 1. Cold runs cleared the HTTP cache within one browser process. A cache
+prime preceded three warm loads. The medians below come from the gesture
+replay and include a normal Web navigation before opt-in tests. Local
+network transfer and a pre-existing GPU process limit comparisons to other
+machines. The module initialization interval includes binding setup. First
+submission and readiness are relative to navigation start.
+
+| Metric | Five cold loads | Three warm loads |
+| --- | ---: | ---: |
+| Web first contentful paint | 72 ms | 76 ms |
+| Site module initialization | 11.5 ms | 11.7 ms |
+| Device creation | 8.4 ms | 6.2 ms |
+| First site submission | 203.5 ms | 200.7 ms |
+| Validated site ready | 408.2 ms | 412.9 ms |
+| Site WASM on the wire | 3,407,462 B | 0 B |
+| Other bytes during activation | 586,491 B | 1,055 B |
+| Whole navigation on the wire | 4,638,052 B | 3,646 B |
+
+Both size budgets passed. Warm caching saved network bytes on this host.
+First-frame validation and visible resources still contributed about 200 ms
+after the first submission. The normal Web page requested zero WASM. The
+site requested one module, no inactive CJK subset, demos, source files or
+full-size gallery originals. The hosted applications were exercised separately.
+
+The catalog used an observed median frame interval of 16.7 ms. Both input
+paths traverse the full catalog five times and record the actual offset in
+each submitted Rust frame. The harness matches an event only when the
+submission has reached its requested offset. Each p95 is independent.
+
+| Input path | Events | Browser delivery p95 | Listener to submit p95 | Event to submit p95 | Paint to submit p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Continuous browser gesture | 250 | 20.0 ms | 8.3 ms | 27.2 ms | 8.2 ms |
+| Individually dispatched wheel events | 240 | 31.4 ms | 8.5 ms | 38.0 ms | 8.3 ms |
+
+The continuous gesture passed both timing targets. The discrete event run
+**missed the 33.4 ms end-to-end target** and returns a failing result. The
+first version measured 74.4 ms at p95 on the same input path. Updating the
+browser offset in the wheel handler and retaining fractional deltas removed
+a deferred scroll round trip. The final discrete replay spent 31.4 ms at p95
+before the page listener ran. Replacing this metric with listener-only
+latency would hide the remaining delay. Further diagnosis needs foreground
+input tracing on the target display.
+
+Both replays matched every input, with no observed submission gaps longer
+than 1.5 refresh intervals during motion. In each run a separate 30-second
+settled interval with Reduce Motion had zero frames and zero submissions.
+The next wheel woke the page. Peak cached decoded pixels occupied 19,160,000
+bytes. Peak GPU image textures occupied 37,972,608 bytes, including the
+8,388,608-byte atlas. This excludes swapchains, temporary render targets,
+browser decode buffers and other GPU resources. No baseline was recorded.

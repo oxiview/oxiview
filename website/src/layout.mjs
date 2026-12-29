@@ -21,6 +21,7 @@ export function layout(ctx, {title,desc,body}) {
   <meta property="og:description" content="${esc(summary)}">
   <meta name="theme-color" content="#090a0d">
   <link rel="icon" href="${root}assets/brand.svg">
+  <link rel="canonical" href="${url(path)}">
   <link rel="alternate" hreflang="en" href="${root}${path}">
   <link rel="alternate" hreflang="zh-CN" href="${root}zh/${path}">
   <link rel="preload" href="${root}assets/Inter.ttf" as="font" type="font/ttf" crossorigin>

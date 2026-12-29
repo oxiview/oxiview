@@ -99,6 +99,7 @@ pub(crate) struct Output {
     hits: Vec<(Box2, String)>,
     anchors: HashMap<String, f64>,
     scrollers: Vec<(Box2, String, f64, bool)>,
+    reveal: Option<(String, f64)>,
     animate: bool,
     bytes: usize,
 }
@@ -196,8 +197,12 @@ impl Application for Site {
         } else {
             (w * 0.88).min(1200.)
         };
+        let light = state.data["light"] == true;
+        let key = if light { "field-light" } else { "field-dark" };
+        if state.data["home"].is_object() && !state.images.contains_key(key) {
+            state.images.insert(key.to_owned(), home::field(light)?);
+        }
         let data = &state.data;
-        let light = data["light"] == true;
         let reduced = data["reduced"] == true || data["active"] != true;
         let mut p = Paint {
             w,
@@ -439,8 +444,7 @@ impl Output {
 mod tests {
     use super::*;
     use oxiview::window::FrameKind;
-    #[test]
-    fn draw_visible_scene_and_request_assets() {
+    fn site(data: Value) -> Site {
         let mut fonts = TextSystem::without_system_fonts();
         for name in ["WebsiteSans", "WebsiteMono", "WebsiteCJK"] {
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -448,28 +452,56 @@ mod tests {
             fonts.register_font(std::fs::read(file).unwrap()).unwrap();
         }
         let state = Rc::new(RefCell::new(Model {
-            data: serde_json::json!({"active":true}),
+            data,
             ..Default::default()
         }));
-        let mut site = Site {
+        Site {
             fonts,
             cache: Default::default(),
-            state: state.clone(),
-        };
+            state,
+        }
+    }
+
+    fn draw(site: &mut Site, width: u32, height: u32) {
         site.paint(
             FrameTiming {
                 kind: FrameKind::Vsync,
                 predicted_presentation_timestamp: std::time::Duration::from_millis(30),
                 refresh_interval: std::time::Duration::from_millis(16),
             },
-            PhysicalSize {
-                width: 1440,
-                height: 950,
-            },
+            PhysicalSize { width, height },
             1.,
         )
         .unwrap();
-        let data = state.borrow();
+    }
+
+    #[test]
+    fn narrow_detail_title_and_actions_fit() {
+        let mut site = site(serde_json::json!({
+            "light":true,
+            "page":{"kind":"detail","title":"Luminous Precision","heading":"SHOWCASES",
+            "lead":"Scrub a simulated telemetry stream, send pulses through a signal graph, and compare frosted and clear glass over a mountain landscape.",
+            "blocks":[{"kind":"actions","items":[
+                {"text":"Run live demo","action":"run","primary":true},
+                {"text":"View source","action":"source"}
+            ]}]}
+        }));
+        draw(&mut site, 320, 720);
+        let data = site.state.borrow();
+        let anchors = &data.output.anchors;
+        assert_eq!(anchors["run"], anchors["source"]);
+        assert!(
+            (400.0..419.0).contains(&anchors["run"]),
+            "action top {}",
+            anchors["run"]
+        );
+    }
+
+    #[test]
+    fn draw_visible_scene_and_request_assets() {
+        let mut site = site(serde_json::json!({"active":true}));
+        draw(&mut site, 1440, 950);
+        let data = site.state.borrow();
         assert!(data.output.images.len() >= 5);
         assert!(data.output.animate);
     }

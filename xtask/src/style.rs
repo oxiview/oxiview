@@ -62,10 +62,14 @@ impl StyleCheck {
         } else {
             BTreeSet::new()
         };
+        let site = root.join("website/runtime/Cargo.toml").is_file();
         for name in &self.packages {
+            if site && name == "oxiview-site" {
+                continue;
+            }
             if !crates.contains(name) && !examples.contains(name) && !tools.contains(name) {
                 return Err(format!(
-                    "Unknown style package {name:?}; expected a package under crates/, tools/ or examples/"
+                    "Unknown style package {name:?}; expected a package under crates/, tools/, examples/ or website/"
                 ));
             }
         }
@@ -86,6 +90,16 @@ impl StyleCheck {
                     });
                 }
             }
+        }
+        if site
+            && (self.packages.is_empty() || self.packages.iter().any(|name| name == "oxiview-site"))
+        {
+            jobs.push(Package {
+                dir: PathBuf::from("website/runtime"),
+                name: "oxiview-site",
+                layer: rules.crates.get("oxiview-site"),
+                example: false,
+            });
         }
         let mut findings = check_packages(root, &jobs)?;
         if self.packages.is_empty() {

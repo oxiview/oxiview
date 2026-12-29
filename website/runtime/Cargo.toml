@@ -12,12 +12,15 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
-[dependencies]
+[dev-dependencies]
 oxiview = { workspace = true, default-features = true }
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+oxiview = { workspace = true, default-features = true }
+serde.workspace = true
+serde_json.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true

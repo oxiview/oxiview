@@ -106,6 +106,14 @@ function output(s,ready){
     s.invalidate();
   }
   if(s.extent.style.height!==result.height+'px')s.extent.style.height=result.height+'px';
+  if(s.reveal&&s.state.focus===s.reveal){
+    s.reveal=null;
+    if(result.reveal){
+      const [id,value]=result.reveal;
+      s.state.pan[id]=value;
+      s.invalidate();
+    }
+  }
   if(s.state.search){
     const row=s.state.search.results.findIndex(r=>r.active);
     const area=result.scrollers.find(([,key])=>key==='finder');
@@ -162,10 +170,14 @@ async function mount(s,api,attach,faces,fail){
     window.oxiTest={lose:()=>s.app.lose(),regions:()=>s.frame.hits};
     signal.addEventListener('abort',()=>delete window.oxiTest,{once:true});
   }
-  if(!zh){
-    let loaded=false;
+  {
+    let loaded=zh;
     const maybeLoad=async e=>{
-      if(loaded||!/[　-￿]/u.test(e.target?.value||''))return;
+      const value=e.target?.value||'';
+      if(!e.isComposing&&Array.from(value).some(c=>!s.manifest.coverage.includes(c))){
+        status(zh?'缺少字形，请切换到 Web。':'Missing glyph. Switch to Web for system fonts.');
+      }
+      if(loaded||!/[\u3000-\uffff]/u.test(value))return;
       loaded=true;
       try{
         const font=await (await s.loader.request('cjk')).arrayBuffer();

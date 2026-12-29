@@ -44,6 +44,7 @@ impl<'a> Span<'a> {
 
     fn paint(&self, p: &mut Paint<'_>, b: Box2, s: &str) {
         if !p.visible(b) {
+            p.anchor(self.action, b.y);
             return;
         }
         if self.pad > 0. {

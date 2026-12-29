@@ -205,8 +205,23 @@ impl WebRenderer {
         let limits = self.gpu.adapter.limits();
         let adapter = self.gpu.adapter.get_info();
         let (textures, passes) = self.gpu.external.counts();
+        let (atlas_bytes, images) =
+            self.gpu
+                .vector
+                .as_ref()
+                .map_or_else(Default::default, |backend| {
+                    (
+                        backend.atlas.texture_bytes(),
+                        backend.atlas.large_image_cache_stats(),
+                    )
+                });
         json!({
             "adapter":adapter.name,
+            "atlasBytes":atlas_bytes,
+            "standaloneBytes":images.resident_bytes,
+            "standaloneImages":images.resident_images,
+            "standaloneUploads":images.uploads,
+            "standaloneEvictions":images.evictions,
             "canvasTextures":textures,
             "texturePasses":passes,
             "deviceMs":self.init_ms,

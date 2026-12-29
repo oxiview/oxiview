@@ -20,9 +20,23 @@ export function interaction(surface,signal){
     surface.invalidate();
     return true;
   };
+  let remainder=0;
   on(canvas,'wheel',e=>{
     if(!owns()||e.ctrlKey||e.metaKey)return;
-    if(toPan(e.clientX,e.clientY,e.deltaX,e.deltaY)||state.search)e.preventDefault();
+    const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1;
+    if(toPan(e.clientX,e.clientY,e.deltaX*unit,e.deltaY*unit)||state.search||state.viewer){
+      e.preventDefault();
+      return;
+    }
+    if(!e.cancelable||!e.deltaY||e.shiftKey)return;
+    // Use the browser's scroll range, but submit this offset on the next
+    // frame rather than waiting for an asynchronous compositor notification.
+    e.preventDefault();
+    // Fractional trackpad deltas can otherwise round to zero on every event.
+    const target=window.scrollY+remainder+e.deltaY*unit;
+    window.scrollTo({top:target,behavior:'instant'});
+    scrollPage();
+    remainder=Math.abs(target-window.scrollY)<1?target-window.scrollY:0;
   },{passive:false});
   let touch;
   on(canvas,'touchstart',e=>{touch=e.touches.length===1?e.touches[0]:null},{passive:true});
@@ -80,12 +94,14 @@ export function interaction(surface,signal){
   };
   on(canvas,'click',activate);
   on(canvas,'auxclick',activate);
-  on(window,'scroll',()=>{
-    if(!owns())return;
+  function scrollPage(){
+    if(!owns()||state.scroll===window.scrollY)return;
+    remainder=0;
     state.scroll=window.scrollY;
     surface.save?.();
     surface.motion();
-  },{passive:true});
+  }
+  on(window,'scroll',scrollPage,{passive:true});
   on(viewerNode(),'close',update);
   function viewerNode(){return document.getElementById('viewer')}
   on(document,'input',update);
@@ -94,6 +110,7 @@ export function interaction(surface,signal){
     if(!owns())return;
     const key=e.target.dataset?.oxiId;
     state.focus=key||'';
+    surface.reveal=key;
     const y=scene()?.anchors[key];
     if(Number.isFinite(y)&&!e.target.closest('.mast, dialog')&&(y<window.scrollY+76||y>window.scrollY+innerHeight-60)){
       window.scrollTo(0,Math.max(0,y-110));

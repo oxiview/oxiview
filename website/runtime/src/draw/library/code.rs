@@ -13,6 +13,10 @@ pub(super) fn draw(p: &mut Paint<'_>, col: Column, y: f64, data: &Value) -> f64 
         .sum::<usize>();
     let b = col.rect(y, 50. + 2. * pad + line * rows as f64);
     if !p.visible(b) {
+        p.anchor(data["copy"].s("action"), y + 10.);
+        for tab in data.list("tabs") {
+            p.anchor(tab.s("action"), y + 10.);
+        }
         return y + b.h;
     }
     let c = p.colors;

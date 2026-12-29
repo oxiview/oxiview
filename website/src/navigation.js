@@ -85,6 +85,7 @@ function install(html,url){
     const peer=next.querySelector('[hreflang="'+link.hreflang+'"]');
     link.href=new URL(peer.getAttribute('href'),url);
   }
+  document.querySelector('link[rel=canonical]').href=new URL(url.pathname,site);
   const lang=next.querySelector('#language');
   document.querySelector('#language').href=new URL(lang.getAttribute('href'),url);
   document.documentElement.dataset.root=new URL(site).pathname;
@@ -105,9 +106,7 @@ export function navigation(s,signal) {
   const previous=history.scrollRestoration;
   history.scrollRestoration='manual';
   for(const container of document.querySelectorAll('header,footer,main'))absolute(container,current);
-  for(const el of document.querySelectorAll('head [rel=stylesheet],head [rel=preload],head [rel=icon]')){
-    el.href=el.href;
-  }
+
   function scroll(y){
     const top=Math.max(0,Math.min(y,s.frame.height-innerHeight));
     window.scrollTo(0,top);
@@ -147,9 +146,15 @@ export function navigation(s,signal) {
       body=await response.text();
     }
     if(stale())return;
+    if(url.pathname!==current.pathname){
+      for(const el of document.querySelectorAll('head [rel=stylesheet],head [rel=preload],head [rel=icon]')){
+        if(el.getAttribute('href')!==el.href)el.href=new URL(el.getAttribute('href'),current).href;
+      }
+    }
     if(!replace){
       history.replaceState({...history.state,oxi:position()},'',location.href);
       history.pushState({},'',url);
+      if(location.href!==url.href)throw Error('History entry was declined');
     }
     current=url;
     if(body)install(body,url);
