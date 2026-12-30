@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["development-tools", "filesystem"]
+description = "Portable manifest, signature, path and archive verification for oxiview Windows installers"
+publish = ["crates-io"]
+exclude = ["tests/**", "benches/**", "examples/**"]
 
 [lints]
 workspace = true
