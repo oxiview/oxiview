@@ -1,4 +1,74 @@
+//! Exercise AppKit desktop services on test workers. Each worker owns its
+//! private pasteboard and releases it on the same thread.
 use super::*;
+use std::{
+    collections::BTreeSet,
+    ops::Deref,
+    sync::{
+        Barrier,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+};
+
+struct TestPasteboard(Retained<NSPasteboard>);
+
+impl TestPasteboard {
+    fn new() -> Self {
+        // Concurrent pasteboardWithUniqueName calls can return the same AppKit
+        // object. Give parallel test processes and their workers distinct names.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("org.oxiview.tests.clipboard.{}.{id}", std::process::id());
+        Self(NSPasteboard::pasteboardWithName(&NSString::from_str(&name)))
+    }
+}
+
+impl Deref for TestPasteboard {
+    type Target = NSPasteboard;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for TestPasteboard {
+    fn drop(&mut self) {
+        // SAFETY: Only this test owns this private board. Its creating thread
+        // sends AppKit's parameterless, void releaseGlobally before dropping
+        // the retained object. The binding omits this oneway method.
+        unsafe { msg_send![&*self.0, releaseGlobally] }
+    }
+}
+
+#[test]
+fn parallel_clipboard_fixtures_have_distinct_names() {
+    const WORKERS: usize = 4;
+    const ROUNDS: usize = 16;
+
+    fn collect_names(round: &Barrier) -> [String; ROUNDS] {
+        objc2::rc::autoreleasepool(|_| {
+            std::array::from_fn(|_| {
+                round.wait();
+                let board = TestPasteboard::new();
+                let name = board.name().to_string();
+                // Keep all boards alive together without racing writes on a collision.
+                round.wait();
+                name
+            })
+        })
+    }
+
+    let round = Barrier::new(WORKERS);
+    thread::scope(|scope| {
+        let workers = [(); WORKERS].map(|_| scope.spawn(|| collect_names(&round)));
+        let names: BTreeSet<_> = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("clipboard worker"))
+            .collect();
+        assert_eq!(names.len(), WORKERS * ROUNDS);
+    });
+}
 
 // A 1×1 opaque red RGB PNG.
 const RED_PIXEL_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\
@@ -8,7 +78,7 @@ const RED_PIXEL_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\
 
 #[test]
 fn rich_clipboard_uses_one_item_and_interoperates_with_plain_text() {
-    let board = NSPasteboard::pasteboardWithUniqueName();
+    let board = TestPasteboard::new();
     let contents = ClipboardContents {
         text: Some("数学 😀".into()),
         png: Some(b"\x89PNG\r\n\x1a\n".to_vec()),
@@ -60,7 +130,7 @@ fn rich_clipboard_uses_one_item_and_interoperates_with_plain_text() {
 
 #[test]
 fn clipboard_converts_tiff_only_images_to_png() {
-    let board = NSPasteboard::pasteboardWithUniqueName();
+    let board = TestPasteboard::new();
     let fixture = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(RED_PIXEL_PNG))
         .expect("PNG fixture decodes");
     let tiff = fixture.TIFFRepresentation().expect("TIFF fixture encodes");
@@ -86,7 +156,7 @@ fn clipboard_converts_tiff_only_images_to_png() {
 
 #[test]
 fn clipboard_reports_invalid_tiff_and_prefers_explicit_png() {
-    let board = NSPasteboard::pasteboardWithUniqueName();
+    let board = TestPasteboard::new();
     // SAFETY: These are AppKit's static NSString constants for TIFF and PNG.
     let (tiff_type, png_type) = unsafe { (NSPasteboardTypeTIFF, NSPasteboardTypePNG) };
     let invalid = NSData::with_bytes(b"invalid image data");
@@ -121,7 +191,7 @@ fn file_url_conversion_preserves_unicode_and_literal_percent_characters() {
 
 #[test]
 fn plain_text_clipboard_requests_round_trip_on_private_pasteboard() {
-    let board = NSPasteboard::pasteboardWithUniqueName();
+    let board = TestPasteboard::new();
     let write_id = RequestId(u64::MAX);
     let read_id = RequestId(u64::MAX - 1);
     let sample = "Copy & paste\n中文 👩‍💻";
