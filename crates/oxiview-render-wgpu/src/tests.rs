@@ -3,6 +3,7 @@
 mod blur;
 mod colr;
 mod glass;
+mod gradients;
 mod surfaces;
 
 use super::*;

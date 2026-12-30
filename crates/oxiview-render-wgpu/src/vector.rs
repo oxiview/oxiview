@@ -25,6 +25,12 @@ use vello_gpu::{Image, RenderOptions, RenderTarget, RenderTargetConfig, kurbo, p
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+pub(crate) fn needs_effects(scene: &EncodedScene) -> bool {
+    scene.has_blurs() || scene.nodes.iter().any(|node| {
+        matches!(node, EncodedNode::Draw { primitive, .. } if effects::fade_color(primitive).is_some())
+    })
+}
+
 pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
     scene.has_repaint_boundaries()
         || scene.has_blurs()
@@ -125,7 +131,7 @@ impl Backend {
         self.scene.reset_and_resize(width, height);
         self.glyphs.maintain();
 
-        if input.has_blurs() {
+        if cache.effects {
             return self.encode_effects(gpu, encoder, input, target, &tiles);
         }
 

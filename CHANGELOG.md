@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-beta.3] - 2026-12-30
+
+### Fixed
+
+- GPU rendering preserves the color of linear, radial and sweep gradients when only opacity changes. Dark fades over images no longer need a separate alpha mask to avoid colored bands.
+
 ## [0.0.1-beta.2] - 2026-12-30
 
 ### Added

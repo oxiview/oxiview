@@ -39,6 +39,7 @@ struct Composite {
     has_mask: u32,
     opacity: f32,
     source_origin: vec2<u32>,
+    tint: vec3<f32>,
 }
 @group(0) @binding(0) var<storage, read> composition: Composite;
 @group(0) @binding(3) var backdrop: texture_2d<f32>;
@@ -70,7 +71,11 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
     if composition.has_mask != 0u { coverage = textureLoad(mask, id.xy, 0).a; }
     var result = filtered;
     // Backdrop filtering replaces the covered pixels, including their alpha.
-    if composition.mode != 7u { result = over(filtered * composition.opacity, old, composition.mode); }
+    if composition.mode == 8u {
+        result = over(vec4<f32>(composition.tint * filtered.a, filtered.a), old, 0u);
+    } else if composition.mode != 7u {
+        result = over(filtered * composition.opacity, old, composition.mode);
+    }
     textureStore(output_color, id.xy, mix(old, result, coverage));
 }
 

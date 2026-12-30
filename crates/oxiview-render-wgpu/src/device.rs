@@ -160,8 +160,8 @@ impl Gpu {
         };
         let effects = self.layer_cache.effects;
         let encoded = encode(effects)?;
-        if encoded.has_repaint_boundaries() && encoded.has_blurs() != effects {
-            return encode(encoded.has_blurs());
+        if encoded.has_repaint_boundaries() && vector::needs_effects(&encoded) != effects {
+            return encode(!effects);
         }
         Ok(encoded)
     }

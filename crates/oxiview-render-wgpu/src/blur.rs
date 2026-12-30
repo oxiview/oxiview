@@ -38,6 +38,7 @@ impl Region {
 
 pub(super) enum Composite {
     Backdrop,
+    Fade([f32; 3]),
     Mask([u32; 2]),
     Layer(BlendMode, f64),
 }
@@ -46,6 +47,7 @@ impl Composite {
     fn parameters(&self) -> (u32, f32) {
         let (mode, opacity) = match self {
             Self::Backdrop => return (7, 1.),
+            Self::Fade(_) => return (8, 1.),
             Self::Mask(_) => return (0, 1.),
             Self::Layer(mode, opacity) => (mode, opacity),
         };
@@ -208,6 +210,10 @@ impl Passes<'_> {
         } else {
             [0; 2]
         };
+        let tint = match composition {
+            Composite::Fade(color) => color.map(f32::to_bits),
+            _ => [0; 3],
+        };
         let params = [
             region.x,
             region.y,
@@ -217,6 +223,10 @@ impl Passes<'_> {
             0,
             origin[0],
             origin[1],
+            tint[0],
+            tint[1],
+            tint[2],
+            0,
         ];
         self.dispatch(
             (&self.filters.composite, Stage::Composite),

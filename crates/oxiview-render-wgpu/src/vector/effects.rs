@@ -1,7 +1,9 @@
 //! Splits painter-order vector batches at operations that need neighboring pixels.
 
+mod fade;
 mod glass;
 mod layout;
+pub(super) use fade::fade_color;
 pub(crate) use layout::Layout;
 pub(super) use layout::{visible_draw, visible_ink};
 
@@ -220,6 +222,10 @@ impl EffectFrame<'_> {
                     }
                 } else {
                     if let Some(inherited) = visible_draw(self.area, op)? {
+                        if let Some(color) = fade_color(primitive) {
+                            self.fade(&canvas, &mut batch, op, color, inherited)?;
+                            continue;
+                        }
                         self.paint().operation(op, &mut batch.clips, inherited)?;
                         batch.pending = true;
                     }

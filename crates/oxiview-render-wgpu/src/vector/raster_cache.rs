@@ -79,7 +79,7 @@ impl Backend {
             }
             // Avoid rasterizing a whole scrolled-out boundary before its draws
             // can be culled by the effect pass. Parent filter clips apply later.
-            if input.has_blurs()
+            if cache.effects
                 && super::effects::visible_region(
                     target.size,
                     boundary.clips[boundary.filter_clip_count..].iter(),
@@ -109,10 +109,10 @@ impl Backend {
                 && cache.budget != 0
                 && !nested
                 && let Some(placement) = placement
-                && let Some(raster) = self.measure(input, boundary, external)?
+                && let Some(raster) = self.measure(input, boundary, external, cache.effects)?
             {
                 let mut tile = Tile {
-                    mode: RasterMode::new(boundary, input.has_blurs()),
+                    mode: RasterMode::new(boundary, cache.effects),
                     bounds: raster.bounds,
                     view: None,
                 };
@@ -135,7 +135,7 @@ impl Backend {
                                 external,
                                 size,
                             },
-                            raster.bounds,
+                            &tile,
                         )?;
                         tile.view = Some(view);
                     }
@@ -154,6 +154,7 @@ impl Backend {
         input: &EncodedScene,
         boundary: &EncodedLayerBoundary,
         registry: &Registry,
+        effects: bool,
     ) -> Result<Option<Raster>, Error> {
         let mut bounds: Option<kurbo::Rect> = None;
         let mut external = Vec::new();
@@ -172,12 +173,16 @@ impl Backend {
                     op,
                     EncodedOperation::BeginLayerBlur { .. }
                         | EncodedOperation::BeginAlphaMask { .. }
-                ) || (input.has_blurs() && matches!(op, EncodedOperation::BeginLayer { .. }))
+                ) || (effects && matches!(op, EncodedOperation::BeginLayer { .. }))
                 {
                     return Ok(None);
                 }
                 continue;
             };
+            // The direct Vello tile path cannot apply a float tint to a ramp.
+            if super::effects::fade_color(primitive).is_some() {
+                return Ok(None);
+            }
             if let Primitive::ExternalTexture(_, image) = primitive
                 && !external.iter().any(|&(id, _)| id == image.id)
             {
@@ -251,7 +256,7 @@ impl Backend {
         input: &EncodedScene,
         boundary: &EncodedLayerBoundary,
         target: super::Target<'_>,
-        bounds: kurbo::Rect,
+        tile: &Tile,
     ) -> Result<(), Error> {
         let super::DeviceQueue { device, queue } = gpu;
         let PixelSize { width, height } = target.size;
@@ -268,10 +273,10 @@ impl Backend {
             device,
             queue,
             frame: &mut frame,
-            shift: kurbo::Affine::translate((-bounds.x0, -bounds.y0)),
+            shift: kurbo::Affine::translate((-tile.bounds.x0, -tile.bounds.y0)),
         };
         // Match the intermediate precision and blend isolation of the direct layer.
-        let isolate = RasterMode::new(boundary, input.has_blurs()) == RasterMode::Isolated;
+        let isolate = tile.mode == RasterMode::Isolated;
         if isolate {
             paint.scene.push_opacity_layer(1.);
         }

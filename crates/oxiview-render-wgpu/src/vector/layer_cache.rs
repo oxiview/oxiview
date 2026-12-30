@@ -205,7 +205,7 @@ impl LayerCache {
     }
 
     pub(super) fn hits(&mut self, input: &EncodedScene, external: &Registry) -> Tiles {
-        self.effects = input.has_blurs();
+        self.effects = super::needs_effects(input);
         self.frame_start = self.clock + 1;
         let mut tiles = Tiles::default();
         for boundary in input.repaint_boundaries() {

@@ -100,7 +100,11 @@ impl Backend {
         Ok(())
     }
 
-    fn item_bounds(&self, size: PixelSize, item: Item<'_>) -> Result<Option<kurbo::Rect>, Error> {
+    pub(super) fn item_bounds(
+        &self,
+        size: PixelSize,
+        item: Item<'_>,
+    ) -> Result<Option<kurbo::Rect>, Error> {
         let clips = match item {
             Item::Cached(tile, boundary) if tile.view.is_some() => {
                 &boundary.clips[boundary.filter_clip_count..]
@@ -300,7 +304,7 @@ impl Region {
         )
     }
 
-    fn from_rect(rect: kurbo::Rect) -> Self {
+    pub(super) fn from_rect(rect: kurbo::Rect) -> Self {
         Self {
             x: rect.x0 as u32,
             y: rect.y0 as u32,

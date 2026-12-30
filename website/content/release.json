@@ -1,7 +1,7 @@
 {
-  "version": "0.0.1-beta.2",
-  "summary": "Beta 2 adds adaptive Gaussian and Dual Kawase blur. Clear Glass Studio uses adaptive sampling on both rails. BackdropGroup lets several panes filter the same background once.",
-  "summaryZh": "Beta 2 新增自适应高斯模糊和 Dual Kawase 模糊。玻璃工作台的两栏均采用自适应采样。多个面板可通过 BackdropGroup 共享一次背景模糊。",
+  "version": "0.0.1-beta.3",
+  "summary": "Beta 3 fixes color bands in dark GPU gradients whose stops vary only in opacity. Image overlays and radial glows keep their intended color as they fade.",
+  "summaryZh": "Beta 3 修复了 GPU 渲染深色渐变时出现的彩色色带。色标只改变透明度时，图片上的渐变和径向光晕在淡出过程中都能保持原有色调。",
   "development": "Enable the <code>luminous</code> feature to use the optical controls. To try the new glass effects, run the showcase from the matching source checkout and press <code>4</code>.",
   "developmentZh": "启用 <code>luminous</code> 特性即可使用光学控件。在对应版本的源码目录中运行示例，按 <code>4</code> 体验新版玻璃效果。"
 }
