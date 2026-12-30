@@ -377,7 +377,9 @@ fn local_entries<T: Clone>(entries: &[(usize, T)], start: usize, end: usize) -> 
 fn is_backdrop_blur(primitive: &Primitive) -> bool {
     matches!(
         primitive,
-        Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. }
+        Primitive::BackdropBlur { .. }
+            | Primitive::MaskedBackdropBlur { .. }
+            | Primitive::BackdropGroup(_)
     )
 }
 
@@ -401,6 +403,7 @@ fn resolve_primitive(primitive: &Primitive) -> Primitive {
         Primitive::Glyph(_)
         | Primitive::Image(..)
         | Primitive::ExternalTexture(..)
+        | Primitive::BackdropGroup(_)
         | Primitive::BackdropBlur { .. } => {
             return resolved;
         }
@@ -558,6 +561,12 @@ impl Encoder {
         let entry = scene.nodes.entry(id).ok_or(Error::MissingNode(id))?;
         let node = &entry.node;
         match &node.kind {
+            NodeKind::Draw(Primitive::BackdropGroup(group))
+                if group.sigma == 0.
+                    || !group.panes.iter().any(|(r, _)| {
+                        let [x, y, u, v] = r.edges();
+                        x != u && y != v
+                    }) => {}
             NodeKind::Draw(
                 Primitive::BackdropBlur { sigma: 0.0, .. }
                 | Primitive::MaskedBackdropBlur { sigma: 0.0, .. },

@@ -31,6 +31,9 @@ fn straight_srgb(c: vec4<f32>) -> vec4<f32> {
     return vec4(c.rgb * c.a, c.a);
 }
 @fragment fn premultiplied_srgb(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = straight_srgb(load(position));
+    // Opaque linear RGB needs just the attachment's hardware sRGB conversion.
+    let texel = load(position);
+    if texel.a == 1.0 { return clamp(texel, vec4f(0.), vec4f(1.)); }
+    let c = straight_srgb(texel);
     return vec4(decode_srgb(c.rgb * c.a), c.a);
 }

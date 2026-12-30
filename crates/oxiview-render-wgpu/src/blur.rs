@@ -1,8 +1,26 @@
 //! Filters local rectangles of premultiplied linear RGBA16F on the native GPU.
 
+mod accelerated;
 use crate::{PixelSize, vector::FORMAT};
+pub(super) use accelerated::Pane;
 use oxiview_scene::{BlendMode, GaussianKernel};
 use wgpu::util::DeviceExt;
+
+#[cfg(all(feature = "blur-profile", not(target_arch = "wasm32")))]
+use crate::profile::{Stage, begin};
+#[cfg(not(all(feature = "blur-profile", not(target_arch = "wasm32"))))]
+#[derive(Clone, Copy)]
+enum Stage {
+    Horizontal,
+    Vertical,
+    Composite,
+    Down,
+    Up,
+}
+#[cfg(not(all(feature = "blur-profile", not(target_arch = "wasm32"))))]
+fn begin(encoder: &mut wgpu::CommandEncoder, _: Stage) -> wgpu::ComputePass<'_> {
+    encoder.begin_compute_pass(&Default::default())
+}
 
 /// Integer device-pixel coordinates in the isolated compositing target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +65,8 @@ impl Composite {
 pub(super) struct Filters {
     convolve: wgpu::ComputePipeline,
     composite: wgpu::ComputePipeline,
+    tiled: wgpu::ComputePipeline,
+    accelerated: std::sync::OnceLock<accelerated::Pipelines>,
 }
 
 impl Filters {
@@ -68,6 +88,8 @@ impl Filters {
         Self {
             convolve: pipeline("convolve"),
             composite: pipeline("composite"),
+            tiled: pipeline("tiled"),
+            accelerated: Default::default(),
         }
     }
 
@@ -142,7 +164,26 @@ impl Passes<'_> {
         let params = [area.x, area.y, axis[0], axis[1]]
             .into_iter()
             .chain(kernel.weights().iter().map(|weight| weight.to_bits()));
-        self.dispatch(&self.filters.convolve, &output, source, params, &[]);
+        let tiled = (24..=64).contains(&kernel.radius());
+        let pipeline = if tiled {
+            &self.filters.tiled
+        } else {
+            &self.filters.convolve
+        };
+        self.dispatch(
+            (
+                pipeline,
+                if axis[0] == 1 {
+                    Stage::Horizontal
+                } else {
+                    Stage::Vertical
+                },
+            ),
+            &output,
+            source,
+            params,
+            &[],
+        );
         output
     }
 
@@ -178,7 +219,7 @@ impl Passes<'_> {
             origin[1],
         ];
         self.dispatch(
-            &self.filters.composite,
+            (&self.filters.composite, Stage::Composite),
             &output,
             source,
             params,
@@ -189,6 +230,8 @@ impl Passes<'_> {
     }
 
     fn copy_region(&mut self, target: &wgpu::Texture, output: &wgpu::Texture, region: Region) {
+        #[cfg(all(feature = "blur-profile", not(target_arch = "wasm32")))]
+        crate::profile::copied(region.size);
         self.encoder.copy_texture_to_texture(
             output.as_image_copy(),
             wgpu::TexelCopyTextureInfo {
@@ -205,7 +248,7 @@ impl Passes<'_> {
 
     fn dispatch(
         &mut self,
-        pipeline: &wgpu::ComputePipeline,
+        (pipeline, stage): (&wgpu::ComputePipeline, Stage),
         output: &wgpu::Texture,
         input: &wgpu::Texture,
         params: impl IntoIterator<Item = u32>,
@@ -215,13 +258,7 @@ impl Passes<'_> {
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>();
-        let buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("filter parameters"),
-                contents: &bytes,
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let buffer = self.scratch.parameters(self.device, bytes);
         let views = [input, output]
             .into_iter()
             .chain(extra.iter().copied())
@@ -244,14 +281,18 @@ impl Passes<'_> {
             layout: &pipeline.get_bind_group_layout(0),
             entries: &bindings,
         });
-        let mut pass = self
-            .encoder
-            .begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        let mut pass = begin(self.encoder, stage);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
-        // A wider row improves texture locality on both axes. Both kernels
-        // keep the same 64-invocation workgroup limit as the rasterizer.
-        pass.dispatch_workgroups(output.width().div_ceil(16), output.height().div_ceil(4), 1);
+        if pipeline == &self.filters.tiled {
+            let (length, rows) = match stage {
+                Stage::Horizontal => (output.width(), output.height()),
+                _ => (output.height(), output.width()),
+            };
+            pass.dispatch_workgroups(length.div_ceil(128), rows, 1);
+        } else {
+            pass.dispatch_workgroups(output.width().div_ceil(16), output.height().div_ceil(4), 1);
+        }
     }
 }
 
@@ -270,6 +311,8 @@ pub(super) fn canvas(device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
 #[derive(Default)]
 pub(super) struct Pool {
     free: Vec<wgpu::Texture>,
+    bindings: std::collections::HashMap<accelerated::BindingKey, wgpu::BindGroup>,
+    uniforms: std::collections::HashMap<Vec<u8>, wgpu::Buffer>,
     pub(crate) bytes: u64,
     #[cfg(test)]
     pub(crate) allocations: usize,
@@ -277,6 +320,27 @@ pub(super) struct Pool {
 
 impl Pool {
     const BUDGET: u64 = 64 << 20;
+
+    // Immutable bindings stay valid across outstanding submissions. Bound
+    // residency even for continuously changing position or blur parameters.
+    fn parameters(&mut self, device: &wgpu::Device, bytes: Vec<u8>) -> wgpu::Buffer {
+        if let Some(buffer) = self.uniforms.get(&bytes) {
+            return buffer.clone();
+        }
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("filter parameters"),
+            contents: &bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        if bytes.len() <= 512 {
+            if self.uniforms.len() >= 192 {
+                self.bindings.clear();
+                self.uniforms.clear();
+            }
+            self.uniforms.insert(bytes, buffer.clone());
+        }
+        buffer
+    }
 
     pub(super) fn canvas(&mut self, device: &wgpu::Device, size: PixelSize) -> wgpu::Texture {
         self.acquire(device, size, attachment())
@@ -314,6 +378,11 @@ impl Pool {
 
     pub(super) fn release(&mut self, texture: wgpu::Texture) {
         let cost = bytes(&texture);
+        // Drop bindings before evicting an intermediate so they cannot
+        // extend the lifetime of textures beyond the pool budget.
+        if cost + self.bytes > Self::BUDGET || self.free.len() >= 64 {
+            self.bindings.clear();
+        }
         if cost > Self::BUDGET {
             return;
         }

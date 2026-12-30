@@ -235,6 +235,10 @@ A dedicated rendering path that analytically draws common UI primitives, such as
 A group of node content with internal painting order, treated as one atomic unit in its containing stacking context.
 _Avoid_: compositing layer, repaint boundary
 
+**Backdrop group**:
+A union of pane shapes that share one sample of the preceding content.
+_Avoid_: stacked filters, compositing layer
+
 **Compositing layer**:
 A painting unit that can update independently and then compose with other layers. External textures also enter as layers.
 _Avoid_: Layer (without qualification), surface

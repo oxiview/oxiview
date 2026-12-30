@@ -1,5 +1,6 @@
 //! Splits painter-order vector batches at operations that need neighboring pixels.
 
+mod glass;
 mod layout;
 pub(crate) use layout::Layout;
 pub(super) use layout::{visible_draw, visible_ink};
@@ -26,6 +27,25 @@ impl Backend {
         target: Target<'_>,
         tiles: &Tiles,
     ) -> Result<(), Error> {
+        self.encode_effect_region(
+            gpu,
+            encoder,
+            input,
+            (target, Region::full(target.size)),
+            tiles,
+        )
+    }
+
+    // Keep visibility and background-clear decisions in the original device
+    // coordinates. Only painting and sampling shift into the local attachment.
+    pub(super) fn encode_effect_region(
+        &mut self,
+        gpu: super::DeviceQueue<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        input: &EncodedScene,
+        (target, area): (Target<'_>, Region),
+        tiles: &Tiles,
+    ) -> Result<(), Error> {
         self.plan_layers(input, tiles, target.size)?;
         let frame = self
             .atlas
@@ -38,9 +58,14 @@ impl Backend {
             frame,
             external: target.external,
             size: target.size,
-            area: Region::full(target.size),
+            area,
+            last_mask: None,
         };
-        pass.run(input, target.view.texture().clone(), tiles)
+        pass.run(input, target.view.texture().clone(), tiles)?;
+        if let Some((_, mask)) = pass.last_mask.take() {
+            pass.backend.scratch.release(mask);
+        }
+        Ok(())
     }
 }
 
@@ -94,6 +119,75 @@ impl EffectFrame<'_> {
             .reset_and_resize(area.size.width as u16, area.size.height as u16);
     }
 
+    fn cached(
+        &mut self,
+        tile: &super::Tile,
+        boundary: &oxiview_scene::EncodedLayerBoundary,
+        batch: &mut Batch<'_>,
+    ) -> Result<(), Error> {
+        if tile.view.is_none() {
+            return Ok(());
+        }
+        let clips = &boundary.clips[boundary.filter_clip_count..];
+        let Some(inherited) = visible_ink(self.area, Some(tile.bounds), clips)? else {
+            return Ok(());
+        };
+        let clips = &clips[inherited..];
+        let mut paint = self.paint();
+        paint.set_clips(std::mem::take(&mut batch.clips), &[])?;
+        if let Some(rect) = boundary.surface {
+            let mut panel = clips.to_vec();
+            panel.push(ResolvedClip {
+                shape: Clip::Rect(rect),
+                transform: boundary.transform,
+            });
+            paint.tile(tile, &panel)?;
+        } else {
+            paint.tile(tile, clips)?;
+        }
+        batch.pending = true;
+        Ok(())
+    }
+
+    fn start_batch<'a>(
+        &mut self,
+        input: &'a EncodedScene,
+        canvas: &wgpu::Texture,
+        tiles: &Tiles,
+    ) -> Result<(usize, Batch<'a>), Error> {
+        let mut first = tiles.first_draw();
+        let mut batch = Batch {
+            clear: (first == 0).then_some([0.; 4]),
+            ..Batch::default()
+        };
+        // Effect groups blend after their parent batch. Consecutive opaque
+        // backgrounds can initialize that batch directly, even for root blends.
+        while batch.clear.is_some()
+            && let Some(node) = input.nodes.get(first)
+            && let Some(color) = super::viewport_background(node, self.size)?
+        {
+            batch.clear = Some(color);
+            first += 1;
+        }
+        if self.area == Region::full(self.size)
+            && !input.has_repaint_boundaries()
+            && let Some(clear) = batch.clear
+            && let Some(count) = self.backend.solids.prefix(&input.nodes[first..], self.size)
+        {
+            self.backend
+                .solids
+                .draw(self.device, self.encoder, canvas, clear);
+            // Give the GPU the backdrop while we encode the dependent
+            // filters. Queue order supplies the barrier without a CPU wait.
+            let next = self.device.create_command_encoder(&Default::default());
+            self.queue
+                .submit([std::mem::replace(self.encoder, next).finish()]);
+            first += count;
+            batch.clear = None;
+        }
+        Ok((first, batch))
+    }
+
     fn run(
         &mut self,
         input: &EncodedScene,
@@ -101,54 +195,25 @@ impl EffectFrame<'_> {
         tiles: &Tiles,
     ) -> Result<(), Error> {
         let mut stack = Vec::new();
-        let mut batch = Batch {
-            clear: Some([0.; 4]),
-            ..Batch::default()
-        };
-        // Effect groups blend after their parent batch. Consecutive opaque
-        // backgrounds can initialize that batch directly, even for root blends.
-        let mut first = 0;
-        while let Some(node) = input.nodes.get(first)
-            && let Some(color) = super::viewport_background(node, self.size)?
-        {
-            batch.clear = Some(color);
-            first += 1;
-        }
-        for (index, item) in tiles.items(input, 0).enumerate().skip(first) {
+        let (first, mut batch) = self.start_batch(input, &canvas, tiles)?;
+        let mut items = tiles.items(input, 0).enumerate().skip(first).peekable();
+        while let Some((index, item)) = items.next() {
             if self.backend.layers.skip(index) {
                 continue;
             }
             let op = match item {
                 Item::Operation(op) => op,
                 Item::Cached(tile, boundary) => {
-                    if tile.view.is_none() {
-                        continue;
-                    }
-                    let clips = &boundary.clips[boundary.filter_clip_count..];
-                    let Some(inherited) = visible_ink(self.area, Some(tile.bounds), clips)? else {
-                        continue;
-                    };
-                    let clips = &clips[inherited..];
-                    let mut paint = self.paint();
-                    paint.set_clips(std::mem::take(&mut batch.clips), &[])?;
-                    if let Some(rect) = boundary.surface {
-                        let mut panel = clips.to_vec();
-                        panel.push(ResolvedClip {
-                            shape: Clip::Rect(rect),
-                            transform: boundary.transform,
-                        });
-                        paint.tile(tile, &panel)?;
-                    } else {
-                        paint.tile(tile, clips)?;
-                    }
-                    batch.pending = true;
+                    self.cached(tile, boundary, &mut batch)?;
                     continue;
                 }
             };
             if let EncodedOperation::Draw { primitive, .. } = op {
                 if matches!(
                     primitive,
-                    Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. }
+                    Primitive::BackdropGroup(_)
+                        | Primitive::BackdropBlur { .. }
+                        | Primitive::MaskedBackdropBlur { .. }
                 ) {
                     if invisible(self.size, op)? {
                         continue;
@@ -196,7 +261,16 @@ impl EffectFrame<'_> {
                 self.select(parent_area);
                 continue;
             }
-            self.draw_backdrop(op, &canvas)?;
+            if let EncodedOperation::Draw {
+                primitive: Primitive::BackdropGroup(group),
+                transform,
+                clips,
+            } = op
+            {
+                self.group(&canvas, group, *transform, clips, &mut items)?;
+            } else {
+                self.draw_backdrop(op, &canvas)?;
+            }
         }
         self.finish_batch(&canvas, &mut batch)
     }
@@ -300,6 +374,7 @@ struct EffectFrame<'a> {
     external: &'a crate::external::Registry,
     size: PixelSize,
     area: Region,
+    last_mask: Option<((PixelSize, CornerRadii, f64), wgpu::Texture)>,
 }
 
 impl EffectFrame<'_> {
@@ -334,6 +409,8 @@ impl EffectFrame<'_> {
                 options,
             )
             .map_err(|error| Error::SceneEncoding(error.to_string()))?;
+        #[cfg(all(feature = "blur-profile", not(target_arch = "wasm32")))]
+        crate::profile::flushed();
         // Vello reuses uploaded paints and glyph data on the next render call.
         // Submit the commands using these buffers before encoding another batch.
         let next = self.device.create_command_encoder(&Default::default());
@@ -358,6 +435,7 @@ impl EffectFrame<'_> {
         else {
             return Ok(());
         };
+        let key = glass::mask_key(region, panel, brush, clips);
         let mask = if matches!(brush, Brush::Solid(color) if color.to_srgb()[3] == 1.0)
             && clips
                 .iter()
@@ -365,6 +443,8 @@ impl EffectFrame<'_> {
                 .all(|clip| covers_region(clip, region))
         {
             None
+        } else if let Some((_, mask)) = self.last_mask.as_ref().filter(|(id, _)| Some(*id) == key) {
+            Some(mask.clone())
         } else {
             Some(self.coverage(region, Some(panel), brush, clips)?)
         };
@@ -381,7 +461,15 @@ impl EffectFrame<'_> {
         );
         self.backend.scratch.release(filtered);
         if let Some(mask) = mask {
-            self.backend.scratch.release(mask);
+            if let Some(id) = key {
+                if let Some((_, old)) = self.last_mask.replace((id, mask.clone()))
+                    && old != mask
+                {
+                    self.backend.scratch.release(old);
+                }
+            } else {
+                self.backend.scratch.release(mask);
+            }
         }
         Ok(())
     }
@@ -522,6 +610,20 @@ pub(super) fn geometry(clip: &Clip) -> (Rect, CornerRadii) {
 fn invisible(size: PixelSize, op: EncodedOperation<'_>) -> Result<bool, Error> {
     match op {
         EncodedOperation::BeginLayer { opacity: 0., .. } => Ok(true),
+        EncodedOperation::Draw {
+            primitive: Primitive::BackdropGroup(group),
+            transform,
+            clips,
+        } => {
+            let bounds = group.bounds();
+            let panel = ResolvedClip {
+                shape: Clip::Rect(bounds),
+                transform: *transform,
+            };
+            Ok(bounds.size().width() <= 0.
+                || bounds.size().height() <= 0.
+                || visible_region(size, clips.iter().chain([&panel]))?.is_none())
+        }
         EncodedOperation::BeginAlphaMask {
             rect,
             radii,

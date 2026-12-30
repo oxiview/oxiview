@@ -2,17 +2,35 @@
 //! Render it in local device pixels once and apply the moving viewport clip
 //! when the parent samples the finished panel.
 
+mod background;
+mod foreground;
 use super::{
     Backend, DeviceQueue, Error, LayerCache, Target, affine,
     effects::visible_ink,
     layer_cache::{Placement, RasterMode, Tile, Tiles},
 };
 use crate::blur::Region;
+
 use oxiview_base::Affine;
 use oxiview_scene::{
-    EncodedLayerBoundary, EncodedOperation, EncodedScene, GaussianKernel, Primitive,
+    EncodedLayerBoundary, EncodedNode, EncodedOperation, EncodedScene, GaussianKernel, Primitive,
 };
 use vello_gpu::kurbo;
+
+pub(super) enum SavedBackdrop {
+    Foreground(foreground::SavedBackdrop),
+    Background(Box<[EncodedNode]>),
+}
+
+impl SavedBackdrop {
+    pub(super) fn bytes(&self) -> usize {
+        match self {
+            Self::Foreground(saved) => saved.bytes(),
+            // The background uses the existing surface tile without a second texture.
+            Self::Background(_) => 0,
+        }
+    }
+}
 
 impl Backend {
     pub(super) fn prepare_surface(
@@ -52,10 +70,19 @@ impl Backend {
         if bounds.width() > limit || bounds.height() > limit {
             return Ok(None);
         }
-        // A disabled or full cache affects only storage lifetime. Keep the
-        // same local sampling coordinates when the panel straddles a viewport.
-        tile.bounds = bounds;
+        // Leave room for a second device-pixel phase. A wide sampling
+        // halo is transient input, so large surfaces need only retain the
+        // clipped output. Smaller surfaces can update their halo in place.
+        let crop = bounds != tile.bounds && bounds.area() * 8. > (cache.budget / 2) as f64;
+        if !crop {
+            tile.bounds = bounds;
+        }
         let size = tile.size();
+        let previous = if cache.enabled {
+            cache.take_backdrop(boundary.id, placement, &tile)
+        } else {
+            None
+        };
         let retain = cache.enabled && cache.reserve(boundary.id, placement, &mut tile);
         let shift = Affine::new([1., 0., 0., 1., -bounds.x0, -bounds.y0]);
         let Some(local) = input.surface_content(boundary.opening, shift) else {
@@ -64,28 +91,91 @@ impl Backend {
         let view = tile.view.take().unwrap_or_else(|| {
             crate::blur::canvas(gpu.device, size).create_view(&Default::default())
         });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        self.scene
-            .reset_and_resize(size.width as u16, size.height as u16);
-        self.encode_effects(
-            gpu,
-            &mut encoder,
-            &local,
-            Target {
-                view: &view,
-                size,
-                external: target.external,
-            },
-            &Tiles::default(),
-        )?;
-        gpu.queue.submit([encoder.finish()]);
+        let destination = Target {
+            view: &view,
+            size,
+            external: target.external,
+        };
+        let available = if retain {
+            cache.budget - cache.stats.resident_bytes - tile.bytes()
+        } else {
+            0
+        };
+        let saved = if crop {
+            self.paint_with_halo(gpu, destination, &local, bounds, tile.bounds)?;
+            None
+        } else if retain && background::eligible(&local, size) {
+            let damage = match previous {
+                Some(SavedBackdrop::Background(old)) => background::damage(&old, &local, size),
+                _ => None,
+            };
+            if let Some(patch) = damage {
+                self.repair_background(gpu, destination, &local, patch)?;
+                cache.stats.background_repaints += 1;
+            } else {
+                self.paint_surface(gpu, destination, &local, None, 0)?;
+            }
+            Some(SavedBackdrop::Background(local.nodes.into_iter().collect()))
+        } else {
+            let previous = match previous {
+                Some(SavedBackdrop::Foreground(saved)) => Some(saved),
+                _ => None,
+            };
+            let repaint = self.paint_surface(gpu, destination, &local, previous, available)?;
+            cache.stats.foreground_repaints += u64::from(repaint.reused);
+            repaint.saved.map(SavedBackdrop::Foreground)
+        };
         tile.view = Some(view);
         if retain {
             cache.store(boundary, placement, tile.clone(), Vec::new());
+            if let Some(saved) = saved {
+                cache.keep_backdrop(boundary.id, placement, saved);
+            }
         } else {
             cache.stats.bypasses += 1;
         }
         Ok(Some(tile))
+    }
+
+    fn paint_with_halo(
+        &mut self,
+        gpu: DeviceQueue<'_>,
+        destination: Target<'_>,
+        local: &EncodedScene,
+        input: kurbo::Rect,
+        output: kurbo::Rect,
+    ) -> Result<(), Error> {
+        let size = oxiview_scene::PixelSize {
+            width: input.width() as u32,
+            height: input.height() as u32,
+        };
+        let temp = self.scratch.canvas(gpu.device, size);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let target = Target {
+            view: &temp.create_view(&Default::default()),
+            size,
+            external: destination.external,
+        };
+        self.scene
+            .reset_and_resize(size.width as u16, size.height as u16);
+        self.encode_effects(gpu, &mut encoder, local, target, &Tiles::default())?;
+        let origin = wgpu::Origin3d {
+            x: (output.x0 - input.x0) as u32,
+            y: (output.y0 - input.y0) as u32,
+            z: 0,
+        };
+        let texture = destination.view.texture();
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin,
+                ..temp.as_image_copy()
+            },
+            texture.as_image_copy(),
+            texture.size(),
+        );
+        gpu.queue.submit([encoder.finish()]);
+        self.scratch.release(temp);
+        Ok(())
     }
 }
 
@@ -104,6 +194,21 @@ fn sampling_bounds(
         .take(boundary.closing - boundary.opening - 3)
     {
         match op {
+            EncodedOperation::Draw {
+                primitive: Primitive::BackdropGroup(group),
+                transform,
+                ..
+            } => {
+                let [x0, y0, x1, y1] = group.bounds().edges();
+                let panel = affine(transform.coefficients())?
+                    .transform_rect_bbox(kurbo::Rect::new(x0, y0, x1, y1));
+                let [x, y] = if group.quality == oxiview_scene::BlurQuality::Exact {
+                    group.kernels(*transform).map(|k| k.radius() as f64)
+                } else {
+                    group.sigmas(*transform).map(|s| (4. * s).ceil() + 2.)
+                };
+                area = area.union(panel.expand().inflate(x, y));
+            }
             EncodedOperation::Draw {
                 primitive:
                     Primitive::BackdropBlur { rect, sigma, .. }

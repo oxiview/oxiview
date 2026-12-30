@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.1-beta.2] - 2026-12-30
+
+### Added
+
+- Rust styles can select adaptive Gaussian or Dual Kawase backdrop sampling. `BackdropGroup` filters a union of panes once. Separate draws retain painter-order sampling. See [backdrop quality](docs/adr/0085-backdrop-quality-and-shared-sampling.md).
+- [Animation FPS](examples/animation-fps/README.md#overlapping-backdrop-blur) measures static and moving glass stacks, offscreen completion and optional per-pass GPU timestamps.
+
+### Changed
+
+- Clear Glass Studio uses adaptive filtering for both rails. The default style keeps the bounded Gaussian kernel.
+- The GPU renderer batches eligible solid backdrops, reuses filter bindings and skips redundant distance and color calculations. Isolated panels can restore small foreground changes or repair bounded background changes.
+- The [glass performance report](docs/performance/glass.md) compares Adaptive with Skia Ganesh on Metal. The website and both READMEs now show the latest offscreen results.
+
 ## [0.0.1-beta.1] - 2026-12-29
 
 ### Added

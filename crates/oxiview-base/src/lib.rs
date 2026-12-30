@@ -34,6 +34,18 @@ pub use surface::{
     NativeSurfaceHandle, NativeSurfaceKeepAlive, NativeSurfaceKind, NativeSurfaceLease,
 };
 
+/// Sampling policy for backdrop filters. Exact preserves the bounded reference kernel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlurQuality {
+    /// Separable Gaussian with up to 64 neighboring device pixels per side.
+    #[default]
+    Exact,
+    /// Use a reduced-resolution Gaussian for broad filters.
+    Adaptive,
+    /// Favor throughput with a downsample and upsample pyramid.
+    DualKawase,
+}
+
 /// System pointer cursor requested for a window's content.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

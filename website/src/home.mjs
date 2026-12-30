@@ -35,6 +35,19 @@ function previews(ctx) {
   }).join('');
 }
 
+function performanceStrip({glass,t,repo}){
+  const measurements=glass.map(({panes,adaptive})=>
+    `<div><dt>${t(panes==='1'?'1 pane':panes+' panes',panes+' 层玻璃')}</dt><dd data-panes="${panes}">${adaptive} ms</dd></div>`).join('');
+  return `<section class="perf-strip" aria-labelledby="perf-title"><div class="wrap">
+    <div class="perf-meta">
+      <h2 id="perf-title">${t('Adaptive glass · Offscreen P50','自适应玻璃 · 离屏 P50')}</h2>
+      <p>M2 Pro · Metal · 1920 × 1200</p>
+      <a class="textlink" href="https://github.com/${repo.slug}/blob/main/docs/performance/glass.md" target="_blank" rel="noopener">${t('Full results','查看实测数据')} ${icon('external',14)}</a>
+    </div>
+    <dl>${measurements}</dl>
+  </div></section>`;
+}
+
 export function home(ctx) {
   const {t,url,find,version,live}=ctx;
   const demo = find('example-luminous-precision');
@@ -58,6 +71,7 @@ let field = TextField::default()
       </div>
       <div class="diagram" aria-hidden="true">${stack()}</div>
     </div></section>
+    ${performanceStrip(ctx)}
     <section class="wrap shelf">
       <div class="section-title"><h2>${t('Component showcase','组件展示')}</h2><a class="textlink" href="${url('components/')}">${t('All components','全部组件')} ${icon('arrow',16)}</a></div>
       <div class="spotlights">${previews(ctx)}</div>

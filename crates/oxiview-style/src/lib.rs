@@ -8,8 +8,8 @@ mod theme;
 mod types;
 pub use gradient::BackgroundGradient::Linear as LinearGradient;
 pub use gradient::{BackgroundGradient, GradientStop};
-pub use oxiview_base::PointerCursor;
 use oxiview_base::{Affine, Color, CornerRadii};
+pub use oxiview_base::{BlurQuality, PointerCursor};
 pub use patch::{FocusRing, InteractionState, LayoutPatch, StateVariant, StylePatch};
 pub use theme::{AppearanceMode, Theme, ThemeEnvironment, ThemeError, ThemeStyle};
 pub use types::*;
@@ -104,6 +104,8 @@ pub struct Style {
     pub blur: f64,
     /// Gaussian standard deviation for the backdrop inside the rounded border box, in logical points.
     pub backdrop_blur: f64,
+    /// Sampling policy for the local backdrop. Independent of subtree blur.
+    pub backdrop_quality: BlurQuality,
     /// How the flattened node and its descendants blend with their backdrop.
     pub blend_mode: BlendMode,
     /// Group opacity between zero and one.
@@ -135,6 +137,7 @@ impl Default for Style {
             scale: 1.0,
             blur: 0.0,
             backdrop_blur: 0.0,
+            backdrop_quality: BlurQuality::Exact,
             blend_mode: BlendMode::Normal,
             opacity: 1.0,
             z_index: None,

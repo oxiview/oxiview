@@ -139,6 +139,22 @@ cargo run --release -p markdown-editor-oxi -- --headless --json
 
 ## Measured Performance
 
+### Adaptive glass on Metal
+
+At 1920 × 1200, **one pane took 0.567 ms and two took 0.750 ms** on an Apple M2 Pro. Each 480 × 240 pt pane blurred the moving background and every pane beneath it (σ = 16 pt, 2× scale).
+
+| Overlapping panes | oxiview Adaptive P50 | Skia Ganesh P50 | Reduction vs Skia |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.567 ms | 0.691 ms | 18.0% |
+| 2 | 0.750 ms | 0.920 ms | 18.5% |
+| 4 | 0.972 ms | 1.493 ms | 34.9% |
+| 8 | 1.488 ms | 2.550 ms | 41.6% |
+| 16 | 3.260 ms | 6.065 ms | 46.3% |
+
+These offscreen times include GPU completion and exclude display presentation. Each result is the median of six 80-frame runs on the same machine. Adaptive uses approximate filtering and analytic edge coverage for eligible solid backgrounds. Exact remains the default. [Full report, P95 and image checks](docs/performance/glass.md)
+
+### Archived desktop measurements
+
 <!-- oxiview-perf:start -->
 
 **Test system** · Apple M2 Pro (Mac14,10) · 32 GiB · macOS 27.2 · Rust 1.97.0 · 120 Hz Retina (2×)

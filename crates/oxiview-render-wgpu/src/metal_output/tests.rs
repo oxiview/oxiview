@@ -122,6 +122,20 @@ fn metal_output_draws_current_scene_into_distinct_textures()
             )?,
         )),
     )?;
+    // Exercise both sides of the opaque sRGB conversion shortcut on the
+    // same linear attachment, including dark colors near the transfer knee.
+    for (i, alpha) in [255, 254].into_iter().enumerate() {
+        let x = (i * 4) as f64;
+        scene.insert(
+            Some(second),
+            i,
+            NodeKind::Draw(Primitive::Fill(
+                Rect::new(x, 0., x + 4., 5.),
+                CornerRadii::default(),
+                Brush::Solid(Color::from_rgba8(10, 11, 203, alpha)),
+            )),
+        )?;
+    }
     let first = scene.encode(first)?;
     let second = scene.encode(second)?;
     assert!(!crate::vector::needs_vello(&first));

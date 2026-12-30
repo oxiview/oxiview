@@ -2,6 +2,7 @@
 
 mod blur;
 mod colr;
+mod glass;
 mod surfaces;
 
 use super::*;
@@ -678,6 +679,76 @@ fn tiled_render_matches_unculled_scene_at_edges_and_nested_groups() -> TestResul
     let unculled = process.render(&oracle, SIZE)?;
     assert_eq!(tiled.pixels(), unculled.pixels());
     assert!(tiled.pixels().iter().any(|b| *b != 0));
+    Ok(())
+}
+
+#[test]
+fn solid_tile_interiors_keep_translucent_draw_order_and_stroke_coverage() -> TestResult {
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Opacity(0.83))?;
+    let group = scene.insert(
+        Some(root),
+        0,
+        NodeKind::Transform(Affine::new([1.5, 0.0, 0.0, 1.5, 1.25, 0.375])),
+    )?;
+    for i in 0..12 {
+        let x = i as f64 * 0.875;
+        let rect = Rect::new(x, 2.0, x + 101.0, 82.0);
+        let radii = CornerRadii::uniform(22.0);
+        let brush = Brush::Solid(Color::from_rgba8(30, (i * 20) as u8, 220, 21));
+        scene.insert(
+            Some(group),
+            2 * i,
+            NodeKind::Draw(Primitive::Fill(rect, radii, brush)),
+        )?;
+        // Alternate between a fused inside border and an independent centered stroke.
+        let (outline, corners) = if i % 2 == 0 {
+            (
+                Rect::new(x + 1.0, 3.0, x + 100.0, 81.0),
+                CornerRadii::uniform(21.0),
+            )
+        } else {
+            (rect, radii)
+        };
+        scene.insert(
+            Some(group),
+            2 * i + 1,
+            NodeKind::Draw(Primitive::Stroke(
+                outline,
+                corners,
+                2.0,
+                Brush::Solid(Color::from_rgba8(240, 100, 200, 110)),
+            )),
+        )?;
+    }
+    let size = PixelSize {
+        width: 177,
+        height: 129,
+    };
+    let encoded = scene.encode(root)?;
+    let commands = encoding::Commands::new(&encoded, size)?;
+    let data = commands.bytes();
+    let words: Vec<_> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| u32::from_le_bytes(b))
+        .collect();
+    let center = words[3] as usize + 2 * (3 * size.width.div_ceil(16) as usize + 4);
+    let start = words[center] as usize;
+    // Two opacity markers and twelve direct brush references, no hollow strokes.
+    assert_eq!(words[center + 1], 14);
+    assert!(
+        words[start + 1..start + 13]
+            .iter()
+            .all(|&offset| words[offset as usize] == u32::MAX)
+    );
+    let oracle = encoding::Commands::unbinned(&encoded, size)?;
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    let tiled = process.render(&commands, size)?;
+    let unculled = process.render(&oracle, size)?;
+    assert_eq!(tiled.pixels(), unculled.pixels());
     Ok(())
 }
 

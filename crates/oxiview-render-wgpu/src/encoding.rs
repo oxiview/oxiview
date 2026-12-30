@@ -5,13 +5,14 @@ use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
 use oxiview_scene::{Brush, Clip, EncodedNode, EncodedScene, Primitive};
 
 mod tiles;
-use tiles::Bounds;
+use tiles::{Bounds, Interior, Operation};
 
 // Word-addressed private protocol, mirrored in raster.wgsl. Header: width,
 // height, stack stride, tile-table offset. Each operation starts with opcode and next.
 // Draw: outer shape, inner shape, clip count, brush, then clip offsets.
 // Bordered fill (opcode 3): outer, inner, clip count, background brush, border
 // brush, then clip offsets. Shared coverage keeps the fill/stroke edge correlated.
+// A fully covered tile may point directly to a solid brush (opcode MAX).
 // Analytic shape: MAX (SDF) or MAX-1 (sampled) tag, inverse affine, bounds,
 // TL/TR/BR/BL radii, SDF scale (unused for sampled shapes).
 // Polygon: vertex count then xy pairs. A solid brush starts with MAX (which
@@ -35,11 +36,15 @@ impl Commands {
             depth: 0,
         };
         let mut opacities = Vec::new();
-        let mut operations: Vec<(u32, Bounds)> = Vec::new();
+        let mut operations: Vec<Operation> = Vec::new();
         let mut nodes = scene.nodes.iter().peekable();
         while let Some(node) = nodes.next() {
             let start = result.words.len();
-            let mut bounds = Bounds::EMPTY;
+            let mut operation = Operation {
+                command: count(start)?,
+                bounds: Bounds::EMPTY,
+                interior: None,
+            };
             match node {
                 EncodedNode::BeginOpacity(opacity) => {
                     opacities.push((*opacity, operations.len(), Bounds::EMPTY));
@@ -50,11 +55,11 @@ impl Commands {
                     let (opacity, begin, group_bounds) = opacities
                         .pop()
                         .ok_or_else(|| invalid("unbalanced opacity"))?;
-                    bounds = group_bounds;
+                    operation.bounds = group_bounds;
                     operations
                         .get_mut(begin)
                         .ok_or_else(|| invalid("invalid opacity group"))?
-                        .1 = bounds;
+                        .bounds = group_bounds;
                     result.words.extend([2, 0]);
                     result.float(opacity)?;
                 }
@@ -71,19 +76,18 @@ impl Commands {
                     if boxed.is_some() {
                         nodes.next();
                     }
-                    let Some(draw_bounds) =
-                        result.draw(primitive, *transform, inverse, clips, boxed)?
+                    let Some(draw) = result.draw(primitive, *transform, inverse, clips, boxed)?
                     else {
                         continue;
                     };
-                    bounds = draw_bounds;
+                    operation = draw;
                 }
             }
             result.set(start + 1, count(result.words.len())?)?;
             if let Some((_, _, group_bounds)) = opacities.last_mut() {
-                *group_bounds = group_bounds.union(bounds);
+                *group_bounds = group_bounds.union(operation.bounds);
             }
-            operations.push((count(start)?, bounds));
+            operations.push(operation);
         }
         if !opacities.is_empty() {
             return Err(invalid("unbalanced opacity"));
@@ -100,12 +104,13 @@ impl Commands {
         inverse: Affine,
         clips: &[oxiview_scene::ResolvedClip],
         boxed: Option<BorderedFill>,
-    ) -> Result<Option<Bounds>, Error> {
+    ) -> Result<Option<Operation>, Error> {
         let start = self.words.len();
         let (mut rect, mut radii, mut width, brush) = match primitive {
             Primitive::Fill(rect, radii, brush) => (*rect, *radii, None, brush),
             Primitive::Stroke(rect, radii, width, brush) => (*rect, *radii, Some(*width), brush),
-            Primitive::BackdropBlur { .. }
+            Primitive::BackdropGroup(_)
+            | Primitive::BackdropBlur { .. }
             | Primitive::MaskedBackdropBlur { .. }
             | Primitive::Image(..)
             | Primitive::ExternalTexture(..)
@@ -154,13 +159,30 @@ impl Commands {
             self.set(clip_start + index, offset)?;
         }
 
-        self.set(start + 5, count(self.words.len())?)?;
+        let paint = count(self.words.len())?;
+        self.set(start + 5, paint)?;
         self.brush(brush, inverse)?;
+        let interior = if clips.is_empty() && matches!(brush, Brush::Solid(_)) {
+            let fill = (width.is_none() || boxed.is_some()).then_some(paint);
+            Interior::new(
+                rect,
+                radii,
+                width.unwrap_or_default() * 0.5,
+                transform,
+                fill,
+            )
+        } else {
+            None
+        };
         if let Some(boxed) = boxed {
             let offset = self.solid_brush(boxed.color)?;
             self.set(start + 6, offset)?;
         }
-        Ok(Some(bounds))
+        Ok(Some(Operation {
+            command: count(start)?,
+            bounds,
+            interior,
+        }))
     }
 
     fn brush(&mut self, brush: &Brush, inverse: Affine) -> Result<(), Error> {
@@ -227,7 +249,11 @@ impl Commands {
         let mut operations = Vec::new();
         let mut cursor = 4;
         while cursor < end {
-            operations.push((cursor, bounds));
+            operations.push(Operation {
+                command: cursor,
+                bounds,
+                interior: None,
+            });
             cursor = *commands
                 .words
                 .get(cursor as usize + 1)

@@ -196,3 +196,10 @@ thumbnail allocation stall. The CPU profile showed repeated scans of a
 fragmented glyph page. The revised atlas protects the current batch and
 reuses standalone textures for overflow. The release replay also covered
 a 1.25× display scale. No native window or baseline update was required.
+
+### Overlapping blur follow-up
+
+The two frosted rails in Clear Glass Studio sit beside each other. The
+[stacked glass diagnostic](../performance/glass.md) measures a separate
+fixture with up to 16 overlapping backdrop filters, including a moving
+background that invalidates the entire filtered surface on every frame.

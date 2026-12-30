@@ -1,5 +1,6 @@
 //! Device-local residency, placement validation, and painter-order cache substitutions.
 
+use super::surface_cache::SavedBackdrop;
 use crate::{PixelSize, external::Registry};
 use oxiview_scene::{
     Brush, EncodedLayerBoundary, EncodedNode, EncodedOperation, EncodedScene, ExternalTextureId,
@@ -15,6 +16,10 @@ pub struct LayerCacheStats {
     pub hits: u64,
     /// Eligible placements newly rasterized (including empty boundaries).
     pub misses: u64,
+    /// Surface misses that restored a filtered backdrop and repainted only foreground draws.
+    pub foreground_repaints: u64,
+    /// Surface misses repaired by refiltering a bounded background change.
+    pub background_repaints: u64,
     /// Placements drawn directly.
     pub bypasses: u64,
     /// Entries released to meet the byte budget.
@@ -58,6 +63,7 @@ struct Entry {
     placement: Placement,
     external: Vec<(ExternalTextureId, Option<u64>)>,
     tile: Tile,
+    backdrop: Option<SavedBackdrop>,
     used: u64,
 }
 
@@ -150,7 +156,7 @@ pub(super) struct Tile {
 }
 
 impl Tile {
-    fn bytes(&self) -> usize {
+    pub(super) fn bytes(&self) -> usize {
         self.bounds.width() as usize * self.bounds.height() as usize * 8
     }
 
@@ -240,8 +246,44 @@ impl LayerCache {
     fn remove(&mut self, id: RasterKey) -> Option<Tile> {
         let old = self.entries.remove(&id)?;
         self.stats.resident_bytes -= old.tile.bytes();
+        if let Some(backdrop) = old.backdrop {
+            self.stats.resident_bytes -= backdrop.bytes();
+        }
         self.stats.resident_layers -= 1;
         Some(old.tile)
+    }
+
+    // A changed surface may recycle its previous pixels only when reserve()
+    // is going to return this exact canvas, never another eviction victim.
+    pub(super) fn take_backdrop(
+        &mut self,
+        id: LayerId,
+        placement: Placement,
+        tile: &Tile,
+    ) -> Option<SavedBackdrop> {
+        let entry = self.entries.get_mut(&(id, placement.phase))?;
+        if entry.used >= self.frame_start
+            || entry.tile.size() != tile.size()
+            || entry.tile.view.is_none()
+            || entry.placement.scale != placement.scale
+        {
+            return None;
+        }
+        let saved = entry.backdrop.take()?;
+        self.stats.resident_bytes -= saved.bytes();
+        Some(saved)
+    }
+
+    pub(super) fn keep_backdrop(
+        &mut self,
+        id: LayerId,
+        placement: Placement,
+        saved: SavedBackdrop,
+    ) {
+        if let Some(entry) = self.entries.get_mut(&(id, placement.phase)) {
+            self.stats.resident_bytes += saved.bytes();
+            entry.backdrop = Some(saved);
+        }
     }
 
     pub(super) fn reserve(&mut self, id: LayerId, placement: Placement, tile: &mut Tile) -> bool {
@@ -311,6 +353,7 @@ impl LayerCache {
                 placement,
                 external,
                 tile,
+                backdrop: None,
                 used: self.clock,
             },
         );
@@ -318,7 +361,10 @@ impl LayerCache {
 }
 
 #[derive(Default)]
-pub(super) struct Tiles(pub(super) HashMap<usize, Tile>);
+pub(super) struct Tiles(
+    pub(super) HashMap<usize, Tile>,
+    Option<std::ops::Range<usize>>,
+);
 
 pub(super) enum Item<'a> {
     Operation(EncodedOperation<'a>),
@@ -326,12 +372,23 @@ pub(super) enum Item<'a> {
 }
 
 impl Tiles {
+    // Split only flat, local surface draws at a filter boundary. The second
+    // segment loads the existing attachment instead of clearing it.
+    pub(super) fn surface_draws(range: std::ops::Range<usize>) -> Self {
+        Self(HashMap::new(), Some(range))
+    }
+
+    pub(super) fn first_draw(&self) -> usize {
+        self.1.as_ref().map_or(0, |range| range.start)
+    }
+
     pub(super) fn items<'a>(
         &'a self,
         scene: &'a EncodedScene,
         start: usize,
     ) -> impl Iterator<Item = Item<'a>> {
-        let mut ops = scene.operations().enumerate().skip(start);
+        let end = self.1.as_ref().map_or(scene.nodes.len(), |range| range.end);
+        let mut ops = scene.operations().take(end).enumerate().skip(start);
         std::iter::from_fn(move || {
             let (i, op) = ops.next()?;
             if matches!(op, EncodedOperation::BeginLayer { .. })

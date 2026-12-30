@@ -1,7 +1,7 @@
 {
-  "version": "0.0.1-beta.1",
-  "summary": "The first beta adds Luminous Precision controls and an optional WebGPU backend. Widget Gallery and Luminous Precision now run in the browser as well as on the desktop.",
-  "summaryZh": "首个 Beta 版本新增 Luminous Precision 控件和可选的 WebGPU 后端。Widget Gallery 和 Luminous Precision 现可在浏览器和桌面上运行。",
-  "development": "Enable the <code>luminous</code> feature on <code>oxiview</code> to use the controls. To run the complete showcase, use this command from the root of the matching release checkout.",
-  "developmentZh": "为 <code>oxiview</code> 启用 <code>luminous</code> 特性即可使用光学控件。要运行完整示例，请在对应发布版本的源码根目录执行以下命令。"
+  "version": "0.0.1-beta.2",
+  "summary": "Beta 2 adds adaptive Gaussian and Dual Kawase blur. Clear Glass Studio uses adaptive sampling on both rails. BackdropGroup lets several panes filter the same background once.",
+  "summaryZh": "Beta 2 新增自适应高斯模糊和 Dual Kawase 模糊。玻璃工作台的两栏均采用自适应采样。多个面板可通过 BackdropGroup 共享一次背景模糊。",
+  "development": "Enable the <code>luminous</code> feature to use the optical controls. To try the new glass effects, run the showcase from the matching source checkout and press <code>4</code>.",
+  "developmentZh": "启用 <code>luminous</code> 特性即可使用光学控件。在对应版本的源码目录中运行示例，按 <code>4</code> 体验新版玻璃效果。"
 }

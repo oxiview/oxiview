@@ -30,5 +30,6 @@ fragment float4 premultiplied_unorm(float4 position [[position]], texture2d<floa
 
 fragment float4 premultiplied_srgb(float4 position [[position]], texture2d<float, access::read> source [[texture(0)]]) {
     const float4 c = source.read(uint2(position.xy));
+    if (c.a == 1.0) { return clamp(c, 0.0, 1.0); }
     return float4(decode_srgb(encode_srgb(clamp(c.rgb / max(c.a, 1e-8), 0.0, 1.0)) * c.a), c.a);
 }

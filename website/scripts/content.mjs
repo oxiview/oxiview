@@ -66,3 +66,22 @@ export function checkDetail(item, page, locale) {
     if (snippet) assert(blocks.get(language) === esc(snippet), 'Missing or stale '+language+' snippet for '+id);
   }
 }
+
+// Use the same offscreen series as the public report. Older tables in
+// the same file describe different workloads or display measurements.
+export function glassResults(read) {
+  const report=read('docs/performance/glass.md');
+  const section=report.split('### Moving backdrop at 1920 × 1200 px')[1]?.split(/^## /m)[0];
+  assert(section?.includes('Updated Adaptive'), 'Missing Adaptive glass comparison');
+  const rows=[...section.matchAll(/^\| (\d+) \| ([\d.]+) \/ [\d.]+ \| [\d.]+ \/ [\d.]+ \| ([\d.]+) \/ [\d.]+ \| ([\d.]+%) \|$/gm)]
+    .map(([,panes,skia,adaptive,reduction])=>({panes,skia,adaptive,reduction}));
+  assert.deepEqual(rows.map(r=>r.panes),['1','2','4','8','16'],'Review glass report rows');
+  for(const file of ['README.md','README_ZH.md']){
+    const markdown=read(file);
+    for(const {panes,skia,adaptive,reduction} of rows){
+      assert(markdown.includes(`| ${panes} | ${adaptive} ms | ${skia} ms | ${reduction} |`),
+        'Stale glass performance table in '+file);
+    }
+  }
+  return rows.filter(row=>['1','2','16'].includes(row.panes));
+}

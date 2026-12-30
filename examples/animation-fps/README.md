@@ -59,3 +59,58 @@ The result is `target/xtask/animation-fps/Oxiview Motion.app`.
 For a visual check without a display, `cargo run -p animation-fps -- --headless`
 exports two CPU-rendered PNGs 125 ms apart to `target/xtask/animation-fps/`.
 Their FPS readouts stay empty.
+
+## Overlapping backdrop blur
+
+See the [glass performance report](../../docs/performance/glass.md) for
+displayed FPS, frame gaps and offscreen timings. This diagnostic requires
+a source checkout. It does not change the ordinary animation workload.
+
+After confirming desktop readiness, run the following command on macOS.
+It opens **one visible window for about 2½ minutes**. Leave it active at
+its initial size. Each of 36 samples gets one second of warm-up, three
+seconds of measurement and a feedback drain. The JSON array identifies
+each sample by layer count, backdrop motion, blur sigma and quality. A still
+backdrop is intentionally redrawn at display cadence to exercise reuse.
+
+```sh
+cargo run --release --locked -p animation-fps -- --glass-sweep --measure 3 --json
+```
+
+Use `--glass-quality exact` (default), `--glass-quality adaptive` or
+`--glass-quality dual-kawase` with the sweep. Each mode keeps a distinct
+filter, tint and outline per pane. Every pane samples all earlier panes.
+The two accelerated modes allow approximation.
+
+The separate GPU diagnostic requires no window. Run it by itself on a
+quiet machine. It checks reuse and measures paint through GPU completion
+at 1× and 2×. Each CSV line after the `glass,` prefix lists scale, layer
+count, moving backdrop, sigma in points, cache hits, misses, and P50,
+P95 and maximum time in milliseconds, followed by the quality name.
+Set `OXIVIEW_GLASS_QUALITY` to any of the three names above for either
+offscreen diagnostic. It defaults to `exact`.
+
+```sh
+cargo test --release --locked -p animation-fps glass_stack_offscreen_completion -- --ignored --nocapture
+```
+
+### GPU timestamps
+
+This separate opt-in diagnostic uses a timestamp-capable GPU. Run the
+named test alone so it can request timestamps before device initialization.
+Unsupported devices fail explicitly. It measures 4, 8 and 16 overlapping
+panes at 2× with moving content and a 16 pt sigma. Each depth warms up
+for 10 frames before reporting 60 samples.
+
+```sh
+cargo test --release --locked -p animation-fps --features blur-profile glass_stack_gpu_profile -- --ignored --nocapture
+```
+
+Each `glass-gpu,` line lists quality, layer count, zero-based sample index,
+horizontal, vertical, composite, downsample and upsample GPU nanoseconds,
+then the five corresponding pass counts, logical bytes copied back into
+filter attachments and Vello effect flushes. The copy count does not
+measure DRAM traffic. Only differences
+within a single compute pass are valid. Independent GPU passes may overlap.
+The counters exclude drawing, copies and presentation. Timestamp queries
+perturb scheduling, so use separate runs for wall time and displayed FPS.

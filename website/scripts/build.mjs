@@ -2,7 +2,7 @@ import {cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, stat
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {guide} from './content.mjs';
+import {guide,glassResults} from './content.mjs';
 import {prepareAssets} from './assets.mjs';
 import {resources,compress} from './resources.mjs';
 import {runtime} from './runtime.mjs';
@@ -25,7 +25,7 @@ const checking=process.argv.includes('--check');
 const live=!checking&&!process.argv.includes('--static');
 const items=[...luminous,...linear,...examples];
 const repo=JSON.parse(read('website/content/repository.json'));
-const reference=guide(read);
+const reference={...guide(read),glass:glassResults(read)};
 if(new Set(items.map(i=>i.id)).size!==items.length) throw Error('Duplicate case ID');
 const fileFor = item=>item.rustSource || item.source;
 const find=id=>{

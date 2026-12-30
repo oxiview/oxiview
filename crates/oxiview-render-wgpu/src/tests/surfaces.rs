@@ -233,3 +233,238 @@ fn surface_filter_reads_past_its_rect_before_clipping_during_scroll() -> TestRes
     assert_eq!(clipped, direct?);
     Ok(())
 }
+
+#[test]
+fn local_foreground_updates_reuse_exact_filtered_pixels_and_obey_the_budget() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("no GPU")?;
+    let original = std::mem::take(&mut gpu.layer_cache);
+    let result = check_foreground(gpu);
+    gpu.layer_cache = original;
+    result
+}
+
+fn check_foreground(gpu: &mut crate::device::Gpu) -> TestResult {
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, translation(0., 0.))?;
+    let rect = Rect::new(0., 0., 64., 64.);
+    let surface = scene.insert(
+        Some(root),
+        0,
+        NodeKind::SurfaceLayer {
+            id: LayerId::allocate(),
+            rect,
+        },
+    )?;
+    scene.insert(Some(surface), 0, fill(rect, red()))?;
+    let left = Rect::new(0., 0., 32., 64.);
+    let bg = scene.insert(Some(surface), 1, fill(left, blue()))?;
+    let blur = |sigma| {
+        NodeKind::Draw(Primitive::BackdropBlur {
+            rect: Rect::new(12., 12., 52., 52.),
+            radii: CornerRadii::uniform(5.),
+            sigma,
+        })
+    };
+    scene.insert(Some(surface), 2, blur(2.))?;
+    let clip = scene.insert(Some(surface), 3, NodeKind::Clip(Clip::Rect(rect)))?;
+    let filter = scene.insert(Some(clip), 0, blur(3.))?;
+    let marker = |x, alpha| {
+        fill(
+            Rect::new(x, 20., x + 8., 28.),
+            Color::from_rgba8(0, 255, 0, alpha),
+        )
+    };
+    let fg = scene.insert(Some(surface), 4, marker(19., 100))?;
+    let render = |gpu: &mut crate::device::Gpu, scene: &Scene| -> Result<RgbaImage, Error> {
+        let encoded = gpu.encode_scene(scene, root)?;
+        gpu.render_scene(&encoded, SIZE, None, true)?
+            .ok_or_else(|| Error::Surface("no pixels".into()))
+    };
+    let check = |gpu: &mut crate::device::Gpu, scene: &Scene| -> Result<RgbaImage, Error> {
+        let cached = render(gpu, scene)?;
+        gpu.layer_cache.enabled = false;
+        let direct = render(gpu, scene);
+        gpu.layer_cache.enabled = true;
+        assert_eq!(cached, direct?);
+        Ok(cached)
+    };
+    let surface_bytes = 64 * 64 * 8;
+    let with_saved = surface_bytes + 12 * 12 * 8;
+    gpu.layer_cache.set_budget(with_saved);
+    let first = check(gpu, &scene)?;
+    assert_eq!(gpu.layer_cache.stats.resident_bytes, with_saved);
+    assert_eq!(gpu.layer_cache.stats.foreground_repaints, 0);
+    scene.replace(fg, marker(19., 200))?;
+    assert_ne!(check(gpu, &scene)?, first);
+    scene.replace(fg, marker(25., 77))?;
+    let moved = check(gpu, &scene)?;
+    assert_eq!(gpu.layer_cache.stats.foreground_repaints, 2);
+    assert_eq!(gpu.layer_cache.stats.misses, 3);
+    assert_eq!(render(gpu, &scene)?, moved);
+    assert_eq!(gpu.layer_cache.stats.hits, 1);
+    scene.replace(bg, fill(left, Color::from_rgba8(255, 255, 255, 255)))?;
+    let changed = check(gpu, &scene)?;
+    assert_ne!(changed, moved);
+    scene.replace(filter, blur(1.))?;
+    let narrower = check(gpu, &scene)?;
+    assert_ne!(narrower, changed);
+    scene.replace(clip, NodeKind::Clip(Clip::Rect(left)))?;
+    assert_ne!(check(gpu, &scene)?, narrower);
+    assert_eq!(gpu.layer_cache.stats.foreground_repaints, 2);
+    scene.replace(fg, marker(50., 90))?;
+    check(gpu, &scene)?;
+    assert_eq!(gpu.layer_cache.stats.foreground_repaints, 3);
+    gpu.layer_cache.set_budget(surface_bytes);
+    assert_eq!(gpu.layer_cache.stats.resident_bytes, 0);
+    check(gpu, &scene)?;
+    scene.replace(fg, marker(29., 150))?;
+    check(gpu, &scene)?;
+    assert_eq!(gpu.layer_cache.stats.resident_bytes, surface_bytes);
+    assert_eq!(gpu.layer_cache.stats.foreground_repaints, 3);
+    Ok(())
+}
+
+#[test]
+fn moving_background_repairs_only_the_gaussian_footprint() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("no GPU")?;
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, translation(0., 0.))?;
+    let rect = Rect::new(0., 0., 64., 64.);
+    let surface = scene.insert(
+        Some(root),
+        0,
+        NodeKind::SurfaceLayer {
+            id: LayerId::allocate(),
+            rect,
+        },
+    )?;
+    scene.insert(
+        Some(surface),
+        0,
+        fill(rect, Color::from_rgba8(128, 60, 17, 255)),
+    )?;
+    // The fixed stripe supplies unchanged pixels to the second halo.
+    scene.insert(Some(surface), 1, fill(Rect::new(36., 0., 42., 64.), blue()))?;
+    let marker = |x, y, a| {
+        fill(
+            Rect::new(x, y, x + 6., y + 5.),
+            Color::from_rgba8(255, 251, 0, a),
+        )
+    };
+    let fg = scene.insert(Some(surface), 2, marker(19., 26., 224))?;
+    let pane = |sigma| {
+        NodeKind::Draw(Primitive::BackdropBlur {
+            rect: Rect::new(6., 6., 58., 58.),
+            radii: CornerRadii::default(),
+            sigma,
+        })
+    };
+    let filter = scene.insert(Some(surface), 3, pane(2.))?;
+    let render = |gpu: &mut crate::device::Gpu, scene: &Scene| -> Result<RgbaImage, Error> {
+        let encoded = gpu.encode_scene(scene, root)?;
+        gpu.render_scene(&encoded, SIZE, None, true)?
+            .ok_or_else(|| Error::Surface("no pixels".into()))
+    };
+    let check = |gpu: &mut crate::device::Gpu, scene: &Scene| -> Result<RgbaImage, Error> {
+        let cached = render(gpu, scene)?;
+        gpu.layer_cache.enabled = false;
+        let direct = render(gpu, scene);
+        gpu.layer_cache.enabled = true;
+        assert_eq!(cached, direct?);
+        Ok(cached)
+    };
+    let start = gpu.layer_cache.stats.background_repaints;
+    let first = check(gpu, &scene)?;
+    scene.replace(fg, marker(24., 28., 224))?;
+    let moved = check(gpu, &scene)?;
+    assert_ne!(first, moved);
+    assert_ne!(pixel(&first, 17, 28), pixel(&moved, 17, 28));
+    assert_ne!(pixel(&first, 32, 28), pixel(&moved, 32, 28));
+    scene.replace(fg, marker(24., 28., 127))?;
+    assert_ne!(check(gpu, &scene)?, moved);
+    scene.replace(fg, marker(35., 31., 224))?;
+    check(gpu, &scene)?;
+    assert_eq!(gpu.layer_cache.stats.background_repaints, start + 3);
+    // A changing kernel, edge crossing, fractional ink and a second
+    // backdrop are all outside this fast path.
+    scene.replace(filter, pane(1.5))?;
+    check(gpu, &scene)?;
+    scene.replace(fg, marker(7., 20., 224))?;
+    check(gpu, &scene)?;
+    scene.replace(fg, marker(28.5, 20., 224))?;
+    check(gpu, &scene)?;
+    scene.replace(fg, marker(27., 20., 224))?;
+    check(gpu, &scene)?;
+    scene.insert(Some(surface), 4, pane(2.))?;
+    check(gpu, &scene)?;
+    scene.replace(fg, marker(29., 20., 224))?;
+    check(gpu, &scene)?;
+    assert_eq!(gpu.layer_cache.stats.background_repaints, start + 3);
+    Ok(())
+}
+
+#[test]
+fn small_cache_retains_two_phases_without_discarding_input_halo() -> TestResult {
+    let context = RenderContext::new()?;
+    let mut process = context.process.lock().map_err(|e| e.to_string())?;
+    process.ensure_device()?;
+    let gpu = process.gpu.as_mut().ok_or("missing GPU")?;
+    let original = std::mem::take(&mut gpu.layer_cache);
+    let result = check_halo(gpu);
+    gpu.layer_cache = original;
+    result
+}
+
+fn check_halo(gpu: &mut crate::device::Gpu) -> TestResult {
+    use oxiview_scene::{BackdropGroup, BlurQuality};
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, translation(10., 10.))?;
+    let rect = Rect::new(0., 0., 30., 30.);
+    let surface = scene.insert(
+        Some(root),
+        0,
+        NodeKind::SurfaceLayer {
+            id: LayerId::allocate(),
+            rect,
+        },
+    )?;
+    scene.insert(
+        Some(surface),
+        0,
+        fill(Rect::new(-20., -12., 0., 42.), blue()),
+    )?;
+    scene.insert(Some(surface), 1, fill(rect, red()))?;
+    scene.insert(
+        Some(surface),
+        2,
+        NodeKind::Draw(Primitive::BackdropGroup(BackdropGroup {
+            panes: [(rect, CornerRadii::default())].into(),
+            sigma: 8.,
+            quality: BlurQuality::Adaptive,
+        })),
+    )?;
+    let render = |gpu: &mut crate::device::Gpu, scene: &Scene| -> Result<RgbaImage, Error> {
+        let encoded = gpu.encode_scene(scene, root)?;
+        gpu.render_scene(&encoded, SIZE, None, true)?
+            .ok_or_else(|| Error::Surface("missing pixels".into()))
+    };
+    gpu.layer_cache.enabled = false;
+    let direct = render(gpu, &scene)?;
+    assert!(pixel(&direct, 10, 25)[2] > 90);
+    gpu.layer_cache.enabled = true;
+    gpu.layer_cache.set_budget(30 * 61 * 8);
+    assert_eq!(render(gpu, &scene)?, direct);
+    scene.replace(root, translation(10., 10.5))?;
+    render(gpu, &scene)?;
+    scene.replace(root, translation(10., 10.))?;
+    assert_eq!(render(gpu, &scene)?, direct);
+    assert_eq!(gpu.layer_cache.stats.resident_bytes, 30 * 61 * 8);
+    assert_eq!(gpu.layer_cache.stats.hits, 1);
+    Ok(())
+}

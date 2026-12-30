@@ -1,7 +1,7 @@
 //! Ordered command lists for 16x16 physical-pixel tiles. Opacity scopes carry
 //! the union of their draws, so each tile keeps balanced, ordered group commands.
 use super::{Error, PixelSize, count, invalid};
-use oxiview_base::{Affine, Point, Rect};
+use oxiview_base::{Affine, CornerRadii, Point, Rect};
 
 const EDGE: u32 = 16; // Mirrored in raster.wgsl.
 
@@ -68,9 +68,78 @@ impl Bounds {
     }
 }
 
+pub(super) struct Operation {
+    pub(super) command: u32,
+    pub(super) bounds: Bounds,
+    pub(super) interior: Option<Interior>,
+}
+
+// A full-coverage tile can blend the solid brush directly, or skip a hollow
+// stroke. Keep the original command for the rim, corners and uncertain cases.
+pub(super) struct Interior {
+    edges: [f64; 4],
+    radius: f64,
+    fill: Option<u32>,
+}
+
+impl Interior {
+    pub(super) fn new(
+        rect: Rect,
+        radii: CornerRadii,
+        inset: f64,
+        transform: Affine,
+        fill: Option<u32>,
+    ) -> Option<Self> {
+        let [scale, b, c, d, tx, ty] = transform.coefficients();
+        if b != 0.0 || c != 0.0 || scale != d || !(1e-6..=1e6).contains(&scale) {
+            return None;
+        }
+        let [l, t, r, bottom] = rect.edges();
+        let radius = radii.values().into_iter().map(f64::abs).fold(0.0, f64::max);
+        // Keep the shader's local distance calculation well below f32 overflow.
+        // Include pre-cancellation terms in the safety margin for the inverse
+        // transform, center, half-size and corner arithmetic, plus the AA ramp.
+        let magnitude = l
+            .abs()
+            .max(t.abs())
+            .max(r.abs())
+            .max(bottom.abs())
+            .max(radius);
+        if magnitude > 1e18 {
+            return None;
+        }
+        let error = (magnitude * scale + tx.abs().max(ty.abs())) * 16.0 * f64::from(f32::EPSILON);
+        let pad = inset * scale + 1.0 + error;
+        let edges = [
+            l * scale + tx + pad,
+            t * scale + ty + pad,
+            r * scale + tx - pad,
+            bottom * scale + ty - pad,
+        ];
+        let [left, top, right, bottom] = edges;
+        let edge = f64::from(EDGE);
+        (right - left >= edge && bottom - top >= edge).then_some(Self {
+            edges,
+            radius: radius * scale,
+            fill,
+        })
+    }
+
+    fn contains(&self, x: u32, y: u32) -> bool {
+        let [l, t, r, b] = self.edges;
+        let edge = f64::from(EDGE);
+        let x = f64::from(x) * edge;
+        let y = f64::from(y) * edge;
+        let dx = (x - l).min(r - (x + edge));
+        let dy = (y - t).min(b - (y + edge));
+        // Either central strip excludes every corner arc, even on a capsule.
+        dx.min(dy) >= 0.0 && dx.max(dy) >= self.radius
+    }
+}
+
 pub(super) fn append(
     words: &mut Vec<u32>,
-    operations: &[(u32, Bounds)],
+    operations: &[Operation],
     size: PixelSize,
 ) -> Result<(), Error> {
     let columns = size.width.div_ceil(EDGE);
@@ -88,7 +157,8 @@ pub(super) fn append(
         .try_reserve_exact(tile_count)
         .map_err(|_| invalid("tile allocation failed"))?;
     tiles.resize_with(tile_count, Vec::new);
-    for &(command, Bounds([l, t, r, b])) in operations {
+    for operation in operations {
+        let Bounds([l, t, r, b]) = operation.bounds;
         if l >= r || t >= b {
             continue;
         }
@@ -102,6 +172,13 @@ pub(super) fn append(
         let y1 = (b.max(0.0) / f64::from(EDGE)).ceil().min(f64::from(rows)) as u32;
         for y in y0..y1 {
             for x in x0..x1 {
+                let command = match &operation.interior {
+                    Some(inside) if inside.contains(x, y) => {
+                        let Some(fill) = inside.fill else { continue };
+                        fill
+                    }
+                    _ => operation.command,
+                };
                 tiles
                     .get_mut((y * columns + x) as usize)
                     .ok_or_else(|| invalid("invalid tile"))?

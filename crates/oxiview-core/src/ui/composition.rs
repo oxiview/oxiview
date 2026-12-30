@@ -80,6 +80,7 @@ impl UiTree {
         if node.style.blend_mode != next.blend_mode
             || node.style.blur != next.blur
             || node.style.backdrop_blur != next.backdrop_blur
+            || node.style.backdrop_quality != next.backdrop_quality
         {
             return true;
         }

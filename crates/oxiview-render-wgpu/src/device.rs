@@ -542,7 +542,7 @@ pub(crate) fn validate_size(size: PixelSize, limit: u32) -> Result<bool, Error> 
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn wait_for_submission(
+pub(crate) fn wait_for_submission(
     device: &wgpu::Device,
     submission: wgpu::SubmissionIndex,
 ) -> Result<(), Error> {

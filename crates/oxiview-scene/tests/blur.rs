@@ -259,3 +259,49 @@ fn alpha_mask_encodes_scope_and_restores_sibling_clips() -> Result<(), Error> {
     ] if *r == rect && *rd == radii && *brush == &valid_mask && **tr == transform && first == last && first.shape == clip));
     Ok(())
 }
+
+#[test]
+fn shared_glass_rejects_invalid_panes_and_extends_only_opted_in_kernels() -> Result<(), Error> {
+    use oxiview_scene::{BackdropGroup, BlurQuality};
+    let mut scene = Scene::new();
+    let mut group = BackdropGroup {
+        panes: [].into(),
+        sigma: 30.,
+        quality: BlurQuality::Exact,
+    };
+    let draw = |g| NodeKind::Draw(Primitive::BackdropGroup(g));
+    let root = scene.insert(None, 0, draw(group.clone()))?;
+    assert!(!scene.encode(root)?.has_blurs());
+    let scale = Affine::new([2., 0., 0., 2., 0., 0.]);
+    assert_eq!(group.kernels(scale)[0].radius(), 64);
+    group.panes = [
+        (Rect::new(4., 1., 25., 28.), CornerRadii::uniform(4.)),
+        (Rect::new(3., 3., 19., 31.), CornerRadii::uniform(2.)),
+    ]
+    .into();
+    assert_eq!(group.bounds(), Rect::new(3., 1., 25., 31.));
+    group.quality = BlurQuality::Adaptive;
+    let kernel = &group.kernels(scale)[0];
+    assert_eq!(kernel.radius(), 180);
+    assert!((2. * kernel.weights().iter().sum::<f32>() - kernel.weights()[0] - 1.).abs() < 1e-5);
+    scene.replace(root, draw(group.clone()))?;
+    assert!(scene.encode(root)?.has_blurs());
+    group.sigma = 0.;
+    scene.replace(root, draw(group.clone()))?;
+    assert!(!scene.encode(root)?.has_blurs());
+    group.sigma = f64::MAX;
+    assert_eq!(group.kernels(scale)[1].radius(), 768);
+    group.sigma = f64::NAN;
+    assert_eq!(
+        scene.replace(root, draw(group.clone())),
+        Err(Error::InvalidBlur)
+    );
+    group.sigma = 10.;
+    group.panes = [(Rect::default(), CornerRadii::uniform(-1.))].into();
+    assert_eq!(
+        scene.replace(root, draw(group)),
+        Err(Error::InvalidBackdropMask)
+    );
+    assert!(!scene.encode(root)?.has_blurs());
+    Ok(())
+}

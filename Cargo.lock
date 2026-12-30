@@ -43,6 +43,7 @@ dependencies = [
  "oxiview-platform",
  "oxiview-platform-macos",
  "oxiview-render-cpu",
+ "oxiview-render-wgpu",
  "oxiview-scene",
  "oxiview-style",
  "oxiview-text",

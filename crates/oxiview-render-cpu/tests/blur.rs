@@ -2,7 +2,9 @@
 
 use oxiview_base::{Affine, Color, CornerRadii, Point, Rect};
 use oxiview_render_cpu::{CpuRenderer, PixelSize, Renderer, RgbaImage};
-use oxiview_scene::{Brush, Clip, ColorStop, NodeId, NodeKind, Primitive, Scene};
+use oxiview_scene::{
+    BackdropGroup, BlurQuality, Brush, Clip, ColorStop, NodeId, NodeKind, Primitive, Scene,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -357,5 +359,134 @@ fn alpha_mask_fades_foreground_content_smoothly_to_transparent() -> TestResult {
         "mid {p_mid:?}"
     );
     assert!(p_right[0] < 60 && p_right[2] > 240, "right {p_right:?}");
+    Ok(())
+}
+
+#[test]
+fn backdrop_group_filters_translucent_overlap_once_inside_a_fractional_clip() -> TestResult {
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Opacity(0.5))?;
+    scene.insert(
+        Some(root),
+        0,
+        fill(
+            Rect::new(0.0, 0.0, 32.0, 64.0),
+            CornerRadii::default(),
+            Color::from_rgba8(255, 0, 0, 128),
+        ),
+    )?;
+    let clip = scene.insert(
+        Some(root),
+        1,
+        NodeKind::Clip(Clip::Rect(Rect::new(0.0, 0.0, 34.5, 64.0))),
+    )?;
+    let original = CpuRenderer.render(&scene, root, SIZE)?;
+    let sigma = 4.0;
+    let effect = scene.insert(
+        Some(clip),
+        0,
+        NodeKind::Draw(Primitive::BackdropBlur {
+            rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+            radii: CornerRadii::default(),
+            sigma,
+        }),
+    )?;
+    let filtered = CpuRenderer.render(&scene, root, SIZE)?;
+    let radii = CornerRadii::uniform(6.0);
+    scene.replace(
+        effect,
+        NodeKind::Draw(Primitive::BackdropGroup(BackdropGroup {
+            panes: [
+                (Rect::new(16.0, 4.0, 37.0, 27.0), radii),
+                (Rect::new(26.0, 14.0, 53.0, 38.0), radii),
+                (Rect::new(21.0, 45.0, 43.0, 59.0), radii),
+            ]
+            .into(),
+            sigma,
+            quality: BlurQuality::Exact,
+        })),
+    )?;
+    let actual = CpuRenderer.render(&scene, root, SIZE)?;
+    // First pane, both, second pane, disjoint pane, and the half-covered clip edge.
+    for (x, y) in [(28, 10), (31, 20), (32, 20), (32, 32), (32, 52), (34, 19)] {
+        assert_ne!(pixel(&original, x, y), pixel(&filtered, x, y));
+        assert_eq!(pixel(&actual, x, y), pixel(&filtered, x, y), "({x},{y})");
+    }
+    // Rounded corner cutout, gap inside the union bounds and beyond the clip.
+    for (x, y) in [(26, 37), (31, 40), (35, 20)] {
+        assert_eq!(pixel(&actual, x, y), pixel(&original, x, y), "({x},{y})");
+    }
+    Ok(())
+}
+
+#[test]
+fn broad_backdrop_group_matches_a_256_pixel_gaussian_step_response() -> TestResult {
+    let size = PixelSize {
+        width: 860,
+        height: 3,
+    };
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    scene.insert(
+        Some(root),
+        0,
+        fill(
+            Rect::new(0.0, 0.0, 300.0, 3.0),
+            CornerRadii::default(),
+            Color::from_rgba8(255, 0, 0, 255),
+        ),
+    )?;
+    let transform = Affine::new([2.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let scaled = scene.insert(Some(root), 1, NodeKind::Transform(transform))?;
+    let panel = (Rect::new(249.0, 0.0, 252.0, 3.0), CornerRadii::default());
+    let draw = |quality| {
+        NodeKind::Draw(Primitive::BackdropGroup(BackdropGroup {
+            panes: [panel].into(),
+            sigma: 128.0,
+            quality,
+        }))
+    };
+    let effect = scene.insert(Some(scaled), 0, draw(BlurQuality::Exact))?;
+    let exact = CpuRenderer.render(&scene, root, size)?;
+    assert_eq!(pixel(&exact, 500, 1), [0; 4]);
+    // The left edge clamps to opaque red, so every offset >= 201 contributes.
+    // Independent f64 reference with three standard deviations on either side.
+    let tap = |i: i32| (-0.5 * (f64::from(i) / 256.0).powi(2)).exp();
+    let weight = (-768..=768).map(tap).sum::<f64>();
+    let expected = (255.0 * (201..=768).map(tap).sum::<f64>() / weight).round() as u8;
+    for quality in [BlurQuality::Adaptive, BlurQuality::DualKawase] {
+        scene.replace(effect, draw(quality))?;
+        let image = CpuRenderer.render(&scene, root, size)?;
+        assert_eq!(pixel(&image, 500, 1), [255, 0, 0, expected]);
+        assert_eq!(pixel(&image, 497, 1), [0; 4]);
+    }
+    Ok(())
+}
+
+#[test]
+fn coincident_backdrop_group_panes_preserve_one_antialiased_edge() -> TestResult {
+    let mut scene = Scene::new();
+    let root = scene.insert(None, 0, NodeKind::Transform(Affine::IDENTITY))?;
+    stripes(&mut scene, root)?;
+    let rect = Rect::new(5.5, 5.5, 50.25, 50.25);
+    let radii = CornerRadii::uniform(7.5);
+    let sigma = 3.0;
+    let effect = scene.insert(
+        Some(root),
+        64,
+        NodeKind::Draw(Primitive::BackdropBlur { rect, radii, sigma }),
+    )?;
+    let original = CpuRenderer.render(&scene, root, SIZE)?;
+    scene.replace(
+        effect,
+        NodeKind::Draw(Primitive::BackdropGroup(BackdropGroup {
+            panes: [(rect, radii); 2].into(),
+            sigma,
+            quality: BlurQuality::Exact,
+        })),
+    )?;
+    let actual = CpuRenderer.render(&scene, root, SIZE)?;
+    assert_eq!(pixel(&actual, 5, 16), pixel(&original, 5, 16));
+    assert_eq!(actual, original);
     Ok(())
 }

@@ -59,6 +59,7 @@ fn coverage(offset: u32, p: vec2<f32>) -> f32 {
         // Convert local distance through the similarity scale for a one-pixel ramp.
         return clamp(0.5 - rounded_distance(i, p)*scalar(i+14u), 0.0, 1.0);
     }
+    if tag == 0u { return 0.0; }
     var hits = 0.0;
     // Fixed 4x4 pattern relative to the pixel center, confined to this shape.
     for (var sample = 0u; sample < 16u; sample++) {
@@ -119,7 +120,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var index = 0u; index < count; index++) {
         let command = words[list + index];
         let op = words[command];
-        if op == 1u {
+        if op == 0xffffffffu {
+            // The entire tile is inside a solid fill. Preserve draw order and
+            // premultiplied source-over, including translucent layers.
+            let source = color(command + 1u);
+            accumulated = source + accumulated * (1.0-source.a);
+        } else if op == 1u {
             layers[base+depth] = accumulated;
             depth++;
             accumulated = vec4(0.0);

@@ -73,3 +73,27 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
     if composition.mode != 7u { result = over(filtered * composition.opacity, old, composition.mode); }
     textureStore(output_color, id.xy, mix(old, result, coverage));
 }
+
+// Stage the row and its halo once per group without reordering any sums.
+var<workgroup> line: array<vec4f, 256>;
+@compute @workgroup_size(128)
+fn tiled(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+    let step = kernel.axis;
+    let start = i32(group.x * 128u) * step + i32(group.y) * step.yx;
+    let pos = start + i32(lane) * step;
+    let p = pos + kernel.origin;
+    let last = vec2i(textureDimensions(input_color)) - 1;
+    let radius = arrayLength(&kernel.weights) - 1u;
+    line[lane] = textureLoad(input_color, clamp(p - i32(radius)*step, vec2i(0), last), 0);
+    if lane < 2u*radius {
+        line[lane+128u] = textureLoad(input_color,clamp(p + i32(128u-radius)*step, vec2i(0),last),0);
+    }
+    workgroupBarrier();
+    if any(vec2u(pos) >= textureDimensions(output_color)) { return; }
+    let j = lane+radius;
+    var result = line[j] * kernel.weights[0];
+    for (var i = 1u; i <= radius; i++) {
+        result += (line[j-i] + line[j+i]) * kernel.weights[i];
+    }
+    textureStore(output_color,pos,result);
+}

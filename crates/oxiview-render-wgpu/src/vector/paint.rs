@@ -201,7 +201,9 @@ impl Paint<'_> {
                     self.image(*rect, external.fallback_image())?;
                 }
             }
-            Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. } => {
+            Primitive::BackdropGroup(_)
+            | Primitive::BackdropBlur { .. }
+            | Primitive::MaskedBackdropBlur { .. } => {
                 return Err(invalid("missing backdrop pass"));
             }
             Primitive::Glyph(glyph) => match glyph.kind {

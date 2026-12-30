@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+blur-profile = []
+
 [dependencies]
 oxiview-base.workspace = true
 oxiview-scene.workspace = true

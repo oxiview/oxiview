@@ -7,7 +7,8 @@
 use kurbo::Shape;
 use oxiview_base::{Affine, Color, CornerRadii, Rect};
 use oxiview_scene::{
-    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, NodeId, Primitive, ResolvedClip, Scene,
+    BlendMode, Brush, Clip, EncodedOperation, EncodedScene, GaussianKernel, NodeId, Primitive,
+    ResolvedClip, Scene,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -306,12 +307,22 @@ impl ScenePaints {
         context.set_transform(kurbo::Affine::new(transform.coefficients()));
         context.reset_paint_transform();
         match primitive {
+            Primitive::BackdropGroup(group) => {
+                blur::backdrop(
+                    context,
+                    images,
+                    blur::group_path(group),
+                    |affine| group.kernels(affine),
+                    *transform,
+                    clips,
+                )?;
+            }
             Primitive::BackdropBlur { rect, radii, sigma } => {
                 blur::backdrop(
                     context,
                     images,
                     path(*rect, *radii),
-                    *sigma,
+                    |affine| GaussianKernel::for_transform(*sigma, affine),
                     *transform,
                     clips,
                 )?;

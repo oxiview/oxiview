@@ -21,11 +21,12 @@ mod revision;
 pub use external_texture::ExternalTexture;
 mod stroke;
 mod trim;
-pub use blur::GaussianKernel;
+pub use blur::{BackdropGroup, GaussianKernel};
 pub use brush::{Brush, ColorStop};
 pub use encoding::{
     EncodedLayerBoundary, EncodedNode, EncodedNodes, EncodedOperation, EncodedScene, ResolvedClip,
 };
+pub use oxiview_base::BlurQuality;
 pub use stroke::{StrokeCap, StrokeDash, StrokeJoin, StrokeStyle};
 
 /// Stable identity within the scene that allocated it.
@@ -54,6 +55,8 @@ pub enum FillRule {
 /// A draw operation, with its geometry and brush in the same local space.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
+    /// Filter a single backdrop once through the union of the given panes.
+    BackdropGroup(BackdropGroup),
     /// Filter previously painted pixels of the current target under a local rounded rectangle.
     BackdropBlur {
         /// Output mask in local logical points.
@@ -562,6 +565,13 @@ impl Scene {
             }
             NodeKind::Draw(primitive) => {
                 let brush = match primitive {
+                    Primitive::BackdropGroup(group) => {
+                        blur::validate_sigma(group.sigma)?;
+                        for &(rect, radii) in group.panes.iter() {
+                            validate_mask_geometry(rect, radii)?;
+                        }
+                        return Ok(());
+                    }
                     Primitive::BackdropBlur { rect, radii, sigma } => {
                         blur::validate_sigma(*sigma)?;
                         validate_mask_geometry(*rect, *radii)?;

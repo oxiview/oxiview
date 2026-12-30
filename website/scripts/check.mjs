@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {examples} from '../content/examples.mjs';
 import {linear} from '../content/linear.mjs';
 import {luminous} from '../content/luminous.mjs';
-import {guide, checkStarter, checkExcerpt, checkDestinations, checkDetail} from './content.mjs';
+import {guide, glassResults, checkStarter, checkExcerpt, checkDestinations, checkDetail} from './content.mjs';
 import './tests/content.mjs';
 import './tests/mode.mjs';
 import './tests/loader.mjs';
@@ -130,6 +130,10 @@ const routes = ['', 'docs/', 'design/', 'components/', 'examples/', ...items.map
 for (const locale of ['', 'zh/']) {
   const paths = routes.map(path => locale + path);
   const home=read(locale+'index.html'), docs=read(locale+'docs/index.html');
+  for (const {panes,adaptive} of glassResults(original)) {
+    assert(home.includes(`data-panes="${panes}">${adaptive} ms</dd>`), 'Stale glass result on '+locale+'index.html');
+  }
+  assert(home.includes('/blob/main/docs/performance/glass.md'), 'Missing glass report link');
   assert(home.includes('data-clip="cargo add oxiview@='+version+'"') &&
     home.includes('<code>cargo add oxiview@='+version+'</code>') && home.includes('<span>v'+version+'</span>'),
     'Stale website install command or release badge in '+locale+'index.html');

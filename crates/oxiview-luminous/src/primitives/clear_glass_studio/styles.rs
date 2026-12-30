@@ -165,6 +165,7 @@ pub(super) fn icon_rail_style(blur_sigma: f64, clear_t: f64, focus_t: f64) -> St
     Style {
         background: Color::from_rgba8(r, g, b, tint_a),
         backdrop_blur: blur_sigma.clamp(4.0, 48.0),
+        backdrop_quality: oxiview_style::BlurQuality::Adaptive,
         border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, rim_a),
         box_shadow: vec![BoxShadow {
             color: Color::from_rgba8(0xFF, 0xFF, 0xFF, bevel_a),
@@ -229,6 +230,7 @@ pub(super) fn sidebar_style(blur_sigma: f64, tint_alpha: f64, clear_t: f64, focu
         background: Color::from_rgba8(r, g, b, tint_a),
         background_gradient,
         backdrop_blur: blur_sigma.clamp(4.0, 48.0),
+        backdrop_quality: oxiview_style::BlurQuality::Adaptive,
         border_color: Color::from_rgba8(0xFF, 0xFF, 0xFF, seam_a),
         box_shadow: vec![BoxShadow {
             color: Color::from_rgba8(0xFF, 0xFF, 0xFF, top_bevel_a),

@@ -51,7 +51,12 @@ await withBrowser(async tab=>{
     const mode=gpu?'gpu':'web';
     await load(gpu);
     for(const theme of ['dark','light']){
-      await mouse('mouseMoved',517,770);
+      // Hover between the first two previews, below the performance strip.
+      const [x,y]=await run(`(()=>{
+        const {right,top}=document.querySelector('.spotlight').getBoundingClientRect();
+        return [right+6,top+35];
+      })()`);
+      await mouse('mouseMoved',x,y);
       await delay(220);
       await capture(mode+'-'+theme+'-rim');
       if(gpu){

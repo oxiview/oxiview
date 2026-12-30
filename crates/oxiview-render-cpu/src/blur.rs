@@ -49,7 +49,9 @@ impl<'a> Layers<'a> {
                     }
                     EncodedOperation::Draw {
                         primitive:
-                            Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. },
+                            Primitive::BackdropBlur { .. }
+                            | Primitive::MaskedBackdropBlur { .. }
+                            | Primitive::BackdropGroup(_),
                         ..
                     } => {
                         if let Some(group) = groups.last() {
@@ -183,16 +185,24 @@ impl<'a> Layers<'a> {
     }
 }
 
+pub(super) fn group_path(group: &oxiview_scene::BackdropGroup) -> kurbo::BezPath {
+    let mut shape = kurbo::BezPath::new();
+    for (rect, radii) in group.contours() {
+        shape.extend(path(rect, radii));
+    }
+    shape
+}
+
 pub(super) fn backdrop(
     context: &mut RenderContext,
     images: &mut LinearImages<'_>,
     local_shape: kurbo::BezPath,
-    sigma: f64,
+    kernels: impl FnOnce(Affine) -> [GaussianKernel; 2],
     transform: Affine,
     clips: &[ResolvedClip],
 ) -> Result<(), Error> {
     let affine = kurbo::Affine::new(transform.coefficients());
-    if sigma == 0.0 || affine.determinant() == 0.0 {
+    if affine.determinant() == 0.0 {
         return Ok(());
     }
     let shape = affine * local_shape;
@@ -201,12 +211,13 @@ pub(super) fn backdrop(
     if bounds.is_zero_area() {
         return Ok(());
     }
-    let kernels = GaussianKernel::for_transform(sigma, transform);
+    let kernels = kernels(transform);
     let raster = Raster::read_backdrop(context, images, bounds, &kernels)?;
     if let Some(tile) = raster.filter(bounds, &kernels) {
         let state = context.save_current_state();
         // The blurred pixel replaces the sampled destination, including alpha.
         context.set_blend_mode(peniko::Compose::Copy.into());
+        context.set_fill_rule(peniko::Fill::NonZero);
         paint_tile(context, images, tile, Some(&shape))?;
         context.restore_state(state);
     }

@@ -55,6 +55,33 @@ impl OffscreenTarget {
     /// Returns an error for invalid scene content, GPU failure or a 30-second timeout.
     /// Recreate this target if the shared device generation changes.
     pub fn render_and_wait(&mut self, scene: &Scene, root: NodeId) -> Result<(), Error> {
+        self.draw(scene, root, |gpu, encoded| {
+            gpu.render_and_wait(encoded, self.size, &self.texture)
+        })
+    }
+
+    /// Collects per-stage timestamps for one offscreen frame, without a pixel readback.
+    ///
+    /// # Errors
+    /// Requires a device created with timestamp queries. Returns an error on invalid frame
+    /// content, device loss, a timestamp readback failure or an invalid timing interval.
+    #[cfg(feature = "blur-profile")]
+    pub fn profile_and_wait(
+        &mut self,
+        scene: &Scene,
+        root: NodeId,
+    ) -> Result<crate::BlurProfile, Error> {
+        self.draw(scene, root, |gpu, encoded| {
+            crate::profile::collect(gpu, self.size, &self.texture, encoded)
+        })
+    }
+
+    fn draw<T>(
+        &self,
+        scene: &Scene,
+        root: NodeId,
+        render: impl FnOnce(&mut device::Gpu, &oxiview_scene::EncodedScene) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let mut process =
             process::active(&self.context.process, None).map_err(Error::initialization)?;
         if process.generation != Some(self.generation) {
@@ -67,7 +94,7 @@ impl OffscreenTarget {
             .as_mut()
             .ok_or_else(|| Error::DeviceLost("missing device".into()))?;
         let encoded = gpu.encode_scene(scene, root)?;
-        let result = gpu.render_and_wait(&encoded, self.size, &self.texture);
+        let result = render(gpu, &encoded);
         if matches!(result, Err(Error::DeviceLost(_))) {
             process.lose_device();
         }

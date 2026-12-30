@@ -372,3 +372,29 @@ fn focus_ring_and_backdrop_follow_retained_stacking_changes_inside_a_blurred_par
     assert_eq!(paint(&mut tree)?, lifted);
     Ok(())
 }
+
+#[test]
+fn changing_backdrop_quality_updates_the_existing_panel_and_preserves_reduced_transparency()
+-> TestResult {
+    use oxiview_style::BlurQuality;
+    let mut tree = UiTree::new()?;
+    let mut style = Style {
+        backdrop_blur: 16.,
+        ..panel()
+    };
+    let id = tree.append(tree.root(), style.clone())?;
+    assert!(matches!(
+        paints(&mut tree)?.first(),
+        Some(Paint::Backdrop(..))
+    ));
+    for quality in [BlurQuality::Adaptive, BlurQuality::DualKawase] {
+        style.backdrop_quality = quality;
+        tree.set_style(id, style.clone())?;
+        let scene = paint(&mut tree)?;
+        assert!(scene.operations().any(|op|matches!(op, EncodedOperation::Draw {primitive:Primitive::BackdropGroup(group),..} if group.quality==quality && group.panes.len()==1)));
+        tree.set_reduced_transparency(true)?;
+        assert!(!paint(&mut tree)?.has_blurs());
+        tree.set_reduced_transparency(false)?;
+    }
+    Ok(())
+}

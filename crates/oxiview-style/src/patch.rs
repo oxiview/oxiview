@@ -319,6 +319,8 @@ pub struct StylePatch {
     pub blur: Option<f64>,
     /// Gaussian standard deviation for the backdrop inside the rounded border box, in logical points.
     pub backdrop_blur: Option<f64>,
+    /// Optional sampling policy for the local backdrop.
+    pub backdrop_quality: Option<oxiview_base::BlurQuality>,
     /// How the flattened node and its descendants blend with their backdrop.
     pub blend_mode: Option<crate::BlendMode>,
     /// Group opacity between zero and one.
@@ -406,6 +408,7 @@ impl StylePatch {
         self.scale = later.scale.or(self.scale);
         self.blur = later.blur.or(self.blur);
         self.backdrop_blur = later.backdrop_blur.or(self.backdrop_blur);
+        self.backdrop_quality = later.backdrop_quality.or(self.backdrop_quality);
         self.blend_mode = later.blend_mode.or(self.blend_mode);
         self.opacity = later.opacity.or(self.opacity);
         self.z_index = later.z_index.or(self.z_index);
@@ -440,6 +443,7 @@ impl StylePatch {
         style.scale = self.scale.unwrap_or(style.scale);
         style.blur = self.blur.unwrap_or(style.blur);
         style.backdrop_blur = self.backdrop_blur.unwrap_or(style.backdrop_blur);
+        style.backdrop_quality = self.backdrop_quality.unwrap_or(style.backdrop_quality);
         style.blend_mode = self.blend_mode.unwrap_or(style.blend_mode);
         style.opacity = self.opacity.unwrap_or(style.opacity);
         style.z_index = self.z_index.unwrap_or(style.z_index);

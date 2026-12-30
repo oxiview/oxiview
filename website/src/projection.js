@@ -22,6 +22,10 @@ function home(manifest) {
     release:{...link(one('.release')),text:text(one('.release span+span'))},
     actions:links('.hero-actions a'),
     install:{...link(one('.install')),text:one('.install').dataset.clip},
+    glass:{
+      title:text(one('#perf-title')),device:text(one('.perf-meta p')),link:link(one('.perf-meta a')),
+      results:all('.perf-strip dl div').map(el=>({label:text(one('dt',el)),value:text(one('dd',el))}))
+    },
     shelf:shelf('.shelf'),
     spots:all('.spotlight').map(el=>({...link(one('a',el)),play:action(one('.play-link',el))})),
     features:{

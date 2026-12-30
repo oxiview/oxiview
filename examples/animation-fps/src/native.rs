@@ -2,7 +2,10 @@
 use crate::{
     HEIGHT, MAX_OBJECTS, Options, Result, WIDTH,
     cadence::{Rates, Submission, Timeline},
-    scene::{MotionClock, MotionView, Readout},
+    scene::{
+        MotionClock, MotionView, Readout,
+        glass::{self, Glass},
+    },
 };
 use oxiview_base::Size;
 use oxiview_platform::{KeyCode, PhysicalSize, WindowAttributes, WindowEvent, WindowWaker};
@@ -33,7 +36,40 @@ struct TimedRun {
     duration: Duration,
     fullscreen: bool,
     capture: Option<Capture>,
-    done: Sender<Result<Report, String>>,
+    cases: Vec<Glass>,
+    reports: Vec<Report>,
+    done: Sender<Result<Vec<Report>, String>>,
+}
+
+impl TimedRun {
+    fn glass(&self) -> Option<Glass> {
+        self.cases.get(self.reports.len()).copied()
+    }
+
+    fn record(
+        &mut self,
+        frame: Submission,
+        interval: Duration,
+        conditions: Conditions,
+    ) -> Result<Option<Vec<Report>>, String> {
+        let capture = self
+            .capture
+            .get_or_insert_with(|| Capture::new(frame.at, self.duration, conditions));
+        capture.record(frame, interval);
+        let Some(mut report) = capture.finish()? else {
+            return Ok(None);
+        };
+        if !self.cases.is_empty() && report.rates.displayed_frames < 2 {
+            return Err("too few Metal presentations for a glass sample".into());
+        }
+        report.glass = self.glass();
+        self.reports.push(report);
+        self.capture = None;
+        if self.glass().is_some() {
+            return Ok(None);
+        }
+        Ok(Some(std::mem::take(&mut self.reports)))
+    }
 }
 
 struct WindowActivity {
@@ -67,7 +103,7 @@ impl Demo {
         measurement: Option<TimedRun>,
     ) -> Result<Self> {
         Ok(Self {
-            view: MotionView::new()?,
+            view: MotionView::build(measurement.as_ref().and_then(TimedRun::glass))?,
             clock: MotionClock::default(),
             control,
             waker: None,
@@ -230,6 +266,14 @@ impl Application for Demo {
             _ => {}
         }
         if before != (self.running(), self.conditions) {
+            if self.view.glass.is_some()
+                && before.1.pixel_width != 0
+                && (!self.running() || before.1 != self.conditions)
+            {
+                return Err(Error::Application(
+                    "glass sweep interrupted by a visibility, size or load change".into(),
+                ));
+            }
             self.reset_sample()?;
             if self.activity.visible {
                 scheduler.invalidate();
@@ -276,15 +320,15 @@ impl Application for Demo {
                 if let Some(run) = &mut self.measurement
                     && run.fullscreen == self.conditions.fullscreen
                 {
-                    let capture = run.capture.get_or_insert_with(|| {
-                        Capture::new(submission.at, run.duration, self.conditions)
-                    });
-                    capture.record(submission, frame.timing.refresh_interval);
-                    let result = match capture.finish() {
-                        Ok(Some(report)) => Some(Ok(report)),
-                        Ok(None) => None,
-                        Err(error) => Some(Err(error)),
-                    };
+                    let result = run
+                        .record(submission, frame.timing.refresh_interval, self.conditions)
+                        .transpose();
+                    if result.is_none() && run.capture.is_none() {
+                        self.view.glass = run.glass();
+                        self.live = Timeline::default();
+                        self.live_since = None;
+                        self.label_at = None;
+                    }
                     if let Some(result) = result {
                         // finish() runs after the current submission consumed its
                         // invalidation. Close here before arming the next frame.
@@ -313,6 +357,8 @@ impl Application for Demo {
 
 #[derive(serde::Serialize)]
 struct Report {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glass: Option<Glass>,
     conditions: Conditions,
     sample_seconds: f64,
     warmup_seconds: f64,
@@ -374,6 +420,7 @@ impl Capture {
             return Err("insufficient submission or Metal feedback samples; measure a longer interval with the window visible".into());
         }
         Ok(Some(Report {
+            glass: None,
             conditions: self.conditions,
             sample_seconds: (self.end - self.start).as_secs_f64(),
             warmup_seconds: WARMUP.as_secs_f64(),
@@ -391,29 +438,40 @@ impl Capture {
 pub(super) fn run(options: Options) -> Result<()> {
     let platform = MacOsPlatform::default().with_diagnostics();
     let control = platform.control();
-    let (measurement, worker) = if let Some(seconds) = options.measure {
+    let (measurement, worker) = if let Some(seconds) = options.timing.measure {
         let (tx, rx) = mpsc::channel();
         let close = control.clone();
         let duration = Duration::from_secs(u64::from(seconds));
+        let cases = if options.timing.glass_sweep {
+            glass::sweep(options.timing.glass_quality)
+        } else {
+            Vec::new()
+        };
+        let timeout = if options.timing.glass_sweep {
+            (duration + WARMUP + FEEDBACK_LAG) * u32::try_from(cases.len())?
+                + Duration::from_secs(20)
+        } else {
+            duration + Duration::from_secs(12)
+        };
         let worker = thread::Builder::new()
             .name("animation-fps-timeout".into())
-            .spawn(
-                move || match rx.recv_timeout(duration + Duration::from_secs(12)) {
-                    Ok(result) => result,
-                    Err(RecvTimeoutError::Disconnected) => {
-                        Err("window closed before a complete animation sample".to_string())
-                    }
-                    Err(RecvTimeoutError::Timeout) => {
-                        close.request_exit().map_err(|e| e.to_string())?;
-                        Err("timed out waiting for a stable, visible animation window".to_string())
-                    }
-                },
-            )?;
+            .spawn(move || match rx.recv_timeout(timeout) {
+                Ok(result) => result,
+                Err(RecvTimeoutError::Disconnected) => {
+                    Err("window closed before a complete animation sample".to_string())
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    close.request_exit().map_err(|e| e.to_string())?;
+                    Err("timed out waiting for a stable, visible animation window".to_string())
+                }
+            })?;
         (
             Some(TimedRun {
                 duration,
                 fullscreen: options.fullscreen,
                 capture: None,
+                cases,
+                reports: Vec::new(),
                 done: tx,
             }),
             Some(worker),
@@ -440,8 +498,13 @@ pub(super) fn run(options: Options) -> Result<()> {
     });
     result?;
     if let Some(report) = report {
-        let report = report??;
-        if options.json {
+        let reports = report??;
+        if options.timing.glass_sweep {
+            println!("{}", serde_json::to_string_pretty(&reports)?);
+            return Ok(());
+        }
+        let report = reports.first().ok_or("no completed animation sample")?;
+        if options.timing.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
             println!(
@@ -574,6 +637,54 @@ mod tests {
         assert_eq!(report.rates.displayed_fps, Some(50.0));
         assert_eq!(report.rates.display_gap_p95_ms, Some(20.0));
         assert_eq!(report.rates.submissions_not_displayed, 50);
+        Ok(())
+    }
+
+    #[test]
+    fn sweep_separates_warmups_and_pairs_feedback_with_each_case() -> Result<()> {
+        let cases = glass::sweep(glass::Quality::DualKawase)[..2].to_vec();
+        let mut run = TimedRun {
+            duration: Duration::from_secs(1),
+            fullscreen: false,
+            capture: None,
+            cases: cases.clone(),
+            reports: Vec::new(),
+            done: mpsc::channel().0,
+        };
+        let conditions = Conditions {
+            objects: 32,
+            pixel_width: 1920,
+            pixel_height: 1200,
+            scale: 2.,
+            fullscreen: false,
+        };
+        let interval = Duration::from_millis(10);
+        let mut reports = None;
+        for i in 0..422u32 {
+            let id = u64::from(i);
+            let at = interval * i;
+            if let Some(capture) = &mut run.capture {
+                capture.frames.feedback(&[(id - 1, at)]);
+            }
+            let frame = Submission {
+                id,
+                at,
+                paint_to_submit: Duration::from_millis(1),
+            };
+            assert!(reports.is_none());
+            reports = run.record(frame, interval, conditions)?;
+        }
+        let reports = reports.ok_or("both windows should be complete")?;
+        assert_eq!(reports.len(), cases.len());
+        for (report, case) in reports.iter().zip(cases) {
+            assert_eq!(report.glass, Some(case));
+            assert_eq!(
+                serde_json::to_value(report)?["glass"]["quality"],
+                "dual-kawase"
+            );
+            assert_eq!(report.rates.displayed_frames, 100);
+            assert_eq!(report.rates.submitted_frames, 100);
+        }
         Ok(())
     }
 }

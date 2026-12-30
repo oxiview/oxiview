@@ -696,6 +696,16 @@ fn map_primitive(
         BezierPath::new(commands).map_err(|_| Error::InvalidInput)
     };
     Ok(match primitive {
+        Primitive::BackdropGroup(group) => {
+            let mut mapped = group.clone();
+            mapped.sigma *= scale.abs();
+            mapped.panes = group
+                .panes
+                .iter()
+                .map(|&(r, c)| (rect(r), radii(c)))
+                .collect();
+            Primitive::BackdropGroup(mapped)
+        }
         Primitive::BackdropBlur {
             rect: value,
             radii: corners,

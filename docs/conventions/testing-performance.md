@@ -323,6 +323,13 @@ actual displayed FPS and P95 display gap with physical size, scale and
 sample duration. This is a standalone diagnostic. The `xtask bench` gates
 above use the M1 pointer and idle workloads.
 
+The [overlapping glass report](../performance/glass.md) uses the same
+Metal presentation counter with a separate backdrop workload. The
+[glass sweep](../../examples/animation-fps/README.md#overlapping-backdrop-blur)
+opens a visible window and requires owner readiness. Its companion
+offscreen diagnostic measures synchronous completion at two scales.
+Keep both separate from the ordinary 128-object animation samples.
+
 The native surface owner retains the hosting layer's weak delegate, which returns nil for window. This bypasses wgpu-hal 30.0.2's metal/surface.rs hosting_window/acquire_texture occlusion check (gfx-rs/wgpu#8309), which misclassifies visibly rendering fullscreen windows on the tested macOS 27.2 process. The renderer restores the layer's drawable timeout after wgpu configuration. On an occluded layer, a nil drawable becomes wgpu Timeout, then FrameOutcome::Skipped, and core retries the pending frame. [Surface ownership](../adr/0048-reclaimable-native-surface-handles.md)
 
 The window example's `--fullscreen-check` exercises sustained input in windowed, fullscreen and

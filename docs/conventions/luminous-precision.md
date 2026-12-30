@@ -141,6 +141,28 @@ pulse at rest.
 
 ### 4. Two-Tier Frosted Matte vs. Clear Liquid Glass (`ClearGlassStudio`)
 
+The source checkout opts into `BlurQuality::Adaptive` on both rails.
+Use the following Rust style for a single pane. The quality setting applies
+only to the backdrop. The default `Exact` path remains available when
+matching bounded reference images matters.
+
+```rust
+use oxiview::style::{BlurQuality, Style};
+
+let pane = Style {
+    backdrop_blur: 16.0,
+    backdrop_quality: BlurQuality::Adaptive,
+    ..Style::default()
+};
+```
+
+To sample a single backdrop across several panes, supply one
+`oxiview::window::Primitive::BackdropGroup` before their foreground
+draws. The group takes one sigma, a quality and an array of local
+`(Rect, CornerRadii)` pairs converted with `.into()`. Separate draws
+sample the earlier panes again. Keep independent groups for backgrounds
+that change separately. See [ADR-0085](../adr/0085-backdrop-quality-and-shared-sampling.md).
+
 - **Dual-rail split architecture**: Pair a `52pt` Tier 1 smoked-glass icon rail and a `224pt` Tier 2 translucent workspace glass sidebar (each with independent `Style.backdrop_blur`) against a solid `#0B0C0F` obsidian project stage across a crisp `1pt` vertical glass-to-obsidian seam.
 - **Frosted Matte Acrylic (`Clear glass = OFF`)**: `backdrop_blur = 30.0pt`, warm-charcoal matte tint `rgba(26, 29, 34, 0.58)`, and subtle matte border `rgba(255, 255, 255, 0.10)`, diffusing high-DR scenic wallpaper into a calm creamy gradient.
 - **Clear Liquid Glass (`Clear glass = ON`)**: `backdrop_blur = 16.0pt`, crystal tint `rgba(255, 255, 255, 0.08)` plus a subtle vertical sky-reflection gradient, crisp `1pt` specular white-alpha refraction rim `rgba(255, 255, 255, 0.26)`, and `1pt` top/left inset bevel catchlight so alpine ridges and dark pine silhouettes refract vividly through the glass.

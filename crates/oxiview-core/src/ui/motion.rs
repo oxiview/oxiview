@@ -85,6 +85,7 @@ impl StyleTarget {
             background_gradient,
             blur,
             backdrop_blur,
+            backdrop_quality,
             blend_mode,
             box_shadow,
             border_color,
@@ -106,6 +107,7 @@ impl StyleTarget {
             && *background_gradient == style.background_gradient
             && *blur == style.blur
             && *backdrop_blur == style.backdrop_blur
+            && *backdrop_quality == style.backdrop_quality
             && *blend_mode == style.blend_mode
             && *box_shadow == style.box_shadow
             && *border_color == style.border_color

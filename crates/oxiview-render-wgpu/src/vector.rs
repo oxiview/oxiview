@@ -3,6 +3,7 @@
 mod effects;
 mod layer_cache;
 mod raster_cache;
+mod solids;
 mod surface_cache;
 pub(crate) use layer_cache::LayerCache;
 pub use layer_cache::LayerCacheStats;
@@ -36,7 +37,8 @@ pub(crate) fn needs_vello(scene: &EncodedScene) -> bool {
             } => {
                 let brush = match primitive {
                     Primitive::Fill(_, _, brush) | Primitive::Stroke(_, _, _, brush) => brush,
-                    Primitive::BackdropBlur { .. }
+                    Primitive::BackdropGroup(_)
+                    | Primitive::BackdropBlur { .. }
                     | Primitive::MaskedBackdropBlur { .. }
                     | Primitive::Image(..)
                     | Primitive::ExternalTexture(..)
@@ -75,6 +77,7 @@ pub(crate) struct Backend {
     pub(crate) atlas: Atlas,
     filters: Option<crate::blur::Filters>,
     layers: effects::Layout,
+    solids: solids::Batch,
     pub(crate) scratch: crate::blur::Pool,
 }
 
@@ -97,6 +100,7 @@ impl Backend {
             atlas: Atlas::new(device),
             filters: None,
             layers: Default::default(),
+            solids: Default::default(),
             scratch: Default::default(),
         }
     }
@@ -436,4 +440,9 @@ fn rounded(rect: Rect, radii: CornerRadii) -> Result<kurbo::BezPath, Error> {
     }
     path.close_path();
     Ok(path)
+}
+
+#[cfg(test)]
+pub(crate) fn solid_prefix(scene: &EncodedScene, size: PixelSize) -> Option<usize> {
+    solids::Batch::default().prefix(&scene.nodes, size)
 }

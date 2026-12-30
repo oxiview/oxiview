@@ -13,7 +13,7 @@ pub(super) struct Background {
 #[derive(Clone, Copy)]
 pub(super) enum Backdrop {
     None,
-    Blur(f64),
+    Blur(f64, oxiview_base::BlurQuality),
     Tint(Color),
 }
 
@@ -44,7 +44,10 @@ impl super::UiTree {
                 );
             }
         }
-        Ok(Backdrop::Blur(node.style.backdrop_blur))
+        Ok(Backdrop::Blur(
+            node.style.backdrop_blur,
+            node.style.backdrop_quality,
+        ))
     }
 }
 
@@ -54,7 +57,14 @@ impl NodePainting {
         Some(match treatment {
             Backdrop::None => return None,
             Backdrop::Tint(color) => Primitive::Fill(self.rect, radii, Brush::Solid(color)),
-            Backdrop::Blur(sigma) => Primitive::BackdropBlur {
+            Backdrop::Blur(sigma, quality) if quality != oxiview_base::BlurQuality::Exact => {
+                Primitive::BackdropGroup(oxiview_scene::BackdropGroup {
+                    panes: [(self.rect, radii)].into(),
+                    sigma,
+                    quality,
+                })
+            }
+            Backdrop::Blur(sigma, _) => Primitive::BackdropBlur {
                 rect: self.rect,
                 radii,
                 sigma,

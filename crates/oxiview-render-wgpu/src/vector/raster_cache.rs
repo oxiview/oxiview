@@ -211,7 +211,9 @@ impl Backend {
                     };
                     bounds
                 }
-                Primitive::BackdropBlur { .. } | Primitive::MaskedBackdropBlur { .. } => {
+                Primitive::BackdropGroup(_)
+                | Primitive::BackdropBlur { .. }
+                | Primitive::MaskedBackdropBlur { .. } => {
                     return Ok(None);
                 }
             };

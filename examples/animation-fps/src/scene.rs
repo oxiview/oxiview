@@ -1,4 +1,6 @@
 //! Retained native scene and time-based motion used by both render paths.
+pub(crate) mod glass;
+
 use crate::{HEIGHT, Result, WIDTH};
 use oxiview_base::{Color, CornerRadii, Point, Rect, Size};
 use oxiview_core::{NodeId, UiError, UiTree, text};
@@ -74,6 +76,7 @@ pub(super) struct Readout {
 }
 
 pub(super) struct MotionView {
+    pub(crate) glass: Option<glass::Glass>,
     tree: UiTree,
     canvas: NodeId,
     status: NodeId,
@@ -116,6 +119,10 @@ fn metric(tree: &mut UiTree, header: NodeId, caption: &str, ink: Rgb) -> Result<
 
 impl MotionView {
     pub(crate) fn new() -> Result<Self> {
+        Self::build(None)
+    }
+
+    pub(crate) fn build(glass: Option<glass::Glass>) -> Result<Self> {
         let mut tree = UiTree::new()?;
         let root = tree.root();
         let mut root_style = style(LayoutStyle {
@@ -160,7 +167,11 @@ impl MotionView {
         field.background = color([20, 40, 42], 255);
         field.border_radii = CornerRadii::uniform(18.0);
         field.overflow = Overflow::Clip;
-        let canvas = tree.append(root, field)?;
+        let canvas = if glass.is_some() {
+            tree.mount(root, oxiview_core::node().style(field).surface_boundary())?
+        } else {
+            tree.append(root, field)?
+        };
         let footer = tree.append(
             root,
             style(LayoutStyle {
@@ -182,13 +193,18 @@ impl MotionView {
         label(
             &mut tree,
             keys,
-            "Space  Pause / resume      ↑ ↓  Object count",
+            if glass.is_some() {
+                "Backdrop blur sweep   ·   480 × 240 pt panes   ·   σ 16 pt"
+            } else {
+                "Space  Pause / resume      ↑ ↓  Object count"
+            },
             14.0,
             500,
             MUTED,
         )?;
         let gap = label(&mut tree, footer, "P95 display gap   —", 14.0, 600, INK)?;
         Ok(Self {
+            glass,
             tree,
             canvas,
             status,
@@ -205,10 +221,18 @@ impl MotionView {
         objects: u16,
         data: Readout,
     ) -> Result<(), UiError> {
-        self.tree.set_text(
-            self.status,
-            format!("{objects} moving objects   ·   {status}"),
-        )?;
+        let caption = match self.glass {
+            Some(case) => {
+                let mode = if case.moving { "moving" } else { "static" };
+                format!(
+                    "{} panes   ·   {mode}   ·   {}",
+                    case.layers,
+                    case.quality.name()
+                )
+            }
+            None => format!("{objects} moving objects   ·   {status}"),
+        };
+        self.tree.set_text(self.status, caption)?;
         let rate = |number: Option<f64>| number.map_or_else(|| "—".into(), |n| format!("{n:.1}"));
         self.tree.set_text(self.displayed, rate(data.displayed))?;
         self.tree.set_text(self.submitted, rate(data.submitted))?;
@@ -240,6 +264,13 @@ impl MotionView {
             f64::from(size.width) / scale,
             f64::from(size.height) / scale,
         );
+        if let Some(case) = self.glass {
+            self.tree.layout(viewport)?;
+            let size = self.tree.bounds(self.canvas)?.size();
+            self.tree
+                .set_content(self.canvas, case.content(size, phase, objects))?;
+            return self.tree.paint(viewport, scale);
+        }
         self.tree.layout(viewport)?;
         let bounds = self.tree.bounds(self.canvas)?;
         self.tree

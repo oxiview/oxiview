@@ -36,6 +36,10 @@ mod metal_output;
 mod offscreen;
 #[cfg(not(target_arch = "wasm32"))]
 mod process;
+#[cfg(all(feature = "blur-profile", not(target_arch = "wasm32")))]
+mod profile;
+#[cfg(all(feature = "blur-profile", not(target_arch = "wasm32")))]
+pub use profile::BlurProfile;
 #[cfg(not(target_arch = "wasm32"))]
 mod requirements;
 #[cfg(not(target_arch = "wasm32"))]

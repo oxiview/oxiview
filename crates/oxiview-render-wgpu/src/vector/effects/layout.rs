@@ -144,6 +144,10 @@ impl Backend {
 // trimmed/dashed portions. Never stroke or flatten a path for visibility.
 fn bounds(primitive: &Primitive, matrix: kurbo::Affine) -> Option<kurbo::Rect> {
     let rect = match primitive {
+        Primitive::BackdropGroup(group) => {
+            let [a, b, c, d] = group.bounds().edges();
+            kurbo::Rect::new(a, b, c, d)
+        }
         Primitive::Glyph(_) => return None,
         Primitive::FillPath(path, ..) => control_box(path.commands())?,
         Primitive::StrokePath(path, style, _) => {

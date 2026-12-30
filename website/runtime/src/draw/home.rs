@@ -1,12 +1,14 @@
 //! Landing page layout and component previews.
 mod intro;
+mod performance;
 use super::{Box2, Paint, art, library};
 use oxiview::{PixelSize, Point, RgbaImage};
 use serde_json::Value;
 
 pub(super) fn page(p: &mut Paint<'_>, v: &Value) -> f64 {
     let bottom = intro::hero(p, v);
-    let y = showcase(p, v, bottom);
+    let start = performance::strip(p, &v["glass"], bottom);
+    let y = showcase(p, v, start);
     let y = features(p, &v["features"], y);
     let y = section(p, y + if p.w <= 680. { 35. } else { 78. }, &v["examples"]) + 26.;
     let y = library::tiles(p, v["tiles"].as_array().map_or(&[], Vec::as_slice), y);

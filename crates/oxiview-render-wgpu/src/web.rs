@@ -260,7 +260,9 @@ fn check_adapter(adapter: &wgpu::Adapter) -> Result<(), Error> {
     if limits.max_storage_buffers_per_shader_stage < 2
         || limits.max_storage_textures_per_shader_stage < 1
         || limits.max_texture_dimension_2d < 2048
-        || limits.max_compute_invocations_per_workgroup < 64
+        || limits.max_compute_invocations_per_workgroup < 128
+        || limits.max_compute_workgroup_size_x < 128
+        || limits.max_compute_workgroup_storage_size < 4096
         || limits.max_storage_buffer_binding_size < 65536
     {
         return Err(Error::DeviceRequest(
